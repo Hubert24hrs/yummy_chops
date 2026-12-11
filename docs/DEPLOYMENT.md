@@ -249,7 +249,14 @@ consoles: copy them from there again if anything is re-created.
 flutter build appbundle --release --dart-define=API_URL=https://<api> --dart-define=AGENTS_URL=https://<agents> --dart-define=USE_FIREBASE_EMULATORS=false --dart-define=FIREBASE_API_KEY=<key> --dart-define=FIREBASE_APP_ID=<id> --dart-define=FIREBASE_PROJECT_ID=<project> --dart-define=FIREBASE_SENDER_ID=<sender>
 ```
 
-Requires an upload keystore (`android/key.properties`, never committed) and Play Console setup; iOS needs an
+For the online test server, `node scripts/build-play-bundle.mjs --build-number N` builds both signed bundles into
+`mobile/dist/play` (every Play upload needs a higher N). Each app's upload key lives outside the repository in
+`C:/Users/HP/yummy-chops-play-keys` (`<app>-upload.jks` and `<app>-key.properties`; keep a backup), and Gradle reads it
+through the `UPLOAD_KEY_PROPERTIES` environment variable, so the tester APKs keep the debug signature. Play App Signing
+re-signs the apps: after the first upload, add Play's app-signing SHA-1 (Play Console → Test and release → App
+integrity) to both Firebase Android apps and to the Maps Android key, or Google sign-in and maps fail in Play installs.
+
+Requires an upload keystore (`android/key.properties` or `UPLOAD_KEY_PROPERTIES`, never committed) and Play Console setup; iOS needs an
 Apple Developer account, signing certificates and App Store Connect. The apps do not send App Check tokens yet,
 so they cannot use the production API (which enforces App Check) until they do (see [PROGRESS.md](PROGRESS.md)).
 

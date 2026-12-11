@@ -6,9 +6,10 @@ val allowCleartext: String = if (System.getenv("GUDMEAL_ALLOW_CLEARTEXT") == "tr
 
 // The upload key for store builds, never committed: android/key.properties with storeFile (a path from android/app),
 // storePassword, keyAlias and keyPassword. Without that file a release build is signed with the debug key, which is
-// what the test builds use.
+// what the test builds use. UPLOAD_KEY_PROPERTIES (env) can name that file elsewhere: scripts/build-play-bundle.mjs
+// uses it so the keys live outside the repository and the tester APKs keep the debug signature.
 val keystoreProperties = Properties().apply {
-    val file = rootProject.file("key.properties")
+    val file = System.getenv("UPLOAD_KEY_PROPERTIES")?.let { File(it) } ?: rootProject.file("key.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val hasUploadKey: Boolean = keystoreProperties.getProperty("storeFile") != null
