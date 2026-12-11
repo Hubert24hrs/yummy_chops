@@ -1,0 +1,64 @@
+# ADR-0035: Account deletion and the privacy policy
+
+- **Status:** Accepted
+- **Date:** 2026-12-11
+- **Context owner:** the owner, preparing the customer and rider apps for Google Play.
+
+## Context
+
+Google Play asks two things of every app with accounts before it can be listed: a public privacy policy, and a way
+for people to delete their account (and its data) from inside the app *and* from a web page they can reach without
+the app. Yummy Chops had neither: the help page had two sentences on privacy, and the account page said "ask us to
+delete your account" with no way to do it. The Nigeria Data Protection Act 2023 gives the same rights (erasure,
+access); access was already covered by `GET /v1/me/export`.
+
+Deleting an account must not break the books: orders, payments and ledger rows are needed for accounts and tax,
+the ledger is append-only, and an order's status only changes through `OrderService.transition`.
+
+## Decision
+
+1. **`DELETE /v1/me`** (`ProfileService.delete_account`, rate limit `account_delete`: 3 tries, then one every
+   100 s). It is refused with 409 and a plain-English reason while something still ties the person to the
+   platform:
+   - an unfinished order (paid and on its way, delivered but not yet completed, refund pending, disputed, or a
+     payment started in the last two hours), or a group order that is still open;
+   - money in the Yummy Chops wallet (spend it, or customercare@yummy247.com pays it back);
+   - any work role (rider, shop owner/manager/staff, a business owner, anyone on the team), checked in the token,
+     the current custom claims, the rider profile and the businesses: these accounts hold earnings, payouts and
+     KYC, so customer care closes them by hand;
+   - a rider or shop application still being reviewed.
+2. Otherwise, in this order:
+   - every order of the customer keeps its status, lines, money and version, but loses `customer_name`,
+     `customer_phone`, the street, area, instructions, contact phone and place ID of the delivery address (the pin
+     is rounded to about 1 km), the names, phones and streets of parcel and waybill parties, and the private
+     delivery codes. This is a field update, not a status change; the ledger is never touched;
+   - group orders show "Deleted customer" instead of the name;
+   - saved addresses, kept receipts, in-app notifications, the customer profile (name, phone, email, favourites,
+     diet, consents) and the `users/{uid}` document (push tokens, devices) are deleted;
+   - an audit record `account.deleted` (counts only, no personal data);
+   - last, the Firebase Auth user is deleted (`IdentityAdmin.delete_user`; already gone counts as done, so a retry
+     after a failure part-way finishes the job). The Auth emulator takes the same call; tests use
+     `MemoryIdentityAdmin`.
+   Reviews, support tickets, loyalty points and the Plus membership hold no contact details and stay with the bare
+   user id.
+3. **Chats with Yummy** live in the agents service, so the apps first call its new `DELETE /v1/threads` (every
+   conversation of the caller, one by one as for deleting one), then `DELETE /v1/me`. A failure there does not
+   block the account deletion.
+4. **Website:** Account → "Delete my account" (signed-in, not guests) with a confirm step that says what goes and
+   what stays; on success it signs the person out. Public pages: **`/delete-account`** (the URL for Google Play: the
+   three ways — app, website, email — what is erased, what is kept and for how long) and **`/privacy`** (what the
+   code actually collects, why, who it is shared with, retention, rights, children under 13, contact), linked from
+   the footer, the help page, the account page and the sitemap.
+5. **Customer app:** Profile → "Delete my account" (only when signed in, not as a guest) with a confirm dialog;
+   the 409 message is shown as is; on success the app signs out. Profile also opens
+   https://yummy247.com/privacy.
+
+## Consequences
+
+- The Play Console's "Delete account URL" is `https://yummy247.com/delete-account`; its privacy policy URL is
+  `https://yummy247.com/privacy`. The Data safety form must match the privacy page.
+- Riders, shops and staff are closed by customer care. A tool for the team to do it (settle earnings, remove KYC
+  files from storage, take roles away, then the same erasure) can come later.
+- Orders of a deleted customer keep a rounded pin and the city: enough for delivery-area reports, not a door.
+- The retention period for order and payment records ("usually six years") follows Nigerian tax practice; a job
+  that deletes records past it is still to be written.
