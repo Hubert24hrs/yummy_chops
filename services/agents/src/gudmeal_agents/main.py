@@ -268,6 +268,11 @@ def create_app(
     async def threads(caller: CallerDep, request: Request) -> list[dict[str, Any]]:
         return await request.app.state.store.list_threads(caller.uid)
 
+    @app.delete("/v1/threads", status_code=204)
+    async def delete_all_threads(caller: CallerDep, request: Request) -> None:
+        """All of the caller's conversations with Yummy: the apps call this when a customer deletes their account."""
+        await service(request).delete_all_threads(caller)
+
     @app.get("/v1/threads/{thread_id}/messages")
     async def messages(thread_id: str, caller: CallerDep, request: Request) -> list[dict[str, Any]]:
         try:

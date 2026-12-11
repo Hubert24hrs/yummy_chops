@@ -273,6 +273,7 @@ class IdentityAdmin(Protocol):
     async def set_claims(self, uid: str, roles: list[str], restaurant_roles: dict[str, str]) -> None: ...
     async def get_claims(self, uid: str) -> dict[str, Any]: ...
     async def lookup(self, uid: str) -> dict[str, Any]: ...
+    async def delete_user(self, uid: str) -> None: ...
 
 
 class FirebaseIdentityAdmin:
@@ -317,11 +318,22 @@ class FirebaseIdentityAdmin:
             "disabled": user.disabled,
         }
 
+    async def delete_user(self, uid: str) -> None:
+        """Remove the sign-in account (the person deleted their account). Already gone counts as done, so a retry
+        after a failure part-way through finishes the job. Works against the Auth emulator too."""
+        from firebase_admin import auth
+
+        try:
+            await asyncio.to_thread(auth.delete_user, uid, app=self._app)
+        except auth.UserNotFoundError:
+            return
+
 
 class MemoryIdentityAdmin:
     def __init__(self) -> None:
         self.claims: dict[str, dict[str, Any]] = {}
         self.users: dict[str, dict[str, Any]] = {}
+        self.deleted: list[str] = []
 
     async def set_claims(self, uid: str, roles: list[str], restaurant_roles: dict[str, str]) -> None:
         self.claims[uid] = {"roles": sorted(set(roles)), "restaurant_roles": dict(restaurant_roles)}
@@ -331,3 +343,8 @@ class MemoryIdentityAdmin:
 
     async def lookup(self, uid: str) -> dict[str, Any]:
         return self.users.get(uid, {"uid": uid})
+
+    async def delete_user(self, uid: str) -> None:
+        self.claims.pop(uid, None)
+        self.users.pop(uid, None)
+        self.deleted.append(uid)

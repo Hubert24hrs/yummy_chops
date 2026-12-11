@@ -134,6 +134,13 @@ async def export_data(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.profiles.export(principal, c.orders)
 
 
+@router.delete("/me", dependencies=[Depends(limit("account_delete"))])
+async def delete_account(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
+    """Delete the signed-in customer's account (Google Play's account deletion rule; ADR-0035). 409 with a
+    plain-English reason when it cannot be done yet (an unfinished order, money in the wallet, a work role)."""
+    return await c.profiles.delete_account(principal)
+
+
 @router.get("/me/notifications")
 async def notifications(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.repos.notifications.find(

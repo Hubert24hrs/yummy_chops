@@ -423,7 +423,7 @@ async def build_container(
         ),
         orders=orders,
         dispatch=dispatch,
-        profiles=ProfileService(repos),
+        profiles=ProfileService(repos, identity=identity, audit=audit, wallet=wallet),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
         kyc=kyc,

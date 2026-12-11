@@ -306,5 +306,15 @@ class AgentService:
             await self.graph.checkpointer.adelete_thread(thread_id)
             await self.store.delete_thread(thread_id, caller.uid)
 
+    async def delete_all_threads(self, caller: Caller) -> int:
+        """Every conversation of the caller (they are deleting their account; ADR-0035). One at a time, the same
+        way as deleting one, so a failure part-way leaves the rest listed and a retry finishes the job."""
+        deleted = 0
+        while threads := await self.store.list_threads(caller.uid, limit=100):
+            for thread in threads:
+                await self.delete_thread(caller, thread["thread_id"])
+                deleted += 1
+        return deleted
+
 
 __all__ = ["AgentService", "ChatResult", "NoPendingApprovalError", "RateLimitedError", "ThreadAccessError"]

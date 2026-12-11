@@ -736,6 +736,19 @@ async def test_deleting_a_conversation_removes_its_content_first_and_the_owner_r
     assert len(await rows(store, AgentRun)) == 1  # usage stays: deleting never resets a spend budget
 
 
+async def test_deleting_all_conversations_removes_only_the_callers(stack):
+    client, models, saver = stack["client"], stack["models"], stack["saver"]
+    models.steps = [AIMessage(content="Hello."), AIMessage(content="Hi again."), AIMessage(content="Hey.")]
+    mine = [(await chat(client, "hello"))["thread_id"], (await chat(client, "hi"))["thread_id"]]
+    theirs = (await chat(client, "hey", who="customer2"))["thread_id"]
+
+    assert (await client.delete("/v1/threads", headers=bearer("customer"))).status_code == 204
+    assert (await client.get("/v1/threads", headers=bearer("customer"))).json() == []
+    assert all(tid not in saver.storage for tid in mine)
+    others = (await client.get("/v1/threads", headers=bearer("customer2"))).json()
+    assert [t["thread_id"] for t in others] == [theirs]
+
+
 async def test_audit_arguments_are_redacted_at_any_depth():
     async def noop(args, ctx):
         return ToolOutput({})

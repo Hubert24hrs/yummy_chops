@@ -43,7 +43,9 @@ async def test_a_shop_adds_a_photo_that_everyone_can_see(client):
     assert r2.json()["image_url"] != url
     assert r2.json()["image_url"].endswith(".jpg")
     # Taking it off.
-    r3 = await client.delete(f"/v1/partner/restaurants/{SHOP}/items/{item['id']}/photo", headers=auth("owner"))
+    r3 = await client.delete(
+        f"/v1/partner/restaurants/{SHOP}/items/{item['id']}/photo", headers=auth("owner")
+    )
     assert r3.json()["image_url"] is None
 
 
@@ -60,7 +62,9 @@ async def test_only_pictures_from_the_shops_own_staff_are_accepted(client):
 async def test_media_serves_only_public_shop_pictures(client, container):
     await container.menu_tools.files.put("applications/u1/kyc/selfie.jpg", JPEG, "image/jpeg")
     assert (await client.get("/v1/media/applications/u1/kyc/selfie.jpg")).status_code == 404
-    assert (await client.get("/v1/media/public/restaurants/../../applications/u1/kyc/selfie.jpg")).status_code == 404
+    assert (
+        await client.get("/v1/media/public/restaurants/../../applications/u1/kyc/selfie.jpg")
+    ).status_code == 404
     assert (await client.get("/v1/media/public/restaurants/nothing.png")).status_code == 404
 
 
@@ -105,7 +109,9 @@ async def test_a_spreadsheet_is_previewed_then_imported_then_updates_prices(clie
 
 async def test_a_sheet_with_a_bad_row_changes_nothing_and_says_which_row(client):
     url = f"/v1/partner/restaurants/{SHOP}/menu/import"
-    bad = "Category;Product name;Price\nDrinks;Zobo;abc\nDrinks;Chapman;1200\nDrinks;Chapman;1300\n;Kunu;500\n"
+    bad = (
+        "Category;Product name;Price\nDrinks;Zobo;abc\nDrinks;Chapman;1200\nDrinks;Chapman;1300\n;Kunu;500\n"
+    )
     result = (await client.post(url, json={"csv": bad, "apply": True}, headers=auth("owner"))).json()
     assert result["applied"] is False
     errors = {r["row"]: r["error"] for r in result["rows"] if r["action"] == "error"}

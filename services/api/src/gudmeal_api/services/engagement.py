@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
-from typing import Any, Literal
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -28,7 +28,7 @@ from ..domain.models import (
     VehicleType,
     Vertical,
 )
-from ..domain.order_state import ActorType, OrderStatus
+from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
@@ -38,6 +38,9 @@ from .catalog import slugify
 from .infra import IdentityAdmin, Notifier
 from .orders import OrderService, refund_meta
 from .rider_kyc import RiderKycService
+
+if TYPE_CHECKING:
+    from .wallet import WalletService
 
 
 def utcnow() -> datetime:
@@ -58,9 +61,72 @@ class ProfileUpdate(BaseModel):
     marketing_consent: bool | None = None
 
 
+CARE_EMAIL = "customercare@yummy247.com"
+DELETED_NAME = "Deleted customer"
+REMOVED = "Removed"
+REMOVED_PHONE = "0000000"  # passes the phone pattern of parcel and waybill parties; reaches no one
+
+# An order in one of these states is not finished: the shop, the rider or support may still need to reach the
+# customer, or money may still move. (Delivered orders complete by themselves shortly afterwards.)
+UNFINISHED_ORDER_STATUSES: frozenset[OrderStatus] = ACTIVE_FULFILMENT | {
+    OrderStatus.DELIVERED,
+    OrderStatus.REFUND_PENDING,
+    OrderStatus.DISPUTED,
+}
+# A payment started this recently may still go through, so the order counts as unfinished until then.
+PAYMENT_GRACE = timedelta(hours=2)
+
+
+def _round_pin(location: Any) -> dict[str, Any] | None:
+    """A delivery pin rounded to about 1 km: enough for the accounts (which area an order went to), no longer
+    the person's door."""
+    if not isinstance(location, dict) or "lat" not in location or "lng" not in location:
+        return location
+    return {**location, "lat": round(float(location["lat"]), 2), "lng": round(float(location["lng"]), 2)}
+
+
+def _scrub_address(address: Any) -> Any:
+    if not isinstance(address, dict):
+        return address
+    return {
+        **address,
+        "label": None,
+        "line1": REMOVED,
+        "area": None,
+        "instructions": None,
+        "contact_phone": None,
+        "place_id": None,
+        "location": _round_pin(address.get("location")),
+    }
+
+
+def _scrub_party(party: Any) -> Any:
+    """A parcel stop or waybill party: name, phone and street go; the city stays."""
+    if not isinstance(party, dict):
+        return party
+    out = {**party, "name": REMOVED, "phone": REMOVED_PHONE, "instructions": None}
+    if party.get("line1") is not None:
+        out["line1"] = REMOVED
+    if "area" in party:
+        out["area"] = None
+    if party.get("location") is not None:
+        out["location"] = _round_pin(party.get("location"))
+    return out
+
+
 class ProfileService:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(
+        self,
+        repos: Repositories,
+        *,
+        identity: IdentityAdmin | None = None,
+        audit: AuditLog | None = None,
+        wallet: WalletService | None = None,
+    ) -> None:
         self.repos = repos
+        self.identity = identity
+        self.audit = audit
+        self.wallet = wallet
 
     async def get(self, principal: Principal) -> CustomerProfile:
         profile = await self.repos.customers.get(principal.uid)
@@ -130,6 +196,144 @@ class ProfileService:
             "tickets": await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=100),
             "exported_at": utcnow(),
         }
+
+    # ------------------------------------------------------------------ account deletion (ADR-0035)
+    async def delete_account(self, principal: Principal) -> dict[str, Any]:
+        """The customer deletes their own account. Refused (409) while something still ties them to the platform;
+        otherwise their personal data is erased, orders and ledger rows stay (accounts and tax) without the
+        contact details, and the sign-in account is removed last."""
+        uid = principal.uid
+        await self._assert_can_delete(principal)
+
+        orders = await self.repos.orders.find(where=[("customer_id", "==", uid)])
+        for order in orders:
+            await self._scrub_order(order.id)
+        group_orders = await self._scrub_group_orders(uid)
+
+        addresses = await self.repos.list_addresses(uid)
+        for address in addresses:
+            await self.repos.delete_address(uid, address.id)
+        receipts = await self.repos.store.query(f"customer_profiles/{uid}/receipts")
+        for receipt in receipts:
+            await self.repos.store.delete(f"customer_profiles/{uid}/receipts/{receipt['id']}")
+        notes = await self.repos.notifications.find(where=[("recipient_uid", "==", uid)])
+        for note in notes:
+            await self.repos.notifications.delete(note.id)
+        # Profile (name, phone, email, favourites, diet) and the users doc (push tokens, devices).
+        await self.repos.customers.delete(uid)
+        await self.repos.store.delete(f"users/{uid}")
+
+        summary = {
+            "orders_kept_without_contact_details": len(orders),
+            "group_orders_scrubbed": group_orders,
+            "addresses_deleted": len(addresses),
+            "receipts_deleted": len(receipts),
+            "notifications_deleted": len(notes),
+        }
+        if self.audit is not None:
+            await self.audit.record(
+                actor_id=uid,
+                actor_roles=sorted(principal.roles),
+                action="account.deleted",
+                resource_type="customer",
+                resource_id=uid,
+                details=summary,
+            )
+        if self.identity is not None:
+            await self.identity.delete_user(uid)
+        return {"deleted": True, **summary}
+
+    async def _assert_can_delete(self, principal: Principal) -> None:
+        uid = principal.uid
+        if await self._has_work_role(principal):
+            raise Conflict(
+                "This account also works on Yummy Chops (as a rider, at a shop or on the team), so it cannot be "
+                f"deleted from the app. Please contact {CARE_EMAIL} and we will close it for you."
+            )
+        now = utcnow()
+        for order in await self.repos.orders.find(where=[("customer_id", "==", uid)]):
+            paying = order.status == OrderStatus.PENDING_PAYMENT and order.updated_at > now - PAYMENT_GRACE
+            if order.status in UNFINISHED_ORDER_STATUSES or paying:
+                raise Conflict(
+                    f"You have an order that is not finished yet (order {order.short_code}). Please wait until "
+                    "it is delivered, completed or cancelled, then delete your account."
+                )
+        groups = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
+        if any(g.status in ("open", "locked") for g in groups):
+            raise Conflict(
+                "You are in a group order that is still open. Leave it or let it finish, then delete your account."
+            )
+        if self.wallet is not None and await self.wallet.balance(uid) > 0:
+            raise Conflict(
+                "Your Yummy Chops wallet still has money in it. Please spend it first, or contact "
+                f"{CARE_EMAIL} so we can pay it back to you, then delete your account."
+            )
+        pending = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
+        if any(a.status in ("submitted", "in_review") for a in pending):
+            raise Conflict(
+                "You have an application to ride or sell on Yummy Chops that is still being reviewed. Please "
+                f"contact {CARE_EMAIL} to withdraw it and close your account."
+            )
+
+    async def _has_work_role(self, principal: Principal) -> bool:
+        uid = principal.uid
+        if set(principal.roles) - {Role.CUSTOMER.value} or principal.restaurant_roles:
+            return True
+        if self.identity is not None:  # the token may be older than a role given since
+            try:
+                claims = await self.identity.get_claims(uid)
+            except Exception:
+                claims = {}
+            roles = claims.get("roles") if isinstance(claims.get("roles"), list) else []
+            if set(roles) - {Role.CUSTOMER.value} or claims.get("restaurant_roles"):
+                return True
+        if await self.repos.riders.get(uid) is not None:
+            return True
+        return bool(await self.repos.businesses.find(where=[("owner_uid", "==", uid)], limit=1))
+
+    async def _scrub_order(self, order_id: str) -> None:
+        """Contact details off a finished order. Status, money, lines and version stay as they are: this is not a
+        status change, and the ledger never sees it."""
+        doc = await self.repos.store.get(f"orders/{order_id}")
+        if doc is None:
+            return
+        fields: dict[str, Any] = {"customer_name": None, "customer_phone": None}
+        if doc.get("delivery_address"):
+            fields["delivery_address"] = _scrub_address(doc["delivery_address"])
+        if isinstance(doc.get("parcel"), dict):
+            parcel = doc["parcel"]
+            fields["parcel"] = {
+                **parcel,
+                "pickup": _scrub_party(parcel.get("pickup")),
+                "dropoff": _scrub_party(parcel.get("dropoff")),
+            }
+        if isinstance(doc.get("waybill"), dict):
+            waybill = doc["waybill"]
+            fields["waybill"] = {
+                **waybill,
+                "sender": _scrub_party(waybill.get("sender")),
+                "recipient": _scrub_party(waybill.get("recipient")),
+            }
+        await self.repos.orders.update(order_id, fields)
+        await self.repos.store.delete(self.repos.codes_path(order_id))
+
+    async def _scrub_group_orders(self, uid: str) -> int:
+        groups = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
+        for g in groups:
+            fields: dict[str, Any] = {
+                "members": [
+                    {**to_doc(m), "name": DELETED_NAME} if m.uid == uid else to_doc(m) for m in g.members
+                ],
+                "shares": [
+                    {**to_doc(s), "name": DELETED_NAME} if s.uid == uid else to_doc(s) for s in g.shares
+                ],
+            }
+            if g.host_uid == uid:
+                fields["host_name"] = DELETED_NAME
+                if g.delivery_address is not None:
+                    fields["delivery_address"] = _scrub_address(to_doc(g.delivery_address))
+            await self.repos.group_orders.update(g.id, fields)
+        return len(groups)
 
 
 # ================================================================================================
