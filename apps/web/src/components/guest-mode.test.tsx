@@ -40,7 +40,7 @@ const api = {
   whatsapp: { status: vi.fn(async () => ({ enabled: false, linked: false })) },
   orders: { list: vi.fn(async () => []), summary: vi.fn(async () => ({ completed_count: 0 })) },
 };
-vi.mock("@/lib/api", () => ({ useApi: () => api }));
+vi.mock("@/lib/api", () => ({ useApi: () => api, useAgentsApi: () => ({ deleteAllThreads: vi.fn(async () => undefined) }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/account",

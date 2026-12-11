@@ -193,6 +193,8 @@ export function createApi(opts: ClientOptions) {
       deleteAddress: (id: string) => del<void>(`/v1/me/addresses/${id}`),
       setFavourite: (rid: string, favourite: boolean) => put(`/v1/me/favourites/${rid}`, { favourite }),
       notifications: () => get<{ id: string; title: string; body: string; created_at: string }[]>("/v1/me/notifications"),
+      /** Delete the signed-in customer's account (ADR-0035). A 409 ApiError carries the reason in plain English. */
+      deleteAccount: () => del<{ deleted: boolean }>("/v1/me"),
     },
     receipts: {
       /** The receipts the customer has printed, newest first. */
@@ -433,6 +435,8 @@ export function createAgentsApi(opts: ClientOptions) {
       api.request<T.ChatResponse>("POST", `/v1/chat/${threadId}/approval`, { body: { approved, tool_call_id } }),
     threads: () => api.request<{ thread_id: string; title: string | null; updated_at: string }[]>("GET", "/v1/threads"),
     messages: (threadId: string) => api.request<{ role: "user" | "assistant"; text: string }[]>("GET", `/v1/threads/${threadId}/messages`),
+    /** Every conversation of the signed-in person with Yummy (used when they delete their account). */
+    deleteAllThreads: () => api.request<void>("DELETE", "/v1/threads"),
     metrics: (days = 7) => api.request<Record<string, unknown>>("GET", "/v1/admin/metrics", { query: { days } }),
     invocations: () => api.request<Record<string, unknown>[]>("GET", "/v1/admin/tool-invocations"),
   };

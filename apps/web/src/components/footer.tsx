@@ -11,7 +11,7 @@ export function Footer() {
         </div>
         <FooterCol title="Order" links={[["Order Food", "/food"], ["Pharmacy", "/pharmacy"], ["Beauty & Skin Care", "/beauty"], ["Shop & Groceries", "/groceries"], ["Buy Foodstuff", "/foodstuff"], ["Send a package", "/send"], ["Track a package", "/track"], ["Ask Yummy", "/assistant"], ["My orders", "/orders"]]} />
         <FooterCol title="Partner" links={[["Register your business", "/partner-with-us"], ["Ride with Yummy Chops", "/ride"]]} />
-        <FooterCol title="Help" links={[["Support", "/support"], ["Help centre", "/help"], ["Privacy", "/help#privacy"], ["Terms", "/help#terms"]]} />
+        <FooterCol title="Help" links={[["Support", "/support"], ["Help centre", "/help"], ["Privacy policy", "/privacy"], ["Delete your account", "/delete-account"], ["Terms", "/help#terms"]]} />
       </div>
       <div className="container-page border-t border-border py-4 text-xs text-muted">
         © {new Date().getFullYear()} Yummy Chops. Prices in Naira (₦) include VAT where applicable.

@@ -26,7 +26,7 @@ export default function HelpPage() {
       </div>
       <section id="privacy" className="space-y-2 text-sm text-muted">
         <h2 className="font-display text-2xl text-text">Privacy</h2>
-        <p>We process your data under the Nigeria Data Protection Act 2023 to deliver orders, prevent fraud and — with your consent — personalise recommendations. You can download your data from your account page or ask us to delete it.</p>
+        <p>We process your data under the Nigeria Data Protection Act 2023 to deliver orders, prevent fraud and — with your consent — personalise recommendations. You can download your data from your account page or <Link href="/delete-account" className="font-semibold text-primary">delete your account</Link>. Read the full <Link href="/privacy" className="font-semibold text-primary">privacy policy</Link>.</p>
       </section>
       <section id="terms" className="space-y-2 text-sm text-muted">
         <h2 className="font-display text-2xl text-text">Terms</h2>

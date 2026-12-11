@@ -5,6 +5,7 @@ import { Button, Card, Field, Input, MapView, Skeleton, Toggle } from "@gudmeal/
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { DeleteAccount } from "@/components/delete-account";
 import { RequireAuth } from "@/components/require-auth";
 import { SaveAccountButtons } from "@/components/save-account";
 import { WhatsAppConnect } from "@/components/whatsapp-connect";
@@ -95,7 +96,8 @@ function Account() {
           <Link href="/plus" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy Chops Plus</span><span className="rounded-full bg-primary-soft px-3 py-1 text-sm font-bold text-primary-strong">Free delivery</span></Link>
           <Link href="/rewards" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy points and invite friends</span><span aria-hidden="true">›</span></Link>
           <Link href="/group" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Group orders</span><span aria-hidden="true">›</span></Link>
-          <Link href="/help" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">FAQ, privacy and terms</span><span aria-hidden="true">›</span></Link>
+          <Link href="/help" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">FAQ and terms</span><span aria-hidden="true">›</span></Link>
+          <Link href="/privacy" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Privacy policy</span><span aria-hidden="true">›</span></Link>
           {/* A guest has nothing to sign out of: signing out would only lose the guest's orders. */}
           {!isGuest && (
             <button type="button" onClick={() => signOut()} className="w-full p-4 text-left font-medium text-danger hover:bg-surface-muted">Sign out</button>
@@ -131,7 +133,10 @@ function Account() {
       </Card>
       <Card className="space-y-2 p-5 text-sm">
         <h2 className="font-semibold">Your data</h2>
-        <p className="text-muted">Under the Nigeria Data Protection Act you can request a copy of your data or ask us to delete your account.</p>
+        <p className="text-muted">
+          Under the Nigeria Data Protection Act you can get a copy of your data or delete your account.{" "}
+          <Link href="/privacy" className="font-semibold text-primary">Privacy policy</Link>
+        </p>
         <Button variant="outline" size="sm" onClick={async () => {
           const data = await api.request<unknown>("GET", "/v1/me/export");
           const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
@@ -140,6 +145,7 @@ function Account() {
           URL.revokeObjectURL(url);
         }}>Download my data</Button>
       </Card>
+      {!isGuest && <DeleteAccount />}
       </div>
     </div>
   );
