@@ -9,6 +9,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../../providers.dart';
 import '../location/address_picker.dart';
 import 'account_section.dart';
+import 'delete_account.dart';
 import 'whatsapp_sheet.dart';
 import '../../ui/components.dart';
 
@@ -126,10 +127,13 @@ class ProfileScreen extends ConsumerWidget {
                     _tile(context, Icons.local_shipping_outlined, 'Track a package', onTap: () => context.push('/track')),
                     _tile(context, Icons.storefront_outlined, 'Register your business', onTap: () => context.push('/partner-with-us')),
                     _tile(context, Icons.pedal_bike_rounded, 'Ride with Yummy Chops', onTap: () => context.push('/ride')),
-                    _tile(context, Icons.quiz_outlined, 'FAQ, privacy and terms', onTap: () => context.push('/help')),
+                    _tile(context, Icons.quiz_outlined, 'FAQ and terms', onTap: () => context.push('/help')),
+                    _tile(context, Icons.privacy_tip_outlined, 'Privacy policy', onTap: openPrivacyPolicy),
                     if (user != null) _tile(context, Icons.download_outlined, 'Download my data', onTap: () => showMyData(context, ref)),
                     // Signing out starts afresh with a new guest; a guest has nothing to sign out of.
                     if (!guest) _tile(context, Icons.logout_rounded, 'Sign out', danger: true, onTap: () => signOutOfProfile(ref)),
+                    // Google Play: a signed-in customer can delete their account in the app (ADR-0035).
+                    if (!guest) _tile(context, Icons.delete_forever_outlined, 'Delete my account', danger: true, onTap: () => deleteMyAccount(context, ref)),
                   ],
                 ),
               ),

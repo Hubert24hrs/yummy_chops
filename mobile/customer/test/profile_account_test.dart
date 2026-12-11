@@ -33,6 +33,26 @@ class _Api extends MapsApi {
   }
 }
 
+/// The API's answer to DELETE /v1/me: null deletes, an exception refuses.
+class _DeletingApi extends _Api {
+  ApiException? refuse;
+  int deletes = 0;
+
+  @override
+  Future<void> deleteAccount() async {
+    deletes++;
+    if (refuse != null) throw refuse!;
+  }
+}
+
+class _Agents extends GudMealAgentsApi {
+  _Agents() : super(baseUrl: 'http://fake', token: () async => null);
+  int deletes = 0;
+
+  @override
+  Future<void> deleteAllThreads() async => deletes++;
+}
+
 class FakeBiometrics implements BiometricAuth {
   FakeBiometrics({this.available = true, this.passes = true});
   bool available;
@@ -76,6 +96,7 @@ Future<void> _pumpProfile(
   FakeBiometrics? biometrics,
   CustomerLocation? location,
   AppLockStore? lockStore,
+  _Agents? agents,
 }) async {
   _phone(tester);
   final router = GoRouter(routes: [
@@ -88,6 +109,7 @@ Future<void> _pumpProfile(
     overrides: [
       authRepositoryProvider.overrideWithValue(auth),
       apiProvider.overrideWithValue(api ?? _Api()),
+      agentsApiProvider.overrideWithValue(agents ?? _Agents()),
       configProvider.overrideWithValue(_config(apple: apple)),
       biometricAuthProvider.overrideWithValue(biometrics ?? FakeBiometrics(available: false)),
       if (location != null) customerLocationProvider.overrideWithValue(location),
@@ -176,6 +198,61 @@ void main() {
     expect(api.saved.single.line1, '3 Commercial Avenue');
     expect(api.saved.single.label, 'Home');
     expect(find.textContaining('3 Commercial Avenue'), findsOneWidget);
+  });
+
+  group('Delete my account', () {
+    Future<void> openDelete(WidgetTester tester) async {
+      final page = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(find.text('Delete my account'), 200, scrollable: page);
+      await tester.ensureVisible(find.text('Delete my account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete my account'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a guest has no account to delete, but sees the privacy policy', (tester) async {
+      await _pumpProfile(tester, FakeAuthRepository(_guest));
+      final page = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(find.text('Privacy policy'), 200, scrollable: page);
+      expect(find.text('Privacy policy'), findsOneWidget);
+      expect(find.text('Delete my account'), findsNothing);
+    });
+
+    testWidgets('asks first, then deletes the chats and the account and signs out', (tester) async {
+      final auth = FakeAuthRepository(_ada);
+      final api = _DeletingApi();
+      final agents = _Agents();
+      await _pumpProfile(tester, auth, api: api, agents: agents);
+      await openDelete(tester);
+      expect(find.text('Delete your account?'), findsOneWidget);
+      expect(find.textContaining('We keep the record of past orders and payments'), findsOneWidget);
+
+      await tester.tap(find.text('Keep my account')); // called off: nothing happens
+      await tester.pumpAndSettle();
+      expect(api.deletes, 0);
+      expect(auth.currentUser?.uid, 'u-ada');
+
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pumpAndSettle();
+      expect(agents.deletes, 1);
+      expect(api.deletes, 1);
+      expect(auth.currentUser?.uid, isNot('u-ada'));
+      expect(find.text('Your account has been deleted.'), findsOneWidget);
+    });
+
+    testWidgets("shows the API's reason when it refuses, and stays signed in", (tester) async {
+      final auth = FakeAuthRepository(_ada);
+      final api = _DeletingApi()
+        ..refuse = ApiException(409, 'conflict', 'Your Yummy Chops wallet still has money in it. Please spend it first.');
+      await _pumpProfile(tester, auth, api: api);
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pumpAndSettle();
+      expect(find.text("We couldn't delete your account"), findsOneWidget);
+      expect(find.textContaining('wallet still has money'), findsOneWidget);
+      expect(auth.currentUser?.uid, 'u-ada');
+    });
   });
 
   testWidgets('Unlock with fingerprint is offered only to a saved account on a phone that can check it', (tester) async {

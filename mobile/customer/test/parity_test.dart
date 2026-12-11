@@ -231,7 +231,7 @@ void main() {
     await _pump(tester, const ProfileScreen(), api: api, tall: true, overrides: [
       walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000)),
     ]);
-    for (final tile in ['My receipts', 'Food preferences', 'Track a package', 'Register your business', 'Ride with Yummy Chops', 'FAQ, privacy and terms', 'Download my data']) {
+    for (final tile in ['My receipts', 'Food preferences', 'Track a package', 'Register your business', 'Ride with Yummy Chops', 'FAQ and terms', 'Privacy policy', 'Download my data']) {
       await tester.scrollUntilVisible(find.text(tile), 200, scrollable: page);
       expect(find.text(tile), findsOneWidget, reason: tile);
     }

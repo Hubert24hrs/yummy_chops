@@ -498,6 +498,10 @@ class GudMealApi {
   /// Everything Yummy Chops holds about the signed-in customer (their right under the NDPA).
   Future<Map<String, dynamic>> exportMyData() => _call(() => _dio.get('/v1/me/export'), (d) => _map(d));
 
+  /// Deletes the signed-in customer's account (docs/adr/0035-account-deletion-and-privacy-policy.md). Refused with
+  /// a 409 [ApiException] whose message says why in plain English (an unfinished order, money in the wallet...).
+  Future<void> deleteAccount() => _call(() => _dio.delete('/v1/me'), (_) {});
+
   /// Applications to sell on Yummy Chops or to ride with it; the Yummy Chops team reviews them.
   Future<void> applyAsBusiness(Map<String, dynamic> application) =>
       _call(() => _dio.post('/v1/applications/restaurant', data: application), (_) {});
@@ -574,6 +578,15 @@ class GudMealAgentsApi {
         if (address != null && threadId == null) 'delivery_address': address.toJson(),
       });
       return ChatResponse.fromJson(Map<String, dynamic>.from(res.data as Map));
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// Every conversation of the signed-in person with Yummy (used when they delete their account).
+  Future<void> deleteAllThreads() async {
+    try {
+      await _dio.delete('/v1/threads');
     } on DioException catch (e) {
       throw ApiException.fromDio(e);
     }
