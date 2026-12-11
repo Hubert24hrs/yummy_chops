@@ -27,10 +27,17 @@ from gudmeal_agents.identity import Caller, StaticVerifier
 from gudmeal_agents.main import create_app
 from gudmeal_agents.store import AgentStore
 
-# Distinctive tokens so tests can prove they never reach persisted state.
+# Distinctive tokens so tests can prove they never reach persisted state. Customers sign up with a phone number: the
+# API refuses a delivery without one the rider can call (ADR-0033).
 TOKENS = {
-    "customer": ("tok_cust_7f3a9c", Principal(uid="cust-1", roles=frozenset({"customer"}), name="Ada")),
-    "customer2": ("tok_cust2_51be20", Principal(uid="cust-2", roles=frozenset({"customer"}), name="Bayo")),
+    "customer": (
+        "tok_cust_7f3a9c",
+        Principal(uid="cust-1", roles=frozenset({"customer"}), name="Ada", phone="+2348030000001"),
+    ),
+    "customer2": (
+        "tok_cust2_51be20",
+        Principal(uid="cust-2", roles=frozenset({"customer"}), name="Bayo", phone="+2348030000002"),
+    ),
     "owner": (
         "tok_owner_c0ffee",
         Principal(
