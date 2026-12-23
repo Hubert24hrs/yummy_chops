@@ -60,6 +60,12 @@ class FakeApi extends GudMealApi {
   @override
   Future<int?> cashOnDeliveryMaxKobo() async => 5000000;
 
+  /// Whether interstate routes can be booked, as `/v1/config/public` says (`waybills.bookable`).
+  bool? waybillsOpen = true;
+
+  @override
+  Future<bool?> waybillsBookable() async => waybillsOpen;
+
   @override
   Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 500000);
 
@@ -416,5 +422,30 @@ void main() {
     expect(find.text('₦5,590'), findsOneWidget);
     expect(find.text('Book & pay ₦5,590'), findsOneWidget);
     expect(find.text('Pay on delivery'), findsNothing);
+  });
+
+  testWidgets('interstate waybill: while no route can be booked, both screens say it is coming soon', (tester) async {
+    final api = FakeApi()..waybillsOpen = false; // online, before real hubs and carriers are signed up
+    await pumpRouted(tester, const ParcelScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('interstate-coming-soon')), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('Interstate waybills are coming soon'), findsOneWidget);
+    expect(find.byKey(const ValueKey('interstate-link')), findsNothing);
+
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    expect(find.text('Coming soon'), findsOneWidget);
+    expect(find.byKey(const ValueKey('waybill-primary')), findsNothing);
+    await tester.tap(find.text('Send within the city'));
+    await tester.pumpAndSettle();
+    expect(find.text('PAGE /send'), findsOneWidget);
+    expect(api.waybillRequests, isEmpty);
+  });
+
+  testWidgets('interstate waybill: a server that does not say keeps the link and the form', (tester) async {
+    final api = FakeApi()..waybillsOpen = null;
+    await pumpRouted(tester, const ParcelScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('interstate-link')), 200, scrollable: find.byType(Scrollable).first);
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    expect(find.byKey(const ValueKey('waybill-primary')), findsOneWidget);
+    expect(find.text('Coming soon'), findsNothing);
   });
 }

@@ -123,6 +123,19 @@ class WaybillNetwork(BaseModel):
             and (not collection or h.offers_collection)
         ]
 
+    def has_real_route(self) -> bool:
+        """Whether some active lane runs with a real carrier (not sample data), from a real hub that takes drop-offs
+        in the sending city to a real hub in the receiving city: what a route needs to be booked online."""
+        for lane in self.lanes:
+            carrier = self.carrier(lane.carrier_id)
+            if not lane.is_active or carrier is None or carrier.is_sample:
+                continue
+            sends = any(not h.is_sample for h in self.hubs_in(lane.origin_city, dropoff=True))
+            receives = any(not h.is_sample for h in self.hubs_in(lane.destination_city))
+            if sends and receives:
+                return True
+        return False
+
     def nearest_hub(
         self, city_id: str, point: GeoPoint | None, *, dropoff: bool = False, collection: bool = False
     ) -> Hub | None:

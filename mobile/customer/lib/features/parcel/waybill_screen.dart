@@ -11,6 +11,13 @@ final waybillOriginsProvider = FutureProvider<List<WaybillOrigin>>((ref) => ref.
 final waybillDestinationsProvider =
     FutureProvider.family<WaybillDestinations, String>((ref, origin) => ref.watch(apiProvider).waybillDestinations(origin));
 
+/// Whether interstate waybills can be booked (null until known, and from a server that does not say: it could book
+/// every route it listed, so the screens show as before).
+final interstateOpenProvider = FutureProvider<bool?>((ref) => ref.watch(apiProvider).waybillsBookable());
+
+/// What the app says while no interstate route can be booked (every hub or carrier is still sample data).
+const interstateComingSoon = 'Interstate waybills are coming soon: we’re still signing up the hubs and carriers between cities.';
+
 final _phone = RegExp(r'^\+?[0-9 ]{7,20}$');
 const _sizes = [('small', 'Small', 'Up to 5 kg'), ('medium', 'Medium', 'Up to 10 kg'), ('large', 'Large', 'Up to 20 kg')];
 const _categories = {
@@ -181,9 +188,24 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     }
   }
 
+  /// No route can be booked yet (the server would refuse every quote): say so instead of a form that cannot work.
+  Widget _comingSoon(ThemeData theme) => Scaffold(
+        appBar: AppBar(title: const Text('Interstate waybill')),
+        body: ListView(key: const ValueKey('interstate-coming-soon'), padding: const EdgeInsets.all(24), children: [
+          Icon(Icons.local_shipping_outlined, size: 56, color: theme.colorScheme.primary),
+          const SizedBox(height: 12),
+          Text('Coming soon', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          const Text('$interstateComingSoon Within Lagos or Enugu, you can send a package today.', textAlign: TextAlign.center),
+          const SizedBox(height: 20),
+          FilledButton(onPressed: () => context.go('/send'), child: const Text('Send within the city')),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (ref.watch(interstateOpenProvider).value == false) return _comingSoon(theme);
     final origins = ref.watch(waybillOriginsProvider).value ?? const <WaybillOrigin>[];
     final routes = ref.watch(waybillDestinationsProvider(_origin)).value;
     final areas = ref.watch(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];

@@ -433,6 +433,14 @@ class GudMealApi {
       () => _dio.get('/v1/waybill/destinations', queryParameters: {'origin': origin}),
       (d) => WaybillDestinations.fromJson(_map(d)));
 
+  /// Whether interstate waybills can be booked, as the server publishes it (`waybills.bookable`): false while every
+  /// route still runs through sample hubs or carriers. Null when the server does not say (it could book every route).
+  Future<bool?> waybillsBookable() => _call(() => _dio.get('/v1/config/public'), (d) {
+        final waybills = _map(d)['waybills'];
+        final open = waybills is Map ? waybills['bookable'] : null;
+        return open is bool ? open : null;
+      });
+
   Future<WaybillQuote> waybillQuote({
     required String originCity,
     required String destinationCity,

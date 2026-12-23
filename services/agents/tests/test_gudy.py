@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -348,6 +349,52 @@ def test_offline_waybill_reply_drops_the_eta_once_delivered():
         "delivered": True,
     }
     assert render("track_waybill", data, "en") == "Waybill GMW23456789 (Lagos to Abuja): Delivered."
+
+
+async def test_yummy_says_interstate_waybills_are_coming_soon_while_every_route_is_sample_data():
+    """Online, until real hubs and carriers are saved, the API books no interstate route: Yummy must not quote
+    sample prices and open a booking screen that says "coming soon"."""
+    from gudmeal_agents.identity import Caller
+    from gudmeal_agents.offline import render
+    from gudmeal_agents.tools.registry import ToolContext
+    from gudmeal_agents.tools.services import WaybillOptionsArgs, get_waybill_options
+
+    class Api:
+        def __init__(self, bookable: bool | None) -> None:
+            self.bookable = bookable
+
+        async def get(self, path: str, **params: Any) -> dict[str, Any]:
+            assert path == "/v1/waybill/destinations" and params == {"origin": "lagos"}
+            route = {
+                "city": "abuja",
+                "name": "Abuja",
+                "door_delivery": False,
+                "transit_days": [2, 3],
+                "from_kobo": 450_000,
+                "collection_hubs": [{"name": "Partner terminal, Utako"}],
+            }
+            data = {"origin": {"id": "lagos", "name": "Lagos", "home_pickup": True}, "destinations": [route]}
+            return data if self.bookable is None else {**data, "bookable": self.bookable}
+
+    def ctx(bookable: bool | None) -> ToolContext:
+        return ToolContext(
+            api=Api(bookable),  # type: ignore[arg-type]
+            caller=Caller(uid="c", roles=frozenset({"customer"})),
+            thread_id="t_unit",
+            tool_call_id="call_unit",
+            artifacts={},
+            now=datetime.now(UTC),
+        )
+
+    closed = await get_waybill_options(WaybillOptionsArgs(destination="Abuja"), ctx(False))
+    assert closed.card is None and closed.data["available"] is False
+    assert closed.data["message"].startswith("Interstate waybills are coming soon")
+    assert render("get_waybill_options", closed.data, "en") == closed.data["message"]
+
+    for bookable in (True, None):  # None: an API from before the flag, which booked every route it listed
+        open_ = await get_waybill_options(WaybillOptionsArgs(destination="Abuja"), ctx(bookable))
+        assert open_.card is not None and open_.card["screen"] == "waybill"
+        assert [d["to"] for d in open_.data["destinations"]] == ["Abuja"]
 
 
 async def test_offline_gudy_explains_plus_points_referrals_and_group_orders(offline_stack):

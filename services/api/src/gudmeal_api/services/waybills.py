@@ -186,6 +186,12 @@ class WaybillService:
     async def network(self) -> WaybillNetwork:
         return await self.repos.get_waybill_network()
 
+    async def bookable(self) -> bool:
+        """Whether customers can book interstate waybills at all: where sample routes may be booked (local and test),
+        or once a route runs through real hubs and a real carrier. The website and the apps say "coming soon" otherwise.
+        """
+        return self.sample_network_bookable or (await self.network()).has_real_route()
+
     # ============================================================================ catalogue
     async def origins(self) -> list[dict[str, Any]]:
         net = await self.network()
@@ -246,6 +252,7 @@ class WaybillService:
             "dropoff_hubs": [_hub_view(h) for h in net.hubs_in(origin.id, dropoff=True)],
             "destinations": destinations,
             "max_kg_by_size": {k.value: v for k, v in net.max_kg_by_size.items()},
+            "bookable": await self.bookable(),  # false: the routes are shown as coming soon (Yummy says so too)
         }
 
     # ============================================================================ quotes

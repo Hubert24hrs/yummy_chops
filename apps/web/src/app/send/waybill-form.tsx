@@ -13,11 +13,13 @@ import {
 import { Button, Field, Input, Select, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Home, Package, Truck } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
 import { publicApi, useApi } from "@/lib/api";
 import { codAboveLimit, codLimitText, useCodLimit } from "@/lib/cash-on-delivery";
+import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS } from "@/lib/location";
 
@@ -91,6 +93,7 @@ export function WaybillForm() {
   const door = lastMile === "door" && canDoor;
   const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
   const codMax = useCodLimit();
+  const interstateOpen = useInterstateOpen();
   const changed = () => setQuote(null);
   const find = (name: string, city: string) => areaList.find((a) => a.name === name && a.city === city);
 
@@ -178,6 +181,19 @@ export function WaybillForm() {
       )}
     </div>
   );
+
+  if (interstateOpen === false) {
+    // No route can be booked yet (the API would refuse every quote): say so instead of a form that cannot work.
+    return (
+      <div role="status" className="space-y-3 rounded-2xl border border-border bg-surface p-6 text-center">
+        <p className="text-lg font-extrabold">Coming soon</p>
+        <p className="text-muted">{INTERSTATE_COMING_SOON} Within Lagos or Enugu, you can send a package today.</p>
+        <Link href="/send" className="inline-flex rounded-full bg-primary px-4 py-2 text-sm font-bold text-on-primary">
+          Send within the city
+        </Link>
+      </div>
+    );
+  }
 
   const b = quote?.breakdown;
   return (

@@ -191,6 +191,9 @@ async def public_config(c: Ctr) -> dict[str, Any]:
             "max_kobo": cod_limit(cfg, c.settings.rider_cash_limit_kobo),
             "fee_bps": cfg.parcel.cod_fee_bps,
         },
+        # Interstate waybills: false while every route runs through sample hubs or carriers (online until real
+        # logistics partners are saved), so the website and the apps show them as coming soon.
+        "waybills": {"bookable": await c.waybills.bookable()},
         "plus": {
             "enabled": cfg.plus.enabled,
             "price_kobo": cfg.plus.price_kobo,

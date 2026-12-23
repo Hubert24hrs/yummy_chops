@@ -1,0 +1,45 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gud_meal_core/gud_meal_core.dart';
+
+/// Answers every request with [body] (the server's public config) and remembers the paths asked for.
+class _Adapter implements HttpClientAdapter {
+  _Adapter(this.body);
+  final Object body;
+  final paths = <String>[];
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    paths.add(options.path);
+    return ResponseBody.fromString(jsonEncode(body), 200, headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    });
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Future<bool?> bookableFrom(Object body) async {
+  final adapter = _Adapter(body);
+  final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = adapter;
+  final api = GudMealApi(baseUrl: 'http://api.test', token: () async => null, dio: dio);
+  final open = await api.waybillsBookable();
+  expect(adapter.paths, ['/v1/config/public']);
+  return open;
+}
+
+void main() {
+  test('whether interstate waybills can be booked is read from what the server publishes', () async {
+    expect(await bookableFrom({'waybills': {'bookable': false}}), isFalse);
+    expect(await bookableFrom({'waybills': {'bookable': true}}), isTrue);
+  });
+
+  test('unknown when the server does not say (a server from before the flag booked every route it listed)', () async {
+    expect(await bookableFrom({'support': {}}), isNull);
+    expect(await bookableFrom({'waybills': {'bookable': 'yes'}}), isNull);
+  });
+}

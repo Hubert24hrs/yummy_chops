@@ -21,6 +21,7 @@ import { ParcelArt } from "@/components/illustrations";
 import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
 import { publicApi, useApi } from "@/lib/api";
 import { codAboveLimit, codLimitText, useCodLimit } from "@/lib/cash-on-delivery";
+import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
 
@@ -60,6 +61,7 @@ export function SendForm() {
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
   const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
   const codMax = useCodLimit();
+  const interstateOpen = useInterstateOpen();
 
   useEffect(() => {
     setPickup((p) => ({ ...p, name: p.name || user?.displayName || "", phone: p.phone || user?.phoneNumber || "" }));
@@ -76,7 +78,9 @@ export function SendForm() {
       if (!PHONE.test(s.phone.trim())) return `Enter a valid ${label === "pickup" ? "sender" : "recipient"} phone number`;
     }
     if (find(pickup.area)!.city !== find(dropoff.area)!.city) {
-      return "Pickup and drop-off must be in the same city. Interstate waybill is coming soon.";
+      return interstateOpen
+        ? "Pickup and drop-off must be in the same city. For another city, choose Interstate at the top of this page."
+        : "Pickup and drop-off must be in the same city. Interstate waybill is coming soon.";
     }
     if (codOn && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
     if (codOn) return codAboveLimit(codKobo, codMax);
@@ -234,10 +238,17 @@ export function SendForm() {
         )}
       </section>
 
-      <Link href="/send?mode=interstate" className="block rounded-2xl border border-border p-3 hover:border-primary">
-        <p className="font-bold">Sending to another city? <span className="text-primary">Book an interstate waybill →</span></p>
-        <p className="text-sm text-muted">Lagos, Enugu, Abuja and Port Harcourt, with pickup or hub drop-off.</p>
-      </Link>
+      {interstateOpen === false ? (
+        <div className="rounded-2xl border border-border p-3">
+          <p className="font-bold">Sending to another city?</p>
+          <p className="text-sm text-muted">{INTERSTATE_COMING_SOON}</p>
+        </div>
+      ) : (
+        <Link href="/send?mode=interstate" className="block rounded-2xl border border-border p-3 hover:border-primary">
+          <p className="font-bold">Sending to another city? <span className="text-primary">Book an interstate waybill →</span></p>
+          <p className="text-sm text-muted">Lagos, Enugu, Abuja and Port Harcourt, with pickup or hub drop-off.</p>
+        </Link>
+      )}
 
       {quote && b && (
         <div className="rounded-2xl border border-border bg-surface p-4" aria-live="polite">

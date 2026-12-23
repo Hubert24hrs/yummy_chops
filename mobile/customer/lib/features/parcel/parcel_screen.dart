@@ -8,6 +8,7 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/illustrations.dart';
 import '../../ui/payment_picker.dart';
+import 'waybill_screen.dart';
 
 const _sizes = [
   ('small', 'Small', 'Documents, phone, shoes · up to 5 kg', Icons.mail_outline_rounded),
@@ -96,7 +97,9 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       if (!_phone.hasMatch(s.phone.text.trim())) return 'Enter a valid ${label == 'pickup' ? 'sender' : 'recipient'} phone number';
     }
     if (_pickup.area!.city != _dropoff.area!.city) {
-      return 'Pickup and drop-off must be in the same city. Interstate waybill is coming soon.';
+      return ref.read(interstateOpenProvider).value == true
+          ? 'Pickup and drop-off must be in the same city. For another city, choose Interstate at the top of this screen.'
+          : 'Pickup and drop-off must be in the same city. Interstate waybill is coming soon.';
     }
     if (_cod && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
     if (_cod) return codAboveLimit(_codKobo, ref.read(cashOnDeliveryMaxProvider).value);
@@ -299,14 +302,21 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         const SizedBox(height: 8),
         Card(
           margin: EdgeInsets.zero,
-          child: ListTile(
-            key: const ValueKey('interstate-link'),
-            leading: const Icon(Icons.local_shipping_outlined),
-            title: const Text('Sending to another city?', style: TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: const Text('Book an interstate waybill: Lagos, Enugu, Abuja and Port Harcourt.'),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => context.go('/send?mode=interstate'),
-          ),
+          child: ref.watch(interstateOpenProvider).value == false
+              ? const ListTile(
+                  key: ValueKey('interstate-coming-soon'),
+                  leading: Icon(Icons.local_shipping_outlined),
+                  title: Text('Sending to another city?', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(interstateComingSoon),
+                )
+              : ListTile(
+                  key: const ValueKey('interstate-link'),
+                  leading: const Icon(Icons.local_shipping_outlined),
+                  title: const Text('Sending to another city?', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Book an interstate waybill: Lagos, Enugu, Abuja and Port Harcourt.'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.go('/send?mode=interstate'),
+                ),
         ),
         if (b != null) ...[
           const SizedBox(height: 12),

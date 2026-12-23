@@ -205,6 +205,12 @@ class TrackWaybillArgs(ToolArgs):
     )
 
 
+WAYBILLS_COMING_SOON = (
+    "Interstate waybills are coming soon: Yummy Chops is still signing up the hubs and carriers between cities. "
+    "Within Lagos or Enugu, Package Delivery can take it today."
+)
+
+
 def _city_id(text: str | None) -> str | None:
     if not text:
         return None
@@ -229,6 +235,9 @@ async def get_waybill_options(args: WaybillOptionsArgs, ctx: ToolContext) -> Too
         data = await ctx.api.get("/v1/waybill/destinations", origin=origin)
     except ApiError as exc:
         raise ToolError(exc.code, exc.message) from exc
+    # Every route still runs through sample hubs or carriers (APIs from before the flag leave it out).
+    if data.get("bookable") is False:
+        return ToolOutput({"available": False, "bookable": False, "message": WAYBILLS_COMING_SOON})
     routes = data["destinations"]
     if wanted:
         routes = [d for d in routes if d["city"] == wanted]

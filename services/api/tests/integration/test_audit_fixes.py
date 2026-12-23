@@ -347,12 +347,13 @@ async def test_a_branch_that_would_not_fit_in_the_owners_sign_in_roles_is_refuse
     assert MAX_CLAIMS_CHARS == 1000
 
 
-async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(container):
+async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(client, container):
     from test_waybills import ENUGU_RECIPIENT, SENDER
 
     from gudmeal_api.domain.models import WaybillQuoteRequest
 
     assert container.waybills.sample_network_bookable is True  # ENVIRONMENT=test
+    assert (await client.get("/v1/config/public")).json()["waybills"] == {"bookable": True}
     online = WaybillService(
         container.repos,
         container.orders,
@@ -366,9 +367,21 @@ async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(
     )
     with pytest.raises(OutOfDeliveryArea, match="not open for booking"):
         await online.create_quote(PRINCIPALS["customer"], req)
+    assert await online.bookable() is False  # so the website and the apps say "coming soon"
+    assert (await online.destinations("lagos"))["bookable"] is False  # and Yummy
+    assert (await container.waybills.destinations("lagos"))["bookable"] is True
+
+    net = await container.repos.get_waybill_network()
+    # A real carrier alone, or real hubs alone, is not enough; nor are real ones on lanes that are switched off.
+    real_carriers = [c.model_copy(update={"is_sample": False}) for c in net.carriers]
+    assert net.model_copy(update={"carriers": real_carriers}).has_real_route() is False
+    real_hubs = [h.model_copy(update={"is_sample": False}) for h in net.hubs]
+    assert net.model_copy(update={"hubs": real_hubs}).has_real_route() is False
+    inactive = [ln.model_copy(update={"is_active": False}) for ln in net.lanes]
+    everything_real = {"hubs": real_hubs, "carriers": real_carriers}
+    assert net.model_copy(update={**everything_real, "lanes": inactive}).has_real_route() is False
 
     # Once the team saves real hubs and a real carrier for the route, it can be booked.
-    net = await container.repos.get_waybill_network()
     real = net.model_copy(
         update={
             "hubs": [h.model_copy(update={"is_sample": False}) for h in net.hubs],
@@ -377,6 +390,8 @@ async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(
     )
     await container.repos.save_waybill_network(real)
     assert (await online.create_quote(PRINCIPALS["customer"], req)).breakdown.total_kobo > 0
+    assert await online.bookable() is True
+    assert (await online.destinations("lagos"))["bookable"] is True
 
 
 # ------------------------------------------------------------------------------------------ 9. menu edits
