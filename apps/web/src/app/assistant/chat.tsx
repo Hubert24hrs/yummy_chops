@@ -41,7 +41,11 @@ function ChatInner() {
   const bottom = useRef<HTMLDivElement>(null);
   const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses() });
 
-  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), [turns, busy]);
+  // A block, so the effect returns nothing: Chrome's scrollIntoView returns a promise, which React would take for a
+  // clean-up function and crash on ("destroy is not a function") when the customer sends a message.
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth" });
+  }, [turns, busy]);
 
   function apply(res: ChatResponse) {
     setThreadId(res.thread_id);
