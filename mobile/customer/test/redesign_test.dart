@@ -56,6 +56,10 @@ class FakeApi extends GudMealApi {
   @override
   Future<List<PlaceArea>> areas({String? city}) async => const [];
 
+  /// As the server publishes it: what a rider may carry (₦50,000), below the ₦100,000 package limit.
+  @override
+  Future<int?> cashOnDeliveryMaxKobo() async => 5000000;
+
   @override
   Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 500000);
 
@@ -321,6 +325,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('parcel-primary')));
     await tester.pumpAndSettle();
     expect(find.text('Enter the amount the rider should collect from your buyer'), findsOneWidget);
+    // The limit is the server's (it said ₦100,000 here while the server allowed ₦50,000).
+    expect(find.text('Up to ₦50,000. A 1.5% collection fee (min ₦100) is added to your booking.'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('cod-amount')), '80000');
+    await tester.tap(find.byKey(const ValueKey('parcel-primary')));
+    await tester.pumpAndSettle();
+    expect(find.text('A rider can collect at most ₦50,000 per package'), findsOneWidget);
+    expect(api.codRequests, isEmpty, reason: 'an amount above the limit is stopped before asking for a price');
 
     await tester.enterText(find.byKey(const ValueKey('cod-amount')), '25000');
     await tester.tap(find.byKey(const ValueKey('parcel-primary')));

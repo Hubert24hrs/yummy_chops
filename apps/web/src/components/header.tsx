@@ -44,7 +44,8 @@ export function Header() {
               {l.label}
             </Link>
           ))}
-          <Link href="/assistant" className="hidden items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold text-[#3A0D05] hover:bg-[#FEF1DA] sm:flex">
+          {/* Theme colours like the links beside it: a fixed dark brown vanished on the dark header (contrast 1.2:1). */}
+          <Link href="/assistant" className="hidden items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold hover:bg-surface-muted sm:flex">
             <GudyArt className="size-6" /> Ask Yummy
           </Link>
           {/* Guest mode (ADR-0032): no "Sign in" here; saving the account lives on the account page. */}

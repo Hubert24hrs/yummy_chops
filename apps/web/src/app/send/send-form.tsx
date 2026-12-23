@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { ParcelArt } from "@/components/illustrations";
 import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
 import { publicApi, useApi } from "@/lib/api";
+import { codAboveLimit, codLimitText, useCodLimit } from "@/lib/cash-on-delivery";
 import { useAuth } from "@/lib/auth";
 import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
 
@@ -58,6 +59,7 @@ export function SendForm() {
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
   const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
+  const codMax = useCodLimit();
 
   useEffect(() => {
     setPickup((p) => ({ ...p, name: p.name || user?.displayName || "", phone: p.phone || user?.phoneNumber || "" }));
@@ -77,6 +79,7 @@ export function SendForm() {
       return "Pickup and drop-off must be in the same city. Interstate waybill is coming soon.";
     }
     if (codOn && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
+    if (codOn) return codAboveLimit(codKobo, codMax);
     return null;
   }
 
@@ -224,7 +227,7 @@ export function SendForm() {
           </span>
         </label>
         {codOn && (
-          <Field label="Amount to collect (₦)" htmlFor="cod" hint="Up to ₦100,000 per package. A small collection fee (1.5%, at least ₦100) is added to your booking.">
+          <Field label="Amount to collect (₦)" htmlFor="cod" hint={`${codLimitText(codMax)}A small collection fee (1.5%, at least ₦100) is added to your booking.`}>
             <Input id="cod" inputMode="decimal" placeholder="e.g. 25000" value={codNaira}
               onChange={(e) => { setCodNaira(e.target.value); changed(); }} />
           </Field>

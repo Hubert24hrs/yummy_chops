@@ -235,6 +235,14 @@ class GudMealApi {
   Future<LiveTracking> liveTracking(String orderId) =>
       _call(() => _dio.get('/v1/orders/$orderId/tracking'), (d) => LiveTracking.fromJson(_map(d)));
 
+  /// The most a rider may collect for a sender (cash on delivery), as the server publishes it: the package limit, or
+  /// what a rider may carry when that is lower. Null when the server does not say.
+  Future<int?> cashOnDeliveryMaxKobo() => _call(() => _dio.get('/v1/config/public'), (d) {
+        final cod = _map(d)['cash_on_delivery'];
+        final max = cod is Map ? cod['max_kobo'] : null;
+        return max is num && max > 0 ? max.toInt() : null;
+      });
+
   Future<SupportContacts> supportContacts() =>
       _call(() => _dio.get('/v1/config/public'), (d) => SupportContacts.fromJson(Map<String, dynamic>.from(_map(d)['support'] as Map)));
 

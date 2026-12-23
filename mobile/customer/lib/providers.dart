@@ -173,6 +173,16 @@ final orderSummaryProvider = FutureProvider<OrderSummary>((ref) => ref.watch(api
 final receiptProvider = FutureProvider.autoDispose.family<Receipt, String>((ref, orderId) => ref.watch(apiProvider).receipt(orderId));
 final receiptsProvider = FutureProvider.autoDispose<List<Receipt>>((ref) => ref.watch(apiProvider).receipts());
 final supportContactsProvider = FutureProvider<SupportContacts>((ref) => ref.watch(apiProvider).supportContacts());
+
+/// The most a rider may collect for a sender, as the server publishes it (null until known).
+final cashOnDeliveryMaxProvider = FutureProvider<int?>((ref) => ref.watch(apiProvider).cashOnDeliveryMaxKobo());
+
+/// "Up to ₦50,000. " once the limit is known, otherwise nothing.
+String codLimitText(int? maxKobo) => maxKobo != null && maxKobo > 0 ? 'Up to ${formatNaira(maxKobo)}. ' : '';
+
+/// The form's message when the amount is above the limit, otherwise null.
+String? codAboveLimit(int codKobo, int? maxKobo) =>
+    maxKobo != null && maxKobo > 0 && codKobo > maxKobo ? 'A rider can collect at most ${formatNaira(maxKobo)} per package' : null;
 final walletProvider = FutureProvider<WalletOverview>((ref) => ref.watch(apiProvider).wallet());
 
 // ------------------------------------------------------------------------------------------ growth (phase 4)

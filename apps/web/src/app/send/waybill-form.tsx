@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
 import { publicApi, useApi } from "@/lib/api";
+import { codAboveLimit, codLimitText, useCodLimit } from "@/lib/cash-on-delivery";
 import { useAuth } from "@/lib/auth";
 import { AREAS } from "@/lib/location";
 
@@ -89,6 +90,7 @@ export function WaybillForm() {
   const pickup = firstMile === "pickup" && canPickup;
   const door = lastMile === "door" && canDoor;
   const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
+  const codMax = useCodLimit();
   const changed = () => setQuote(null);
   const find = (name: string, city: string) => areaList.find((a) => a.name === name && a.city === city);
 
@@ -110,6 +112,7 @@ export function WaybillForm() {
     }
     if (!(Number(weight) > 0)) return "Enter the weight in kg";
     if (codOn && door && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
+    if (codOn && door && codAboveLimit(codKobo, codMax)) return codAboveLimit(codKobo, codMax);
     return null;
   }
 
@@ -276,7 +279,7 @@ export function WaybillForm() {
           </label>
         )}
         {door && codOn && (
-          <Field label="Amount to collect (₦)" htmlFor="wb-cod" hint="Up to ₦100,000. A 1.5% collection fee (min ₦100) is added.">
+          <Field label="Amount to collect (₦)" htmlFor="wb-cod" hint={`${codLimitText(codMax)}A 1.5% collection fee (min ₦100) is added.`}>
             <Input id="wb-cod" inputMode="decimal" value={codNaira} onChange={(e) => { setCodNaira(e.target.value); changed(); }} />
           </Field>
         )}

@@ -106,6 +106,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     }
     if ((double.tryParse(_weight.text) ?? 0) <= 0) return 'Enter the weight in kg';
     if (_cod && door && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
+    if (_cod && door) {
+      final over = codAboveLimit(_codKobo, ref.read(cashOnDeliveryMaxProvider).value);
+      if (over != null) return over;
+    }
     return null;
   }
 
@@ -402,7 +406,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
           TextField(
             controller: _codAmount,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount to collect (₦)', helperText: 'Up to ₦100,000. A 1.5% fee (min ₦100) is added.'),
+            decoration: InputDecoration(
+              labelText: 'Amount to collect (₦)',
+              helperText: '${codLimitText(ref.watch(cashOnDeliveryMaxProvider).value)}A 1.5% fee (min ₦100) is added.',
+            ),
             onChanged: (_) => _changed(),
           ),
         if (b != null) ...[

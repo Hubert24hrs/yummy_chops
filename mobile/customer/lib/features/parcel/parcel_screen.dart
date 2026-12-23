@@ -99,6 +99,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       return 'Pickup and drop-off must be in the same city. Interstate waybill is coming soon.';
     }
     if (_cod && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
+    if (_cod) return codAboveLimit(_codKobo, ref.read(cashOnDeliveryMaxProvider).value);
     return null;
   }
 
@@ -285,9 +286,10 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                   key: const ValueKey('cod-amount'),
                   controller: _codAmount,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Amount to collect (₦)',
-                    helperText: 'Up to ₦100,000. A 1.5% collection fee (min ₦100) is added to your booking.',
+                    helperText: '${codLimitText(ref.watch(cashOnDeliveryMaxProvider).value)}'
+                        'A 1.5% collection fee (min ₦100) is added to your booking.',
                   ),
                   onChanged: (_) => _changed(),
                 ),

@@ -6,10 +6,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, Bike, KeyRound, MessageCircleWarning, Printer, Star, Wallet } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { CancelOrderButton } from "@/components/cancel-order-button";
 import { RequireAuth } from "@/components/require-auth";
 import { WaybillPanel } from "@/components/waybill-panel";
 import { useApi } from "@/lib/api";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
+import { codeHint, customerCanCancel } from "@/lib/orders";
 
 const LIVE = new Set(["pending_payment", "paid", "submitted_to_restaurant", "restaurant_accepted", "preparing", "ready_for_pickup", "rider_assigned", "picked_up", "in_transit", "delivered", "refund_pending"]);
 
@@ -46,8 +48,7 @@ function OrderDetail({ id }: { id: string }) {
 
   const step = o.progress.step;
   const waybill = o.waybill ?? null;
-  const earlyWaybill = Boolean(waybill && o.status === "paid" && [null, "awaiting_dropoff", "pickup_scheduled"].includes(waybill.stage));
-  const canCancel = ["draft", "pending_payment", "submitted_to_restaurant"].includes(o.status) || earlyWaybill;
+  const canCancel = customerCanCancel(o);
   const showCode = waybill ? ["paid", "in_transit"].includes(o.status) : step < 5 && step >= 1;
 
   return (
@@ -121,13 +122,7 @@ function OrderDetail({ id }: { id: string }) {
                 {waybill ? (waybill.last_mile === "door" ? "Delivery code" : "Collection code") : o.fulfillment === "delivery" ? "Delivery code" : "Pickup code"}:{" "}
                 <span className="font-display text-2xl tracking-[0.3em]">{o.fulfillment === "delivery" ? codes.data.delivery_code : codes.data.pickup_code}</span>
               </p>
-              <p className="text-muted">
-                {waybill
-                  ? waybill.last_mile === "door"
-                    ? `Send it to ${waybill.recipient.name}: they give it to the rider when the package arrives.`
-                    : `Send it to ${waybill.recipient.name}: they show it at ${waybill.destination_hub_name} to collect the package.`
-                  : "Share it only when you have your food. Yummy Chops will never ask for it by phone."}
-              </p>
+              <p className="text-muted">{codeHint(o)}</p>
             </div>
           </Card>
         )}
@@ -167,7 +162,7 @@ function OrderDetail({ id }: { id: string }) {
           {o.delivery_address && <p className="text-xs text-muted">Delivering to {o.delivery_address.line1}, {o.delivery_address.area}</p>}
         </Card>
         {canCancel && (
-          <Button variant="outline" block onClick={() => cancel.mutate()} loading={cancel.isPending}>Cancel order</Button>
+          <CancelOrderButton shortCode={o.short_code} onConfirm={() => cancel.mutate()} pending={cancel.isPending} />
         )}
         {cancel.error && <ErrorState message={(cancel.error as Error).message} />}
         {["paid", "partially_refunded", "refunded"].includes(o.payment.status) && (
