@@ -97,23 +97,37 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _getQuote();
-      if (_phone == null) _phoneFromAddressBook();
+      _fromAddressBook();
     });
   }
 
-  /// No number on this phone or the account: the Home address may have one.
-  Future<void> _phoneFromAddressBook() async {
+  /// The saved addresses fill in what is still empty, as on the website: delivery starts at the first saved address
+  /// (not the neighbourhood centre) unless the customer has typed a street or picked an address meanwhile; and with no
+  /// number on this phone or the account, that address's number or the Home address's is used.
+  Future<void> _fromAddressBook() async {
     List<DeliveryAddress> saved;
     try {
       saved = await ref.read(addressesProvider.future);
     } catch (_) {
       return;
     }
-    if (!mounted || _phone != null) return;
-    final phone = initialContactPhone(saved: saved);
-    if (phone == null) return;
-    _phone = phone;
-    _changed(now: true); // the number goes on the delivery address of the quote
+    if (!mounted || saved.isEmpty) return;
+    var changed = false;
+    if (_picked == null && _line1.text.trim().isEmpty) {
+      final first = saved.first;
+      _picked = PickedAddress(address: first, serviceable: true); // as when it is chosen in the address picker
+      _line1.text = first.line1;
+      _needsStreet = false;
+      changed = true;
+    }
+    if (_phone == null) {
+      final phone = initialContactPhone(address: _picked?.address, saved: saved);
+      if (phone != null) {
+        _phone = phone;
+        changed = true;
+      }
+    }
+    if (changed) _changed(now: true); // the address and the number go on the quote
   }
 
   /// The number in E.164 (+234...), or null while it is missing or not a Nigerian phone number.

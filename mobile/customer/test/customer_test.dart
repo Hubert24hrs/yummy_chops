@@ -699,9 +699,7 @@ void main() {
         knownPositionProvider.overrideWith((ref) async => const GeoPoint(lat: 6.5095, lng: 3.3711)), // Yaba, ~13 km away
         addressesProvider.overrideWith((ref) async => const [home]),
       ]);
-      await tapVisible(tester, find.text('Pin your exact address'));
-      await tester.tap(find.text('Home'));
-      await settleQuote(tester);
+      await settleQuote(tester); // the saved Home address is filled in
       expect(find.text('Far from current location'), findsOneWidget);
       expect(api.quoted.first.$3, isNotEmpty);
 
@@ -736,8 +734,7 @@ void main() {
       const home = DeliveryAddress(id: 'a-home', label: 'Home', line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: GeoPoint(lat: 6.4478, lng: 3.4723));
       final phones = MemoryContactPhoneStore();
       final (api, container) = await openCheckout(tester, phones: phones, overrides: [addressesProvider.overrideWith((ref) async => const [home])]);
-      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
-      await settleQuote(tester);
+      await settleQuote(tester); // the saved Home address is filled in (it has no number)
       expect(find.text('Total to pay'), findsOneWidget);
       expect(find.text('Add your phone number'), findsOneWidget);
       expect(find.byKey(const ValueKey('checkout-phone-error')), findsOneWidget);
@@ -775,6 +772,29 @@ void main() {
       await openCheckout(tester, phones: MemoryContactPhoneStore(), overrides: [addressesProvider.overrideWith((ref) async => const [home])]);
       expect(find.text('08035550000'), findsOneWidget);
       expect(find.byKey(const ValueKey('checkout-phone-error')), findsNothing);
+    });
+
+    testWidgets('a customer with saved addresses starts with the first one, as on the website', (tester) async {
+      const home = DeliveryAddress(id: 'a-home', label: 'Home', line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: GeoPoint(lat: 6.4478, lng: 3.4723));
+      const work = DeliveryAddress(id: 'a-work', label: 'Work', line1: '12 Broad Street', area: 'Lagos Island', location: GeoPoint(lat: 6.4541, lng: 3.3947));
+      final (api, _) = await openCheckout(tester, overrides: [addressesProvider.overrideWith((ref) async => const [home, work])]);
+      await settleQuote(tester);
+      expect(find.widgetWithText(TextField, 'Street address'), findsNothing, reason: 'nothing to type: the saved address is exact');
+      expect(find.text('Total to pay'), findsOneWidget);
+      expect(api.quoted.last.$5?.line1, '5 Admiralty Way');
+      expect(api.quoted.last.$5?.location, const GeoPoint(lat: 6.4478, lng: 3.4723));
+    });
+
+    testWidgets('saved addresses that arrive after the customer typed a street leave it as typed', (tester) async {
+      const home = DeliveryAddress(id: 'a-home', label: 'Home', line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: GeoPoint(lat: 6.4478, lng: 3.4723));
+      final saved = Completer<List<DeliveryAddress>>();
+      final (api, _) = await openCheckout(tester, overrides: [addressesProvider.overrideWith((ref) => saved.future)]);
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
+      await settleQuote(tester);
+      saved.complete(const [home]);
+      await settleQuote(tester);
+      expect(find.widgetWithText(TextField, 'Street address'), findsOneWidget);
+      expect(api.quoted.last.$5?.line1, '5 Admiralty Road');
     });
 
     testWidgets('a card payment opens the payment page inside the app, refreshes Orders and goes to the order', (tester) async {
