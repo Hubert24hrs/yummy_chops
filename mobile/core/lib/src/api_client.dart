@@ -106,15 +106,65 @@ class IdempotencyKey {
   }
 }
 
-/// Typed client for gudmeal-api. Every request carries the user's Firebase ID token.
-class GudMealApi {
-  GudMealApi({required String baseUrl, required TokenProvider token, Dio? dio})
-      : _dio = dio ?? Dio(BaseOptions(baseUrl: baseUrl, connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 20))) {
-    _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) async {
-      final t = await token();
+/// Signs every request in with the user's token. When the server refuses it (HTTP 401), asks [recheck] whether the
+/// session still stands (see [AuthRepository.recheckSession]) and, given a new token, sends the request once more.
+/// The server refuses before doing anything, so sending it again cannot do anything twice.
+///
+/// Found on 23 Dec 2026: a rider's password was reset elsewhere seconds after they signed in, which ends every session
+/// of the account. Their phone asked again every five seconds for seven minutes (271 refusals) and never sent them
+/// back to sign in. Now Firebase is asked, and when the session is over the app signs out and says why.
+void _signRequestsIn(Dio dio, TokenProvider token, TokenProvider? recheck) {
+  dio.interceptors.add(InterceptorsWrapper(
+    onRequest: (options, handler) async {
+      final String? t;
+      try {
+        t = await token();
+      } catch (e) {
+        // An error thrown here never reaches Dio: the request would wait forever. Fail it instead.
+        handler.reject(DioException(requestOptions: options, error: e));
+        return;
+      }
       if (t != null) options.headers['Authorization'] = 'Bearer $t';
       handler.next(options);
-    }));
+    },
+    onError: (e, handler) async {
+      final options = e.requestOptions;
+      if (recheck == null || e.response?.statusCode != 401 || options.extra[_signInRetried] == true) {
+        handler.next(e);
+        return;
+      }
+      final String? fresh;
+      try {
+        fresh = await recheck();
+      } catch (_) {
+        handler.next(e); // Firebase out of reach: nobody is signed out, the request fails as it would have
+        return;
+      }
+      // No session any more (the app is on its way to the sign-in screen), or the same token again (the server
+      // refuses even a new one, e.g. it cannot reach Google right now): sending it again would not help.
+      if (fresh == null || options.headers['Authorization'] == 'Bearer $fresh') {
+        handler.next(e);
+        return;
+      }
+      options.extra[_signInRetried] = true;
+      options.headers['Authorization'] = 'Bearer $fresh';
+      try {
+        handler.resolve(await dio.fetch<dynamic>(options));
+      } on DioException catch (again) {
+        handler.next(again);
+      }
+    },
+  ));
+}
+
+const _signInRetried = 'gm-sign-in-retried';
+
+/// Typed client for gudmeal-api. Every request carries the user's Firebase ID token; [recheck] is how a refused one
+/// is dealt with (see `_signRequestsIn`).
+class GudMealApi {
+  GudMealApi({required String baseUrl, required TokenProvider token, TokenProvider? recheck, Dio? dio})
+      : _dio = dio ?? Dio(BaseOptions(baseUrl: baseUrl, connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 20))) {
+    _signRequestsIn(_dio, token, recheck);
   }
 
   final Dio _dio;
@@ -566,13 +616,9 @@ class GudMealApi {
 
 /// Client for gudmeal-agents (the LangGraph AI service).
 class GudMealAgentsApi {
-  GudMealAgentsApi({required String baseUrl, required TokenProvider token, Dio? dio})
+  GudMealAgentsApi({required String baseUrl, required TokenProvider token, TokenProvider? recheck, Dio? dio})
       : _dio = dio ?? Dio(BaseOptions(baseUrl: baseUrl, receiveTimeout: const Duration(seconds: 60))) {
-    _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) async {
-      final t = await token();
-      if (t != null) options.headers['Authorization'] = 'Bearer $t';
-      handler.next(options);
-    }));
+    _signRequestsIn(_dio, token, recheck);
   }
 
   final Dio _dio;

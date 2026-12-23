@@ -6,12 +6,15 @@ Centre). Their uids are the demo data's, so the rider is the seeded rider profil
 
 Each account gets its OWN random password (never the emulator's demo password, which is public in this repository).
 The passwords are written to the git-ignored file `.env.online-accounts` at the repository root and are never
-printed. Running the script again keeps the passwords already in that file.
+printed. Running the script again keeps the passwords already in that file and does not send them to Firebase again:
+setting a password, even the same one, ends every session of that account, so a phone signed in with it is refused
+until it signs in again (on 23 Dec 2026 a reset ended the rider app's session 11 seconds after sign-in).
+Add --reset-passwords to send the file's passwords anyway.
 
 Needs: `gcloud` signed in as an owner of the project, and Email/Password sign-in switched on in Firebase.
 
 Usage (from the repository root):
-    services/api/.venv/Scripts/python services/api/scripts/online_accounts.py yummy-chops-dev
+    services/api/.venv/Scripts/python services/api/scripts/online_accounts.py yummy-chops-dev [--reset-passwords]
 """
 
 from __future__ import annotations
@@ -80,25 +83,34 @@ def saved_passwords() -> dict[str, str]:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--reset-passwords"]
+    reset = len(args) < len(sys.argv) - 1
+    if len(args) != 1:
         sys.exit(__doc__)
-    project = sys.argv[1]
+    project = args[0]
     if project.startswith("demo-") or project.endswith("-prod"):
         sys.exit(f"Refusing {project}: this script is for the online TEST server only")
     token = access_token()
     passwords = saved_passwords()
     for uid, email, name, roles, restaurant_roles in ACCOUNTS:
+        known = email in passwords
         password = passwords.get(email) or secrets.token_urlsafe(12)
         passwords[email] = password
         found = call(project, token, "accounts:lookup", {"localId": [uid]}).get("users")
-        profile = {"email": email, "password": password, "displayName": name, "emailVerified": True}
-        if found:
-            call(project, token, "accounts:update", {"localId": uid, **profile})
+        profile = {"displayName": name, "emailVerified": True}
+        new_password = not found or not known or reset
+        if not found:
+            call(
+                project, token, "accounts", {"localId": uid, "email": email, "password": password, **profile}
+            )
+        elif new_password:  # signs this account out on every phone
+            call(project, token, "accounts:update", {"localId": uid, "password": password, **profile})
         else:
-            call(project, token, "accounts", {"localId": uid, **profile})
+            call(project, token, "accounts:update", {"localId": uid, **profile})
         claims = {"roles": roles, "restaurant_roles": restaurant_roles}
         call(project, token, "accounts:update", {"localId": uid, "customAttributes": json.dumps(claims)})
-        print(f"  {email:<26} roles={roles}")
+        note = " (password set: signed out everywhere)" if found and new_password else ""
+        print(f"  {email:<26} roles={roles}{note}")
     SECRETS_FILE.write_text(
         "# Staff logins for the ONLINE test server (made by services/api/scripts/online_accounts.py).\n"
         "# Git-ignored: keep these to yourself. Format: email=password\n"

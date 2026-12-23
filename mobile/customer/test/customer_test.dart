@@ -939,4 +939,41 @@ void main() {
     expect(memory().read(myOrdersProvider).value, isNull, reason: "the next person never sees Ada's orders");
     expect(find.text('Order Food'), findsOneWidget); // back on Home, signed out
   });
+
+  testWidgets('signed out because the session ended elsewhere: the customer is told once, and can sign in again', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.6;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final auth = FakeAuthRepository(const GmUser(uid: 'u1', name: 'Ada Obi'));
+    await tester.pumpWidget(PerUserScope(
+      auth: auth,
+      child: ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(auth),
+          apiProvider.overrideWithValue(_OrderingApi()),
+          forYouProvider.overrideWith((ref) async => const <RestaurantCard>[]),
+          myOrdersProvider.overrideWith((ref) async => const <Order>[]),
+        ],
+        child: const GudMealApp(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    const notice = "You've been signed out because your account's password or access changed.";
+    expect(find.text(notice), findsNothing);
+
+    // The server refused the session and Firebase confirmed it is over (as after a password reset elsewhere).
+    auth.sessionOver = true;
+    expect(await auth.recheckSession(), isNull);
+    auth.sessionOver = false;
+    await tester.pumpAndSettle();
+    expect(auth.currentUser?.isAnonymous, isTrue, reason: 'the app carries on as a guest');
+    expect(find.text(notice), findsOneWidget);
+    expect(auth.sessionEnded.value, isFalse, reason: 'said once');
+
+    await tester.tap(find.widgetWithText(SnackBarAction, 'Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SignInScreen), findsOneWidget);
+  });
 }

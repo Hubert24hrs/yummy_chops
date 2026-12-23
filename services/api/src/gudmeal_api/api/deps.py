@@ -14,6 +14,7 @@ from .. import lan
 from ..container import Container
 from ..errors import DomainError, PermissionDenied, Unauthenticated
 from ..ledger.idempotency import request_hash, validate_key
+from ..security.auth import refused
 from ..security.compare import same_secret
 from ..security.rate_limit import LIMITS
 from ..security.rbac import Principal
@@ -38,9 +39,9 @@ async def get_principal(
         elif not await trusted_service(request, c):
             # App Check proves a genuine client app; Yummy Chops' own services (Yummy's tool calls, the WhatsApp
             # channel) prove themselves with a service credential instead. The user's token is still required.
-            raise Unauthenticated("App Check token required")
+            raise refused("app_check_missing", "App Check token required")
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise Unauthenticated("Sign in required")
+        raise refused("no_token", "Sign in required")
     principal = await c.verifier.verify(authorization[7:].strip())
     request.state.principal = principal
     if c.settings.sandbox_follows_lan_address:

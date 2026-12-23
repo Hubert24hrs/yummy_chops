@@ -10,9 +10,18 @@ import firebase_admin
 from firebase_admin import app_check, auth
 
 from ..errors import PermissionDenied, Unauthenticated
+from ..logging_setup import log_event
 from .rbac import RESTAURANT_ROLE_NAMES, Principal, Role
 
 logger = logging.getLogger(__name__)
+
+
+def refused(reason: str, message: str) -> Unauthenticated:
+    """A refused sign-in, logged with the reason (never the token or the account): the request log shows only
+    the 401, so a phone that went on asking with an ended session could not be explained (23 Dec 2026: another
+    tool reset the rider's password seconds after they signed in)."""
+    log_event(logger, "sign-in refused", reason=reason)
+    return Unauthenticated(message)
 
 
 class TokenVerifier(Protocol):
@@ -70,14 +79,22 @@ class FirebaseTokenVerifier:
                 auth.verify_id_token, token, app=self._app, check_revoked=self._check_revoked
             )
         except auth.RevokedIdTokenError as exc:
-            raise Unauthenticated("Session revoked; please sign in again") from exc
+            # The password was changed, or a role taken away, after this token was made.
+            raise refused("session_revoked", "Session revoked; please sign in again") from exc
         except auth.UserDisabledError as exc:
+            log_event(logger, "sign-in refused", reason="account_disabled")
             raise PermissionDenied("This account is disabled") from exc
-        except (auth.InvalidIdTokenError, auth.ExpiredIdTokenError, ValueError) as exc:
-            raise Unauthenticated("Invalid or expired ID token") from exc
+        except auth.UserNotFoundError as exc:
+            # Deleted while this token was still valid (checking for revocation looks the account up): a sign-in
+            # matter, not a server failure (it was a 500).
+            raise refused("account_deleted", "This account no longer exists; please sign in again") from exc
+        except auth.ExpiredIdTokenError as exc:
+            raise refused("token_expired", "Invalid or expired ID token") from exc
+        except (auth.InvalidIdTokenError, ValueError) as exc:
+            raise refused("token_invalid", "Invalid or expired ID token") from exc
         except auth.CertificateFetchError as exc:
             logger.exception("Could not fetch Firebase certificates")
-            raise Unauthenticated("Unable to verify credentials right now") from exc
+            raise refused("certificates_unavailable", "Unable to verify credentials right now") from exc
         return principal_from_claims(claims, token)
 
 
@@ -89,7 +106,7 @@ class FirebaseAppCheckVerifier:
         try:
             await asyncio.to_thread(app_check.verify_token, token, app=self._app)
         except Exception as exc:  # the SDK raises ValueError/jwt errors for invalid tokens
-            raise Unauthenticated("Invalid App Check token") from exc
+            raise refused("app_check_invalid", "Invalid App Check token") from exc
 
 
 class StaticTokenVerifier:
@@ -101,7 +118,7 @@ class StaticTokenVerifier:
     async def verify(self, token: str) -> Principal:
         principal = self.principals.get(token)
         if principal is None:
-            raise Unauthenticated("Invalid or expired ID token")
+            raise refused("token_invalid", "Invalid or expired ID token")
         return Principal(
             uid=principal.uid,
             roles=principal.roles,

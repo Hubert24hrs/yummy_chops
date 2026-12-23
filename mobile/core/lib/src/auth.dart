@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart' as fb;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueNotifier, kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -36,6 +36,19 @@ abstract class AuthRepository {
 
   /// Gets a fresh sign-in token now, e.g. after the server gave the account a new role (a new rider).
   Future<void> refreshToken();
+
+  /// Asks Firebase whether this phone's session still stands, after the server refused it (HTTP 401), and returns
+  /// a new token when it does. When Firebase says the session is over (the password was changed elsewhere, the
+  /// account was deleted or switched off), signs out, sets [sessionEnded] and returns null. Throws when Firebase
+  /// cannot be reached: the session may well be fine, so nobody is signed out. Requests refused together share one
+  /// check, and a token renewed in the last minute is not renewed again (see [SessionRecheck]).
+  Future<String?> recheckSession();
+
+  /// True once this phone was signed out because its session ended elsewhere, so the app can say why instead of
+  /// just showing the sign-in screen (or, in the customer app, quietly turning the customer into a guest). Kept
+  /// here rather than in a provider: the app's providers start afresh when someone leaves. Guests are not told.
+  /// The screen that tells the user sets it back to false, and so does [signOut].
+  ValueNotifier<bool> get sessionEnded;
   Future<void> signInWithEmail(String email, String password);
   Future<void> signUpWithEmail(String name, String email, String password);
 
@@ -132,7 +145,54 @@ class FirebaseAuthRepository implements AuthRepository {
   GmUser? get currentUser => _map(_auth.currentUser);
 
   @override
-  Future<String?> idToken() async => _auth.currentUser?.getIdToken();
+  Future<String?> idToken() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    final signOuts = _signOuts;
+    try {
+      return await user.getIdToken();
+    } on fb.FirebaseAuthException catch (e) {
+      // The cached token ran out and Firebase would not renew it: the session ended elsewhere.
+      if (!_sessionOver(e)) rethrow;
+      await _ended(user, signOuts);
+      return null;
+    }
+  }
+
+  @override
+  final sessionEnded = ValueNotifier<bool>(false);
+
+  late final _recheck = SessionRecheck(_renewToken);
+
+  /// Counts the user's own sign-outs: a session found over after one of them needs no explaining.
+  int _signOuts = 0;
+
+  @override
+  Future<String?> recheckSession() => _recheck();
+
+  Future<String?> _renewToken({required bool force}) async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    final signOuts = _signOuts;
+    try {
+      return await user.getIdToken(force);
+    } on fb.FirebaseAuthException catch (e) {
+      if (!_sessionOver(e)) rethrow; // no connection, too many requests...: the session may be fine
+      await _ended(user, signOuts);
+      return null;
+    }
+  }
+
+  /// What Firebase answers when this phone's session is over for good: after a password change elsewhere, or when
+  /// the account was deleted or switched off.
+  static bool _sessionOver(fb.FirebaseAuthException e) =>
+      const {'user-token-expired', 'invalid-user-token', 'user-not-found', 'user-disabled'}.contains(e.code);
+
+  Future<void> _ended(fb.User user, int signOuts) async {
+    if (signOuts != _signOuts) return; // they signed out themselves meanwhile
+    if (!user.isAnonymous) sessionEnded.value = true; // first, so the screens shown after the sign-out find it
+    if (_auth.currentUser?.uid == user.uid) await _auth.signOut(); // Firebase has usually done it already
+  }
 
   @override
   Future<void> refreshToken() async => _auth.currentUser?.getIdToken(true);
@@ -276,7 +336,33 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() {
+    _signOuts++;
+    sessionEnded.value = false;
+    return _auth.signOut();
+  }
+}
+
+/// One check of the session for all the requests the server refused together (a rider's home screen asks three
+/// things every five seconds, and the customer app has two API clients), and no renewal of a token renewed in the
+/// last minute: when the server refuses a brand-new token, a newer one will not help, so the token is just read
+/// again. [renew] gets a token, a new one from Firebase when `force` is true; [clock] is for tests.
+class SessionRecheck {
+  SessionRecheck(this._renew, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  final Future<String?> Function({required bool force}) _renew;
+  final DateTime Function() _now;
+  Future<String?>? _running;
+  DateTime? _renewedAt;
+
+  Future<String?> call() => _running ??= _check().whenComplete(() => _running = null);
+
+  Future<String?> _check() async {
+    final renewedAt = _renewedAt;
+    final recent = renewedAt != null && _now().difference(renewedAt) < const Duration(minutes: 1);
+    final token = await _renew(force: !recent);
+    if (!recent && token != null) _renewedAt = _now();
+    return token;
+  }
 }
 
 /// Starts everything under it afresh when the signed-in user leaves: they sign out, or another account takes their
@@ -354,9 +440,38 @@ class FakeAuthRepository implements AuthRepository {
   GmUser? get currentUser => _user;
 
   @override
-  Future<String?> idToken() async => _user == null ? null : 'fake-token-${_user!.uid}';
+  Future<String?> idToken() async =>
+      _user == null ? null : 'fake-token-${_user!.uid}${_renewed.contains(_user!.uid) ? '-renewed' : ''}';
 
   int tokenRefreshes = 0;
+
+  /// What [recheckSession] finds: a renewed token by default (the same one each time, as within a minute of a
+  /// renewal); with [sessionOver] the session ended elsewhere, so this fake signs out as Firebase does; with
+  /// [recheckError] Firebase cannot be reached.
+  bool sessionOver = false;
+  Object? recheckError;
+  int rechecks = 0;
+  final _renewed = <String>{};
+
+  @override
+  final sessionEnded = ValueNotifier<bool>(false);
+
+  @override
+  Future<String?> recheckSession() async {
+    rechecks++;
+    final error = recheckError;
+    if (error != null) throw error;
+    final user = _user;
+    if (user == null) return null;
+    if (sessionOver) {
+      if (!user.isAnonymous) sessionEnded.value = true;
+      _user = null;
+      _controller.add(null);
+      return null;
+    }
+    _renewed.add(user.uid);
+    return idToken();
+  }
 
   @override
   Future<void> refreshToken() async => tokenRefreshes++;
@@ -427,6 +542,7 @@ class FakeAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() async {
+    sessionEnded.value = false;
     _user = null;
     _controller.add(null);
   }

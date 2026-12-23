@@ -21,12 +21,13 @@ final apiProvider = Provider<GudMealApi>((ref) {
   // A new client for each user: everything read through it (orders, addresses, wallet...) is fetched again for
   // them. When a user leaves, `PerUserScope` in main() also throws away what was kept in memory, the cart included.
   ref.watch(signedInUidProvider);
-  return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken);
+  // A refused session is checked with Firebase; when it is over, the customer is signed out and told why (AppShell).
+  return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken, recheck: auth.recheckSession);
 });
 
 final agentsApiProvider = Provider<GudMealAgentsApi>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  return GudMealAgentsApi(baseUrl: ref.watch(configProvider).agentsUrl, token: auth.idToken);
+  return GudMealAgentsApi(baseUrl: ref.watch(configProvider).agentsUrl, token: auth.idToken, recheck: auth.recheckSession);
 });
 
 // ------------------------------------------------------------------------------------------ where am I

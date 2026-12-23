@@ -23,6 +23,21 @@ class AppShell extends ConsumerWidget {
         if (context.mounted) askWhereToDeliverIfNeeded(context, ref);
       });
     });
+    // Signed out because the session ended elsewhere (the password changed or the account was deleted): the app
+    // carries on as a guest, so say why once, instead of the customer finding their orders gone.
+    final auth = ref.read(authRepositoryProvider);
+    if (auth.sessionEnded.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted || !auth.sessionEnded.value) return;
+        auth.sessionEnded.value = false;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          key: const ValueKey('session-ended'),
+          duration: const Duration(seconds: 10),
+          content: const Text("You've been signed out because your account's password or access changed."),
+          action: SnackBarAction(label: 'Sign in', onPressed: () => context.push('/sign-in')),
+        ));
+      });
+    }
     final initial = (user?.name?.trim().isNotEmpty ?? false) ? user!.name!.trim()[0].toUpperCase() : null;
     return Scaffold(
       body: LayoutBuilder(

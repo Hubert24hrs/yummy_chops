@@ -21,6 +21,8 @@ dependencies:
   url_launcher: ^6.3.3
 
 dev_dependencies:
+  # The session test talks to a stand-in server through the real API client.
+  dio: ^5.11.1
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

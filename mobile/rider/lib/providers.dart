@@ -22,7 +22,8 @@ final apiProvider = Provider<GudMealApi>((ref) {
   // and the location reporter built on it stops. When a rider leaves, `PerUserScope` in main() also throws away
   // what was kept in memory.
   ref.watch(signedInUidProvider);
-  return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken);
+  // A refused session is checked with Firebase; when it is over, the rider is signed out and told why.
+  return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken, recheck: auth.recheckSession);
 });
 
 /// Location port: Geolocator on devices, a fixed spot in browser test builds, a fake in tests.
