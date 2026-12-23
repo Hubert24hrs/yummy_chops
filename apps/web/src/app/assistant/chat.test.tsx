@@ -14,7 +14,7 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
 
-const { Chat } = await import("./chat");
+const { Chat, ReplyText } = await import("./chat");
 const { LocationProvider } = await import("@/lib/location");
 
 beforeAll(() => {
@@ -55,5 +55,30 @@ describe("Ask Yummy with a question in the link", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("Yummy's replies", () => {
+  it("show its **bold**, lists and headings as formatting, not as asterisks", () => {
+    const reply = "We deliver in **Lagos** and **Enugu**:\n\n*   🍔 **Order Food:** meals\n- 💊 **Pharmacy:** medicines\n\n### Next\nWhat would you like?";
+    const { container } = render(<ReplyText text={reply} />);
+    expect(container.textContent).not.toContain("*");
+    expect(container.textContent).not.toContain("#");
+    expect([...container.querySelectorAll("strong")].map((b) => b.textContent)).toEqual(["Lagos", "Enugu", "Order Food:", "Pharmacy:"]);
+    expect(container.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(screen.getByText("Next").className).toContain("font-bold");
+    expect(screen.getByText("What would you like?")).toBeTruthy();
+  });
+
+  it("never turns the model's text into HTML", () => {
+    const { container } = render(<ReplyText text={'<img src=x onerror="alert(1)"> **<b>hi</b>**'} />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.textContent).toContain('<img src=x onerror="alert(1)">');
+  });
+
+  it("leaves a lone ** and sums alone", () => {
+    const { container } = render(<ReplyText text="2 ** 3 is 8, and 4 * 5 is 20" />);
+    expect(container.textContent).toBe("2 ** 3 is 8, and 4 * 5 is 20");
   });
 });

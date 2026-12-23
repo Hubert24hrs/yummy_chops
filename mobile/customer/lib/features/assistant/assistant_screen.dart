@@ -241,6 +241,62 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 }
 
+/// Yummy's reply with the little Markdown the model writes (**bold**, "* " or "- " lists, "# " headings) shown as
+/// formatting instead of asterisks, as on the website. The text only ever becomes text spans.
+class GudyReplyText extends StatelessWidget {
+  const GudyReplyText(this.text, {super.key});
+  final String text;
+
+  static final _item = RegExp(r'^\s*[*•-]\s+(.*)$');
+  static final _heading = RegExp(r'^\s*#{1,6}\s+(.*)$');
+  static final _bold = RegExp(r'\*\*(.+?)\*\*');
+  static const _strong = TextStyle(fontWeight: FontWeight.w700);
+
+  /// "a **b** c" → "a ", "b" in bold, " c"; an unclosed "**" stays as it is.
+  static List<TextSpan> boldSpans(String text) {
+    final spans = <TextSpan>[];
+    var at = 0;
+    for (final m in _bold.allMatches(text)) {
+      if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
+      spans.add(TextSpan(text: m.group(1), style: _strong));
+      at = m.end;
+    }
+    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = <Widget>[];
+    final paragraph = <String>[];
+    void endParagraph() {
+      if (paragraph.isEmpty) return;
+      blocks.add(Text.rich(TextSpan(children: boldSpans(paragraph.join('\n')))));
+      paragraph.clear();
+    }
+
+    for (final line in text.split('\n')) {
+      final item = _item.firstMatch(line);
+      final heading = _heading.firstMatch(line);
+      if (item != null) {
+        endParagraph();
+        blocks.add(Text.rich(TextSpan(children: [const TextSpan(text: '•  '), ...boldSpans(item.group(1)!)])));
+      } else if (heading != null) {
+        endParagraph();
+        blocks.add(Text.rich(TextSpan(children: boldSpans(heading.group(1)!)), style: _strong));
+      } else if (line.trim().isEmpty) {
+        endParagraph();
+      } else {
+        paragraph.add(line);
+      }
+    }
+    endParagraph();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (var i = 0; i < blocks.length; i++) ...[if (i > 0) const SizedBox(height: 4), blocks[i]],
+    ]);
+  }
+}
+
 class _GudyBubble extends StatelessWidget {
   const _GudyBubble({required this.text, this.children = const []});
   final String text;
@@ -264,7 +320,7 @@ class _GudyBubble extends StatelessWidget {
               border: Border.all(color: scheme.outline),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (text.isNotEmpty) Text(text),
+              if (text.isNotEmpty) GudyReplyText(text),
               ...children,
             ]),
           ),

@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CreditCard, Headset, Mic, Package, Send, ShieldCheck, Store } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { RequireAuth } from "@/components/require-auth";
 import { useAgentsApi, useApi } from "@/lib/api";
@@ -126,7 +126,7 @@ function ChatInner() {
             {turn.role === "assistant" && <GudyArt className="size-8 shrink-0" />}
             <div className={cn("max-w-[88%] space-y-3 rounded-lg px-4 py-3 text-sm",
               turn.role === "user" ? "rounded-br-sm bg-primary text-on-primary" : "rounded-bl-sm border border-border bg-surface")}>
-              {turn.text && <p className="whitespace-pre-wrap">{turn.text}</p>}
+              {turn.text && (turn.role === "assistant" ? <ReplyText text={turn.text} /> : <p className="whitespace-pre-wrap">{turn.text}</p>)}
               {turn.cards?.map((card, j) => <CardView key={j} card={card} />)}
               {turn.approval && <ApprovalCard approval={turn.approval} onDecide={(ok) => decide(turn.approval!, ok)} busy={busy} />}
             </div>
@@ -149,6 +149,50 @@ function ChatInner() {
       </form>
     </div>
   );
+}
+
+/**
+ * Yummy's reply, with the little Markdown the model writes (**bold**, "* " or "- " lists, "# " headings) shown as
+ * formatting instead of asterisks. The text is model output, so it only ever becomes React text, never HTML.
+ */
+export function ReplyText({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let list: string[] = [];
+  let lines: string[] = [];
+  const endList = () => {
+    if (list.length) blocks.push(<ul key={blocks.length} className="list-disc space-y-1 pl-5">{list.map((item, i) => <li key={i}>{boldParts(item)}</li>)}</ul>);
+    list = [];
+  };
+  const endParagraph = () => {
+    if (lines.length) blocks.push(<p key={blocks.length} className="whitespace-pre-wrap">{boldParts(lines.join("\n"))}</p>);
+    lines = [];
+  };
+  for (const line of text.split("\n")) {
+    const item = /^\s*[*•-]\s+(.*)$/.exec(line);
+    const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
+    if (item) {
+      endParagraph();
+      list.push(item[1]!);
+    } else if (heading) {
+      endList();
+      endParagraph();
+      blocks.push(<p key={blocks.length} className="font-bold">{boldParts(heading[1]!)}</p>);
+    } else if (!line.trim()) {
+      endList();
+      endParagraph();
+    } else {
+      endList();
+      lines.push(line);
+    }
+  }
+  endList();
+  endParagraph();
+  return <div className="space-y-2">{blocks}</div>;
+}
+
+/** "a **b** c" → ["a ", <strong>b</strong>, " c"]; an unclosed "**" stays as it is. */
+function boldParts(text: string): ReactNode[] {
+  return text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
 }
 
 const SCREENS: Record<string, string> = {
