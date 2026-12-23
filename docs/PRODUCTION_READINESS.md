@@ -17,7 +17,11 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ Paystack + Flutterwave adapters tested against documented request/response formats (mocked HTTP)
 - ✅ Webhook signature verification (HMAC-SHA512 / verif-hash), duplicate suppression, server-side verify
 - ✅ Amount/currency mismatch → payment flagged, never fulfilled; orphaned payments auto-refunded
-- 👤 Run Paystack **test-mode** end-to-end (needs your `sk_test` key and a public webhook URL)
+- 🟡 Paystack test mode on the online test server: checkouts and payment checks work (25–26 Nov), and Paystack's
+  signed webhooks are accepted. Still to see: a webhook confirming a payment made on that server (the only one so
+  far was for a payment it did not know, most likely one made on the owner's computer)
+- ✅ A live key (`sk_live_`) is refused anywhere but production, and a test key in production (`config.py`,
+  `tests/unit/test_unsafe_settings.py`); the local launcher refuses live keys
 - 👤 Confirm merchant settlement terms, refund API access and fund-holding compliance with Paystack / counsel
 - ⬜ Provider fee reconciliation from settlement reports
 
@@ -72,9 +76,37 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 
 ## Operations & compliance
 - ✅ Dockerfiles, CI, manual deploy workflow, bootstrap & deploy scripts, rollback procedure documented
-- 🟡 The three websites deploy to Cloud Run with the API and Yummy (images built and smoke-tested in CI; not yet
-  deployed)
-- 👤 Create GCP projects, billing, budgets; run bootstrap; add secrets; first deploy
+- 🟡 The three websites run on Vercel (yummy247.com, partner. and admin.), the API and Yummy on Cloud Run in the test
+  project `yummy-chops-dev` ([DEPLOYMENT.md](DEPLOYMENT.md) section 8); there is no production project yet
+- 👤 Production GCP project, billing, budgets; run bootstrap; add secrets; first deploy (the test project was set up
+  on 25 Nov 2026)
 - ⬜ Monitoring dashboards & alerts (5xx rate, webhook failures, stuck orders, outbox backlog, AI cost/day)
 - ⬜ Backup restore drill; incident runbooks; on-call rota
 - 👤 NDPA: privacy notice (including what Meta processes for WhatsApp chats), DPIA, DPO, data-processing agreements, cookie policy; legal review of terms
+
+## Going live with payments
+
+Checked on 23 Dec 2026. The Paystack integration is built and works in test mode; what is left is launch work, in
+this order:
+
+1. 👤 **Activate the Paystack business** on the dashboard's Compliance page (for a registered business in Nigeria:
+   tax ID, CAC status report, beneficial owners, settlement bank account). Paystack's merchant terms also require the
+   website to show, for every sale: the official business name, what is sold, a return and refund policy, customer
+   service contacts, an address, a delivery policy and a data protection policy. Published today: the privacy policy
+   and customercare@yummy247.com. Not written yet: terms of service, the refund and delivery policies, the address.
+2. 👤 **One test payment in the online tester app**: pay with Paystack's test card, wait a minute on the "Return to
+   the Yummy Chops app" page before going back to the app, and note the time. In the server's log the Paystack
+   webhook for that reference should answer 200, with no "webhook for unknown reference" warning, before the app's
+   own check.
+3. 👤 **A production environment** (a new Google Cloud project, paid: approve the cost first): no demo shops or demo
+   jobs, a standby database with a quiet maintenance window, backups, monitoring and alerts (5xx, webhook failures,
+   stuck orders), App Check enforced, and api.yummy247.com / assistant.yummy247.com mapped. Never put a live key on
+   `yummy-chops-dev`: its shops are invented and run by a job every minute.
+4. ⬜ **App Check in the phone apps** (Play Integrity): production enforces it and the apps send none today.
+5. 👤 **Real shops and riders** (the pilot), with real menus, prices and bank accounts.
+6. 👤 **Legal and money rules:** terms, refunds, the wallet (CBN), NDPA items, Paystack's settlement and refund terms;
+   Vercel Pro (Hobby is non-commercial only) and two-step sign-in on every account.
+7. Then the owner puts the live secret key (`sk_live_...`) into the production project's Secret Manager
+   (`paystack-secret-key`) themselves, never through a chat; sets the webhook to
+   `https://api.yummy247.com/v1/webhooks/paystack` in Paystack's dashboard; and we make one small real payment and
+   refund it before opening the doors.

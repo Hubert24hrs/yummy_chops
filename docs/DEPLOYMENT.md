@@ -269,9 +269,28 @@ forward-only in production; ship a new migration to revert schema changes.
 ## 8. The online test server (`yummy-chops-dev`, ADR-0026)
 
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
-sign up), Paystack test mode and the invented demo shops. Done so far (2026-11-22): project created, Firebase added
-(customer app, rider app and websites registered), Firestore created and its rules deployed, Email/Password sign-in
-on, US$10 prepaid at Google's request. Left: billing on the project (Google's project-quota review), then:
+sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov 2026** (the steps below were done
+then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
+`gudmeal-agents-…`). Redeployed on 23 Dec 2026 at `cf03749` (account deletion, ADR-0035: the websites already offered
+it, and the server answered 405). Testers' apps: https://yummy-chops-dev.web.app.
+
+**Redeploying after a code change** (no new settings): build the images from committed code only, so no local `.env`
+is uploaded, then swap the image, which keeps every setting and secret (`deploy.sh` would replace them all):
+
+```bash
+git archive HEAD services/api services/agents | tar -x -C <empty folder>
+gcloud builds submit <folder>/services/api --tag europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/gudmeal-api:<sha> --project yummy-chops-dev --region europe-west1
+gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/gudmeal-api:<sha> --project yummy-chops-dev --region europe-west1
+```
+
+(the same for `gudmeal-agents`; run `alembic upgrade head` first when `services/api/migrations` changed). Roll back
+with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100`.
+
+The database (`gudmeal-sql`, db-f1-micro, one zone) restarted for Google's maintenance three times in December
+(6, 7 and 15 Dec); each time the jobs that run every minute failed for a minute or two and then carried on. Production needs a standby
+(regional) instance and a maintenance window at a quiet hour.
+
+The first set-up, as it was done:
 
 1. `gcloud billing projects link yummy-chops-dev --billing-account <id>` and a US$20 budget alert.
 2. The bootstrap steps of section 1 with `--project yummy-chops-dev` on each command (do not change the default

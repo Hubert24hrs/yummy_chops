@@ -1,6 +1,7 @@
 # Yummy Chops: what to do next so we can start
 
-Saved on 17 Nov 2026 to do later. Tick each one off as you go.
+Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 23 Dec 2026; what live payments
+still need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments".
 
 - [x] **Domain, websites and email (20 Nov).** yummy247.com is yours (Namecheap). The customer website is at
   https://yummy247.com (www goes there too), the partner dashboard at https://partner.yummy247.com and the
@@ -13,20 +14,31 @@ Saved on 17 Nov 2026 to do later. Tick each one off as you go.
   accounts controls the websites or the mail.
 - [ ] **Before Yummy Chops starts trading, move Vercel to Pro** ($20 per month). Vercel allows the free Hobby
   plan only for personal, non-commercial use.
-- [ ] **The websites open, but they can't show shops, sign anyone in or take orders yet.** That needs the next
-  step: the Google Cloud and Firebase project, so the API and Yummy can run at api.yummy247.com and
-  assistant.yummy247.com.
+- [x] **The websites work with the online test server (since 25 Nov).** Shops, sign-in and orders on yummy247.com
+  use the API and Yummy on Google Cloud Run (project `yummy-chops-dev`), at Cloud Run's own addresses; the
+  addresses api.yummy247.com and assistant.yummy247.com come with production. On 23 Dec shops, menus and the cart
+  were checked signed out; online orders and payments were last seen on 26 Nov.
 - [ ] **Test on your phone** and tell me what breaks. To pay through Paystack's test mode instead of the pretend
   payment page, start `phone-test-paystack` ([PAYSTACK_TEST_MODE.md](PAYSTACK_TEST_MODE.md); tested 23 Nov).
   QR code page: https://claude.ai/artifact/G8H3KNWTrxetV8iwS7z5Kg. To start the test servers again after a restart,
   see [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md), section 6.
-- [ ] **Activate your Paystack business** so businesses can connect their bank accounts and get their share of
-  each card payment straight away ([ADR-0028](adr/0028-business-branches-and-split-payments.md)). In test mode
-  Paystack refused to add their accounts ("Sorry, We cannot add subaccount at the moment"). Until then businesses
-  are paid weekly, as before. On the `phone-test` server, which has no Paystack key, the whole flow works with
-  pretend banks.
-- [ ] **Create a Google Cloud and Firebase project with billing, and get Paystack test keys.** Then I deploy a
-  staging version that works anywhere, not just on your Wi-Fi.
+- [ ] **Activate your Paystack business** (last known in November: not activated). Live payments need it, and so
+  do businesses that want their share of each card payment straight away
+  ([ADR-0028](adr/0028-business-branches-and-split-payments.md)): in test mode Paystack refused to add their accounts
+  ("Sorry, We cannot add subaccount at the moment"). Until then businesses are paid weekly, as before. On the
+  `phone-test` server, which has no Paystack key, the whole flow works with pretend banks.
+- [ ] **Make one test payment in the online tester app** (Paystack's test card). When the "Return to the Yummy
+  Chops app" page shows, wait a minute before going back to the app, and tell me roughly when you paid. I'll check in
+  the server's log that Paystack's own confirmation (its webhook) marked it paid: so far the online test payments
+  were confirmed by the app asking, and the only webhook that came in was for a payment the server did not know
+  (most likely one made from this computer's Paystack test).
+  This is the last payment check before live payments.
+- [ ] **Publish terms of service, a refund policy, a delivery policy and the business address.** The help centre
+  still says "Full terms will be published before launch", and Paystack's merchant terms require all of these on
+  the website (the privacy policy and the customer care email are already there).
+- [x] **Google Cloud and Firebase project with billing, and Paystack test keys (25 Nov).** The online test server
+  (`yummy-chops-dev`, [DEPLOYMENT.md](DEPLOYMENT.md) section 8) runs the API and Yummy on Cloud Run with Paystack
+  test mode; testers download the apps at https://yummy-chops-dev.web.app.
 - [x] **Gemini key for Yummy (22 Nov).** A Google AI Studio key, for testing only. It lives in the git-ignored
   `services/agents/.env`.
 - [x] **Yummy runs on Vertex AI (25 Nov).** On the online test server Gemini (`gemini-3.5-flash`) is billed to the
@@ -34,15 +46,18 @@ Saved on 17 Nov 2026 to do later. Tick each one off as you go.
   refuses an AI Studio key. Yummy on this computer uses Vertex AI too (`LLM_BACKEND=vertex` in the git-ignored
   `services/agents/.env`, with your gcloud sign-in). The AI Studio key (its prepaid credit ran out on 25 Nov) is no
   longer used anywhere and can be deleted.
-- [ ] **Add a Google Maps key** for real addresses and routes.
+- [x] **Google Maps keys for the online test server.** The API has a server key for addresses and routes (Secret
+  Manager, `google-maps-server-key`), and the tester apps an Android key (in the git-ignored `.env.online`).
+  Production needs its own restricted keys and a billing budget.
 - [ ] **Line up a pilot:** 3–5 restaurants and 5 riders in one area, for example Lekki. Simulated on 22 Nov with
   pretend shops, riders and customers: 30 of 30 orders delivered, no server errors and the money balanced
   ([PILOT_SIMULATION.md](PILOT_SIMULATION.md)).
 - [ ] **Confirm the prices set as defaults** (Plus at ₦1,500 for 30 days, fees, points), and arrange the legal
   reviews (privacy notice, wallet, terms).
-- [ ] **Open Google Play and Apple developer accounts.** The apps now use your new red chef's-hat icon and the
-  Yummy247 logo (24 Nov, [ADR-0029](adr/0029-new-logo-and-app-icon.md)); the icon picture is 1190 pixels, big
-  enough for both stores' listings.
+- [ ] **Open Google Play and Apple developer accounts.** Google Play: your organisation account is open; the
+  listing waits until you finish changing the apps (11 Dec). Apple: not opened as far as I know. The apps use your
+  red chef's-hat icon and the Yummy247 logo (24 Nov, [ADR-0029](adr/0029-new-logo-and-app-icon.md)); the icon
+  picture is 1190 pixels, big enough for both stores' listings.
 - [ ] **WhatsApp ordering is still off.** When you're ready, it needs a Meta business account, verification and
   approval of Meta's message charges.
 - [x] **Plus minimum basket** for supermarkets and market shoppers: **₦3,000**, the same as food (decided 22 Nov).
