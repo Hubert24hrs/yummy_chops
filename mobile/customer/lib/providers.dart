@@ -157,7 +157,9 @@ const ordersRefreshInterval = Duration(seconds: 10);
 /// after a checkout, every [ordersRefreshInterval] while one is in progress, and on pull-to-refresh.
 final myOrdersProvider = FutureProvider<List<Order>>((ref) async {
   final orders = await ref.watch(apiProvider).myOrders();
-  if (orders.any((o) => activeOrderStatuses.contains(o.status))) {
+  // Read again while this read was waiting (the tab showing, a checkout, pull-to-refresh): the newer read keeps the
+  // list up to date, and a timer started here would fire on a provider that is gone.
+  if (ref.mounted && orders.any((o) => activeOrderStatuses.contains(o.status))) {
     final timer = Timer(ordersRefreshInterval, ref.invalidateSelf);
     ref.onDispose(timer.cancel);
   }

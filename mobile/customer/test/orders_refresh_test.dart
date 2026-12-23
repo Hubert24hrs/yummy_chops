@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,7 +25,51 @@ class _MovingOrderApi extends GudMealApi {
   }
 }
 
+/// The first read of the orders list waits until the test answers it; later reads answer at once.
+class _SlowFirstReadApi extends GudMealApi {
+  _SlowFirstReadApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
+  final firstRead = Completer<List<Order>>();
+  int reads = 0;
+
+  @override
+  Future<List<Order>> myOrders() {
+    reads++;
+    if (reads == 1) return firstRead.future;
+    return Future.value([const Order(id: 'o1', shortCode: 'YWGAZW', status: 'completed', restaurantName: 'Jollof Junction')]);
+  }
+}
+
 void main() {
+  test('a read that finishes after the list was read again leaves no timer behind', () {
+    // Found in the browser build: the Orders tab, a checkout or pull-to-refresh read the list again while the
+    // last read was still waiting. When that read came back with an order in progress, it started its refresh
+    // timer on a provider that was already gone, and ten seconds later the timer threw "Cannot use the Ref of
+    // myOrdersProvider after it has been disposed".
+    fakeAsync((time) {
+      final api = _SlowFirstReadApi();
+      final container = ProviderContainer(overrides: [apiProvider.overrideWithValue(api)]);
+      addTearDown(container.dispose);
+      final sub = container.listen(myOrdersProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      time.flushMicrotasks();
+      expect(api.reads, 1);
+      container.invalidate(myOrdersProvider);
+      container.read(myOrdersProvider); // the list is read again now, as the Orders tab does when it shows
+      time.flushMicrotasks();
+      expect(api.reads, 2);
+      expect(container.read(myOrdersProvider).value?.single.status, 'completed');
+
+      api.firstRead.complete([const Order(id: 'o1', shortCode: 'YWGAZW', status: 'paid', restaurantName: 'Jollof Junction')]);
+      time.flushMicrotasks();
+      time.elapse(ordersRefreshInterval * 3);
+      time.flushMicrotasks();
+      // The late answer changes nothing: no error, no extra reads, and the newer list stays.
+      expect(api.reads, 2);
+      expect(container.read(myOrdersProvider).value?.single.status, 'completed');
+    });
+  });
+
   test('an order in progress keeps its status up to date in the list', () {
     fakeAsync((time) {
       final api = _MovingOrderApi(['pending_payment', 'paid', 'in_transit', 'completed']);
