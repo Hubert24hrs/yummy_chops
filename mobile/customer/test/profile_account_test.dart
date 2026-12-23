@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,12 +37,14 @@ class _Api extends MapsApi {
 
 /// The API's answer to DELETE /v1/me: null deletes, an exception refuses.
 class _DeletingApi extends _Api {
-  ApiException? refuse;
+  Object? refuse;
+  Completer<void>? hold; // keeps the server "working" until the test completes it
   int deletes = 0;
 
   @override
   Future<void> deleteAccount() async {
     deletes++;
+    if (hold != null) await hold!.future;
     if (refuse != null) throw refuse!;
   }
 }
@@ -239,6 +243,38 @@ void main() {
       expect(api.deletes, 1);
       expect(auth.currentUser?.uid, isNot('u-ada'));
       expect(find.text('Your account has been deleted.'), findsOneWidget);
+    });
+
+    testWidgets('says it is deleting while the server works, and a second tap cannot start another', (tester) async {
+      final auth = FakeAuthRepository(_ada);
+      final api = _DeletingApi()..hold = Completer<void>();
+      await _pumpProfile(tester, auth, api: api, agents: _Agents());
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Deleting your account…'), findsOneWidget);
+      await tester.tap(find.text('Deleting your account…'), warnIfMissed: false); // the barrier swallows taps
+      await tester.pump();
+      expect(find.text('Deleting your account…'), findsOneWidget);
+      expect(api.deletes, 1);
+
+      api.hold!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Deleting your account…'), findsNothing);
+      expect(auth.currentUser?.uid, isNot('u-ada'));
+    });
+
+    testWidgets('a lost connection closes the message and asks to try again', (tester) async {
+      final auth = FakeAuthRepository(_ada);
+      final api = _DeletingApi()..refuse = Exception('no route to host');
+      await _pumpProfile(tester, auth, api: api);
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deleting your account…'), findsNothing);
+      expect(find.textContaining('Check your internet connection'), findsOneWidget);
+      expect(auth.currentUser?.uid, 'u-ada');
     });
 
     testWidgets("shows the API's reason when it refuses, and stays signed in", (tester) async {

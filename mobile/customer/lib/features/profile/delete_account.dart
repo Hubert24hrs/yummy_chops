@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
@@ -43,24 +45,50 @@ Future<void> deleteMyAccount(BuildContext context, WidgetRef ref) async {
   if (confirmed != true || !context.mounted) return;
 
   final messenger = ScaffoldMessenger.of(context);
+  // Deleting can take several seconds on the server: show that it is working, and block a second tap.
+  final navigator = Navigator.of(context, rootNavigator: true);
+  unawaited(showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const PopScope(canPop: false, child: _DeletingDialog()),
+  ));
   try {
     // Conversations with Yummy live in the assistant's own service; a failure there must not block the rest.
     try {
       await ref.read(agentsApiProvider).deleteAllThreads();
     } catch (_) {}
     await ref.read(apiProvider).deleteAccount();
-  } on ApiException catch (e) {
+  } catch (e) {
+    navigator.pop(); // the "Deleting…" message
     if (!context.mounted) return;
+    // A refusal carries the API's reason; anything else is most likely the connection.
+    final reason = e is ApiException ? e.message : 'Check your internet connection and try again.';
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text("We couldn't delete your account"),
-        content: Text(e.message),
+        content: Text(reason),
         actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('OK'))],
       ),
     );
     return;
   }
+  navigator.pop(); // the "Deleting…" message
   await signOutOfProfile(ref);
   messenger.showSnackBar(const SnackBar(content: Text('Your account has been deleted.')));
+}
+
+class _DeletingDialog extends StatelessWidget {
+  const _DeletingDialog();
+
+  @override
+  Widget build(BuildContext context) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3)),
+            SizedBox(width: 20),
+            Expanded(child: Text('Deleting your account…')),
+          ],
+        ),
+      );
 }
