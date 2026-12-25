@@ -62,6 +62,8 @@ WATCH = "watch"  # who opened an alert that nobody opened
 STILL_FAR = 0.8
 #: A refund the provider has not finished in this time is looked at by a person.
 REFUND_TAKES = timedelta(hours=1)
+#: One that finance has to agree to and has not decided about in this time: a customer waits for it.
+REFUND_DECIDED = timedelta(days=1)
 #: The same report of a rider reaches the customer again after this long.
 SAY_AGAIN = 300
 RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
@@ -512,6 +514,10 @@ class OrderWatch:
                                 RefundRecord.status == "processing",
                                 RefundRecord.created_at < now - REFUND_TAKES,
                             ),
+                            and_(
+                                RefundRecord.status == "requested",
+                                RefundRecord.created_at < now - REFUND_DECIDED,
+                            ),
                         )
                     )
                     .limit(500)
@@ -527,6 +533,7 @@ class OrderWatch:
             order = orders.get(r.order_id)
             which = f"order {order.short_code}" if order else "an order"
             what = {
+                "requested": "has waited for a decision for more than a day. Decide about it on the Refunds page",
                 "failed": "could not be paid out. Try it again on the Refunds page",
                 "needs_attention": "waits for the customer's bank details",
             }.get(r.status, "has been on its way for more than an hour. Check it with the payment provider")
@@ -537,7 +544,9 @@ class OrderWatch:
                 "refund_waiting",
                 "A refund is waiting",
                 f"The refund of {format_naira(r.amount_kobo)} for {which} {what}.",
-                since=r.decided_at or r.created_at,
+                since=r.created_at + REFUND_DECIDED
+                if r.status == "requested"
+                else r.decided_at or r.created_at,
                 now=now,
                 order=order,
             )

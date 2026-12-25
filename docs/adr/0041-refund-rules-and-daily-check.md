@@ -37,7 +37,7 @@ left, part by part and item by item.
 
 **2. The team gets a proposal, not an empty box.** `GET /v1/admin/orders/{id}/refund-proposal` says what the rules give for a
 reason and for the items that are ticked. Another amount is possible, up to what is left; then finance decides, never the
-person who asked.
+person who asked. What has waited for that decision for a day becomes an alert (`refund_waiting`), like a refund that failed.
 
 **3. A refund is done when the provider says so.** The customer reads and hears each step: being checked, on its way (how much and
 where to), needs your bank details, paid back, not approved. Nobody can mark one as made: the provider is asked first and its answer

@@ -3,7 +3,7 @@ while they wait, and what happens when the bank, the provider or the amount gets
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -696,3 +696,29 @@ async def test_a_refund_on_record_holds_its_amount_until_it_is_decided(flow, cli
         assert await container.payments._refundable(s, payment) == 1_000
     left = (await proposal(client, order["id"])).json()
     assert left["left_kobo"] == 1_000
+
+
+async def test_a_refund_nobody_decides_about_comes_up_again(flow, client, container):
+    """The customer reads 'We are looking at it': that must not stay so because finance forgot."""
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    await ask(client, order["id"], reason_code="quality", lines=[{"line": 0, "quantity": 1}])
+    [row] = await mine(client, order["id"])
+    assert row["status"] == "reviewing"
+
+    async def asked(ago: timedelta) -> None:
+        async with container.db.transaction() as s:
+            rec = await s.get(RefundRecord, row["id"])
+            rec.created_at = datetime.now(UTC) - ago
+
+    await asked(timedelta(hours=23))
+    await flow.sweep()
+    assert "refund_waiting" not in await flow.alerts("finance")
+    await asked(timedelta(hours=25))
+    await flow.sweep()
+    alert = (await flow.alerts("finance"))["refund_waiting"]
+    assert alert["order_id"] == order["id"] and "Decide about it on the Refunds page" in alert["text"]
+    assert "refund_waiting" not in await flow.alerts("support")  # it is about money
+    assert (await decide(client, row["id"])).status_code == 200
+    await flow.sweep()
+    assert "refund_waiting" not in await flow.alerts("finance")
