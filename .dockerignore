@@ -22,3 +22,5 @@ mobile
 services
 firebase/*
 !firebase/package.json
+# The owner's sheet with real details (private)
+owner-data

@@ -67,6 +67,10 @@ if [[ "$ENVIRONMENT" == "development" ]]; then
   DEMO_ENV="SEED_DEMO_DATA=true,DEMO_SHOPS_ALWAYS_OPEN=true,DEMO_SHOP_AUTOPILOT=true"
 fi
 
+# How customers reach the team: real numbers only; the apps show an empty one as "coming soon". They are listed here
+# because --set-env-vars replaces every setting on each deploy (the hours have a default in the API's config.py).
+SUPPORT_ENV="SUPPORT_PHONE=${SUPPORT_PHONE:-};SUPPORT_WHATSAPP=${SUPPORT_WHATSAPP:-}${SUPPORT_HOURS:+;SUPPORT_HOURS=$SUPPORT_HOURS}"
+
 echo "==> Deploying gudmeal-api ($ENVIRONMENT, min=$MIN max=$MAX)"
 gcloud run deploy gudmeal-api --project "$PROJECT" --region "$REGION" \
   --image "$IMG/gudmeal-api:$TAG" \
@@ -76,7 +80,7 @@ gcloud run deploy gudmeal-api --project "$PROJECT" --region "$REGION" \
   --set-cloudsql-instances "$SQL" \
   --allow-unauthenticated \
   --set-env-vars "ENVIRONMENT=$ENVIRONMENT,DATA_BACKEND=firestore,FILE_STORE=gcs,STORAGE_BUCKET=$STORAGE_BUCKET,$DEMO_ENV,GCP_PROJECT_ID=$PROJECT,FIREBASE_PROJECT_ID=$PROJECT,EVENT_BUS=pubsub,TASK_QUEUE=cloudtasks,NOTIFIER=fcm,INTERNAL_AUTH_MODE=oidc,CLOUD_TASKS_LOCATION=$REGION,CLOUD_TASKS_SERVICE_ACCOUNT=gudmeal-tasks@$PROJECT.iam.gserviceaccount.com,INTERNAL_OIDC_AUDIENCE=$API_URL,PUBLIC_BASE_URL=$API_URL,APP_CHECK_ENFORCED=$([ "$ENVIRONMENT" = production ] && echo true || echo false),AGENTS_BASE_URL=$AGENTS_URL,PUBLIC_WEB_URL=$WEB_URL,PAYMENT_CALLBACK_URL=$WEB_URL/checkout/callback,$WHATSAPP_ENV" \
-  --set-env-vars "^;^INTERNAL_OIDC_SERVICE_ACCOUNTS=[\"gudmeal-tasks@$PROJECT.iam.gserviceaccount.com\"];TRUSTED_SERVICE_ACCOUNTS=[\"gudmeal-agents@$PROJECT.iam.gserviceaccount.com\"];CORS_ORIGINS=$SITES" \
+  --set-env-vars "^;^INTERNAL_OIDC_SERVICE_ACCOUNTS=[\"gudmeal-tasks@$PROJECT.iam.gserviceaccount.com\"];TRUSTED_SERVICE_ACCOUNTS=[\"gudmeal-agents@$PROJECT.iam.gserviceaccount.com\"];CORS_ORIGINS=$SITES;$SUPPORT_ENV" \
   --set-secrets "DATABASE_URL=api-database-url:latest,PAYSTACK_SECRET_KEY=paystack-secret-key:latest,CODE_PEPPER=api-code-pepper:latest,CHANNEL_TOKEN_SECRET=channel-token-secret:latest$WHATSAPP_SECRETS$MAPS_SECRET"
 
 echo "==> Deploying gudmeal-agents"

@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import SecretStr
 
-from conftest import auth
+from conftest import ADDRESS, auth
 from gudmeal_api.domain.whatsapp import signature
 from gudmeal_api.errors import Unauthenticated
 from gudmeal_api.services.whatsapp import SANDBOX_APP_SECRET, TASK_WHATSAPP_MESSAGE, AgentsError
@@ -380,6 +380,26 @@ async def test_cloud_api_sender_and_the_local_simulator(client, container):
     assert "connect your Yummy Chops account" in convo[1]["text"]["body"]
 
 
+async def test_a_saved_address_without_a_number_gets_the_whatsapp_one(client, container):
+    agents = enable(container)
+    await link(client, container)
+    await say(client, container, ADA_PHONE, text="hello")
+    assert "delivery_address" not in agents.calls[-1][2]  # nothing saved or shared yet
+
+    home = {**ADDRESS, "contact_phone": None}
+    saved = (await client.post("/v1/me/addresses", json=home, headers=auth("customer"))).json()
+    await say(client, container, ADA_PHONE, text="rice for 2 under 8000")
+    address = agents.calls[-1][2]["delivery_address"]
+    assert address["line1"] == ADDRESS["line1"] and address["contact_phone"] == f"+{ADA_PHONE}"
+
+    # A number saved with the address (somebody else's, at the door) stays.
+    await client.delete(f"/v1/me/addresses/{saved['id']}", headers=auth("customer"))
+    home["contact_phone"] = "+2348031112222"
+    await client.post("/v1/me/addresses", json=home, headers=auth("customer"))
+    await say(client, container, ADA_PHONE, text="and some drinks")
+    assert agents.calls[-1][2]["delivery_address"]["contact_phone"] == "+2348031112222"
+
+
 async def test_shared_locations_become_the_delivery_address(client, container):
     agents = enable(container)
     await link(client, container)
@@ -423,6 +443,9 @@ async def test_shared_locations_become_the_delivery_address(client, container):
     address = agents.calls[-1][2]["delivery_address"]
     assert address["city"] == "Enugu" and address["location"] == {"lat": 6.4473, "lng": 7.5214}
     assert address["line1"] == "Independence Layout"
+    # The rider calls the number the customer is writing from: a location shared on WhatsApp has none of its own, and
+    # the order was refused for the lack of one (audit of 24 December 2026).
+    assert address["contact_phone"] == f"+{ADA_PHONE}"
     r = await client.post(
         f"/v1/dev/whatsapp/{ADA_PHONE}/send",
         json={"latitude": 6.4478, "longitude": 3.4723, "place": "Lekki Phase 1"},

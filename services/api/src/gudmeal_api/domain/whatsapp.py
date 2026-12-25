@@ -148,9 +148,9 @@ def parse_webhook(body: dict[str, Any]) -> list[Inbound]:
 CITY_CENTRES = {"Lagos": (6.5244, 3.3792), "Enugu": (6.4584, 7.5464)}
 
 
-def shared_location_address(location: dict[str, Any]) -> dict[str, Any]:
-    """A location the customer shared on WhatsApp, as the delivery address Yummy plans and quotes with.
-    The API still checks that the point is inside a delivery zone."""
+def shared_location_address(location: dict[str, Any], wa_id: str) -> dict[str, Any]:
+    """A location the customer shared on WhatsApp, as the delivery address Yummy plans and quotes with; the rider calls the
+    number they write from. The API still checks that the point is inside a delivery zone."""
     lat, lng = float(location["lat"]), float(location["lng"])
     city = min(CITY_CENTRES, key=lambda c: (CITY_CENTRES[c][0] - lat) ** 2 + (CITY_CENTRES[c][1] - lng) ** 2)
     label = str(location.get("name") or "").strip()
@@ -162,6 +162,7 @@ def shared_location_address(location: dict[str, Any]) -> dict[str, Any]:
         "city": city,
         "state": city,
         "location": {"lat": lat, "lng": lng},
+        "contact_phone": f"+{wa_id}",
     }
 
 

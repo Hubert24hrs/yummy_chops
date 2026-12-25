@@ -115,6 +115,8 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], TransitionRule] = {
     (S.REFUND_PENDING, S.REFUNDED): _rule(A.SYSTEM),
     (S.REFUND_PENDING, S.PARTIALLY_REFUNDED): _rule(A.SYSTEM),
     (S.REFUND_PENDING, S.COMPLETED): _rule(A.STAFF),  # refund rejected after completion
+    # Refund rejected before the order was ever completed: staff decide what happens to it.
+    (S.REFUND_PENDING, S.DISPUTED): _rule(A.STAFF),
     (S.PARTIALLY_REFUNDED, S.DISPUTED): _rule(A.CUSTOMER, A.STAFF, reason_for=(A.CUSTOMER, A.STAFF)),
     (S.PARTIALLY_REFUNDED, S.REFUND_PENDING): _rule(A.STAFF, A.SYSTEM),
     # Unpaid pay-on-delivery orders are cancelled, not refunded (no money moved). OrderService refuses these

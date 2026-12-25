@@ -12,9 +12,8 @@ from pydantic import BaseModel, Field
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
 from ...domain.order_state import OrderStatus
 from ...domain.pricing import PricingConfig
-from ...errors import Conflict, ValidationFailed
 from ...security.rbac import Permission, require
-from ...services.admin import FlagInput, RolesInput
+from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.cash import PayOnDeliveryBlockInput, RemittanceInput
 from ...services.engagement import TicketResolution
 from ...services.rider_kyc import KycDecisionInput
@@ -46,12 +45,21 @@ class RefundDecisionInput(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class RefundOutcomeInput(BaseModel):
+    made: bool
+    note: str = Field(max_length=500)
+
+
 class StatusInput(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 
 
 class RestaurantStatusInput(StatusInput):
     status: RestaurantStatus
+
+
+class CommissionInput(StatusInput):
+    commission_bps: int | None = Field(ge=0, le=5_000)  # None: the commission of the price settings
 
 
 class RiderStatusInput(StatusInput):
@@ -157,6 +165,13 @@ async def restaurant_status(
     await c.admin.set_restaurant_status(principal, restaurant_id, data.status, data.reason)
 
 
+@router.put("/restaurants/{restaurant_id}/commission", status_code=204)
+async def restaurant_commission(
+    restaurant_id: str, data: CommissionInput, c: Ctr, principal: CurrentPrincipal
+) -> None:
+    await c.admin.set_commission(principal, restaurant_id, data.commission_bps, data.reason)
+
+
 @router.get("/riders")
 async def riders(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.admin.list_riders(principal)
@@ -216,6 +231,14 @@ async def refund_decision(
 async def retry_refund(refund_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
     """Send a refund that failed at the payment provider again (finance)."""
     return await c.payments.retry_refund(principal, refund_id)
+
+
+@router.post("/refunds/{refund_id}/outcome")
+async def refund_outcome(
+    refund_id: str, data: RefundOutcomeInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """How a refund the provider never settled turned out, looked up in the provider's dashboard (finance)."""
+    return await c.payments.settle_unanswered_refund(principal, refund_id, made=data.made, note=data.note)
 
 
 @router.get("/payments")
@@ -319,12 +342,12 @@ async def put_pricing(data: PricingConfig, c: Ctr, principal: CurrentPrincipal) 
 @router.get("/flags")
 async def flags(c: Ctr, principal: CurrentPrincipal) -> Any:
     require(principal, Permission.CONFIG_READ)
-    return await c.repos.list_feature_flags()
+    return await c.switches.all()
 
 
 @router.put("/flags/{key}")
-async def set_flag(key: str, data: FlagInput, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.admin.set_flag(principal, key, data)
+async def set_flag(key: str, data: SwitchInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.admin.set_switch(principal, key, data)
 
 
 @router.get("/audit")
@@ -347,57 +370,27 @@ async def tickets(c: Ctr, principal: CurrentPrincipal, status: str | None = None
     return await c.support.list(principal, status)
 
 
+@router.get("/emergencies")
+async def emergencies(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Riders' emergency alerts that are still open. Every Command Centre page asks for these."""
+    return await c.support.emergencies(principal)
+
+
 @router.patch("/support/tickets/{ticket_id}")
 async def resolve_ticket(ticket_id: str, data: TicketResolution, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.support.resolve(principal, ticket_id, data)
 
 
 @router.get("/vouchers")
-async def vouchers(c: Ctr, principal: CurrentPrincipal) -> Any:
-    require(principal, Permission.PROMOTIONS_MANAGE)
-    return await c.repos.vouchers.find(limit=500)
+async def promo_codes(c: Ctr, principal: CurrentPrincipal) -> list[Voucher]:
+    return await c.admin.promo_codes(principal)
 
 
-class VoucherInput(BaseModel):
-    """What the Command Centre may set on a campaign voucher: not its use count, owner or origin."""
-
-    description: str = Field(default="", max_length=300)
-    kind: Literal["percent", "fixed"]
-    value: int = Field(gt=0)  # bps for percent, kobo for fixed
-    max_discount_kobo: int | None = Field(default=None, gt=0)
-    target: Literal["subtotal", "delivery_fee"] = "subtotal"
-    min_subtotal_kobo: int = Field(default=0, ge=0)
-    funded_by: Literal["platform", "restaurant"] = "platform"
-    restaurant_id: str | None = Field(default=None, max_length=64)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
-    usage_limit: int | None = Field(default=None, gt=0)
-    per_customer_limit: int = Field(default=1, gt=0)
-    is_active: bool = True
+@router.get("/vouchers/shops")
+async def promo_code_shops(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, str]]:
+    return await c.admin.promo_code_shops(principal)
 
 
 @router.put("/vouchers/{code}")
-async def upsert_voucher(code: str, data: VoucherInput, c: Ctr, principal: CurrentPrincipal) -> Voucher:
-    require(principal, Permission.PROMOTIONS_MANAGE)
-    existing = await c.repos.vouchers.get(code.upper())
-    if existing is not None and (existing.customer_id or existing.source != "campaign"):
-        raise Conflict("That code is a customer's personal voucher. Choose another code.")
-    if data.funded_by == "restaurant" and not data.restaurant_id:
-        raise ValidationFailed("A voucher the shop pays for needs the shop (restaurant_id).")
-    voucher = Voucher.model_validate(
-        {
-            **data.model_dump(),
-            "code": code.upper(),
-            "used_count": existing.used_count if existing else 0,
-        }
-    )
-    await c.repos.vouchers.save(voucher)
-    await c.audit.record(
-        actor_id=principal.uid,
-        actor_roles=principal.audit_roles(),
-        action="voucher.saved",
-        resource_type="voucher",
-        resource_id=voucher.code,
-        details=voucher.model_dump(mode="json"),
-    )
-    return voucher
+async def save_promo_code(code: str, data: PromoCodeInput, c: Ctr, principal: CurrentPrincipal) -> Voucher:
+    return await c.admin.save_promo_code(principal, code, data)

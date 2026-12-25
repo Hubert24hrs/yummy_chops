@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+from ..domain.allergens import found_in
 from ..domain.geo import haversine_km
 from ..domain.growth import PlusConfig, membership_active
-from ..domain.hours import is_open
+from ..domain.hours import is_open, scheduled_start
 from ..domain.models import (
     Fulfillment,
     OptionGroup,
@@ -15,6 +17,7 @@ from ..domain.models import (
     QuoteRequest,
     Restaurant,
     RestaurantStatus,
+    Vertical,
     Voucher,
 )
 from ..domain.pricing import (
@@ -37,6 +40,7 @@ from ..maps import MapsService, RouteEstimate
 from ..maps.models import shop_delivers_to
 from ..repositories import Repositories
 from ..security.rbac import Principal
+from .switches import PHARMACIES, Switches
 
 MAX_SCHEDULE_AHEAD = timedelta(days=7)
 MIN_SCHEDULE_LEAD = timedelta(minutes=30)
@@ -55,9 +59,15 @@ def quoted_route(quote: Quote) -> RouteEstimate | None:
 
 class QuoteService:
     def __init__(
-        self, repos: Repositories, *, ttl_seconds: int = 600, maps: MapsService | None = None
+        self,
+        repos: Repositories,
+        switches: Switches,
+        *,
+        ttl_seconds: int = 600,
+        maps: MapsService | None = None,
     ) -> None:
         self.repos = repos
+        self.switches = switches
         self.ttl = timedelta(seconds=ttl_seconds)
         self.maps = maps or MapsService(None)
 
@@ -127,6 +137,8 @@ class QuoteService:
         restaurant = await self.repos.restaurants.get(req.restaurant_id)
         if restaurant is None:
             raise NotFound("Restaurant not found")
+        if restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
+            raise RestaurantUnavailable("Pharmacies are not open on Yummy Chops yet")
         target = self._check_availability(restaurant, req, now)
 
         item_ids = [ln.item_id for ln in req.lines]
@@ -201,6 +213,10 @@ class QuoteService:
             req, customer_id=principal.uid, now=now
         )
         cfg = await self.repos.get_pricing_config()
+        lead = timedelta(minutes=eta)
+        start = (
+            now if req.scheduled_for is None else scheduled_start(restaurant.opening_hours, target, lead, now)
+        )
         quote = Quote(
             id=uuid.uuid4().hex,
             customer_id=principal.uid,
@@ -216,15 +232,27 @@ class QuoteService:
             road_distance_km=route.distance_km if route else None,
             route_source=route.source if route else None,
             eta_minutes=eta,
-            estimated_delivery_at=target + timedelta(minutes=eta),
+            estimated_delivery_at=max(target, start + lead),
             scheduled_for=req.scheduled_for,
             pricing_version=cfg.version,
             menu_fingerprint=menu_fingerprint(priced),
             created_at=now,
             expires_at=now + self.ttl,
+            allergy_warnings=await self._allergy_warnings(principal.uid, req, restaurant),
         )
         await self.repos.quotes.create(quote)
         return quote
+
+    async def _allergy_warnings(
+        self, customer_id: str, req: QuoteRequest, restaurant: Restaurant
+    ) -> list[dict[str, Any]]:
+        profile = await self.repos.customers.get(customer_id)
+        if profile is None or not profile.allergens:
+            return []
+        items = await self.repos.items.get_many([ln.item_id for ln in req.lines])
+        food = restaurant.vertical in (Vertical.FOOD, Vertical.GROCERY, Vertical.MARKET)
+        found = {i.name: found_in(profile.allergens, i, read_text=food) for i in items.values()}
+        return [{"item": name, "allergies": words} for name, words in found.items() if words]
 
     async def get_quote(self, principal: Principal, quote_id: str) -> Quote:
         quote = await self.repos.quotes.get(quote_id)

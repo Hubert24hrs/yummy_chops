@@ -23,13 +23,8 @@ from ..domain.models import (
     Voucher,
 )
 from ..domain.money import naira
-from ..domain.pricing import ZoneConfig
 from ..repositories import Repositories
 from ..services.catalog import search_keywords
-
-ENUGU_ZONE = ZoneConfig(
-    id="enugu", name="Enugu", city="enugu", center=GeoPoint(lat=6.4550, lng=7.5150), radius_km=15
-)
 
 Menu = tuple[list[MenuCategory], list[MenuItem], list[OptionGroup]]
 

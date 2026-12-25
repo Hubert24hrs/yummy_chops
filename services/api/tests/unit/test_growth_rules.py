@@ -168,6 +168,6 @@ class TestPointsAndCodes:
     def test_codes(self):
         assert re.match(REFERRAL_PATTERN, referral_code_for("Ada Obi"))
         assert referral_code_for("Ada Obi").startswith("ADAO")
-        assert referral_code_for("李").startswith("GUD")
+        assert referral_code_for("李").startswith("YUM")
         assert re.match(GROUP_CODE_PATTERN, new_code(6))
         assert normalise_code(" ada-7k2p ") == "ADA7K2P"

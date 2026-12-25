@@ -29,6 +29,7 @@ from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
 from .cash import CashService
 from .payments import PaymentService
+from .switches import WALLET_TOPUPS, Switches
 
 MIN_SELLER_PAYOUT_KOBO = 100_000  # ₦1,000
 
@@ -74,6 +75,7 @@ class WalletService:
         ledger: LedgerService,
         payments: PaymentService,
         cash: CashService,
+        switches: Switches,
         enabled: bool = True,
         min_topup_kobo: int = 50_000,
         max_topup_kobo: int = 10_000_000,
@@ -84,6 +86,7 @@ class WalletService:
         self.ledger = ledger
         self.payments = payments
         self.cash = cash
+        self.switches = switches
         self.enabled = enabled
         self.min_topup = min_topup_kobo
         self.max_topup = max_topup_kobo
@@ -95,6 +98,10 @@ class WalletService:
             "max_topup_kobo": self.max_topup,
             "max_balance_kobo": self.max_balance,
         }
+
+    async def topups_open(self) -> bool:
+        """Whether customers can add money. What is in a wallet can be spent either way."""
+        return self.enabled and await self.switches.on(WALLET_TOPUPS)
 
     async def balance(self, uid: str) -> int:
         async with self.db.session() as s:
@@ -111,6 +118,7 @@ class WalletService:
             "balance_kobo": balance,
             "currency": "NGN",
             "enabled": self.enabled,
+            "topups": await self.topups_open(),
             "limits": self.limits(),
             "refund_to_wallet": bool(profile and profile.refund_to_wallet),
             "transactions": statement,
@@ -126,6 +134,10 @@ class WalletService:
     ) -> dict[str, Any]:
         if not self.enabled:
             raise ValidationFailed("The Yummy Chops wallet is not available right now")
+        if not await self.topups_open():
+            raise ValidationFailed(
+                "You can't add money to your wallet yet. Please pay for your order directly."
+            )
         if amount_kobo < self.min_topup or amount_kobo > self.max_topup:
             raise ValidationFailed(
                 f"Top up between {format_naira(self.min_topup)} and {format_naira(self.max_topup)}",
@@ -165,6 +177,7 @@ class WalletService:
         total = order.breakdown.total_kobo
         balance = await self.balance(principal.uid) if self.enabled else 0
         short = max(0, total - balance)
+        top_up = await self.topups_open()
         cash_ok, cash_reason = await self.cash.pay_on_delivery_status(principal, order)
         return {
             "order_id": order.id,
@@ -189,6 +202,8 @@ class WalletService:
                         "The wallet is not available right now"
                         if not self.enabled
                         else f"Top up {format_naira(short)} to pay with your wallet"
+                        if top_up
+                        else f"Your wallet is {format_naira(short)} short"
                     ),
                 },
                 {

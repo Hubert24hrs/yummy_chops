@@ -10,9 +10,10 @@ from sqlalchemy import text
 from ...domain import places
 from ...domain.cities import CITIES
 from ...domain.geo import GeoPoint
-from ...domain.pricing import cod_limit
+from ...domain.pricing import cod_fee_in_words, cod_limit, fees_in_words
 from ...errors import NotFound, ServiceUnavailable, ValidationFailed
 from ...services.catalog import RestaurantCard, RestaurantDetail
+from ...services.switches import PAY_ON_DELIVERY
 from ..deps import Ctr
 
 router = APIRouter(prefix="/v1", tags=["public"])
@@ -125,7 +126,7 @@ async def cuisines(c: Ctr, vertical: MerchantVertical | None = None) -> list[dic
 async def services(c: Ctr, city: Annotated[str | None, Query(max_length=30)] = None) -> list[dict[str, Any]]:
     """Yummy Chops' services (Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff, Package
     Delivery) and their availability."""
-    return await c.catalog.services(city=city)
+    return await c.catalog.services(city=city, interstate=await c.waybills.bookable())
 
 
 @router.get("/services/{vertical}/categories")
@@ -164,7 +165,7 @@ async def cities() -> list[dict[str, Any]]:
 @router.get("/config/public")
 async def public_config(c: Ctr) -> dict[str, Any]:
     cfg = await c.repos.get_pricing_config()
-    flags = await c.repos.list_feature_flags()
+    switches = {key: s["enabled"] for key, s in (await c.switches.all()).items()}
     support = c.settings.support_contacts()
     return {
         "currency": "NGN",
@@ -179,18 +180,26 @@ async def public_config(c: Ctr) -> dict[str, Any]:
             for z in cfg.zones
             if z.is_active
         ],
-        "features": {k: bool(v.get("enabled")) for k, v in flags.items()},
+        "features": switches,
         "payment_providers": sorted(c.providers),
-        "wallet": {"enabled": c.settings.wallet_enabled, **c.wallet.limits()},
+        "wallet": {
+            "enabled": c.settings.wallet_enabled,
+            "topups": await c.wallet.topups_open(),
+            **c.wallet.limits(),
+        },
         "pay_on_delivery": {
-            "enabled": c.settings.pay_on_delivery_enabled
-            and flags.get("pay_on_delivery", {}).get("enabled", True),
-            "max_order_kobo": c.settings.pay_on_delivery_max_kobo,
+            "enabled": c.settings.pay_on_delivery_enabled and switches[PAY_ON_DELIVERY],
+            "max_order_kobo": min(c.settings.pay_on_delivery_max_kobo, c.settings.rider_cash_limit_kobo),
         },
         "cash_on_delivery": {
             "max_kobo": cod_limit(cfg, c.settings.rider_cash_limit_kobo),
             "fee_bps": cfg.parcel.cod_fee_bps,
+            "fee_text": cod_fee_in_words(cfg),
         },
+        "fees_text": fees_in_words(cfg),
+        # True on a server filled with the invented demo shops (never staging or production): the website keeps them
+        # out of search engines, and a Google Play build for customers refuses such a server.
+        "demo_shops": c.settings.seed_demo_data,
         # Interstate waybills: false while every route runs through sample hubs or carriers (online until real
         # logistics partners are saved), so the website and the apps show them as coming soon.
         "waybills": {"bookable": await c.waybills.bookable()},

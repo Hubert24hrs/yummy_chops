@@ -192,7 +192,11 @@ class BusinessService:
     # ------------------------------------------------------------------------------------------------ the owner
     async def mine(self, principal: Principal) -> dict[str, Any]:
         """The owner's businesses, and their restaurants that are not in a business yet (to get an ID)."""
-        businesses = await self.repos.businesses.find(where=[("owner_uid", "==", principal.uid)], limit=20)
+        businesses = [
+            b
+            for b in await self.repos.businesses.find(where=[("owner_uid", "==", principal.uid)], limit=20)
+            if await self._still_owns(principal, b.main_restaurant_id)
+        ]
         owned = [rid for rid, role in principal.restaurant_roles.items() if role == "owner"]
         loose = [
             {"restaurant_id": r.id, "name": r.name, "address": r.address, "area": r.area}
@@ -252,26 +256,37 @@ class BusinessService:
             self._banks = sorted(await self.paystack.list_banks(), key=lambda b: b["name"].lower())
         return self._banks
 
+    async def check_account(self, data: BankInput, *, sandbox_name: str) -> tuple[str, str]:
+        """The bank's name and the name on the account, as the bank has it."""
+        bank = next((b for b in await self.banks() if b["code"] == data.bank_code), None)
+        if bank is None:
+            raise ValidationFailed("Choose your bank from the list")
+        if self.paystack is None:  # local sandbox: nothing real to check
+            return bank["name"], f"{sandbox_name} (test account)"
+        try:
+            name = await self.paystack.resolve_account(
+                account_number=data.account_number, bank_code=data.bank_code
+            )
+        except PaymentProviderError as exc:
+            raise ValidationFailed(f"The bank did not recognise that account: {exc.message}") from exc
+        if not name:
+            raise ValidationFailed("The bank did not recognise that account. Check the number and the bank.")
+        return bank["name"], name
+
     async def connect_bank(self, principal: Principal, business_id: str, data: BankInput) -> dict[str, Any]:
         """The business's bank account for split payments: checked with the bank, then given to Paystack as a
         subaccount. Only the last four digits are kept here. Only the owner may set or change it: staff who
         manage shops must not be able to point a business's money at another account."""
         business = await self._owned(principal, business_id)
-        if business.owner_uid != principal.uid:
+        if business.owner_uid != principal.uid or not await self._still_owns(
+            principal, business.main_restaurant_id
+        ):
             raise PermissionDenied("Only the business's owner can set or change its bank account")
-        bank = next((b for b in await self.banks() if b["code"] == data.bank_code), None)
-        if bank is None:
-            raise ValidationFailed("Choose your bank from the list")
-        if self.paystack is None:  # local sandbox: nothing real to check or connect
-            account_name, code = (
-                f"{business.name} (test account)",
-                business.paystack_subaccount_code or (f"ACCT_SANDBOX_{business.id}"),
-            )
+        bank_name, account_name = await self.check_account(data, sandbox_name=business.name)
+        if self.paystack is None:  # local sandbox: nothing real to connect
+            code = business.paystack_subaccount_code or f"ACCT_SANDBOX_{business.id}"
         else:
             try:
-                account_name = await self.paystack.resolve_account(
-                    account_number=data.account_number, bank_code=data.bank_code
-                )
                 code = await self.paystack.save_subaccount(
                     code=business.paystack_subaccount_code,
                     business_name=business.name,
@@ -287,7 +302,7 @@ class BusinessService:
             {
                 "paystack_subaccount_code": code,
                 "settlement_bank_code": data.bank_code,
-                "settlement_bank_name": bank["name"],
+                "settlement_bank_name": bank_name,
                 "settlement_account_name": account_name,
                 "settlement_account_last4": data.account_number[-4:],
             },
@@ -297,14 +312,14 @@ class BusinessService:
             principal,
             "business.bank_connected",
             business.id,
-            {"bank": bank["name"], "account_name": account_name, "account_last4": last4},
+            {"bank": bank_name, "account_name": account_name, "account_last4": last4},
         )
         if self.notifier is not None:  # so a change the owner did not make is noticed at once
             changed = business.paystack_subaccount_code is not None
             await self.notifier.notify_user(
                 business.owner_uid,
                 "Bank account changed" if changed else "Bank account connected",
-                f"{business.name} is now paid into {bank['name']}, account ending {last4} ({account_name}). "
+                f"{business.name} is now paid into {bank_name}, account ending {last4} ({account_name}). "
                 "If you did not do this, contact support straight away.",
                 {"kind": "business_bank", "business_id": business.id},
             )
@@ -343,15 +358,44 @@ class BusinessService:
         business = await self.repos.businesses.get(business_id)
         if business is None:
             raise NotFound("Business not found")
-        if business.owner_uid != principal.uid and not principal.can(Permission.RESTAURANTS_MANAGE):
+        if principal.can(Permission.RESTAURANTS_MANAGE):
+            return business
+        if business.owner_uid != principal.uid or not await self._still_owns(
+            principal, business.main_restaurant_id
+        ):
             raise PermissionDenied("Only the business's owner can change it")
         return business
+
+    async def _still_owns(self, principal: Principal, restaurant_id: str) -> bool:
+        """The records name an owner; the sign-in roles say whether they still are one. The team may have taken
+        the role away since, or given it after this person's current token was made."""
+        if principal.restaurant_roles.get(restaurant_id) == "owner":
+            return True
+        claims = await self.identity.get_claims(principal.uid)
+        return (claims.get("restaurant_roles") or {}).get(restaurant_id) == "owner"
+
+    async def follow_roles(self, uid: str, restaurant_roles: dict[str, str]) -> None:
+        """After the team changed someone's roles: the owner on record, who gets a shop's order alerts and
+        manages its business, follows them. A shop that still has its owner keeps them."""
+        owned = {rid for rid, role in restaurant_roles.items() if role == "owner"}
+        for shop in await self.repos.restaurants.find(where=[("owner_uid", "==", uid)], limit=500):
+            if shop.id not in owned:
+                await self.repos.restaurants.update(shop.id, {"owner_uid": None})
+        for shop in (await self.repos.restaurants.get_many(sorted(owned))).values():
+            if shop.owner_uid is None:
+                await self.repos.restaurants.update(shop.id, {"owner_uid": uid})
+            business = await self.repos.businesses.get(shop.business_id) if shop.business_id else None
+            if business is None or business.main_restaurant_id != shop.id or business.owner_uid == uid:
+                continue
+            claims = await self.identity.get_claims(business.owner_uid)
+            if (claims.get("restaurant_roles") or {}).get(shop.id) != "owner":
+                await self.repos.businesses.update(business.id, {"owner_uid": uid})
 
     async def _owned_restaurant(self, principal: Principal, restaurant_id: str) -> Restaurant:
         restaurant = await self.repos.restaurants.get(restaurant_id)
         if restaurant is None:
             raise NotFound("Restaurant not found")
-        if principal.restaurant_roles.get(restaurant_id) != "owner" and restaurant.owner_uid != principal.uid:
+        if not await self._still_owns(principal, restaurant_id):
             raise PermissionDenied("Only the restaurant's owner can do this")
         return restaurant
 

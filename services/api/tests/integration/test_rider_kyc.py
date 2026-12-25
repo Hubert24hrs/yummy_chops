@@ -216,3 +216,63 @@ async def test_turning_down_a_sign_up_keeps_the_rider_offline(client, container)
     assert (await client.get("/v1/rider/kyc", headers=auth("new_rider"))).json()["status"] == "rejected"
     r = await client.put("/v1/rider/availability", json={"online": True}, headers=auth("new_rider"))
     assert r.status_code == 403
+
+
+async def test_a_sign_up_that_stops_half_way_can_simply_be_sent_again(client, container, monkeypatch):
+    """The sign-in service failed while the rider role was being given: the application must not be left behind on its
+    own, answering "already under review" to someone who has no rider app (audit of 24 December 2026)."""
+    real = container.identity.set_claims
+
+    async def down(*args, **kwargs):
+        raise RuntimeError("sign-in service unavailable")
+
+    monkeypatch.setattr(container.identity, "set_claims", down)
+    try:
+        first = await client.post("/v1/applications/rider", json=SIGN_UP, headers=auth("customer2"))
+        assert first.status_code == 500
+    except RuntimeError:
+        pass  # the test client passes the server's own error on
+    monkeypatch.setattr(container.identity, "set_claims", real)
+
+    again = await client.post("/v1/applications/rider", json=SIGN_UP, headers=auth("customer2"))
+    assert again.status_code == 201, again.text
+    assert "rider" in (await container.identity.get_claims("cust-2"))["roles"]
+    mine = await client.get("/v1/applications/mine", headers=auth("customer2"))
+    assert len(mine.json()) == 1
+
+
+async def test_two_documents_sent_at_once_are_both_kept(client, container, monkeypatch):
+    """The one that finished last wrote back the list it had read before the other was on it."""
+    await sign_up(client, container)
+    put = container.kyc.files.put
+    sent = []
+
+    async def put_while_another_arrives(path, data, content_type):
+        await put(path, data, content_type)
+        if not sent:
+            sent.append(path)
+            other = await client.post(
+                "/v1/rider/kyc/documents/bike", json={"data": b64(JPEG)}, headers=auth("new_rider")
+            )
+            assert other.status_code == 200, other.text
+
+    monkeypatch.setattr(container.kyc.files, "put", put_while_another_arrives)
+    r = await client.post("/v1/rider/kyc/documents/face", json={"data": b64(JPEG)}, headers=auth("new_rider"))
+    assert r.status_code == 200, r.text
+    documents = r.json()["documents"]
+    assert documents["face"]["uploaded"] and documents["bike"]["uploaded"]
+
+
+async def test_a_document_sent_again_as_another_kind_of_file_leaves_no_old_copy(client, container):
+    """The new photo has another name in storage (.png, .jpg), so the old one stayed there for good, unseen by anyone."""
+    await sign_up(client, container)
+    files = container.kyc.files
+    for photo in (PNG, JPEG, JPEG):
+        r = await client.post(
+            "/v1/rider/kyc/documents/face", json={"data": b64(photo)}, headers=auth("new_rider")
+        )
+        assert r.status_code == 200, r.text
+    mine = [path for path in files.files if path.endswith(("face.png", "face.jpg"))]
+    assert len(mine) == 1 and mine[0].endswith("face.jpg")
+    r = await client.get("/v1/rider/kyc/documents/face", headers=auth("new_rider"))
+    assert r.status_code == 200 and r.content == JPEG

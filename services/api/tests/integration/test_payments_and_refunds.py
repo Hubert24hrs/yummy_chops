@@ -251,6 +251,9 @@ async def test_rider_payout_rules(flow, client, container):
     order = await _complete_order(flow, client, container)
     earnings = (await client.get("/v1/rider/earnings", headers=auth(order["rider"]))).json()
     assert earnings["balance_kobo"] > 0 and earnings["deliveries_completed"] == 1
+    bank = {"bank_code": "058", "account_number": "0123456789"}
+    r = await client.put("/v1/rider/bank", json=bank, headers=auth(order["rider"]))
+    assert r.status_code == 200, r.text  # without one no amount can be withdrawn (test_rider_bank.py)
     r = await client.post(
         "/v1/rider/payouts", json={"amount_kobo": 50_000}, headers={**auth(order["rider"]), **idem()}
     )
@@ -260,7 +263,9 @@ async def test_rider_payout_rules(flow, client, container):
         json={"amount_kobo": earnings["balance_kobo"] + 100_000},
         headers={**auth(order["rider"]), **idem()},
     )
-    assert r.status_code == 422
+    assert (
+        r.status_code == 422 and "bank" not in r.json()["error"]["message"].lower()
+    )  # more than the balance
     assert (await client.get("/v1/rider/earnings", headers=auth("customer"))).status_code == 403
 
 

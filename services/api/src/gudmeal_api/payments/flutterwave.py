@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -143,11 +144,20 @@ class FlutterwaveProvider:
             f"/transactions/{provider_transaction_id}/refund",
             json={"amount": str(kobo_to_naira_decimal(amount_kobo))},
         )
-        data = body.get("data") or {}
+        return self._refund_result(body.get("data") or {})
+
+    async def refund_status(self, provider_refund_id: str) -> RefundResult:
+        body = await self._request("GET", f"/refunds/{quote(provider_refund_id, safe='')}")
+        return self._refund_result(body.get("data") or {})
+
+    @staticmethod
+    def _refund_result(data: dict[str, Any]) -> RefundResult:
+        # Flutterwave adds how it was done to some states ("completed-mpgs", "completed-bank-transfer").
         status = str(data.get("status", "pending")).lower()
+        done = status.startswith(("completed", "successful"))
         return RefundResult(
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,
-            status="processed" if status in ("completed", "successful") else "pending",
+            status="processed" if done else "failed" if status.startswith("failed") else "pending",
             raw={k: data.get(k) for k in ("id", "status", "amount_refunded")},
         )
 

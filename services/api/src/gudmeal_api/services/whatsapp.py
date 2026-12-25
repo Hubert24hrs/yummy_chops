@@ -305,6 +305,17 @@ class WhatsAppService:
             "example: jollof rice for 2 under ₦10,000.",
         )
 
+    async def _address(self, wa_id: str, link: dict[str, Any]) -> dict[str, Any] | None:
+        """Where this chat delivers: the location shared in it, else the customer's saved address. A saved address without a
+        number gets the one they write from, so that a delivery is not refused for the lack of one."""
+        if link.get("location"):
+            return shared_location_address(link["location"], wa_id)
+        saved = await self.repos.list_addresses(str(link["uid"]))
+        if not saved:
+            return None
+        address = saved[0].model_dump(mode="json", exclude={"id"})
+        return {**address, "contact_phone": address.get("contact_phone") or f"+{wa_id}"}
+
     async def _converse(self, wa_id: str, link: dict[str, Any], payload: dict[str, Any], text: str) -> None:
         now = utcnow()
         token = mint(
@@ -335,7 +346,7 @@ class WhatsAppService:
                 )
             else:
                 fresh = not thread or last is None or now - last > THREAD_IDLE
-                address = shared_location_address(link["location"]) if link.get("location") else None
+                address = await self._address(wa_id, link)
                 try:
                     result = await self.agents.chat(token, text, None if fresh else thread, address)
                 except AgentsError as exc:

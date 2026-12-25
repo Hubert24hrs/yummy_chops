@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -33,10 +34,12 @@ from ..domain.models import (
 )
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
-from ..repositories import Repositories
+from ..repositories import Repositories, Transaction
 from ..security.rbac import Permission, Principal, Role, require, require_rider
 from .files import EXTENSIONS, FileStore, check_upload
 from .infra import IdentityAdmin, Notifier
+
+logger = logging.getLogger(__name__)
 
 IMAGES = {"image/jpeg", "image/png", "image/webp"}
 FORMS = IMAGES | {"application/pdf"}  # a guarantor's signed form may be a scan
@@ -188,11 +191,29 @@ class RiderKycService:
         # One file per document (a new photo replaces the old one), so storage cannot grow with every upload.
         path = f"applications/{kyc.uid}/kyc/{kind}.{EXTENSIONS[content_type]}"
         await self.files.put(path, raw, content_type)
-        documents = {key: doc.model_dump(mode="json") for key, doc in kyc.documents.items()}
-        documents[kind] = KycDocument(
-            path=path, content_type=content_type, size=len(raw), uploaded_at=utcnow()
-        ).model_dump(mode="json")
-        await self.repos.rider_kyc.update(kyc.uid, {"documents": documents, "updated_at": utcnow()})
+        document = KycDocument(path=path, content_type=content_type, size=len(raw), uploaded_at=utcnow())
+
+        async def add(tx: Transaction) -> str | None:
+            # Read again: another document may have arrived, or the KYC been submitted, while this file was stored.
+            latest = self._editable(RiderKyc.model_validate(await tx.get(f"rider_kyc/{kyc.uid}")))
+            documents = {**latest.documents, kind: document}
+            tx.update(
+                f"rider_kyc/{kyc.uid}",
+                {
+                    "documents": {key: doc.model_dump(mode="json") for key, doc in documents.items()},
+                    "updated_at": utcnow(),
+                },
+            )
+            return latest.documents[kind].path if kind in latest.documents else None
+
+        replaced = await self.repos.store.run_transaction(add)
+        if (
+            replaced and replaced != path
+        ):  # a PNG sent again as a JPEG: no copy of somebody's papers stays behind
+            try:
+                await self.files.delete(replaced)
+            except Exception:
+                logger.exception("could not delete a replaced KYC document")
         return self.view(await self._get(kyc.uid), reviewer=False)
 
     async def document(self, principal: Principal, uid: str, kind: str) -> tuple[bytes, str]:

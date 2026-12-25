@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import case, func, select
@@ -445,6 +446,19 @@ class LedgerService:
         )
         total = int(total or 0)
         return total if acct.type in DEBIT_NORMAL else -total
+
+    async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
+        """Everything added to an account since a moment (a rider's earnings of the last week)."""
+        total = await session.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0))
+            .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .where(
+                FinancialAccount.code == code,
+                LedgerEntry.direction == "credit",
+                LedgerEntry.created_at >= since,
+            )
+        )
+        return int(total or 0)
 
     async def balances(self, session: AsyncSession, prefix: str | None = None) -> list[dict[str, Any]]:
         signed = case(

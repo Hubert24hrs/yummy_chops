@@ -145,7 +145,7 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     order = await book_and_pay(client, q)
     w = order["waybill"]
     code = w["tracking_code"]
-    assert re.fullmatch(r"GMW[2-9A-HJ-NP-Z]{8}", code)
+    assert re.fullmatch(r"YCW[2-9A-HJ-NP-Z]{8}", code)
     assert order["vertical"] == "waybill" and order["status"] == "paid" and w["stage"] == "pickup_scheduled"
     assert order["progress"]["label"] == "Rider pickup booked" and order["progress"]["total_steps"] == 5
     leg_id = w["first_mile_order_id"]

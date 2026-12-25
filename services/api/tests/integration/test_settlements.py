@@ -56,7 +56,7 @@ async def test_a_share_paid_by_split_is_not_paid_again(flow, client, container):
     assert await owed(container) == 0
 
     first = await generate(client, start, cut)
-    second = await generate(client, cut, datetime.now(UTC) + timedelta(hours=1))
+    second = await generate(client, cut, datetime.now(UTC))
     assert first[0]["net_kobo"] == -share and second[0]["net_kobo"] == 0
     for row in await statements(client):
         assert row["gross_kobo"] - row["commission_kobo"] + row["adjustments_kobo"] == row["net_kobo"]
@@ -106,7 +106,7 @@ async def test_statements_are_capped_do_not_overlap_and_payout_checks_the_balanc
     # The next statement takes off what the unpaid one promises, and so carries the refund.
     again = await flow.paid_order()
     assert (await flow.deliver(again["id"]))["status"] == "completed"
-    second = await generate(client, cut, datetime.now(UTC) + timedelta(hours=1))
+    second = await generate(client, cut, datetime.now(UTC))
     assert second[0]["net_kobo"] == await owed(container) - earned
     r = await client.post(
         f"/v1/admin/settlements/{first[0]['id']}/paid",
@@ -114,3 +114,33 @@ async def test_statements_are_capped_do_not_overlap_and_payout_checks_the_balanc
         headers=auth("finance"),
     )
     assert r.status_code == 200  # the shop has now earned the difference
+
+
+async def test_a_period_that_is_not_over_gets_no_statement(flow, client, container):
+    """The Command Centre offered today as the last day. What a shop sold after the statement was made fell in a period it
+    already had a statement for, so it never came on one."""
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    now = datetime.now(UTC)
+    r = await client.post(
+        "/v1/admin/settlements/generate",
+        json={"period_start": iso(now - timedelta(days=7)), "period_end": iso(now + timedelta(hours=3))},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 422 and "not over yet" in r.json()["error"]["message"]
+    assert await statements(client) == []
+
+
+async def test_finance_sees_which_shop_a_statement_is_for_and_which_account_it_goes_to(
+    flow, client, container
+):
+    """The list had only the shop's internal ID."""
+    start = datetime.now(UTC) - timedelta(hours=1)
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    await generate(client, start, datetime.now(UTC))
+    [row] = await statements(client)
+    assert row["restaurant_name"] == "Jollof Junction" and row["bank"] is None  # no account yet
+    await connect_bank(client)
+    [row] = await statements(client)
+    assert row["bank"]["account_last4"] == "6789" and row["bank"]["bank_name"] and row["bank"]["account_name"]

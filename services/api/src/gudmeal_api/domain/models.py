@@ -462,6 +462,8 @@ class Quote(Model):
     created_at: datetime
     expires_at: datetime
     order_id: str | None = None  # set once an order has been created from the quote
+    # Lines with something the customer told us they are allergic to: [{"item": name, "allergies": [their words]}].
+    allergy_warnings: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ParcelQuote(Model):
@@ -523,7 +525,10 @@ class Order(Model):
     settlement: SettlementTerms
     delivery_address: DeliveryAddress | None = None
     distance_km: float | None = None
-    scheduled_for: datetime | None = None
+    scheduled_for: datetime | None = None  # when the customer wants it (packages: when to collect it)
+    release_at: datetime | None = (
+        None  # scheduled shop orders: when the shop gets it, to have it there in time
+    )
     quote_id: str
     payment: PaymentSummary = Field(default_factory=PaymentSummary)
     rider_id: str | None = None
@@ -671,6 +676,18 @@ class Guarantor(Model):
     occupation: str = Field(default="", max_length=80)
 
 
+class RiderBank(Model):
+    """Where a rider's withdrawals are paid to. Kept apart from the rider's profile, which more of the team can see:
+    the account number is shown in full only to finance, on the withdrawals to pay."""
+
+    uid: str
+    bank_code: str
+    bank_name: str
+    account_number: str
+    account_name: str  # as the bank has it
+    updated_at: datetime
+
+
 class RiderKyc(Model):
     uid: str
     # draft → submitted → verified, or → needs_changes → (rider fixes) → submitted → ...
@@ -753,8 +770,11 @@ class SavedAddress(DeliveryAddress):
     id: str
 
 
+VOUCHER_CODE_PATTERN = r"^[A-Z0-9_-]{3,40}$"
+
+
 class Voucher(Model):
-    code: str = Field(pattern=r"^[A-Z0-9_-]{3,40}$")
+    code: str = Field(pattern=VOUCHER_CODE_PATTERN)
     description: str = ""
     kind: Literal["percent", "fixed"]
     value: int = Field(gt=0)  # bps for percent, kobo for fixed
@@ -786,7 +806,15 @@ class Review(Model):
 
 
 TicketCategory = Literal[
-    "missing_item", "wrong_order", "late_delivery", "payment", "quality", "rider", "account", "other"
+    "missing_item",
+    "wrong_order",
+    "late_delivery",
+    "payment",
+    "quality",
+    "rider",
+    "account",
+    "ai_answer",  # something Yummy, the assistant, wrote
+    "other",
 ]
 
 
@@ -803,6 +831,10 @@ class SupportTicket(Model):
     assigned_to: str | None = None
     resolution: str | None = None
     refund_id: str | None = None
+    # A rider's emergency: where they are and when that was known (None: the phone did not say when).
+    emergency: bool = False
+    location: GeoPoint | None = None
+    located_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

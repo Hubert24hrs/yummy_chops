@@ -190,6 +190,9 @@ async def test_monthly_cap_settings_and_staff_view(flow, client, container):
         "/v1/admin/config/growth", json={**cfg, "referrer_monthly_cap": 1}, headers=auth("admin")
     )
     assert r.status_code == 200 and r.json()["version"] == cfg["version"] + 1
+    # A page opened before that change would undo it: it has to be reloaded first.
+    stale = await client.put("/v1/admin/config/growth", json=cfg, headers=auth("admin"))
+    assert stale.status_code == 409 and "Reload" in stale.json()["error"]["message"]
     code = (await rewards(client))["referral"]["code"]
     for who in ("customer2", "customer3"):
         assert (

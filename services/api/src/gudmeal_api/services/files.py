@@ -58,6 +58,8 @@ class FileStore(Protocol):
 
     async def get(self, path: str) -> tuple[bytes, str]: ...
 
+    async def delete(self, path: str) -> None: ...  # one that is not there is already deleted
+
 
 class MemoryFileStore:
     def __init__(self) -> None:
@@ -70,6 +72,9 @@ class MemoryFileStore:
         if path not in self.files:
             raise NotFound("File not found")
         return self.files[path]
+
+    async def delete(self, path: str) -> None:
+        self.files.pop(path, None)
 
 
 class LocalFileStore:
@@ -106,6 +111,15 @@ class LocalFileStore:
 
         return await asyncio.to_thread(read)
 
+    async def delete(self, path: str) -> None:
+        target = self._file(path)
+
+        def remove() -> None:
+            target.unlink(missing_ok=True)
+            target.with_name(target.name + ".type").unlink(missing_ok=True)
+
+        await asyncio.to_thread(remove)
+
 
 class GcsFileStore:
     """The project's Cloud Storage bucket (Firebase Storage)."""
@@ -131,6 +145,15 @@ class GcsFileStore:
             return data, blob.content_type or "application/octet-stream"
 
         return await asyncio.to_thread(read)
+
+    async def delete(self, path: str) -> None:
+        blob = self.bucket.blob(path)
+
+        def remove() -> None:
+            if blob.exists():
+                blob.delete()
+
+        await asyncio.to_thread(remove)
 
 
 __all__ = [

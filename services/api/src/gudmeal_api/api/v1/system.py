@@ -123,7 +123,15 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
             settled += 1
     purged = await c.idempotency.purge_expired()
     repaired = await c.orders.repair_lost_events()
-    return {"settled": settled, "idempotency_purged": purged, **repaired}
+    resumed = await c.payments.resume_refunds()
+    sent_on = await c.orders.send_on_overdue()
+    return {
+        "settled": settled,
+        "idempotency_purged": purged,
+        "orders_sent_on": sent_on,
+        "refunds_resumed": resumed,
+        **repaired,
+    }
 
 
 # ------------------------------------------------------------------------------------------------

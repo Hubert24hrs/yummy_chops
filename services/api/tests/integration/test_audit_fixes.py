@@ -85,6 +85,20 @@ async def test_a_bad_time_zone_is_refused_and_one_already_stored_only_closes_tha
     assert (await client.get("/v1/search", params={"q": "jollof"})).status_code == 200
 
 
+async def test_shop_settings_sent_empty_leave_the_shop_as_it_was(client):
+    path = f"/v1/partner/restaurants/{MAIN}/settings"
+    before = (await client.patch(path, json={"phone": "+2348030000001"}, headers=auth("owner"))).json()
+    assert before["phone"] == "+2348030000001"
+    r = await client.patch(
+        path,
+        json={"opening_hours": None, "avg_prep_minutes": None, "description": None, "phone": None},
+        headers=auth("owner"),
+    )
+    assert r.status_code == 200, r.text  # was an error 500
+    changed = {k for k, v in r.json().items() if v != before[k]}
+    assert changed - {"updated_at"} == {"phone"} and r.json()["phone"] is None
+
+
 # ------------------------------------------------------------------------------------------ 2. branches in feeds
 async def test_discover_and_search_show_the_branch_nearest_the_customer(client, container):
     _, branch = await business_with_branch(client, container)
@@ -347,7 +361,9 @@ async def test_a_branch_that_would_not_fit_in_the_owners_sign_in_roles_is_refuse
     assert MAX_CLAIMS_CHARS == 1000
 
 
-async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(client, container):
+async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(
+    client, container, monkeypatch
+):
     from test_waybills import ENUGU_RECIPIENT, SENDER
 
     from gudmeal_api.domain.models import WaybillQuoteRequest
@@ -368,6 +384,11 @@ async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(
     with pytest.raises(OutOfDeliveryArea, match="not open for booking"):
         await online.create_quote(PRINCIPALS["customer"], req)
     assert await online.bookable() is False  # so the website and the apps say "coming soon"
+    monkeypatch.setattr(container, "waybills", online)
+    [parcel] = [s for s in (await client.get("/v1/services")).json() if s["id"] == "parcel"]
+    assert "interstate" not in parcel["tagline"] and "interstate" not in parcel["options"]
+    assert parcel["coming_soon"] == ["interstate"]
+    monkeypatch.undo()
     assert (await online.destinations("lagos"))["bookable"] is False  # and Yummy
     assert (await container.waybills.destinations("lagos"))["bookable"] is True
 
@@ -392,6 +413,73 @@ async def test_sample_hubs_and_carriers_cannot_be_booked_outside_local_and_test(
     assert (await online.create_quote(PRINCIPALS["customer"], req)).breakdown.total_kobo > 0
     assert await online.bookable() is True
     assert (await online.destinations("lagos"))["bookable"] is True
+
+
+async def test_the_first_real_route_is_the_only_one_customers_see_and_its_real_hubs_are_used(
+    client, container
+):
+    """Outside local and test, a sample hub or carrier is never shown or used: not while nothing is real yet, nor beside
+    the first real route (a sample hub nearer the customer made the server refuse a route that was open)."""
+    from test_waybills import ENUGU_RECIPIENT, SENDER
+
+    from gudmeal_api.domain.models import WaybillQuoteRequest
+
+    online = WaybillService(
+        container.repos,
+        container.orders,
+        tasks=container.tasks,
+        notifier=container.notifier,
+        audit=container.audit,
+        sample_network_bookable=False,
+    )
+    closed = await online.destinations("lagos")
+    assert closed["bookable"] is False and closed["destinations"] == [] and closed["dropoff_hubs"] == []
+    assert await online.origins() == []
+
+    net = await container.repos.get_waybill_network()
+    lane = net.lane("lagos", "enugu")
+    carrier = net.carrier(lane.carrier_id).model_copy(
+        update={"id": "real-carrier", "name": "Real Haulage", "is_sample": False}
+    )
+    lagos_hub, enugu_hub = net.hubs_in("lagos", dropoff=True)[0], net.hubs_in("enugu")[0]
+    # Real hubs beside the sample ones, a little further from the customer than the sample hubs.
+    real_hubs = [
+        lagos_hub.model_copy(update={"id": "real-lagos", "name": "Real Lagos hub", "is_sample": False}),
+        enugu_hub.model_copy(update={"id": "real-enugu", "name": "Real Enugu hub", "is_sample": False}),
+    ]
+    real_lane = lane.model_copy(update={"id": "real-lagos-enugu", "carrier_id": carrier.id})
+    await container.repos.save_waybill_network(
+        net.model_copy(
+            update={
+                "carriers": [*net.carriers, carrier],
+                "hubs": [*net.hubs, *real_hubs],
+                "lanes": [*net.lanes, real_lane],
+            }
+        )
+    )
+
+    assert [(o["id"], [h["name"] for h in o["dropoff_hubs"]]) for o in await online.origins()] == [
+        ("lagos", ["Real Lagos hub"])
+    ]
+    opened = await online.destinations("lagos")
+    assert opened["bookable"] is True and [h["name"] for h in opened["dropoff_hubs"]] == ["Real Lagos hub"]
+    assert [(d["city"], d["carrier"]) for d in opened["destinations"]] == [("enugu", "Real Haulage")]
+    assert not any(h["is_sample"] for d in opened["destinations"] for h in d["collection_hubs"])
+
+    quote = await online.create_quote(
+        PRINCIPALS["customer"],
+        WaybillQuoteRequest(
+            origin_city="lagos",
+            destination_city="enugu",
+            sender=SENDER,
+            recipient=ENUGU_RECIPIENT,
+            weight_kg=2,
+        ),
+    )
+    assert quote.breakdown.total_kobo > 0 and quote.details.carrier_id == "real-carrier"
+    assert (quote.details.origin_hub_id, quote.details.destination_hub_id) == ("real-lagos", "real-enugu")
+    # Locally everything is still bookable, sample routes included.
+    assert len(await container.waybills.origins()) > 1
 
 
 # ------------------------------------------------------------------------------------------ 9. menu edits
@@ -525,3 +613,40 @@ async def test_ids_with_a_slash_in_requests_give_clean_answers(flow, client, con
         {"tracking_code": "GMW/2345678", "reason": "Not found"}
     ]
     assert (await client.post("/v1/rider/offers/__offer__/accept", headers=auth("rider1"))).status_code == 404
+
+
+async def test_the_customer_hears_back_about_a_ticket(client, container):
+    """The help pages promise an answer in the app: until this audit nothing told the customer about it."""
+    opened = await client.post(
+        "/v1/support/tickets",
+        json={"category": "late_delivery", "description": "My food came two hours late", "channel": "app"},
+        headers=auth("customer"),
+    )
+    assert opened.status_code == 201, opened.text
+    ticket = opened.json()["id"]
+
+    async def answer(**body):
+        response = await client.patch(
+            f"/v1/admin/support/tickets/{ticket}", json=body, headers=auth("support")
+        )
+        assert response.status_code == 200, response.text
+
+    def told():
+        uid = PRINCIPALS["customer"].uid
+        return [
+            n for n in container.notifier.sent if n.recipient_uid == uid and n.data.get("ticket_id") == ticket
+        ]
+
+    await answer(status="in_progress")
+    assert [n.title for n in told()] == ["We're looking into your ticket"]
+    await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
+    assert told()[-1].title == "Your ticket is resolved"
+    assert told()[-1].body == "Sorry about that. We have spoken to the rider."
+    await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
+    assert len(told()) == 2, "saving the same answer again is not news"
+
+    mine = (await client.get("/v1/support/tickets", headers=auth("customer"))).json()
+    assert mine[0]["status"] == "resolved"
+    assert mine[0]["resolution"] == "Sorry about that. We have spoken to the rider."
+    # Who on the team handles it, and how urgent they find it, is theirs.
+    assert "assigned_to" not in mine[0] and "priority" not in mine[0]

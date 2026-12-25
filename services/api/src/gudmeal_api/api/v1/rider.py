@@ -13,9 +13,10 @@ from ...domain.geo import GeoPoint
 from ...domain.order_state import OrderStatus
 from ...errors import IncorrectCode
 from ...security.rbac import require_rider
+from ...services.business import BankInput
 from ...services.rider_kyc import KycDetailsInput, KycUploadInput
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
-from ..serializers import order_view
+from ..serializers import rider_view
 
 router = APIRouter(prefix="/v1/rider", tags=["rider"])
 ACTIVE = [OrderStatus.RIDER_ASSIGNED, OrderStatus.PICKED_UP, OrderStatus.IN_TRANSIT]
@@ -50,6 +51,13 @@ class EmergencyInput(BaseModel):
     description: str = Field(min_length=3, max_length=1000)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
+    # How old that position is, counted by the phone (its clock may be wrong, so it sends no time).
+    location_age_seconds: int | None = Field(default=None, ge=0, le=7 * 24 * 3600)
+
+
+class EmergencyLocationInput(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
 
 
 @router.get("/profile")
@@ -57,7 +65,7 @@ async def profile(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.dispatch.rider_profile(principal)
 
 
-@router.put("/availability")
+@router.put("/availability", dependencies=[Depends(limit("rider_availability"))])
 async def availability(data: AvailabilityInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.dispatch.set_availability(principal, data.online)
 
@@ -84,7 +92,7 @@ async def offers(c: Ctr, principal: CurrentPrincipal) -> Any:
 
 @router.post("/offers/{assignment_id}/accept")
 async def accept_offer(assignment_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return order_view(await c.dispatch.accept_offer(principal, assignment_id), principal)
+    return rider_view(await c.dispatch.accept_offer(principal, assignment_id))
 
 
 @router.post("/offers/{assignment_id}/decline", status_code=204)
@@ -99,7 +107,7 @@ ON_THE_JOB = ("rider_assigned", "picked_up", "in_transit")
 async def deliveries(c: Ctr, principal: CurrentPrincipal, active: bool = True) -> list[dict[str, Any]]:
     require_rider(principal)
     orders = await c.orders.list_for_rider(principal.uid, ACTIVE if active else None)
-    views = [order_view(o, principal) for o in orders]
+    views = [rider_view(o) for o in orders]
     phones: dict[str, str | None] = {}
     for o, view in zip(orders, views, strict=True):  # the number to call at each place to collect from
         if o.restaurant_id not in phones:
@@ -118,13 +126,13 @@ async def trip(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
 @router.post("/deliveries/{order_id}/pickup")
 async def pickup(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
     require_rider(principal)
-    return order_view(await c.orders.rider_pickup(principal, order_id), principal)
+    return rider_view(await c.orders.rider_pickup(principal, order_id))
 
 
 @router.post("/deliveries/{order_id}/in-transit")
 async def in_transit(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
     require_rider(principal)
-    return order_view(await c.orders.rider_in_transit(principal, order_id), principal)
+    return rider_view(await c.orders.rider_in_transit(principal, order_id))
 
 
 @router.post("/deliveries/{order_id}/deliver")
@@ -143,7 +151,7 @@ async def deliver(order_id: str, data: DeliverInput, c: Ctr, principal: CurrentP
         raise
     # A right code is not a guess: a trip of many orders is delivered with one code, one call per order.
     c.rate_limiter.give_back(key, capacity=5)
-    return order_view(order, principal)
+    return rider_view(order)
 
 
 @router.post("/deliveries/{order_id}/unassign")
@@ -185,6 +193,18 @@ async def earnings(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.admin.rider_earnings(principal)
 
 
+@router.get("/banks")
+async def banks(c: Ctr, principal: CurrentPrincipal) -> Any:
+    require_rider(principal)
+    return await c.businesses.banks()
+
+
+@router.put("/bank", dependencies=[Depends(limit("bank_account"))])
+async def set_bank(data: BankInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """The bank account withdrawals are paid into; answers with the name the bank has on it."""
+    return await c.admin.set_rider_bank(principal, data)
+
+
 @router.post("/payouts", status_code=201)
 async def request_payout(
     data: PayoutInput,
@@ -205,8 +225,16 @@ async def request_payout(
     )
 
 
-@router.post("/emergency", status_code=201, dependencies=[Depends(limit("support"))])
+@router.post("/emergency", status_code=201, dependencies=[Depends(limit("emergency"))])
 async def emergency(data: EmergencyInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     require_rider(principal)
     location = GeoPoint(lat=data.lat, lng=data.lng) if data.lat is not None and data.lng is not None else None
-    return await c.support.emergency(principal, data.description, location)
+    return await c.support.emergency(principal, data.description, location, data.location_age_seconds)
+
+
+@router.put("/emergency/{ticket_id}/location", status_code=204, dependencies=[Depends(limit("emergency"))])
+async def emergency_location(
+    ticket_id: str, data: EmergencyLocationInput, c: Ctr, principal: CurrentPrincipal
+) -> None:
+    require_rider(principal)
+    await c.support.emergency_location(principal, ticket_id, GeoPoint(lat=data.lat, lng=data.lng))

@@ -263,9 +263,10 @@ def test_shared_locations():
     )
     assert good.task_payload()["latitude"] == 6.4478
     assert bad.kind == "unsupported" and bad.latitude is None
-    lagos = shared_location_address({"lat": 6.4478, "lng": 3.4723, "name": "Lekki Phase 1"})
+    lagos = shared_location_address({"lat": 6.4478, "lng": 3.4723, "name": "Lekki Phase 1"}, "2348011111111")
+    assert lagos["contact_phone"] == "+2348011111111"  # the rider calls the number the customer writes from
     assert lagos["city"] == "Lagos" and lagos["line1"] == "Lekki Phase 1"
-    enugu = shared_location_address({"lat": 6.4473, "lng": 7.5214, "name": None})
+    enugu = shared_location_address({"lat": 6.4473, "lng": 7.5214, "name": None}, "2348011111111")
     assert (
         enugu["city"] == "Enugu" and enugu["line1"] == "Location shared on WhatsApp" and enugu["area"] is None
     )

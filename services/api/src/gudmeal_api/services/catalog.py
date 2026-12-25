@@ -31,6 +31,7 @@ from ..maps.models import CITY_RADIUS_KM as CITY_WIDE_KM
 from ..maps.models import shop_delivers_to
 from ..repositories import Repositories
 from ..security.rbac import Principal, require_restaurant
+from .switches import PHARMACIES, Switches
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 STOPWORDS = {"and", "with", "the", "of", "in", "a", "an", "&", "for"}
@@ -51,6 +52,14 @@ def search_keywords(*texts: str) -> list[str]:
             for n in range(3, min(len(tok), 8)):
                 tokens.add(tok[:n])  # prefixes for type-ahead
     return sorted(tokens)[:60]
+
+
+def query_tokens(query: str) -> list[str]:
+    """What to look up for a search: every word as typed, then its beginnings down to half its length, so a word that
+    is half typed or misspelt still finds something ("jolof") but "paracetamol" does not find "party"."""
+    words = [w for w in dict.fromkeys(_TOKEN.findall(query.lower())) if w not in STOPWORDS and len(w) >= 2]
+    starts = [w[:n] for w in words for n in range(min(len(w) - 1, 7), max(3, (len(w) + 1) // 2) - 1, -1)]
+    return list(dict.fromkeys([*words, *starts]))[:30]  # the most Firestore compares in one query
 
 
 #: The merchant services in the order the apps show them: id, name, one-line description.
@@ -174,8 +183,9 @@ class RestaurantSettingsInput(BaseModel):
 
 
 class CatalogService:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(self, repos: Repositories, switches: Switches) -> None:
         self.repos = repos
+        self.switches = switches
 
     # ---------------------------------------------------------------- discovery ----------------
     async def _active_promotions(
@@ -271,9 +281,7 @@ class CatalogService:
             browse = find_category(vertical or Vertical.FOOD.value, category)
             if browse is None:
                 raise ValidationFailed("Unknown category", details={"category": category})
-        restaurants = await self.repos.restaurants.find(
-            where=[("status", "==", RestaurantStatus.ACTIVE.value)]
-        )
+        restaurants = await self.open_to_customers()
         promotions = await self._active_promotions(now)
         cfg = await self.repos.get_pricing_config() if location is not None else None
         cards: list[RestaurantCard] = []
@@ -327,9 +335,22 @@ class CatalogService:
         cards.sort(key=keys[sort])
         return cards[: max(1, min(limit, 100))]
 
+    async def open_to_customers(self) -> list[Restaurant]:
+        """The shops customers can see and order from: active, and of a kind that is open (`services/switches.py`)."""
+        active = await self.repos.restaurants.find(where=[("status", "==", RestaurantStatus.ACTIVE.value)])
+        if await self.switches.on(PHARMACIES):
+            return active
+        return [r for r in active if r.vertical != Vertical.PHARMACY]
+
     async def get_restaurant(self, restaurant_id: str, *, include_inactive: bool = False) -> Restaurant:
         r = await self.repos.restaurants.get(restaurant_id)
         if r is None or (r.status != RestaurantStatus.ACTIVE and not include_inactive):
+            raise NotFound("Restaurant not found")
+        if (
+            r.vertical == Vertical.PHARMACY
+            and not include_inactive
+            and not await self.switches.on(PHARMACIES)
+        ):
             raise NotFound("Restaurant not found")
         return r
 
@@ -371,7 +392,7 @@ class CatalogService:
         vertical: str | None = None,
         city: str | None = None,
     ) -> dict[str, Any]:
-        tokens = [t for t in search_keywords(query) if len(t) >= 3][:10] or search_keywords(query)[:10]
+        tokens = query_tokens(query)
         if not tokens:
             raise ValidationFailed("Search query is too short")
         now = datetime.now(UTC)
@@ -379,7 +400,7 @@ class CatalogService:
         # branch's. The shop to show for it is one that sells that menu: the open branch nearest the customer
         # (the lists' choice, `one_branch_each`), which need not be the main branch.
         sellers: dict[str, list[Restaurant]] = {}
-        for r in await self.repos.restaurants.find(where=[("status", "==", "active")]):
+        for r in await self.open_to_customers():
             if (vertical is None or r.vertical.value == vertical) and (city is None or r.city == city):
                 sellers.setdefault(r.menu_id, []).append(r)
 
@@ -443,7 +464,7 @@ class CatalogService:
             raise ValidationFailed("This service has no categories", details={"vertical": vertical})
         merchants = [
             r
-            for r in await self.repos.restaurants.find(where=[("status", "==", "active")])
+            for r in await self.open_to_customers()
             if r.vertical.value == vertical and (city is None or r.city == city)
         ]
         promotions = await self._active_promotions(datetime.now(UTC))
@@ -457,16 +478,14 @@ class CatalogService:
                 out.append({"id": cat.id, "name": cat.name, "emoji": cat.emoji, "merchants": count})
         return out
 
-    async def services(self, *, city: str | None = None) -> list[dict[str, Any]]:
-        """What Yummy Chops offers: the home-screen bubbles and the assistant's knowledge of services."""
-        merchants = [
-            r
-            for r in await self.repos.restaurants.find(where=[("status", "==", "active")])
-            if city is None or r.city == city
-        ]
+    async def services(self, *, city: str | None = None, interstate: bool = True) -> list[dict[str, Any]]:
+        """What Yummy Chops offers: the home-screen bubbles and the assistant's knowledge of services.
+        `interstate`: whether a route to another city can be booked yet."""
+        merchants = [r for r in await self.open_to_customers() if city is None or r.city == city]
         counts = {v: sum(1 for r in merchants if r.vertical == v) for v in MERCHANT_VERTICALS}
         cfg = await self.repos.get_pricing_config()
         parcel_cities = sorted({z.city for z in cfg.zones if z.is_active})
+        closed = set() if await self.switches.on(PHARMACIES) else {Vertical.PHARMACY}
         return [
             *(
                 {
@@ -475,23 +494,30 @@ class CatalogService:
                     "tagline": tagline,
                     "available": counts[vertical] > 0,
                     "merchants": counts[vertical],
+                    **({"coming_soon": [vertical.value]} if vertical in closed else {}),
                 }
                 for vertical, name, tagline in MERCHANT_SERVICES
             ),
             {
                 "id": "parcel",
                 "name": "Package Delivery",
-                "tagline": "Send packages across the city by bike, now or later, and interstate by waybill",
+                "tagline": "Send packages across the city by bike, now or later"
+                + (", and interstate by waybill" if interstate else ""),
                 "available": city is None or city in parcel_cities,
-                "options": ["instant", "scheduled", "cash_on_delivery", "interstate"],
-                "coming_soon": [],
+                "options": [
+                    "instant",
+                    "scheduled",
+                    "cash_on_delivery",
+                    *(["interstate"] if interstate else []),
+                ],
+                "coming_soon": [] if interstate else ["interstate"],
                 "cities": parcel_cities,
             },
         ]
 
     async def cuisines(self, vertical: str | None = None) -> list[dict[str, Any]]:
         counts: dict[str, int] = {}
-        for r in await self.repos.restaurants.find(where=[("status", "==", "active")]):
+        for r in await self.open_to_customers():
             if vertical is not None and r.vertical.value != vertical:
                 continue
             for c in r.cuisines:
@@ -506,8 +532,10 @@ class CatalogService:
     ) -> Restaurant:
         require_restaurant(principal, restaurant_id, "settings")
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
-        updated = r.model_copy(update={k: v for k, v in data.model_dump(exclude_unset=True).items()})
-        updated = Restaurant.model_validate(updated.model_dump())
+        sent = data.model_dump(exclude_unset=True)
+        # An empty value clears the phone number or a picture; for anything else it means "leave it as it is".
+        changes = {k: v for k, v in sent.items() if v is not None or k in ("phone", "image_url", "cover_url")}
+        updated = Restaurant.model_validate({**r.model_dump(), **changes})
         await self.repos.restaurants.save(updated)
         return updated
 
@@ -516,6 +544,11 @@ class CatalogService:
     ) -> Restaurant:
         require_restaurant(principal, restaurant_id, "orders")
         restaurant = await self.get_restaurant(restaurant_id, include_inactive=True)
+        if accepting and restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
+            raise ValidationFailed(
+                "Pharmacies open for orders once Yummy Chops has its licence from the Pharmacy Council of Nigeria. "
+                "You can already set up your products."
+            )
         changes: dict[str, Any] = {"is_accepting_orders": accepting}
         if accepting and restaurant.status == RestaurantStatus.PENDING:
             # A newly approved shop stays hidden from customers until it first opens for orders, and it can only do

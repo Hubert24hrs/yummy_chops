@@ -165,6 +165,20 @@ async def test_parcel_quote_validation_and_pricing(client):
     assert (await client.post("/v1/parcels/quotes", json={})).status_code == 401
 
 
+async def test_a_package_may_go_to_another_home_in_the_same_neighbourhood(client):
+    """Without a precise map pin both homes stand at the neighbourhood's centre. The addresses tell them apart."""
+    centre = {"area": "Lekki Phase 1", "location": {"lat": 6.4410, "lng": 3.4600}}
+    here = stop("Ada Obi", 6.4410, 3.4600, "5 Bisola Durosinmi-Etti Drive", area="Lekki Phase 1")
+    there = stop("Tunde Bello", 6.4410, 3.4600, "12 Admiralty Way", area="Lekki Phase 1")
+    q = await parcel_quote(client, pickup=here, dropoff=there)
+    assert q["breakdown"]["delivery_fee_kobo"] == 100_000  # the smallest fee
+    same = {**here, "name": "Bola", "line1": " 5, bisola durosinmi-etti  DRIVE. ", **centre}
+    r = await client.post(
+        "/v1/parcels/quotes", json={"pickup": here, "dropoff": same}, headers=auth("customer")
+    )
+    assert r.status_code == 422 and "same address" in r.json()["error"]["message"]
+
+
 # ---------------------------------------------------------------------------------- parcels: lifecycle
 async def test_parcel_end_to_end_with_rider_and_ledger(client, container):
     quote = await parcel_quote(client, description="Signed contract", declared_value_kobo=0)

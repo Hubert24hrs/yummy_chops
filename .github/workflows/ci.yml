@@ -107,6 +107,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node packages/tokens/build.mjs && git diff --exit-code -- packages/tokens mobile/core/lib/src/theme
+      - name: Script rules (public test link, store builds)
+        run: node --test scripts/remote-gateway.test.mjs scripts/play-server.test.mjs
       - run: npx vitest run --root packages/api-client
       - run: npx vitest run --root apps/web
       - run: npx vitest run --root apps/partner

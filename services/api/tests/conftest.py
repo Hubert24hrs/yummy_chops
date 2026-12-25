@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -42,6 +43,7 @@ PRINCIPALS: dict[str, Principal] = {
     "support": _p("support-1", "support_agent"),
     "ops": _p("ops-1", "operations_manager"),
     "finance": _p("fin-1", "finance_manager"),
+    "marketing": _p("marketing-1", "marketing_manager"),
     "admin": _p("admin-1", "super_admin"),
 }
 
@@ -64,8 +66,12 @@ def idem() -> dict[str, str]:
 
 
 async def make_container(
-    database_url: str = "sqlite+aiosqlite:///:memory:", db: Database | None = None, **overrides: Any
+    database_url: str = "sqlite+aiosqlite:///:memory:",
+    db: Database | None = None,
+    demo: bool = True,
+    **overrides: Any,
 ) -> Container:
+    """`demo=False`: an empty database, as production starts."""
     options: dict[str, Any] = {
         "environment": "test",
         "database_url": database_url,
@@ -87,6 +93,8 @@ async def make_container(
         task_queue=RecordingTaskQueue,
         files=MemoryFileStore(),  # tests never reach a real bucket, whatever FILE_STORE says
     )
+    if not demo:
+        return c
     await seed(c.repos)
     for r in await c.repos.restaurants.find():  # deterministic tests: open around the clock
         await c.repos.restaurants.update(
@@ -133,6 +141,7 @@ class Flow:
         lines: list | None = None,
         fulfillment: str = "delivery",
         voucher: str | None = None,
+        scheduled_for: datetime | None = None,
     ) -> dict[str, Any]:
         lines = lines or [
             {
@@ -147,6 +156,8 @@ class Flow:
             body["delivery_address"] = ADDRESS
         if voucher:
             body["voucher_code"] = voucher
+        if scheduled_for:
+            body["scheduled_for"] = scheduled_for.isoformat()
         r = await self.client.post("/v1/quotes", json=body, headers=auth(who))
         assert r.status_code == 201, r.text
         return r.json()

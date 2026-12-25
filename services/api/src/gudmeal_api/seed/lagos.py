@@ -25,10 +25,10 @@ from ..domain.models import (
     Voucher,
 )
 from ..domain.money import naira
-from ..domain.pricing import PricingConfig, ZoneConfig
+from ..domain.pricing import PricingConfig
 from ..repositories import Repositories
 from ..services.catalog import search_keywords
-from .expansion import ENUGU_ZONE, enugu_riders, seed_expansion
+from .expansion import enugu_riders, seed_expansion
 from .retail import seed_retail
 
 DEMO_OWNER_UID = "demo-owner-1"
@@ -36,24 +36,7 @@ DEMO_CUSTOMER_UID = "demo-customer-1"
 DEMO_ADMIN_UID = "demo-admin-1"
 DEMO_RIDER_UIDS = ["demo-rider-1", "demo-rider-2", "demo-rider-3", "demo-rider-4"]
 
-PRICING = PricingConfig(
-    zones=[
-        ZoneConfig(
-            id="lagos-island",
-            name="Lagos Island & Lekki",
-            center=GeoPoint(lat=6.4450, lng=3.4600),
-            radius_km=14,
-        ),
-        ZoneConfig(
-            id="lagos-mainland", name="Lagos Mainland", center=GeoPoint(lat=6.5450, lng=3.3550), radius_km=16
-        ),
-        ZoneConfig(
-            id="lagos-lekki-ajah", name="Lekki to Ajah", center=GeoPoint(lat=6.4700, lng=3.5800), radius_km=12
-        ),
-        ZoneConfig(id="lagos-ikorodu", name="Ikorodu", center=GeoPoint(lat=6.6194, lng=3.5105), radius_km=9),
-        ENUGU_ZONE,
-    ]
-)
+PRICING = PricingConfig()
 
 
 def _hours(open_: str, close: str, *, sunday: tuple[str, str] | None = None) -> OpeningHours:
@@ -860,7 +843,7 @@ VOUCHERS = [
         per_customer_limit=1,
     ),
     Voucher(
-        code="GUDLUNCH",
+        code="YUMMYLUNCH",
         description="10% off (up to ₦1,500)",
         kind="percent",
         value=1000,
@@ -942,12 +925,6 @@ async def seed(repos: Repositories) -> dict[str, int]:
     for v in VOUCHERS:
         await repos.vouchers.save(v)
         counts["vouchers"] += 1
-    for key, enabled, desc in [
-        ("ai_concierge", True, "AI food concierge in customer apps"),
-        ("group_ordering", False, "Group ordering (beta)"),
-        ("scheduled_orders", True, "Schedule orders up to 7 days ahead"),
-    ]:
-        await repos.set_feature_flag(key, enabled, desc, "seed")
     extra = await seed_expansion(repos, now)
     counts["restaurants"] += extra["merchants"]
     counts["items"] += extra["items"]

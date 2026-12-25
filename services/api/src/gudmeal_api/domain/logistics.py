@@ -123,18 +123,28 @@ class WaybillNetwork(BaseModel):
             and (not collection or h.offers_collection)
         ]
 
+    def real_routes(self) -> WaybillNetwork:
+        """This network without its sample data: the real carriers and hubs, and the active lanes a real carrier runs
+        from a real hub that takes drop-offs in the sending city to a real hub in the receiving city. It is all that
+        customers see and can book outside local and test."""
+        carriers = [c for c in self.carriers if not c.is_sample]
+        real = self.model_copy(
+            update={"carriers": carriers, "hubs": [h for h in self.hubs if not h.is_sample]}
+        )
+        carrier_ids = {c.id for c in carriers}
+        lanes = [
+            ln
+            for ln in self.lanes
+            if ln.is_active
+            and ln.carrier_id in carrier_ids
+            and real.hubs_in(ln.origin_city, dropoff=True)
+            and real.hubs_in(ln.destination_city)
+        ]
+        return real.model_copy(update={"lanes": lanes})
+
     def has_real_route(self) -> bool:
-        """Whether some active lane runs with a real carrier (not sample data), from a real hub that takes drop-offs
-        in the sending city to a real hub in the receiving city: what a route needs to be booked online."""
-        for lane in self.lanes:
-            carrier = self.carrier(lane.carrier_id)
-            if not lane.is_active or carrier is None or carrier.is_sample:
-                continue
-            sends = any(not h.is_sample for h in self.hubs_in(lane.origin_city, dropoff=True))
-            receives = any(not h.is_sample for h in self.hubs_in(lane.destination_city))
-            if sends and receives:
-                return True
-        return False
+        """Whether a customer can book any route outside local and test."""
+        return bool(self.real_routes().lanes)
 
     def nearest_hub(
         self, city_id: str, point: GeoPoint | None, *, dropoff: bool = False, collection: bool = False

@@ -24,11 +24,27 @@ async def test_discovery_and_search(client):
     near = (await client.get("/v1/search", params={"q": "jollof", **LEKKI})).json()["items"]
     in_stock = [i["distance_km"] for i in near if i["item"]["is_available"]]
     assert in_stock and in_stock == sorted(in_stock)  # goods from the nearest shops come first
+    typo = (await client.get("/v1/search", params={"q": "jolof"})).json()["items"]
+    assert "jj-party-jollof" in {i["item"]["id"] for i in typo}
+    # Three letters in common are not enough ("paracetamol" and "party"), and every word of a long search counts.
+    medicine = (await client.get("/v1/search", params={"q": "paracetamol"})).json()["items"]
+    assert medicine and all("paracetamol" in i["item"]["search_keywords"] for i in medicine)
+    long = (await client.get("/v1/search", params={"q": "chicken burger coconut shawarma jollof"})).json()[
+        "items"
+    ]
+    assert any("jollof" in i["item"]["search_keywords"] for i in long)
     prefix = (await client.get("/v1/search", params={"q": "shaw"})).json()
     assert any(i["item"]["id"] == "sr-chicken" for i in prefix["items"])
     assert (await client.get("/v1/restaurants/does-not-exist")).status_code == 404
     cfg = (await client.get("/v1/config/public")).json()
-    assert "local_sandbox" in cfg["payment_providers"] and cfg["features"]["ai_concierge"] is True
+    assert "local_sandbox" in cfg["payment_providers"] and cfg["features"]["pay_on_delivery"] is True
+
+
+async def test_the_server_says_when_its_shops_are_invented(client, container, monkeypatch):
+    """The website keeps invented shops out of search engines, and a Google Play build refuses such a server."""
+    for seeded in (True, False):
+        monkeypatch.setattr(container.settings, "seed_demo_data", seeded)
+        assert (await client.get("/v1/config/public")).json()["demo_shops"] is seeded
 
 
 async def test_authentication_required(client):
@@ -302,3 +318,31 @@ async def test_profile_addresses_and_export(client):
     assert len((await client.get("/v1/me/addresses", headers=auth("customer2"))).json()) == 0
     export = (await client.get("/v1/me/export", headers=auth("customer"))).json()
     assert export["profile"]["uid"] == "cust-1"
+
+
+async def test_the_help_pages_get_the_fees_from_the_settings(client, container):
+    """The website, the app and Yummy each had the rates typed into their texts: a change in the Command Centre left all
+    three wrong."""
+    config = (await client.get("/v1/config/public")).json()
+    assert config["fees_text"] == (
+        "Delivery fees depend on distance and are shown before you pay. A 5% service fee (min ₦100, max ₦1,500) applies, "
+        "plus ₦300 on delivery orders under ₦3,000. VAT (7.5%) applies to these fees. The total you approve is exactly "
+        "what you pay."
+    )
+    assert config["cash_on_delivery"]["fee_text"] == "1.5% of the amount, at least ₦100"
+
+    pricing = await container.repos.get_pricing_config()
+    parcel = pricing.parcel.model_copy(update={"cod_fee_bps": 200, "cod_fee_min_kobo": 0})
+    changes = {"service_fee_bps": 450, "service_fee_min_kobo": 0, "small_order_fee_kobo": 0, "vat_bps": 0}
+    await container.repos.save_pricing_config(pricing.model_copy(update={**changes, "parcel": parcel}))
+    config = (await client.get("/v1/config/public")).json()
+    assert config["fees_text"] == (
+        "Delivery fees depend on distance and are shown before you pay. A 4.5% service fee (max ₦1,500) applies. "
+        "The total you approve is exactly what you pay."
+    )
+    assert config["cash_on_delivery"]["fee_text"] == "2% of the amount"
+    parcel = parcel.model_copy(update={"cod_fee_bps": 0})
+    changes["service_fee_bps"] = 0
+    await container.repos.save_pricing_config(pricing.model_copy(update={**changes, "parcel": parcel}))
+    config = (await client.get("/v1/config/public")).json()
+    assert "service fee" not in config["fees_text"] and config["cash_on_delivery"]["fee_text"] == ""

@@ -13,6 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -217,7 +218,14 @@ class PaystackProvider:
             "/refund",
             json={"transaction": provider_transaction_id or reference, "amount": str(amount_kobo)},
         )
-        data = body.get("data") or {}
+        return self._refund_result(body.get("data") or {})
+
+    async def refund_status(self, provider_refund_id: str) -> RefundResult:
+        body = await self._request("GET", f"/refund/{quote(provider_refund_id, safe='')}")
+        return self._refund_result(body.get("data") or {})
+
+    @staticmethod
+    def _refund_result(data: dict[str, Any]) -> RefundResult:
         status = str(data.get("status", "pending")).lower()
         return RefundResult(
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,

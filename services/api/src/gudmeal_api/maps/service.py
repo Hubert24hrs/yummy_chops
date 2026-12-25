@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from ..domain.geo import GeoPoint
+from ..domain.geo import GeoPoint, haversine_km
 from ..domain.pricing import PricingConfig
 from .google import MAX_MATRIX_ORIGINS, GoogleMapsClient
 from .local import AREA_PREFIX, LocalMapsProvider
@@ -87,6 +87,7 @@ class MapsService:
         self._capped_logged = False
         self._places = _TTLCache(PLACE_TTL_SECONDS, 5_000, clock)
         self._routes = _TTLCache(ROUTE_TTL_SECONDS, 5_000, clock)
+        self._live = _TTLCache(self.live_refresh_seconds, 5_000, clock)
 
     @classmethod
     def from_settings(cls, settings: Any, http: httpx.AsyncClient) -> MapsService:
@@ -228,6 +229,30 @@ class MapsService:
             except MapsError as exc:
                 log.warning("routes failed; using estimate", extra={"error": str(exc)})
         return self.estimate(origin, destination, cfg)
+
+    async def live_route(
+        self, who: str, origin: GeoPoint, destination: GeoPoint, cfg: PricingConfig
+    ) -> RouteEstimate:
+        """The leg from someone on the move (`who`) to their next stop. Every new position would be a new, paid route,
+        so it is measured at most every `live_refresh_seconds`; in between it shrinks with the distance left."""
+        key = f"{who}>{_point_key(destination)}"
+        left = haversine_km(origin, destination)
+        hit = self._live.get(key)
+        if hit is not None:
+            then, leg = hit
+            share = left / then if then > 0.05 else 1.0
+            if share <= 1.5:  # further away than that: they went another way, so measure again
+                return leg.model_copy(
+                    update={
+                        "distance_km": round(leg.distance_km * share, 2),
+                        "duration_minutes": max(1, round(leg.duration_minutes * share)),
+                        "polyline": None,
+                    }
+                )
+        leg = await self.route(origin, destination, cfg)
+        if leg.source != "estimate":
+            self._live.put(key, (left, leg))
+        return leg
 
     async def routes_to(
         self, origins: list[GeoPoint], destination: GeoPoint, cfg: PricingConfig

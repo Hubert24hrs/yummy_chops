@@ -70,12 +70,16 @@ LIMITS: dict[str, tuple[int, float]] = {
     "payment_verify": (30, 0.5),
     "code_attempt": (5, 0.02),
     "rider_location": (30, 1.0),
+    "rider_availability": (10, 0.1),  # each switch online looks through the orders waiting for a rider
     "places": (40, 0.5),  # address search: each call can cost a Google request
     "meal_plan": (10, 0.2),
     "support": (10, 0.05),
+    "emergency": (20, 0.2),  # a rider in trouble: its own allowance, so earlier tickets never block it
     "application": (5, 0.01),
     "account_delete": (3, 0.01),  # deleting one's own account: a few tries (a refusal, then again later)
     "kyc_upload": (20, 0.2),
+    # Each try asks the bank whose account a number is: a few corrections, not a way to look people up.
+    "bank_account": (6, 0.005),
     "menu_photo": (60, 0.5),  # a shop adds photos to its whole list in one sitting
     "menu_import": (20, 0.1),  # a rider uploads 7 photos, sometimes twice
 }

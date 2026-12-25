@@ -22,6 +22,7 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .infra import Notifier
 from .payments import PaymentService
+from .switches import WALLET_TOPUPS, Switches
 
 logger = logging.getLogger(__name__)
 LAPSE_GRACE = timedelta(days=1)  # after this, a lapsed membership is not charged again automatically
@@ -82,9 +83,11 @@ class MembershipService:
         db: Database,
         ledger: LedgerService,
         notifier: Notifier,
+        switches: Switches,
     ) -> None:
         self.repos = repos
         self.payments = payments
+        self.switches = switches
         self.db = db
         self.ledger = ledger
         self.notifier = notifier
@@ -294,11 +297,15 @@ class MembershipService:
                     m.uid, {"reminder_for": m.paid_through, "updated_at": now}
                 )
                 short = int((exc.details or {}).get("short_by_kobo", plan.price_kobo))
+                keep = (
+                    f"Top up {format_naira(short)} in your wallet to renew automatically."
+                    if await self.switches.on(WALLET_TOPUPS)
+                    else "Renew it in the app to keep it."
+                )
                 await self.notifier.notify_user(
                     m.uid,
                     "Keep Yummy Chops Plus",
-                    f"Top up {format_naira(short)} in your wallet to renew automatically. Your benefits end on "
-                    f"{lagos_day(m.paid_through)}.",
+                    f"{keep} Your benefits end on {lagos_day(m.paid_through)}.",
                     {"screen": "plus"},
                 )
                 reminded += 1

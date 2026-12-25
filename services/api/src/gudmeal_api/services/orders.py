@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from ..domain.geo import haversine_km
+from ..domain.hours import LAGOS, scheduled_start
 from ..domain.models import (
     DeliveryAddress,
     Fulfillment,
@@ -47,6 +48,7 @@ _SHORT_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 TASK_RESTAURANT_TIMEOUT = "/internal/tasks/restaurant-accept-timeout"
 TASK_UNPAID_EXPIRY = "/internal/tasks/unpaid-order-expiry"
 TASK_PARCEL_RELEASE = "/internal/tasks/parcel-release"
+TASK_SCHEDULED_RELEASE = "/internal/tasks/scheduled-order-release"
 PARCEL_DISPATCH_LEAD = timedelta(minutes=30)  # start finding a rider this long before a scheduled pickup
 PARCEL_MERCHANT_ID = "gm-send"  # pseudo-merchant id for courier jobs (no partner owns it)
 #: Orders of a cart delivered to addresses this close together are one trip to one door (ADR-0031).
@@ -74,6 +76,7 @@ NOTIFY_BY_VERTICAL: dict[Vertical, dict[OrderStatus, tuple[str, str]]] = {
     },
     Vertical.WAYBILL: {
         S.DELIVERED: ("Delivered", "Your interstate package has been delivered"),
+        S.DISPUTED: ("Under review", "Our team is looking into your waybill"),
         S.REFUND_PENDING: ("Refund started", "We're refunding your waybill booking"),
         S.CANCELLED: ("Booking cancelled", "Your waybill booking was cancelled"),
     },
@@ -82,6 +85,7 @@ NOTIFY_BY_VERTICAL: dict[Vertical, dict[OrderStatus, tuple[str, str]]] = {
         S.RIDER_ASSIGNED: ("Rider assigned", "{rider} is heading to collect your package"),
         S.PICKED_UP: ("Package picked up", "{rider} has your package and is on the way"),
         S.DELIVERED: ("Delivered", "Your package has been delivered"),
+        S.DISPUTED: ("Under review", "Our team is looking into your package delivery"),
         S.REFUND_PENDING: ("Refund started", "We're refunding your package booking"),
         S.CANCELLED: ("Booking cancelled", "Your package booking was cancelled"),
     },
@@ -95,6 +99,7 @@ CUSTOMER_NOTIFY: dict[OrderStatus, tuple[str, str]] = {
     S.DELIVERED: ("Delivered", "Enjoy your meal from {restaurant}!"),
     S.REFUND_PENDING: ("Refund started", "We're refunding your order from {restaurant}"),
     S.REFUNDED: ("Refunded", "Your refund has been processed"),
+    S.DISPUTED: ("Under review", "Our team is looking into your order from {restaurant}"),
     S.CANCELLED: ("Order cancelled", "Your order from {restaurant} was cancelled"),
 }
 
@@ -345,9 +350,12 @@ class OrderService:
         )
         # Reuse the quote's road distance: re-measuring could shift a fee with traffic, not with any change
         # the customer made.
-        restaurant, result, *_ = await self.quotes.price_request(
+        restaurant, result, _, _, eta, target, _ = await self.quotes.price_request(
             req, customer_id=principal.uid, now=now, route=quoted_route(quote)
         )
+        release_at = None
+        if quote.scheduled_for is not None:
+            release_at = scheduled_start(restaurant.opening_hours, target, timedelta(minutes=eta), now)
         if result.breakdown.total_kobo != quote.breakdown.total_kobo:
             raise PriceChanged(
                 "Prices changed since your quote; please review your cart",
@@ -391,6 +399,7 @@ class OrderService:
             delivery_address=address,
             distance_km=quote.distance_km,
             scheduled_for=quote.scheduled_for,
+            release_at=release_at,
             quote_id=quote.id,
             estimated_delivery_at=quote.estimated_delivery_at,
             channel=channel,
@@ -459,7 +468,7 @@ class OrderService:
             order = await self.get(order_id)  # payment.succeeded has already moved it on
             return {"order_id": order_id, "status": order.status.value, **payment}
         if provider == "cash":
-            return await self._submit_pay_on_delivery(order, idempotency_key)
+            return await self._submit_pay_on_delivery(order, idempotency_key, together=together)
         payment = await self.payments.initiate(order, principal, provider, idempotency_key)
         summary = PaymentSummary(
             provider=payment["provider"], reference=payment["reference"], status="pending"
@@ -595,9 +604,11 @@ class OrderService:
         found = await self.repos.orders.find(where=[("trip_id", "==", order.trip_id)], limit=20)
         return sorted(found, key=lambda o: (o.created_at, o.id)) or [order]
 
-    async def _submit_pay_on_delivery(self, order: Order, idempotency_key: str) -> dict[str, Any]:
+    async def _submit_pay_on_delivery(
+        self, order: Order, idempotency_key: str, *, together: Sequence[str] = ()
+    ) -> dict[str, Any]:
         """Eligible cash order: record the cash due and send it to the merchant without online payment."""
-        payment = await self.payments.start_cash_payment(order, idempotency_key)
+        payment = await self.payments.start_cash_payment(order, idempotency_key, together=together)
         summary = PaymentSummary(provider="cash", reference=payment["reference"], status="pending")
         order = await self.transition(
             order.id,
@@ -637,12 +648,15 @@ class OrderService:
     async def _notify_merchant(self, order: Order) -> None:
         """New order for the merchant ("Payment received" when it is paid already), and the timer that refunds or
         cancels it if nobody confirms it."""
+        name = f"Order {order.short_code}"
+        if order.scheduled_for is not None:
+            name += f" for {order.scheduled_for.astimezone(LAGOS).strftime('%I:%M %p').lstrip('0')}"
         if order.is_pay_on_delivery:
             title = "New order"
-            body = f"Order {order.short_code} · {format_naira(order.breakdown.subtotal_kobo)} · customer pays cash on delivery"
+            body = f"{name} · {format_naira(order.breakdown.subtotal_kobo)} · customer pays cash on delivery"
         else:
             title = "Payment received"
-            body = f"Order {order.short_code} · {format_naira(order.breakdown.subtotal_kobo)} paid. Confirm the order to start."
+            body = f"{name} · {format_naira(order.breakdown.subtotal_kobo)} paid. Confirm the order to start."
             if order.payment.split_to_business_kobo:
                 share = format_naira(order.payment.split_to_business_kobo)
                 body += f" Your {share} is on its way to your bank account (Paystack)."
@@ -787,10 +801,51 @@ class OrderService:
             await self.emitter.emit("waybill.paid", {"order_id": order_id})
             return
         if order.status == S.PAID:
-            order = await self.transition(
-                order_id, S.SUBMITTED_TO_RESTAURANT, actor_type=A.SYSTEM, actor_id="payments"
-            )
-            await self._notify_merchant(order)
+            # A scheduled order waits, paid, until the shop has to start on it.
+            wait = int((order.release_at - utcnow()).total_seconds()) if order.release_at else 0
+            if wait > 60:
+                await self.tasks.enqueue(TASK_SCHEDULED_RELEASE, {"order_id": order_id}, delay_seconds=wait)
+            else:
+                await self._send_to_shop(order)
+
+    async def release_scheduled(self, payload: dict[str, Any]) -> None:
+        """Task handler: it is time for the shop to start on a scheduled order."""
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None or order.status != S.PAID or order.is_parcel or order.is_waybill:
+            return  # cancelled meanwhile, or sent already (task retries are harmless)
+        await self._send_to_shop(order)
+
+    async def _send_to_shop(self, order: Order) -> None:
+        order = await self.transition(
+            order.id, S.SUBMITTED_TO_RESTAURANT, actor_type=A.SYSTEM, actor_id="payments"
+        )
+        await self._notify_merchant(order)
+
+    async def send_on_overdue(self, grace: timedelta = timedelta(minutes=2)) -> int:
+        """Paid orders that should be with the shop, or looking for a rider, by now: their timer was lost, or the
+        server stopped between taking the payment and passing them on. The sweep job calls this (safe to repeat)."""
+        cutoff = utcnow() - grace
+        verticals = [
+            v.value for v in Vertical if v != Vertical.WAYBILL
+        ]  # a waybill stays paid while it waits
+        paid = await self.repos.orders.find(
+            where=[("status", "==", S.PAID.value), ("vertical", "in", verticals)], limit=500
+        )
+        sent = 0
+        for order in paid:
+            due = order.release_at
+            if order.is_parcel and order.scheduled_for is not None:
+                due = order.scheduled_for - PARCEL_DISPATCH_LEAD
+            if order.updated_at > cutoff or (due is not None and due > cutoff):
+                continue
+            try:
+                await (self.release_parcel if order.is_parcel else self.release_scheduled)(
+                    {"order_id": order.id}
+                )
+                sent += 1
+            except InvalidTransition:  # its own timer, or a cancellation, was a moment faster
+                logger.info("order already moved on", extra={"extra_fields": {"order_id": order.id}})
+        return sent
 
     async def _reserve_voucher(self, tx: Transaction, order: Order) -> None:
         """Count the order's voucher as used, in the transaction that creates the order. Counting it only once
@@ -849,6 +904,12 @@ class OrderService:
         order = await self.get(str(payload["order_id"]))
         if order.status != S.REFUND_PENDING or payload.get("pending_refunds"):
             return  # a split group-order refund moves the order on with its last part
+        paid_with = order.payment.reference
+        if payload.get("payment_purpose") == "order" and paid_with not in (
+            None,
+            payload.get("payment_reference"),
+        ):
+            return  # a payment made twice went back; the refund this order waits for is another one
         full = bool(payload.get("fully_refunded"))
         total_refunded = int(payload.get("total_refunded_kobo", order.refund_total_kobo))
         await self.transition(
@@ -864,15 +925,28 @@ class OrderService:
         )
 
     async def on_refund_rejected(self, payload: dict[str, Any]) -> None:
+        """Finance refused a refund. An order the customer had received is completed again. One that was called
+        off on the way goes to review: staff ask for the refund again, or complete the order if it did arrive
+        (it cannot go back to the shop or the rider, who were told it is off)."""
         order = await self.get(str(payload["order_id"]))
-        if order.status == S.REFUND_PENDING and order.completed_at:
+        if order.status == S.REFUND_PENDING:
             await self.transition(
                 order.id,
-                S.COMPLETED,
+                S.COMPLETED if order.completed_at else S.DISPUTED,
                 actor_type=A.STAFF,
                 actor_id=str(payload.get("decided_by")),
                 reason=str(payload.get("note") or "Refund rejected"),
             )
+            if (
+                order.completed_at
+            ):  # they heard that a refund had started (an order under review says so itself)
+                await self.notifier.notify_user(
+                    order.customer_id,
+                    "Refund not approved",
+                    f"We looked into order {order.short_code} and could not approve the refund. "
+                    "Message us from Help if you have questions.",
+                    {"order_id": order.id, "status": S.COMPLETED.value},
+                )
 
     async def expire_unpaid(self, payload: dict[str, Any]) -> None:
         order = await self.repos.orders.get(str(payload["order_id"]))
@@ -1380,21 +1454,19 @@ class OrderService:
 
         - an order waiting for a refund that nobody started gets its refund event again;
         - money paid for an order that is cancelled, with no refund on record, is refunded like any payment
-          that arrives after a cancellation."""
+          that arrives after a cancellation;
+        - so is the second payment of an order that was paid twice."""
         now = utcnow()
         cutoff = now - older_than
         waiting = await self.repos.orders.find(where=[("status", "==", S.REFUND_PENDING.value)], limit=500)
         waiting = [o for o in waiting if o.updated_at < cutoff]
-        started = await self.payments.orders_with_refunds([o.id for o in waiting])
         restarted = 0
         for order in waiting:
-            if order.id in started:
-                continue
             events = await self.repos.order_events.find(
                 where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
             )
             event = next((e for e in reversed(events) if e.to_status == S.REFUND_PENDING), None)
-            if event is None:
+            if event is None or await self.payments.refund_was_started(order.id, event.id):
                 continue
             await self.emitter.emit("order.refund_pending", _event_payload(order, event.from_status, event))
             restarted += 1
@@ -1404,6 +1476,13 @@ class OrderService:
             limit=500,
         )
         held = await self.payments.unrefunded_payments([o.id for o in cancelled if o.updated_at < cutoff])
+        twice = await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
+        paid_with = {oid: o.payment.reference for oid, o in (await self.repos.orders.get_many(twice)).items()}
+        held += [
+            p
+            for p in await self.payments.unrefunded_payments(list(paid_with))
+            if paid_with[p["order_id"]] not in (None, p["reference"])
+        ]
         for payment in held:
             await self.emitter.emit(
                 "payment.orphaned",

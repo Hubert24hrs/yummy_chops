@@ -108,6 +108,18 @@ class TestPaystack:
         assert res.provider_refund_id == "77" and res.status == "pending"
         assert json.loads(seen[0].content) == {"transaction": "4099", "amount": "50000"}
 
+    async def test_asking_how_a_refund_is_getting_on(self):
+        answers = {
+            "processed": "processed",
+            "failed": "failed",
+            "processing": "pending",
+            "needs-attention": "pending",
+        }
+        for says, means in answers.items():
+            routes = {("GET", "/refund/77"): (200, {"status": True, "data": {"id": 77, "status": says}})}
+            async with httpx.AsyncClient(transport=transport(routes, [])) as http:
+                assert (await PaystackProvider(SK, http=http).refund_status("77")).status == means
+
     def test_webhook_signature_hmac_sha512(self):
         p = PaystackProvider(SK, http=httpx.AsyncClient())
         body = json.dumps({"event": "charge.success", "data": {"id": 1, "reference": "YC-1"}}).encode()
@@ -132,6 +144,24 @@ class TestPaystack:
 
 
 class TestFlutterwave:
+    async def test_a_refund_that_failed_is_not_reported_as_on_its_way(self):
+        answers = {
+            "completed-mpgs": "processed",
+            "completed": "processed",
+            "failed": "failed",
+            "pending": "pending",
+        }
+        for says, means in answers.items():
+            body = {"status": "success", "data": {"id": 5, "status": says}}
+            routes = {
+                ("POST", "/v3/transactions/9/refund"): (200, body),
+                ("GET", "/v3/refunds/5"): (200, body),
+            }
+            async with httpx.AsyncClient(transport=transport(routes, [])) as http:
+                p = FlutterwaveProvider("k", "h", http=http)
+                sent = await p.refund(reference="YC-2", provider_transaction_id="9", amount_kobo=100)
+                assert (sent.status, (await p.refund_status("5")).status) == (means, means)
+
     async def test_initialize_converts_to_naira(self):
         seen: list[httpx.Request] = []
         routes = {

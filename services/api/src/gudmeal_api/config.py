@@ -177,7 +177,9 @@ class Settings(BaseSettings):
     whatsapp_app_secret: SecretStr | None = None  # signs Meta's webhooks (X-Hub-Signature-256)
     whatsapp_verify_token: SecretStr | None = None  # chosen by us, entered in the Meta webhook settings
     whatsapp_phone_number_id: str | None = None
-    whatsapp_business_number: str = "+234 000 000 0000"
+    # Shown to customers, who write to it: empty until there is a real number (no server in the cloud starts without
+    # one while WhatsApp is on).
+    whatsapp_business_number: str = ""
     whatsapp_graph_version: str = "v21.0"
     # Delegated customer-only tokens for chat channels; shared with the agents service.
     channel_token_secret: SecretStr = SecretStr(DEFAULT_CHANNEL_TOKEN_SECRET)
@@ -233,6 +235,8 @@ class Settings(BaseSettings):
             problems.append(f"INTERNAL_SHARED_SECRET must be {MIN_SECRET_LENGTH} characters or more")
         if self.file_store != "gcs" or not self.storage_bucket:
             problems.append("FILE_STORE=gcs and STORAGE_BUCKET are required (riders' KYC documents)")
+        if self.whatsapp_enabled and not self.whatsapp_business_number.strip():
+            problems.append("WHATSAPP_ENABLED needs WHATSAPP_BUSINESS_NUMBER, the number customers write to")
         return problems
 
     def _release_problems(self, paystack: str) -> list[str]:
@@ -250,8 +254,10 @@ class Settings(BaseSettings):
             problems.append(
                 f"CODE_PEPPER must be set from Secret Manager ({MIN_SECRET_LENGTH} characters or more)"
             )
-        if self.payment_default_provider == "paystack" and not paystack:
-            problems.append("PAYSTACK_SECRET_KEY is required")
+        if not paystack:
+            problems.append(
+                "PAYSTACK_SECRET_KEY is required: payments, and checking riders' and shops' bank accounts"
+            )
         if self.environment == "production" and paystack.startswith("sk_test_"):
             problems.append("PAYSTACK_SECRET_KEY must be the live key in production (it is a test key)")
         if self.event_bus != "pubsub" or self.task_queue != "cloudtasks":

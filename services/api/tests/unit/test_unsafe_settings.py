@@ -57,6 +57,17 @@ def test_live_payment_keys_only_in_production_and_test_keys_never_there() -> Non
     ).validate_for_environment()
     production = Settings(_env_file=None, environment="production", paystack_secret_key="sk_test_abc")
     assert "must be the live key in production" in refused(production)
+    # Whichever gateway takes the payments: without Paystack the bank accounts riders and shops are paid into are made up.
+    other = Settings(_env_file=None, environment="production", payment_default_provider="flutterwave")
+    assert "PAYSTACK_SECRET_KEY is required" in refused(other)
+
+
+def test_whatsapp_never_starts_with_an_invented_number() -> None:
+    assert Settings(_env_file=None).whatsapp_business_number == ""  # none until the owner has a real one
+    assert "WHATSAPP_BUSINESS_NUMBER" in refused(Settings(**ONLINE, whatsapp_enabled=True))
+    Settings(
+        **ONLINE, whatsapp_enabled=True, whatsapp_business_number="+234 801 234 5678"
+    ).validate_for_environment()
 
 
 def test_cloud_run_never_runs_the_local_settings(monkeypatch: pytest.MonkeyPatch) -> None:

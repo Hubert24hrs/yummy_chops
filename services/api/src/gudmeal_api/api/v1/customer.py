@@ -12,6 +12,7 @@ from ...domain.models import CartLine, DeliveryAddress, ParcelQuote, ParcelQuote
 from ...errors import NotFound
 from ...security.rbac import Permission
 from ...services.engagement import (
+    AnswerReport,
     MealPlanInput,
     ProfileUpdate,
     RestaurantApplicationInput,
@@ -134,11 +135,24 @@ async def export_data(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.profiles.export(principal, c.orders)
 
 
+@router.get("/me/deletion-check", status_code=204)
+async def deletion_check(c: Ctr, principal: CurrentPrincipal) -> None:
+    """Whether the account could be deleted now: 204, or the 409 that DELETE /v1/me would answer. Asked before the
+    app and the website erase the chats with Yummy, which live in another service."""
+    await c.profiles.assert_can_delete(principal)
+
+
 @router.delete("/me", dependencies=[Depends(limit("account_delete"))])
 async def delete_account(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
     """Delete the signed-in customer's account (Google Play's account deletion rule; ADR-0035). 409 with a
     plain-English reason when it cannot be done yet (an unfinished order, money in the wallet, a work role)."""
     return await c.profiles.delete_account(principal)
+
+
+@router.post("/me/closure-request", status_code=201, dependencies=[Depends(limit("support"))])
+async def request_closure(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Riders, shops and the team, whose accounts DELETE /v1/me refuses, ask customer care to close theirs."""
+    return await c.support.request_closure(principal)
 
 
 @router.get("/me/notifications")
@@ -402,6 +416,12 @@ async def meal_plans(data: MealPlanInput, c: Ctr, principal: CurrentPrincipal) -
 @router.post("/support/tickets", status_code=201, dependencies=[Depends(limit("support"))])
 async def open_ticket(data: TicketInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.support.open(principal, data)
+
+
+@router.post("/support/answer-reports", status_code=201, dependencies=[Depends(limit("support"))])
+async def report_answer(data: AnswerReport, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Report something Yummy, the AI assistant, wrote: it becomes a ticket for the team."""
+    return await c.support.report_answer(principal, data)
 
 
 @router.get("/support/tickets")

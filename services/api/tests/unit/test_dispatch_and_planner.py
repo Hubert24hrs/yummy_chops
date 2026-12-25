@@ -116,6 +116,18 @@ class TestMealPlanner:
         assert result.cheapest_total_kobo and result.cheapest_total_kobo > naira(1_000)
         assert result.notes
 
+    def test_a_kitchen_nobody_has_rated_yet_is_called_new_not_zero_stars(self):
+        unrated = [
+            (r.model_copy(update={"rating": 0.0, "rating_count": 0}), items, groups)
+            for r, items, groups in self.catalog
+        ]
+        req = PlannerRequest(
+            budget_kobo=naira(20_000), party_size=2, location=GeoPoint(lat=6.4410, lng=3.4600), now=NOW
+        )
+        plans = plan_meals(req, unrated, PRICING).plans
+        assert plans and all("0.0" not in plan.rationale[0] for plan in plans)
+        assert all(plan.rationale[0].startswith(f"{plan.restaurant_name} is new") for plan in plans)
+
     def test_closed_restaurants_are_skipped(self):
         early = datetime(2026, 11, 16, 5, 0, tzinfo=UTC)  # 06:00 Lagos — almost everything closed
         req = PlannerRequest(

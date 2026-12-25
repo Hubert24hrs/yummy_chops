@@ -26,6 +26,7 @@ from ..domain.models import (
     Quote,
     Restaurant,
     Review,
+    RiderBank,
     RiderKyc,
     RiderProfile,
     SavedAddress,
@@ -128,6 +129,7 @@ class Repositories:
         self.tickets = TypedCollection(store, "support_tickets", SupportTicket)
         self.applications = TypedCollection(store, "applications", Application)
         self.rider_kyc = TypedCollection(store, "rider_kyc", RiderKyc, key="uid")
+        self.rider_banks = TypedCollection(store, "rider_banks", RiderBank, key="uid")
         self.businesses = TypedCollection(store, "businesses", Business)
         self.notifications = TypedCollection(store, "notifications", Notification)
         # Growth (ADR-0016): Plus memberships, Yummy points and referrals, group orders.
@@ -215,9 +217,6 @@ class Repositories:
     async def get_growth_config(self) -> GrowthConfig:
         doc = await self.store.get("platform_configuration/growth")
         return GrowthConfig.model_validate(doc) if doc else GrowthConfig()
-
-    async def save_growth_config(self, cfg: GrowthConfig) -> None:
-        await self.store.set("platform_configuration/growth", to_doc(cfg))
 
     async def get_waybill_network(self) -> WaybillNetwork:
         doc = await self.store.get("platform_configuration/logistics")

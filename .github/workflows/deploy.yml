@@ -8,6 +8,7 @@ name: Deploy to Cloud Run
 #   vars.FIREBASE_API_KEY, vars.FIREBASE_APP_ID (Firebase web app), optional vars.FIREBASE_AUTH_DOMAIN
 #   vars.APP_CHECK_SITE_KEY (reCAPTCHA Enterprise; required for production, where the API enforces App Check)
 #   optional vars.MAPS_BROWSER_KEY, and custom domains vars.API_URL / AGENTS_URL / WEB_URL / PARTNER_URL / ADMIN_URL
+#   vars.SUPPORT_PHONE, vars.SUPPORT_WHATSAPP and vars.SUPPORT_HOURS: how customers reach the team ("coming soon" while empty)
 on:
   workflow_dispatch:
     inputs:
@@ -70,4 +71,8 @@ jobs:
             --command alembic --args upgrade,head
           gcloud run jobs execute gudmeal-migrate --project "$PROJECT" --region "$REGION" --wait
       - name: Deploy services and websites
+        env:
+          SUPPORT_PHONE: ${{ vars.SUPPORT_PHONE }}
+          SUPPORT_WHATSAPP: ${{ vars.SUPPORT_WHATSAPP }}
+          SUPPORT_HOURS: ${{ vars.SUPPORT_HOURS }}
         run: infra/scripts/deploy.sh "${{ inputs.environment }}" "$PROJECT" "$REGION" "$REPO" "$TAG"

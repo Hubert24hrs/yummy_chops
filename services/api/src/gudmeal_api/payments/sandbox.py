@@ -112,6 +112,9 @@ class LocalSandboxProvider:
         self.refunds.append({"reference": reference, "amount_kobo": amount_kobo})
         return RefundResult(provider_refund_id=f"sbx_rf_{len(self.refunds)}", status="processed")
 
+    async def refund_status(self, provider_refund_id: str) -> RefundResult:
+        return RefundResult(provider_refund_id=provider_refund_id, status="processed")
+
     def verify_webhook(self, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None) -> bool:
         signature = headers.get("x-sandbox-signature") or ""
         return bool(signature) and same_secret(self.sign(raw_body), signature)

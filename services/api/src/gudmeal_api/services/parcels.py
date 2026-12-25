@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ..domain.geo import haversine_km
-from ..domain.models import ParcelDetails, ParcelQuote, ParcelQuoteRequest
+from ..domain.models import ParcelDetails, ParcelQuote, ParcelQuoteRequest, ParcelStop
 from ..domain.pricing import PricingConfig, PricingResult, compute_parcel_price, parcel_minutes
 from ..errors import NotFound, OutOfDeliveryArea, ValidationFailed
 from ..maps import MapsService, RouteEstimate
@@ -23,6 +23,11 @@ LAGOS_TZ = ZoneInfo("Africa/Lagos")
 MIN_SCHEDULE_LEAD = timedelta(minutes=30)
 MAX_SCHEDULE_AHEAD = timedelta(days=7)
 PICKUP_HOURS = (7, 21)  # scheduled pickups between 07:00 and 21:00 Lagos time
+
+
+def _street(stop: ParcelStop) -> str:
+    """The street address without its spacing, punctuation and capitals."""
+    return "".join(c for c in stop.line1.casefold() if c.isalnum())
 
 
 class ParcelService:
@@ -80,8 +85,9 @@ class ParcelService:
         city, surge = self._city(cfg, req)
         sched = self._check_schedule(req.scheduled_for, now)
         distance = haversine_km(req.pickup.location, req.dropoff.location)
-        if distance < 0.2:
-            raise ValidationFailed("Pickup and drop-off are the same place")
+        # Two homes in one neighbourhood can share a pin (its centre): only the same street address is refused.
+        if distance < 0.2 and _street(req.pickup) == _street(req.dropoff):
+            raise ValidationFailed("Pickup and drop-off are the same address")
         if route is None:
             route = await self.maps.route(req.pickup.location, req.dropoff.location, cfg)
         result = compute_parcel_price(

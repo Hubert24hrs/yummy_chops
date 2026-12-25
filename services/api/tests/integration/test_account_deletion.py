@@ -95,6 +95,29 @@ async def test_a_payment_just_started_blocks_deletion_but_an_old_unpaid_order_do
     assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
 
 
+async def test_asking_whether_an_account_can_be_deleted_erases_nothing(flow, client, container):
+    """The app and the website ask before they erase the chats with Yummy: a refusal used to come after that."""
+    check = "/v1/me/deletion-check"
+    order = await flow.paid_order()
+    r = await client.get(check, headers=auth("customer"))
+    assert r.status_code == 409 and order["short_code"] in r.json()["error"]["message"]
+    r = await client.get(check, headers=auth("rider1"))
+    assert r.status_code == 409 and "customercare@yummy247.com" in r.json()["error"]["message"]
+    assert (await client.get(check, headers=auth("customer2"))).status_code == 204
+    assert container.identity.deleted == []
+
+
+async def test_the_data_export_does_not_name_the_staff_member(client, container):
+    ticket = {"category": "other", "description": "Hello there", "channel": "app"}
+    opened = (await client.post("/v1/support/tickets", json=ticket, headers=auth("customer"))).json()
+    answer = {"status": "resolved", "resolution": "Done"}
+    path = f"/v1/admin/support/tickets/{opened['id']}"
+    assert (await client.patch(path, json=answer, headers=auth("support"))).status_code == 200
+    exported = (await client.get("/v1/me/export", headers=auth("customer"))).json()
+    assert exported["tickets"][0]["resolution"] == "Done"
+    assert "assigned_to" not in exported["tickets"][0]
+
+
 async def test_money_in_the_wallet_blocks_deletion(client, container):
     r = await client.post(
         "/v1/wallet/topups", json={"amount_kobo": 100_000}, headers={**auth("customer2"), **idem()}

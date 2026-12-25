@@ -29,7 +29,7 @@ from .models import (
     SettlementTerms,
     Voucher,
 )
-from .money import allocate, apply_bps, clamp, multiply_decimal
+from .money import allocate, apply_bps, clamp, format_naira, multiply_decimal
 
 if TYPE_CHECKING:
     from .logistics import WaybillLane
@@ -40,7 +40,7 @@ class DeliveryFeeConfig(BaseModel):
     per_km_kobo: int = Field(default=15_000, ge=0)  # ₦150 per road km
     min_kobo: int = Field(default=60_000, ge=0)  # ₦600
     max_kobo: int = Field(default=400_000, ge=0)  # ₦4,000
-    road_factor: Decimal = Decimal("1.35")  # straight line → road distance (Lagos average)
+    road_factor: Decimal = Field(default=Decimal("1.35"), ge=1, le=5)  # straight line → road (Lagos average)
     round_to_kobo: int = Field(default=5_000, ge=1)  # customer-facing fee rounded to ₦50
 
 
@@ -87,6 +87,29 @@ class ZoneConfig(BaseModel):
     surge_bps: int = Field(default=10_000, ge=10_000, le=30_000)  # 1.0x – 3.0x
 
 
+def launch_zones() -> list[ZoneConfig]:
+    """Where Yummy Chops delivers. Shops, packages and riders depend on these areas, so the platform starts with them:
+    until the team publishes prices of its own in the Command Centre, this is what counts."""
+    return [
+        ZoneConfig(
+            id="lagos-island",
+            name="Lagos Island & Lekki",
+            center=GeoPoint(lat=6.4450, lng=3.4600),
+            radius_km=14,
+        ),
+        ZoneConfig(
+            id="lagos-mainland", name="Lagos Mainland", center=GeoPoint(lat=6.5450, lng=3.3550), radius_km=16
+        ),
+        ZoneConfig(
+            id="lagos-lekki-ajah", name="Lekki to Ajah", center=GeoPoint(lat=6.4700, lng=3.5800), radius_km=12
+        ),
+        ZoneConfig(id="lagos-ikorodu", name="Ikorodu", center=GeoPoint(lat=6.6194, lng=3.5105), radius_km=9),
+        ZoneConfig(
+            id="enugu", name="Enugu", city="enugu", center=GeoPoint(lat=6.4550, lng=7.5150), radius_km=15
+        ),
+    ]
+
+
 class PricingConfig(BaseModel):
     version: int = 1
     service_fee_bps: int = Field(default=500, ge=0, le=3_000)
@@ -100,9 +123,9 @@ class PricingConfig(BaseModel):
     rider_pay: RiderPayConfig = Field(default_factory=RiderPayConfig)
     parcel: ParcelFeeConfig = Field(default_factory=ParcelFeeConfig)
     plus: PlusConfig = Field(default_factory=PlusConfig)  # Yummy Chops Plus plan and member benefits
-    avg_speed_kmh: Decimal = Decimal("18")
-    dispatch_buffer_minutes: int = 8
-    zones: list[ZoneConfig] = Field(default_factory=list)
+    avg_speed_kmh: Decimal = Field(default=Decimal("18"), gt=0)
+    dispatch_buffer_minutes: int = Field(default=8, ge=0)
+    zones: list[ZoneConfig] = Field(default_factory=launch_zones)
 
     def zone_for(self, point: GeoPoint) -> ZoneConfig | None:
         best: tuple[float, ZoneConfig] | None = None
@@ -113,6 +136,29 @@ class PricingConfig(BaseModel):
             if d <= zone.radius_km and (best is None or d < best[0]):
                 best = (d, zone)
         return best[1] if best else None
+
+
+def check_prices(cfg: PricingConfig) -> None:
+    """Refuse settings no order could be priced with (a lowest fee above the highest one, a package size without a
+    price). Checked when the team publishes prices; what was published before stays in use until then."""
+    for name, least, most in (
+        ("service fee", cfg.service_fee_min_kobo, cfg.service_fee_max_kobo),
+        ("delivery fee", cfg.delivery.min_kobo, cfg.delivery.max_kobo),
+        ("package price", cfg.parcel.min_kobo, cfg.parcel.max_kobo),
+    ):
+        if least > most:
+            raise ValidationFailed(
+                f"The lowest {name} ({format_naira(least)}) is above the highest one ({format_naira(most)}). "
+                "Change one of them.",
+                details={"lowest_kobo": least, "highest_kobo": most},
+            )
+    for name, by_size in (
+        ("a start price", cfg.parcel.base_by_size_kobo),
+        ("the extra for the rider", cfg.parcel.rider_bonus_by_size_kobo),
+    ):
+        for size in ParcelSize:
+            if by_size.get(size, -1) < 0:
+                raise ValidationFailed(f"Give {name} for {size.value} packages: 0 or more")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -212,6 +258,46 @@ def rider_pay(distance_km: float, cfg: PricingConfig, *, measured_km: float | No
     return max(
         r.min_kobo, r.base_kobo + multiply_decimal(r.per_km_kobo, road_km(distance_km, cfg, measured_km))
     )
+
+
+def _percent(bps: int) -> str:
+    return f"{bps / 100:g}%"
+
+
+def fees_in_words(cfg: PricingConfig) -> str:
+    """How the fees work, for the help pages of the website and the app and for Yummy: they show this text, so it always
+    says what the settings charge."""
+    text = ["Delivery fees depend on distance and are shown before you pay."]
+    least, most = cfg.service_fee_min_kobo, cfg.service_fee_max_kobo
+    service = small = ""
+    if cfg.service_fee_bps > 0:
+        limits = [
+            f"{word} {format_naira(kobo)}" for word, kobo in (("min", least), ("max", most)) if kobo > 0
+        ]
+        service = f"A {_percent(cfg.service_fee_bps)} service fee" + (
+            f" ({', '.join(limits)})" if limits else ""
+        )
+    elif least > 0:
+        service = f"A {format_naira(least)} service fee"
+    if cfg.small_order_fee_kobo > 0 and cfg.small_order_threshold_kobo > 0:
+        fee, under = format_naira(cfg.small_order_fee_kobo), format_naira(cfg.small_order_threshold_kobo)
+        small = f"{fee} on delivery orders under {under}"
+    if service:
+        text.append(f"{service} applies{f', plus {small}' if small else ''}.")
+    elif small:
+        text.append(f"A fee of {small} applies.")
+    if cfg.vat_bps > 0:
+        text.append(f"VAT ({_percent(cfg.vat_bps)}) applies to these fees.")
+    text.append("The total you approve is exactly what you pay.")
+    return " ".join(text)
+
+
+def cod_fee_in_words(cfg: PricingConfig) -> str:
+    """What collecting a sender's cash costs: "1.5% of the amount, at least ₦100". Empty when it is free."""
+    share, least = cfg.parcel.cod_fee_bps, cfg.parcel.cod_fee_min_kobo
+    if share <= 0:
+        return format_naira(least) if least > 0 else ""
+    return f"{_percent(share)} of the amount" + (f", at least {format_naira(least)}" if least > 0 else "")
 
 
 def service_fee(subtotal_kobo: int, cfg: PricingConfig) -> int:

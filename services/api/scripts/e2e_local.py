@@ -512,7 +512,8 @@ def public_browsing() -> None:
     check("search finds jollof", len(found) > 0, found)
     feed = call("GET", "/v1/discover/dishes", params={"city": "lagos"})
     check("Discover feed has dish sections", len(feed.get("sections", [])) >= 1, list(feed))
-    check("public config loads", call("GET", "/v1/config/public"))
+    public = call("GET", "/v1/config/public")
+    check("the fees are given in words, with the current rates", "service fee" in public["fees_text"], public)
 
 
 @flow
@@ -530,6 +531,31 @@ def customer_account() -> None:
     call("PUT", f"/v1/me/favourites/{JJ}", "customer", {"favourite": True}, expect=(200, 204, 422))
     call("GET", "/v1/me/notifications", "customer")
     check("notifications load", True)
+    call("GET", "/v1/me/deletion-check", "customer", expect=(204, 409))
+    refused = call("GET", "/v1/me/deletion-check", "rider1", expect=409)
+    check("a rider's account is closed by customer care", "customercare@" in str(refused), refused)
+
+
+@flow
+def allergy_warning() -> None:
+    """Allergies saved in the profile: a dish in the cart that lists one is pointed out, and can still be ordered"""
+    detail = call("GET", f"/v1/restaurants/{JJ}")
+    items = [i for sec in detail["sections"] for i in sec["items"] if i.get("is_available", True)]
+    risky = next(i for i in items if i.get("allergens"))
+    saved = call("GET", "/v1/me/profile", "customer").get("allergens") or []
+    lines = [line_for(detail, risky["id"], 3)]
+    try:
+        call("PATCH", "/v1/me/profile", "customer", {"allergens": risky["allergens"][:1]})
+        q = quote(lines=lines)
+        check(
+            "the quote names the dish and the allergy",
+            q["allergy_warnings"] == [{"item": risky["name"], "allergies": risky["allergens"][:1]}],
+            (risky["name"], risky["allergens"], q["allergy_warnings"]),
+        )
+        call("PATCH", "/v1/me/profile", "customer", {"allergens": []})
+        check("without allergies there is no warning", quote(lines=lines)["allergy_warnings"] == [])
+    finally:
+        call("PATCH", "/v1/me/profile", "customer", {"allergens": saved})
 
 
 @flow
@@ -574,6 +600,69 @@ def food_delivery_card() -> None:
     check("rider earnings load", earnings is not None)
     ledger_balanced()
     STATE["completed_order"] = order["id"]
+
+
+@flow
+def scheduled_order() -> None:
+    """Food for later: paid now, waits for its time, no pay on delivery; one that must start now goes at once"""
+    noon_tomorrow = time.strftime("%Y-%m-%dT11:00:00Z", time.gmtime(time.time() + 86400))
+    order, q = place(scheduled_for=noon_tomorrow)
+    opts = payment_options(order["id"])
+    check("orders for later are paid online", opts and "cash" not in opts, opts)
+    call(
+        "POST", f"/v1/orders/{order['id']}/checkout", "customer", {"provider": "cash"}, idem=True, expect=422
+    )
+    pay_by_card(order["id"])
+    o = get_order(order["id"])
+    check(
+        "paid, it waits until the shop has to start on it",
+        o["status"] == "paid" and o["progress"]["label"] == "Scheduled",
+        (o["status"], o["progress"]),
+    )
+    accept = f"/v1/partner/restaurants/{JJ}/orders/{order['id']}/accept"
+    r = call("POST", accept, "owner", {"prep_minutes": 15}, expect=409)
+    check("the shop can't start on it early", r["error"]["code"] == "invalid_transition", r)
+    call("POST", f"/v1/orders/{order['id']}/cancel", "customer", {"reason": "E2E check: plans changed"})
+    o = get_order(order["id"])
+    check(
+        "until then the customer can cancel it and gets everything back",
+        o["status"] == "refunded" and o["refund_total_kobo"] == q["breakdown"]["total_kobo"],
+        (o["status"], o.get("refund_total_kobo")),
+    )
+    # As soon as an order for later may be (30 minutes) is less than the shop and the rider need: it can't wait.
+    soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 31 * 60))
+    order, q = place(scheduled_for=soon)
+    pay_by_card(order["id"])
+    o = get_order(order["id"])
+    check(
+        "an order that has to be started now goes to the shop straight away",
+        o["status"] in ("submitted_to_restaurant", "restaurant_accepted", "preparing"),
+        (o["status"], q.get("estimated_delivery_at")),
+    )
+    # The team stops it: finance approves the refund, and the customer sees where it stands.
+    call(
+        "POST",
+        f"/v1/admin/orders/{order['id']}/transition",
+        "admin",
+        {"to": "refund_pending", "reason": "E2E check: the shop has run out"},
+    )
+    refund = next(
+        r for r in items_of(call("GET", "/v1/admin/refunds", "finance")) if r["order_id"] == order["id"]
+    )
+    check("the refund waits for finance", refund["status"] == "requested", refund)
+    call(
+        "POST",
+        f"/v1/admin/refunds/{refund['id']}/decision",
+        "finance",
+        {"approve": True, "note": "E2E check"},
+    )
+    o = get_order(order["id"])
+    check(
+        "finance approves it and the customer has everything back",
+        o["status"] == "refunded" and o["refund_total_kobo"] == q["breakdown"]["total_kobo"],
+        (o["status"], o.get("refund_total_kobo")),
+    )
+    ledger_balanced()
 
 
 def naira(kobo: int) -> str:
@@ -942,9 +1031,12 @@ def mixed_cart_one_payment() -> None:
         beauty: [first_orderable_line(call("GET", f"/v1/restaurants/{beauty}"))],
     }
     quotes = {shop: quote(restaurant_id=shop, lines=lines) for shop, lines in cart.items()}
+    # A second run on the same stack finds the customer with Yummy Chops Plus (`plus_and_rewards`): delivery is free.
+    plus = call("GET", "/v1/plus", "customer").get("member")
     check(
-        "one quote per shop in the cart, each with its own delivery fee",
-        all(q["breakdown"]["delivery_fee_kobo"] > 0 for q in quotes.values()),
+        "one quote per shop in the cart, each with its own delivery fee"
+        + (" (free with Plus)" if plus else ""),
+        plus or all(q["breakdown"]["delivery_fee_kobo"] > 0 for q in quotes.values()),
         {s: q["breakdown"]["delivery_fee_kobo"] for s, q in quotes.items()},
     )
     del quotes[beauty]  # the customer removes the beauty item in the cart and reviews the total again
@@ -1221,6 +1313,7 @@ def interstate_waybill() -> None:
         o["payment"]["status"] == "paid" and code and origin and dest,
         (o["status"], wb),
     )
+    check("the tracking number starts with YCW", code.startswith("YCW"), code)
     hub_post("/v1/admin/waybills/receive", {"hub_id": origin, "tracking_code": code})
     check("origin hub receives the parcel", True)
     hub_post(
@@ -1268,13 +1361,17 @@ def hub_post(path: str, body: dict, expect: int | tuple[int, ...] = (200, 201, 2
 def group_order_split_bill() -> None:
     """Group order: a friend joins with a code, each adds food, the bill is split and each pays a share"""
     riders_online()
-    g = call(
-        "POST",
-        "/v1/group-orders",
-        "customer",
-        {"restaurant_id": JJ, "fulfillment": "delivery", "delivery_address": ADDRESS, "split_mode": "each"},
-        expect=201,
-    )
+    start = {
+        "restaurant_id": JJ,
+        "fulfillment": "delivery",
+        "delivery_address": ADDRESS,
+        "split_mode": "each",
+    }
+    nobody_to_call = start | {"delivery_address": {k: v for k, v in ADDRESS.items() if k != "contact_phone"}}
+    if not call("GET", "/v1/me", "customer").get("phone"):
+        call("POST", "/v1/group-orders", "customer", nobody_to_call, expect=422)
+        check("a delivered group order needs a number the rider can call", True)
+    g = call("POST", "/v1/group-orders", "customer", start, expect=201)
     gid = g["id"]
     code = g.get("code") or g.get("join_code") or g.get("invite_code")
     check("group created with a join code", code, list(g))
@@ -1354,12 +1451,78 @@ def support_and_disputes() -> None:
     tid = t.get("id") or (t.get("ticket") or {}).get("id")
     desk = items_of(call("GET", "/v1/admin/support/tickets", "support"))
     check("support agent sees the ticket", any(x.get("id") == tid for x in desk), tid)
+    answer = "E2E check: sorry about that, we have told the kitchen"
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{tid}",
+        "support",
+        {"status": "resolved", "resolution": answer},
+    )
+    mine = next(x for x in items_of(call("GET", "/v1/support/tickets", "customer")) if x["id"] == tid)
+    check(
+        "the customer reads the answer", mine["status"] == "resolved" and mine["resolution"] == answer, mine
+    )
+    check("and nothing the team keeps to itself", not {"assigned_to", "priority"} & set(mine), list(mine))
+    still_open = items_of(call("GET", "/v1/admin/support/tickets", "support", params={"status": "active"}))
+    check("an answered ticket leaves the desk's list", all(x["id"] != tid for x in still_open), tid)
     r = client.post(
         f"{API}/v1/orders/{oid}/dispute",
         json={"reason": "E2E check: a drink was missing"},
         headers={"Authorization": f"Bearer {token('customer')}"},
     )
     check("dispute accepted or explained", r.status_code in (200, 201, 409, 422), r.text[:300])
+    report = {
+        "reason": "wrong",
+        "answer": "E2E check: an answer from Yummy",
+        "question": "E2E check",
+        "channel": "app",
+    }
+    flagged = call("POST", "/v1/support/answer-reports", "customer", report, expect=201)
+    asked = call("POST", "/v1/me/closure-request", "rider4", expect=201)
+    desk = items_of(call("GET", "/v1/admin/support/tickets", "support", params={"status": "active"}))
+    seen = next((x for x in desk if x["id"] == flagged["id"]), {})
+    check(
+        "an answer of Yummy's that a customer reports is on the desk's list with its text",
+        seen.get("category") == "ai_answer" and report["answer"] in seen.get("description", ""),
+        seen,
+    )
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{flagged['id']}",
+        "support",
+        {"status": "resolved", "resolution": "E2E check: thank you"},
+    )
+    check(
+        "a rider who wants their account closed is on the desk's list", asked["id"] in {x["id"] for x in desk}
+    )
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{asked['id']}",
+        "support",
+        {"status": "resolved", "resolution": "E2E check: closed as you asked"},
+    )
+
+
+@flow
+def rider_emergency() -> None:
+    """A rider in trouble: the alert reaches the Command Centre at once, with where they are, until it is closed"""
+    alert = call("POST", "/v1/rider/emergency", "rider2", {"description": "E2E check: not a real emergency"})
+    call("PUT", f"/v1/rider/emergency/{alert['id']}/location", "rider2", LEKKI)
+    shown = next((a for a in call("GET", "/v1/admin/emergencies", "support") if a["id"] == alert["id"]), None)
+    check(
+        "the team sees who, where and how to call them",
+        shown and shown["location"]["lat"] == LEKKI["lat"] and shown["rider"]["uid"] == RIDERS["rider2"],
+        shown,
+    )
+    call("GET", "/v1/admin/emergencies", "customer", expect=403)
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{alert['id']}",
+        "support",
+        {"status": "resolved", "resolution": "E2E check"},
+    )
+    left = [a["id"] for a in call("GET", "/v1/admin/emergencies", "support")]
+    check("dealt with, it leaves every page", alert["id"] not in left, left)
 
 
 @flow
@@ -1553,8 +1716,26 @@ def payouts_and_settlements() -> None:
     available = next((v for k, v in earnings.items() if "available" in k and isinstance(v, int)), None)
     check("rider sees an available balance", available is not None, earnings)
     if available and available >= 100_000:
+        if not earnings["bank"]:
+            call("POST", "/v1/rider/payouts", "rider1", {"amount_kobo": 100_000}, idem=True, expect=422)
+            check("a withdrawal needs a bank account first", True)
+        [bank, *_] = call("GET", "/v1/rider/banks", "rider1")
+        saved = call(
+            "PUT", "/v1/rider/bank", "rider1", {"bank_code": bank["code"], "account_number": "0000000000"}
+        )
+        check(
+            "the rider's bank account is kept, and shown to them by its last digits only",
+            saved["account_last4"] == "0000" and "account_number" not in saved,
+            saved,
+        )
         p = call("POST", "/v1/rider/payouts", "rider1", {"amount_kobo": 100_000}, idem=True)
         pid = p.get("id") or (p.get("payout") or {}).get("id")
+        row = next(r for r in items_of(call("GET", "/v1/admin/payouts", "finance")) if r["id"] == pid)
+        check(
+            "finance sees where to pay it",
+            row["bank_name"] == bank["name"] and row["account_number"] == "0000000000" and row["rider_name"],
+            row,
+        )
         call(
             "POST",
             f"/v1/admin/payouts/{pid}/decision",
@@ -1586,8 +1767,17 @@ def payouts_and_settlements() -> None:
             {"approve": True, "bank_reference": "E2E-BANK-2"},
         )
         check("finance pays the shop's payout", True)
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))  # period_end is exclusive
-    week_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7 * 86400))
+    [week_ago, now, tonight] = [
+        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + s)) for s in (-7 * 86400, 0, 3600)
+    ]
+    call(
+        "POST",
+        "/v1/admin/settlements/generate",
+        "finance",
+        {"period_start": week_ago, "period_end": tonight},
+        expect=422,
+    )
+    check("no statement for a period that is not over", True)
     call("POST", "/v1/admin/settlements/generate", "finance", {"period_start": week_ago, "period_end": now})
     rows = items_of(call("GET", "/v1/admin/settlements", "finance"))
     check("weekly settlements generated", len(rows) > 0, rows[:1])
@@ -1618,7 +1808,7 @@ def admin_console() -> None:
             "maps/status",
         ],
         "finance": ["ledger", "cash", "settlements", "payouts", "seller-payouts"],
-        "support": ["support/tickets"],
+        "support": ["support/tickets", "emergencies"],
     }
     failures = []
     for who, paths in views.items():
@@ -1632,6 +1822,96 @@ def admin_console() -> None:
     if oid:
         full = call("GET", f"/v1/admin/orders/{oid}", "admin")
         check("admin sees the full order with its settlement", full, list(full)[:8])
+
+
+@flow
+def open_or_closed() -> None:
+    """The Command Centre's switches: closing pharmacies and wallet top-ups works at once, and so does opening them"""
+
+    def switch(key: str, on: bool, **kw: Any) -> Any:
+        return call("PUT", f"/v1/admin/flags/{key}", "admin", {"enabled": on}, **kw)
+
+    flags = call("GET", "/v1/admin/flags", "admin")
+    check(
+        "every switch does something",
+        set(flags) == {"pay_on_delivery", "wallet_topups", "pharmacies"},
+        list(flags),
+    )
+    switch("ai_concierge", False, expect=404)
+    call("PUT", "/v1/admin/flags/pharmacies", "support", {"enabled": False}, expect=403)
+    try:
+        switch("pharmacies", False)
+        switch("wallet_topups", False)
+        listed = call("GET", "/v1/restaurants", params={"vertical": "pharmacy", "city": "lagos"})
+        pharmacy = next(s for s in call("GET", "/v1/services") if s["id"] == "pharmacy")
+        check(
+            "closed pharmacies are listed nowhere and marked as coming soon",
+            items_of(listed) == [] and pharmacy.get("coming_soon") and not pharmacy["available"],
+            pharmacy,
+        )
+        call("GET", "/v1/restaurants/p-carefirst", expect=404)
+        refused = call(
+            "POST",
+            "/v1/quotes",
+            "customer",
+            {
+                "restaurant_id": "p-carefirst",
+                "lines": [{"item_id": "cf-paracetamol-12", "quantity": 2}],
+                "fulfillment": "delivery",
+                "delivery_address": ADDRESS,
+            },
+            expect=409,
+        )
+        check("nor can anything be ordered from one", "not open" in str(refused), refused)
+        topup = {"amount_kobo": 200_000}
+        call("POST", "/v1/wallet/topups", "customer", topup, expect=422, idem=True)
+        check("nobody can add money to a wallet", call("GET", "/v1/wallet", "customer")["topups"] is False)
+    finally:
+        switch("pharmacies", True)
+        switch("wallet_topups", True)
+    call("GET", "/v1/restaurants/p-carefirst")
+    check("both are open again", call("GET", "/v1/wallet", "customer")["topups"] is True)
+
+
+@flow
+def promo_code() -> None:
+    """A promo code: the team makes it, a customer pays less with it, Yummy Chops bears the cost, then it is off"""
+    code = f"E2E{uuid.uuid4().hex[:6].upper()}"
+    path = f"/v1/admin/vouchers/{code}"
+    rules = {"kind": "fixed", "value": 50_000, "min_subtotal_kobo": 300_000, "per_customer_limit": 5}
+    call("PUT", "/v1/admin/vouchers/TWO%20WORDS", "admin", rules, expect=422)
+    call("PUT", path, "support", rules, expect=403)
+    call("PUT", path, "admin", rules)
+    full = quote(fulfillment="pickup")["breakdown"]
+    o = paid_order(fulfillment="pickup", voucher_code=code)
+    less = o["breakdown"]
+    check(
+        "the customer pays exactly N500 less",
+        less["discount_kobo"] == 50_000 and full["total_kobo"] - less["total_kobo"] == 50_000,
+        less,
+    )
+    mine = next(v for v in call("GET", "/v1/admin/vouchers", "admin") if v["code"] == code)
+    check("the Command Centre counts it as used once", mine["used_count"] == 1, mine["used_count"])
+    call("PUT", path, "admin", {**rules, "is_active": False})
+    body = {
+        "restaurant_id": JJ,
+        "lines": JJ_LINES,
+        "fulfillment": "pickup",
+        "voucher_code": code,
+    }
+    refused = call("POST", "/v1/quotes", "customer", body, expect=422)
+    check("switched off, it is refused at once", "no longer active" in str(refused), refused)
+    base = f"/v1/partner/restaurants/{JJ}/orders/{o['id']}"
+    shop_step(base, "accept", "kitchen", {"prep_minutes": 10})
+    shop_step(base, "ready", "owner")
+    codes = call("GET", f"/v1/orders/{o['id']}/codes", "customer")
+    done = call("POST", f"{base}/handover", "owner", {"code": codes["pickup_code"]})
+    share = (done.get("settlement") or {}).get("restaurant_earning_kobo") or done.get(
+        "restaurant_earning_kobo"
+    )
+    expected = less["subtotal_kobo"] * 85 // 100
+    check("the shop still gets its full share", share in (None, expected), (share, expected))
+    ledger_balanced()
 
 
 @flow

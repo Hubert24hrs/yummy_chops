@@ -136,3 +136,40 @@ async def test_a_sheet_without_the_headings_is_explained(client):
 async def test_kitchen_staff_cannot_change_the_menu(client):
     url = f"/v1/partner/restaurants/{SHOP}/menu/import"
     assert (await client.post(url, json={"csv": SHEET}, headers=auth("kitchen"))).status_code == 403
+
+
+async def test_a_restaurants_sheet_says_what_kind_of_dish_it_is_and_who_can_eat_it(client):
+    """Every row of a restaurant's sheet became a main dish: the planner offered two bottles of water as dinner for two
+    (audit of 24 December 2026). Allergens and diets had no column at all."""
+    url = f"/v1/partner/restaurants/{SHOP}/menu/import"
+    sheet = (
+        "category,name,price,type,serves,allergens,suitable for\n"
+        "Soft drinks,Table water,300,,,,\n"
+        'Desserts,Banana bread,1200,,,"gluten, egg",vegetarian\n'
+        'Family meals,Party jollof tray,18000,main,4,,"halal, gluten free"\n'
+        "Sides,Fried plantain,900,,,,vegan\n"
+        "Specials,Chapman jug,2500,drink,,,\n"
+    )
+    done = (await client.post(url, json={"csv": sheet, "apply": True}, headers=auth("owner"))).json()
+    assert done["applied"] is True, done
+    menu = (await client.get(f"/v1/partner/restaurants/{SHOP}/menu", headers=auth("owner"))).json()
+    items = {i["name"]: i for i in menu["items"]}
+    kinds = {name: items[name]["kind"] for name in ("Table water", "Banana bread", "Party jollof tray")}
+    assert kinds == {"Table water": "drink", "Banana bread": "dessert", "Party jollof tray": "main"}
+    assert items["Fried plantain"]["kind"] == "side" and items["Chapman jug"]["kind"] == "drink"
+    assert items["Party jollof tray"]["serves"] == 4
+    assert items["Banana bread"]["allergens"] == ["gluten", "egg"]
+    assert items["Party jollof tray"]["dietary"] == ["halal", "gluten_free"]
+
+    # A second sheet without those columns leaves them as they are.
+    again = "category,name,price\nDesserts,Banana bread,1300\n"
+    result = (await client.post(url, json={"csv": again, "apply": True}, headers=auth("owner"))).json()
+    assert result["rows"][0]["changes"] == ["price"]
+    menu = (await client.get(f"/v1/partner/restaurants/{SHOP}/menu", headers=auth("owner"))).json()
+    bread = next(i for i in menu["items"] if i["name"] == "Banana bread")
+    assert (bread["kind"], bread["allergens"]) == ("dessert", ["gluten", "egg"])
+
+    wrong = "category,name,price,type,serves\nMains,Rice,900,dish,\nMains,Beans,900,,many\n"
+    result = (await client.post(url, json={"csv": wrong}, headers=auth("owner"))).json()
+    assert [r["action"] for r in result["rows"]] == ["error", "error"]
+    assert "main, combo" in result["rows"][0]["error"] and "serves" in result["rows"][1]["error"].lower()

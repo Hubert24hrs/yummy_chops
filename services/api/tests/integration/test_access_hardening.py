@@ -7,12 +7,14 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from conftest import Flow, auth
+from conftest import PRINCIPALS, Flow, auth
 from gudmeal_api.api.deps import client_ip
+from gudmeal_api.api.serializers import order_view
 from gudmeal_api.config import Settings
 from gudmeal_api.errors import RateLimited
 from gudmeal_api.security.compare import same_secret
 from gudmeal_api.security.rate_limit import RateLimiter
+from gudmeal_api.security.rbac import Principal
 
 
 async def test_the_shop_sees_progress_but_not_the_map(flow: Flow, client: httpx.AsyncClient) -> None:
@@ -33,6 +35,44 @@ async def test_only_riders_raise_rider_emergencies(client: httpx.AsyncClient) ->
     body = {"description": "My bike was hit at the junction"}
     assert (await client.post("/v1/rider/emergency", json=body, headers=auth("customer"))).status_code == 403
     assert (await client.post("/v1/rider/emergency", json=body, headers=auth("rider1"))).status_code == 201
+
+
+#: The Command Centre's pages with what they read. The menu shows each page by one permission of the person signed in
+#: (`NAV` in apps/admin/src/app/(console)/layout.tsx), so every call of a page must follow that permission.
+PAGES = {
+    "orders:read_all": ["overview", "orders"],
+    "applications:review": ["applications"],
+    "riders:manage": ["rider-kyc", "riders"],
+    "restaurants:manage": ["restaurants", "businesses"],
+    "refunds:request": ["refunds"],
+    "payments:read": ["payments"],
+    "ledger:read": ["ledger", "settlements", "payouts"],
+    "payouts:approve": ["cash", "seller-payouts"],
+    "hubs:operate": ["hubs"],
+    "analytics:read": ["analytics", "growth", "config/growth", "config/pricing"],
+    "promotions:manage": ["vouchers", "vouchers/shops"],
+    "support:manage": ["support/tickets", "emergencies"],
+    "config:read": ["flags", "config/pricing"],
+    "audit:read": ["audit"],
+}
+
+
+@pytest.mark.parametrize("who", ["support", "ops", "finance", "marketing", "hub", "admin"])
+async def test_each_role_can_open_every_page_its_menu_shows(client: httpx.AsyncClient, who: str) -> None:
+    mine = (await client.get("/v1/me", headers=auth(who))).json()["permissions"]
+    for needs, paths in PAGES.items():
+        for path in paths:
+            r = await client.get(f"/v1/admin/{path}", headers=auth(who))
+            assert (r.status_code == 200) == (needs in mine), f"{who} on {path}: {r.status_code}"
+
+
+async def test_a_marketer_picks_a_shop_by_name_and_sees_nothing_else_of_it(client: httpx.AsyncClient) -> None:
+    shops = (await client.get("/v1/admin/vouchers/shops", headers=auth("marketing"))).json()
+    assert {"id": "r-jollof-junction", "name": "Jollof Junction", "area": "Lekki Phase 1"} in shops
+    assert all(set(s) == {"id", "name", "area"} for s in shops)
+    body = {"kind": "percent", "value": 1_000, "restaurant_id": "r-jollof-junction"}
+    r = await client.put("/v1/admin/vouchers/LEKKI10", json=body, headers=auth("marketing"))
+    assert r.status_code == 200, r.text
 
 
 async def test_campaign_vouchers_only_and_their_counters_stay(client: httpx.AsyncClient, container) -> None:
@@ -158,3 +198,138 @@ def test_checking_a_payment_every_two_seconds_is_never_refused(monkeypatch) -> N
         limiter.check("payment_verify:cust-1", capacity=capacity, refill_per_second=refill)
     with pytest.raises(RateLimited):
         limiter.check("payment_verify:cust-1", capacity=capacity, refill_per_second=refill)
+
+
+# --------------------------------------------------------------------------------- fixes from the 24 December audit
+async def test_an_owner_whose_role_was_taken_away_loses_the_business_and_a_new_owner_gets_it(
+    flow: Flow, client: httpx.AsyncClient, container
+) -> None:
+    shop = "r-jollof-junction"
+    business = (
+        await client.post("/v1/partner/business", json={"restaurant_id": shop}, headers=auth("owner"))
+    ).json()
+    bank = {"bank_code": "058", "account_number": "0123456789"}
+    branch = {"address": "12 Admiralty Way", "area": "Lekki", "location": {"lat": 6.4478, "lng": 3.4723}}
+
+    async def tries(who: str) -> list[int]:
+        base = f"/v1/partner/business/{business['id']}"
+        return [
+            (await client.put(f"{base}/bank", json=bank, headers=auth(who))).status_code,
+            (await client.post(f"{base}/branches", json=branch, headers=auth(who))).status_code,
+        ]
+
+    r = await client.put(
+        f"/v1/admin/users/{PRINCIPALS['owner'].uid}/roles",
+        json={"roles": ["customer"], "restaurant_roles": {}},
+        headers=auth("admin"),
+    )
+    assert r.status_code == 200, r.text
+    container.verifier._fallback.principals["ex_owner"] = Principal(
+        uid=PRINCIPALS["owner"].uid, roles=frozenset({"customer"})
+    )
+    assert await tries("ex_owner") == [403, 403]
+    mine = await client.get("/v1/partner/business", headers=auth("ex_owner"))
+    assert mine.json()["businesses"] == []
+    r = await client.post("/v1/partner/business", json={"restaurant_id": shop}, headers=auth("ex_owner"))
+    assert r.status_code == 403  # not "already belongs to a business": this shop is not theirs any more
+    heard = len([n for n in container.notifier.sent if n.recipient_uid == PRINCIPALS["owner"].uid])
+    await flow.paid_order()
+    assert len([n for n in container.notifier.sent if n.recipient_uid == PRINCIPALS["owner"].uid]) == heard
+
+    # The team gives the shop to someone else: its order alerts and its business (the bank account) go with it.
+    r = await client.put(
+        "/v1/admin/users/new-owner/roles",
+        json={"roles": ["customer", "restaurant_owner"], "restaurant_roles": {shop: "owner"}},
+        headers=auth("admin"),
+    )
+    assert r.status_code == 200, r.text
+    container.verifier._fallback.principals["new_owner"] = Principal(
+        uid="new-owner", roles=frozenset({"customer", "restaurant_owner"}), restaurant_roles={shop: "owner"}
+    )
+    assert await tries("new_owner") == [200, 201]
+    await flow.paid_order()
+    assert any(n.recipient_uid == "new-owner" for n in container.notifier.sent)
+
+
+async def test_a_second_owner_does_not_push_the_first_one_out(client: httpx.AsyncClient, container) -> None:
+    shop = "r-jollof-junction"
+    await client.post("/v1/partner/business", json={"restaurant_id": shop}, headers=auth("owner"))
+    await client.put(
+        "/v1/admin/users/partner-2/roles",
+        json={"roles": ["customer", "restaurant_owner"], "restaurant_roles": {shop: "owner"}},
+        headers=auth("admin"),
+    )
+    assert (await container.repos.restaurants.get(shop)).owner_uid == PRINCIPALS["owner"].uid
+    mine = (await client.get("/v1/partner/business", headers=auth("owner"))).json()
+    assert len(mine["businesses"]) == 1
+
+
+async def test_a_finished_job_shows_the_rider_where_it_was_not_who_lives_there(
+    flow: Flow, client: httpx.AsyncClient, container
+) -> None:
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    rider = (await container.orders.get(order["id"])).rider_id
+    who = next(name for name, p in PRINCIPALS.items() if p.uid == rider)
+    jobs = await client.get("/v1/rider/deliveries", params={"active": False}, headers=auth(who))
+    job = next(j for j in jobs.json() if j["id"] == order["id"])
+    address = job["delivery_address"]
+    assert address["area"] == "Lekki Phase 1" and address["contact_phone"] is None
+    assert "Durosinmi" not in str(job)  # the street
+    assert address["location"] == {"lat": 6.44, "lng": 3.46}  # about a kilometre, not the door
+    assert job["customer_name"] == "Ada"
+
+
+async def test_a_finished_package_job_forgets_both_people(client: httpx.AsyncClient, container) -> None:
+    from test_services_and_parcels import paid_parcel
+
+    order = await paid_parcel(client)
+    orders = container.repos.orders
+    stored = await orders.get(order["id"])
+    await orders.update(order["id"], {"rider_id": "demo-rider-1", "status": "completed"})
+    view = order_view(await orders.get(order["id"]), PRINCIPALS["rider1"])
+    for end in ("pickup", "dropoff"):
+        person = getattr(stored.parcel, end)
+        assert (
+            person.name not in str(view) and person.phone not in str(view) and person.line1 not in str(view)
+        )
+        assert view["parcel"][end]["area"] == person.area
+    await orders.update(order["id"], {"status": "picked_up"})  # still on the job: everything they need
+    view = order_view(await orders.get(order["id"]), PRINCIPALS["rider1"])
+    assert view["parcel"]["dropoff"]["phone"] == stored.parcel.dropoff.phone
+
+
+async def test_switching_online_again_and_again_is_slowed_down(client: httpx.AsyncClient) -> None:
+    async def switch(online: bool) -> int:
+        r = await client.put("/v1/rider/availability", json={"online": online}, headers=auth("rider1"))
+        return r.status_code
+
+    seen = [await switch(n % 2 == 0) for n in range(25)]
+    assert seen[:6] == [200] * 6 and 429 in seen
+
+
+async def test_assigning_a_rider_by_hand_keeps_a_job_that_arrives_at_the_same_moment(
+    flow: Flow, client: httpx.AsyncClient, container, monkeypatch
+) -> None:
+    order = await flow.paid_order()
+    await client.post(
+        f"/v1/partner/restaurants/r-jollof-junction/orders/{order['id']}/accept",
+        json={"prep_minutes": 10},
+        headers=auth("kitchen"),
+    )
+    real = container.orders.transition
+
+    async def meanwhile(order_id: str, to, **kw):
+        if to.value == "rider_assigned":
+            await container.repos.riders.update("demo-rider-2", {"active_order_ids": ["another-job"]})
+        return await real(order_id, to, **kw)
+
+    monkeypatch.setattr(container.orders, "transition", meanwhile)
+    r = await client.post(
+        f"/v1/admin/orders/{order['id']}/assign-rider",
+        json={"rider_uid": "demo-rider-2", "reason": "Closest by"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    rider = await container.repos.riders.get("demo-rider-2")
+    assert rider.active_order_ids == ["another-job", order["id"]]

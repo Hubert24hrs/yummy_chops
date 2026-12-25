@@ -50,7 +50,7 @@ async def banks(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.businesses.banks()
 
 
-@router.put("/business/{business_id}/bank")
+@router.put("/business/{business_id}/bank", dependencies=[Depends(limit("bank_account"))])
 async def connect_bank(business_id: str, data: BankInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.businesses.connect_bank(principal, business_id, data)
 

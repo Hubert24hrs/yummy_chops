@@ -55,7 +55,7 @@ class Receipt(Model):
     """`customer_profiles/{uid}/receipts/{order_id}`: one receipt per order, kept once the customer prints it."""
 
     id: str  # the order's id
-    number: str  # what the customer quotes to support: "GM-" + the order's short code
+    number: str  # what the customer quotes to support: "YC-" + the order's short code
     order_id: str
     order_code: str
     customer_id: str

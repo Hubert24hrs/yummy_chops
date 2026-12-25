@@ -73,7 +73,8 @@ W = WaybillStage
 WAYBILL_MERCHANT_ID = "gm-waybill"  # pseudo-merchant for waybill orders (no partner owns it)
 QUOTE_TTL = timedelta(minutes=15)
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-TRACKING_PATTERN = r"^GMW[2-9A-HJ-NP-Z]{8}$"
+# YCW: Yummy Chops waybill. Codes made before 25 December 2026 (test servers only) start with GMW, from the old name.
+TRACKING_PATTERN = r"^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$"
 EARLY_STAGES = {W.AWAITING_DROPOFF, W.PICKUP_SCHEDULED, W.PICKED_UP}
 
 
@@ -82,7 +83,7 @@ def utcnow() -> datetime:
 
 
 def new_tracking_code() -> str:
-    return "GMW" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(8))
+    return "YCW" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(8))
 
 
 def eta_text(details: WaybillDetails) -> str:
@@ -186,6 +187,12 @@ class WaybillService:
     async def network(self) -> WaybillNetwork:
         return await self.repos.get_waybill_network()
 
+    async def open_network(self) -> WaybillNetwork:
+        """What customers see, price and book: everything in local and test, only the real routes anywhere else. A
+        sample hub left in the list would be picked for a customer near it, and their real route refused."""
+        net = await self.network()
+        return net if self.sample_network_bookable else net.real_routes()
+
     async def bookable(self) -> bool:
         """Whether customers can book interstate waybills at all: where sample routes may be booked (local and test),
         or once a route runs through real hubs and a real carrier. The website and the apps say "coming soon" otherwise.
@@ -194,7 +201,7 @@ class WaybillService:
 
     # ============================================================================ catalogue
     async def origins(self) -> list[dict[str, Any]]:
-        net = await self.network()
+        net = await self.open_network()
         out = []
         for city_id in net.origins():
             city = net.city(city_id)
@@ -212,11 +219,13 @@ class WaybillService:
         return out
 
     async def destinations(self, origin_city: str) -> dict[str, Any]:
-        net = await self.network()
+        net = await self.open_network()
         cfg = await self.repos.get_pricing_config()
         origin = net.city(origin_city)
         lanes = net.destinations(origin_city)
-        if origin is None or not lanes:
+        # With no route open at all, the answer is an empty list that says so (bookable: false, "coming soon"), not
+        # "not found": only a city without a route while others are open is one we don't send from yet.
+        if origin is None or (net.lanes and not lanes):
             raise NotFound("We don't send waybills from that city yet")
         destinations = []
         for lane in lanes:
@@ -261,7 +270,7 @@ class WaybillService:
     ) -> tuple[PricingResult, WaybillDetails, float | None, float | None, WaybillNetwork]:
         """Validate a shipment against the live network and price it. All amounts come from `pricing.py`."""
         now = now or utcnow()
-        net = await self.network()
+        net = await self.open_network()
         cfg = await self.repos.get_pricing_config()
         if req.origin_city == req.destination_city:
             raise ValidationFailed(
@@ -269,6 +278,8 @@ class WaybillService:
             )
         origin, dest = net.city(req.origin_city), net.city(req.destination_city)
         lane = net.lane(req.origin_city, req.destination_city)
+        if not net.lanes:  # nothing but sample routes: never take money for a placeholder hub or carrier
+            raise OutOfDeliveryArea("Interstate waybills are not open for booking yet")
         if origin is None or dest is None or lane is None:
             raise OutOfDeliveryArea(
                 "We don't run waybills on that route yet",
@@ -322,10 +333,6 @@ class WaybillService:
         if req.last_mile == "door":
             assert req.recipient.location is not None
             delivery_km = haversine_km(dest_hub.location, req.recipient.location)
-        sample = carrier.is_sample or origin_hub.is_sample or dest_hub.is_sample
-        if sample and not self.sample_network_bookable:
-            # Never take money for a route through a placeholder hub or carrier.
-            raise OutOfDeliveryArea("Interstate waybills on this route are not open for booking yet")
 
         result = compute_waybill_price(
             lane=lane,

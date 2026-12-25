@@ -21,6 +21,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     event,
 )
@@ -28,6 +29,23 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
+
+
+class _UtcMoment(TypeDecorator[datetime]):
+    """SQLite keeps no time zone. Moments are written and read back as UTC there, as PostgreSQL returns them: without
+    this, the apps and websites took them for local time and showed every payment an hour early in local tests."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Any) -> datetime | None:
+        return value if value is None or value.tzinfo is None else value.astimezone(UTC)
+
+    def process_result_value(self, value: datetime | None, dialect: Any) -> datetime | None:
+        return value if value is None or value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+Moment = DateTime(timezone=True).with_variant(_UtcMoment(), "sqlite")
 
 
 def new_id() -> str:
@@ -51,7 +69,7 @@ class FinancialAccount(Base):
     owner_id: Mapped[str | None] = mapped_column(String(128))
     currency: Mapped[str] = mapped_column(String(3), default="NGN", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
     __table_args__ = (
         CheckConstraint("type IN ('asset','liability','revenue','expense','equity')", name="ck_account_type"),
     )
@@ -67,7 +85,7 @@ class FinancialTransaction(Base):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
     meta: Mapped[dict[str, Any]] = mapped_column("metadata", JSONType, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
 
 
 class LedgerEntry(Base):
@@ -78,7 +96,7 @@ class LedgerEntry(Base):
     direction: Mapped[str] = mapped_column(String(6), nullable=False)
     amount_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="NGN", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
     __table_args__ = (
         CheckConstraint("amount_kobo > 0", name="ck_entry_positive"),
         CheckConstraint("direction IN ('debit','credit')", name="ck_entry_direction"),
@@ -123,9 +141,9 @@ class PaymentRecord(Base):
     covers: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType)
     parent_id: Mapped[str | None] = mapped_column(String(36), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(Moment)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
     __table_args__ = (
         CheckConstraint("amount_kobo > 0", name="ck_payment_positive"),
         CheckConstraint(
@@ -154,7 +172,7 @@ class PaymentEvent(Base):
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(24), nullable=False)  # webhook | verify | reconcile
     payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("provider", "dedupe_key", name="uq_payment_event_dedupe"),)
 
 
@@ -177,9 +195,9 @@ class RefundRecord(Base):
         String(16), nullable=False, default="original", server_default="original"
     )
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(Moment)
+    completed_at: Mapped[datetime | None] = mapped_column(Moment)
     __table_args__ = (
         CheckConstraint("amount_kobo > 0", name="ck_refund_positive"),
         CheckConstraint("destination IN ('original','wallet')", name="ck_refund_destination"),
@@ -199,15 +217,15 @@ class CommissionRecord(Base):
     base_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     commission_bps: Mapped[int] = mapped_column(Integer, nullable=False)
     commission_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
 
 
 class RestaurantSettlement(Base):
     __tablename__ = "restaurant_settlements"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     restaurant_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
-    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_start: Mapped[datetime] = mapped_column(Moment, nullable=False)
+    period_end: Mapped[datetime] = mapped_column(Moment, nullable=False)
     orders_count: Mapped[int] = mapped_column(Integer, nullable=False)
     gross_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     commission_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -216,8 +234,8 @@ class RestaurantSettlement(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     payout_reference: Mapped[str | None] = mapped_column(String(120))
     approved_by: Mapped[str | None] = mapped_column(String(128))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(Moment)
     __table_args__ = (
         UniqueConstraint("restaurant_id", "period_start", "period_end", name="uq_settlement_period"),
         CheckConstraint("status IN ('pending','approved','paid','failed')", name="ck_settlement_status"),
@@ -229,13 +247,17 @@ class RiderPayout(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     rider_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     amount_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # The bank account it is to be paid into, as it was when the rider asked (requests from before 0006 have none).
+    bank_name: Mapped[str | None] = mapped_column(String(80))
+    account_number: Mapped[str | None] = mapped_column(String(10))
+    account_name: Mapped[str | None] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="requested")
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
     decided_by: Mapped[str | None] = mapped_column(String(128))
     reference: Mapped[str | None] = mapped_column(String(120))
-    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(Moment)
+    paid_at: Mapped[datetime | None] = mapped_column(Moment)
     __table_args__ = (
         CheckConstraint("amount_kobo > 0", name="ck_payout_positive"),
         CheckConstraint(
@@ -259,9 +281,9 @@ class VendorPayout(Base):
     decided_by: Mapped[str | None] = mapped_column(String(128))
     decision_note: Mapped[str | None] = mapped_column(Text)
     reference: Mapped[str | None] = mapped_column(String(120))
-    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(Moment)
+    paid_at: Mapped[datetime | None] = mapped_column(Moment)
     __table_args__ = (
         CheckConstraint("amount_kobo > 0", name="ck_vendor_payout_positive"),
         CheckConstraint("status IN ('requested','paid','rejected')", name="ck_vendor_payout_status"),
@@ -277,8 +299,8 @@ class IdempotencyRecord(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")
     response_status: Mapped[int | None] = mapped_column(Integer)
     response_body: Mapped[Any | None] = mapped_column(JSONType)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(Moment, nullable=False)
     __table_args__ = (
         UniqueConstraint("scope", "key", name="uq_idempotency_scope_key"),
         Index("ix_idempotency_expires", "expires_at"),
@@ -290,9 +312,9 @@ class OutboxEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     topic: Mapped[str] = mapped_column(String(80), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    claimed_until: Mapped[datetime | None] = mapped_column(Moment)
+    published_at: Mapped[datetime | None] = mapped_column(Moment)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_error: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (Index("ix_outbox_unpublished", "published_at", "created_at"),)
@@ -301,7 +323,7 @@ class OutboxEvent(Base):
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
     actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
     actor_roles: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
     action: Mapped[str] = mapped_column(String(80), nullable=False)

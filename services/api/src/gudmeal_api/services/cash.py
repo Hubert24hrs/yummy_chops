@@ -23,9 +23,9 @@ from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
+from .switches import PAY_ON_DELIVERY, Switches
 
 S = OrderStatus
-POD_FLAG = "pay_on_delivery"
 
 
 class RemittanceInput(BaseModel):
@@ -53,6 +53,7 @@ class CashService:
         db: Database,
         ledger: LedgerService,
         audit: AuditLog,
+        switches: Switches,
         enabled: bool = True,
         max_order_kobo: int = 2_500_000,
         min_completed_orders: int = 1,
@@ -62,22 +63,19 @@ class CashService:
         self.db = db
         self.ledger = ledger
         self.audit = audit
+        self.switches = switches
         self.enabled = enabled
         self.max_order_kobo = max_order_kobo
         self.min_completed_orders = min_completed_orders
         self.rider_cash_limit_kobo = rider_cash_limit_kobo
 
     # ------------------------------------------------------------------ pay on delivery eligibility
-    async def _flag_allows(self) -> bool:
-        flag = (await self.repos.list_feature_flags()).get(POD_FLAG)
-        return True if flag is None else bool(flag.get("enabled"))
-
     async def pay_on_delivery_status(
         self, principal: Principal, order: Order, *, together: Collection[str] = ()
     ) -> tuple[bool, str | None]:
         """Whether this customer may pay this order in cash at the door, and why not if they can't. `together` are
         the other orders of the same cart (ADR-0030): one trip to one door, so they are not "another" order."""
-        if not self.enabled or not await self._flag_allows():
+        if not self.enabled or not await self.switches.on(PAY_ON_DELIVERY):
             return False, "Pay on delivery is not available right now"
         if order.is_parcel or order.is_waybill:
             return False, "Package deliveries are paid when you book"
@@ -85,8 +83,22 @@ class CashService:
             return False, "Group orders are paid online"
         if order.fulfillment != Fulfillment.DELIVERY:
             return False, "Pay on delivery is only for delivery orders"
-        if order.breakdown.total_kobo > self.max_order_kobo:
-            return False, f"Pay on delivery is available for orders up to {format_naira(self.max_order_kobo)}"
+        if order.scheduled_for is not None:
+            # The shop would cook, up to a week later, for someone who has paid nothing.
+            return False, "Scheduled orders are paid online"
+        # Dispatch never offers a rider more cash than they may carry: an order above that would be cooked, and nobody
+        # could be asked to bring it. The orders of a cart come with one rider, so they count as one.
+        limit = min(self.max_order_kobo, self.rider_cash_limit_kobo)
+        if order.breakdown.total_kobo > limit:
+            return False, f"Pay on delivery is available for orders up to {format_naira(limit)}"
+        cart = {o.id: o for o in (await self.repos.orders.get_many(list(together))).values()} | {
+            order.id: order
+        }
+        if sum(o.breakdown.total_kobo for o in cart.values()) > self.rider_cash_limit_kobo:
+            return False, (
+                f"Paid in cash together, these orders come to more than {format_naira(self.rider_cash_limit_kobo)}, "
+                "the most a rider may carry. Please pay online."
+            )
         phone = order.customer_phone or (
             order.delivery_address.contact_phone if order.delivery_address else None
         )

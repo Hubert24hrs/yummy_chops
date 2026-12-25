@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import and_, func, select
 
-from ..domain.models import Order, RestaurantStatus, RiderStatus
+from ..domain.models import (
+    VOUCHER_CODE_PATTERN,
+    Order,
+    Restaurant,
+    RestaurantStatus,
+    RiderBank,
+    RiderStatus,
+    Voucher,
+)
+from ..domain.money import format_naira
 from ..domain.order_state import OrderStatus
-from ..domain.pricing import PricingConfig
+from ..domain.pricing import PricingConfig, check_prices
 from ..errors import Conflict, NotFound, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.audit import AuditLog
@@ -30,8 +40,9 @@ from ..ledger.tables import (
 )
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require, require_restaurant, require_rider
-from .business import suspend_branches_selling
-from .infra import IdentityAdmin
+from .business import BankInput, BusinessService, suspend_branches_selling
+from .infra import IdentityAdmin, Notifier
+from .switches import Switches
 
 S = OrderStatus
 LAGOS_OFFSET = timedelta(hours=1)
@@ -59,9 +70,26 @@ class RolesInput(BaseModel):
     restaurant_roles: dict[str, Literal["owner", "manager", "staff"]] = Field(default_factory=dict)
 
 
-class FlagInput(BaseModel):
+class SwitchInput(BaseModel):
     enabled: bool
+
+
+class PromoCodeInput(BaseModel):
+    """What the Command Centre may set on a promo code: not its use count, owner or origin."""
+
     description: str = Field(default="", max_length=300)
+    kind: Literal["percent", "fixed"]
+    value: int = Field(gt=0)  # bps for percent, kobo for fixed
+    max_discount_kobo: int | None = Field(default=None, gt=0)
+    target: Literal["subtotal", "delivery_fee"] = "subtotal"
+    min_subtotal_kobo: int = Field(default=0, ge=0)
+    funded_by: Literal["platform", "restaurant"] = "platform"
+    restaurant_id: str | None = Field(default=None, max_length=64)
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+    usage_limit: int | None = Field(default=None, gt=0)
+    per_customer_limit: int = Field(default=1, gt=0)
+    is_active: bool = True
 
 
 class PayoutRequestInput(BaseModel):
@@ -137,6 +165,18 @@ class AnalyticsService:
         return round(avg * 7)
 
 
+def _bank_view(bank: RiderBank | None) -> dict[str, Any] | None:
+    """The rider's own view of their bank account: never the whole number."""
+    if bank is None:
+        return None
+    return {
+        "bank_code": bank.bank_code,
+        "bank_name": bank.bank_name,
+        "account_name": bank.account_name,
+        "account_last4": bank.account_number[-4:],
+    }
+
+
 class AdminService:
     def __init__(
         self,
@@ -147,13 +187,19 @@ class AdminService:
         audit: AuditLog,
         identity: IdentityAdmin,
         analytics: AnalyticsService,
+        businesses: BusinessService,
+        notifier: Notifier,
+        switches: Switches,
     ) -> None:
+        self.notifier = notifier
+        self.switches = switches
         self.repos = repos
         self.db = db
         self.ledger = ledger
         self.audit = audit
         self.identity = identity
         self.analytics = analytics
+        self.businesses = businesses
 
     # ---------------------------------------------------------------- overview ------------------
     async def overview(self, principal: Principal) -> dict[str, Any]:
@@ -188,6 +234,9 @@ class AdminService:
             pending_refunds = await s.scalar(
                 select(func.count()).select_from(RefundRecord).where(RefundRecord.status == "requested")
             )
+            failed_refunds = await s.scalar(
+                select(func.count()).select_from(RefundRecord).where(RefundRecord.status == "failed")
+            )
             flagged = await s.scalar(
                 select(func.count()).select_from(PaymentRecord).where(PaymentRecord.status == "flagged")
             )
@@ -215,6 +264,7 @@ class AdminService:
             "pending_applications": len(pending_apps),
             "open_tickets": len(open_tickets),
             "pending_refunds": int(pending_refunds or 0),
+            "failed_refunds": int(failed_refunds or 0),
             "flagged_payments": int(flagged or 0),
         }
 
@@ -263,6 +313,36 @@ class AdminService:
             details={"status": status.value, "reason": reason, "branches_suspended": stopped},
         )
 
+    async def set_commission(
+        self, principal: Principal, restaurant_id: str, commission_bps: int | None, reason: str
+    ) -> None:
+        """The commission agreed with one shop (None: the one in the price settings, as for every other shop). It
+        counts in all branches of a business, for orders priced from now on."""
+        require(principal, Permission.CONFIG_WRITE)
+        shop = await self.repos.restaurants.get(restaurant_id)
+        if shop is None:
+            raise NotFound("Restaurant not found")
+        shops = [shop]
+        if shop.business_id:
+            shops = await self.repos.restaurants.find(
+                where=[("business_id", "==", shop.business_id)], limit=100
+            )
+        for each in shops:
+            await self.repos.restaurants.update(each.id, {"commission_bps": commission_bps})
+        await self.audit.record(
+            actor_id=principal.uid,
+            actor_roles=principal.audit_roles(),
+            action="restaurant.commission_changed",
+            resource_type="restaurant",
+            resource_id=restaurant_id,
+            details={
+                "from_bps": shop.commission_bps,
+                "to_bps": commission_bps,
+                "reason": reason,
+                "shops": [each.id for each in shops],
+            },
+        )
+
     async def list_riders(self, principal: Principal) -> list[Any]:
         require(principal, Permission.RIDERS_MANAGE)
         return await self.repos.riders.find(limit=2000)
@@ -297,6 +377,7 @@ class AdminService:
         roles = sorted({r.value for r in data.roles})
         await self.identity.set_claims(uid, roles, dict(data.restaurant_roles))
         await self.repos.upsert_user(uid, {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)})
+        await self.businesses.follow_roles(uid, dict(data.restaurant_roles))
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
@@ -312,10 +393,63 @@ class AdminService:
         require(principal, Permission.CONFIG_READ)
         return await self.repos.get_pricing_config()
 
+    # ---------------------------------------------------------------- promo codes -----
+    async def promo_codes(self, principal: Principal) -> list[Voucher]:
+        """The codes the team made, those in use first. Customers' own reward vouchers are not among them."""
+        require(principal, Permission.PROMOTIONS_MANAGE)
+        found = await self.repos.vouchers.find(where=[("source", "==", "campaign")], limit=500)
+        return sorted(found, key=lambda v: (not v.is_active, v.code))
+
+    async def promo_code_shops(self, principal: Principal) -> list[dict[str, str]]:
+        """The shops a code can be for: names only, as a marketing manager doesn't look after the shops themselves."""
+        require(principal, Permission.PROMOTIONS_MANAGE)
+        shops = await self.repos.restaurants.find(limit=1000)
+        return sorted(
+            ({"id": r.id, "name": r.name, "area": r.area} for r in shops), key=lambda s: s["name"].casefold()
+        )
+
+    async def save_promo_code(self, principal: Principal, code: str, data: PromoCodeInput) -> Voucher:
+        """Make a promo code or change it. How often it was used stays as it is, orders being made meanwhile too."""
+        require(principal, Permission.PROMOTIONS_MANAGE)
+        code = code.strip().upper()
+        if not re.fullmatch(VOUCHER_CODE_PATTERN, code):
+            raise ValidationFailed(
+                "A code has 3 to 40 letters and numbers, without spaces (- and _ are fine)."
+            )
+        if data.kind == "percent" and data.value > 10_000:
+            raise ValidationFailed("A discount can be at most 100%.")
+        if data.starts_at and data.ends_at and data.ends_at <= data.starts_at:
+            raise ValidationFailed("This code would end before it starts.")
+        if data.funded_by == "restaurant" and not data.restaurant_id:
+            raise ValidationFailed("A code the shop pays for needs the shop.")
+        if data.restaurant_id and await self.repos.restaurants.get(data.restaurant_id) is None:
+            raise ValidationFailed("There is no shop with that id.")
+
+        async def fn(tx: Transaction) -> Voucher:
+            doc = await tx.get(f"vouchers/{code}")
+            existing = Voucher.model_validate(doc) if doc else None
+            if existing is not None and (existing.customer_id or existing.source != "campaign"):
+                raise Conflict("That code is a customer's personal voucher. Choose another code.")
+            saved = Voucher(**data.model_dump(), code=code, used_count=existing.used_count if existing else 0)
+            tx.set(f"vouchers/{code}", to_doc(saved))
+            return saved
+
+        voucher = await self.repos.store.run_transaction(fn)
+        await self.audit.record(
+            actor_id=principal.uid,
+            actor_roles=principal.audit_roles(),
+            action="voucher.saved",
+            resource_type="voucher",
+            resource_id=voucher.code,
+            details=voucher.model_dump(mode="json"),
+        )
+        return voucher
+
     async def update_pricing(self, principal: Principal, cfg: PricingConfig) -> PricingConfig:
         """Publish new prices. The page sends back the version it loaded: if someone else has published since,
         saving would silently undo their change, so it is refused and the page must be reloaded."""
         require(principal, Permission.CONFIG_WRITE)
+        check_prices(cfg)
 
         async def fn(tx: Transaction) -> PricingConfig:
             doc = await tx.get(PRICING_PATH)
@@ -344,9 +478,9 @@ class AdminService:
         )
         return new_cfg
 
-    async def set_flag(self, principal: Principal, key: str, data: FlagInput) -> dict[str, Any]:
+    async def set_switch(self, principal: Principal, key: str, data: SwitchInput) -> dict[str, Any]:
         require(principal, Permission.FLAGS_WRITE)
-        await self.repos.set_feature_flag(key, data.enabled, data.description, principal.uid)
+        changed = await self.switches.set(key, data.enabled, principal.uid)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
@@ -355,7 +489,7 @@ class AdminService:
             resource_id=key,
             details=data.model_dump(),
         )
-        return {"key": key, **data.model_dump()}
+        return changed
 
     # ---------------------------------------------------------------- finance ----------------------
     async def ledger_overview(self, principal: Principal) -> dict[str, Any]:
@@ -380,11 +514,16 @@ class AdminService:
         - a share the shop has had already by split payment counts against its earnings;
         - what its other unpaid statements promise is taken off first, and money it owes back (a refunded split
           order, a refund it bears) is taken out of what it earns next;
-        - days that are on one of the shop's statements already are not put on another."""
+        - days that are on one of the shop's statements already are not put on another. So the period must be over:
+          what a shop earned after the statement was made would never come on one."""
         require(principal, Permission.SETTLEMENTS_MANAGE)
         period_start, period_end = as_utc(period_start), as_utc(period_end)
         if period_end <= period_start:
-            raise ValidationFailed("period_end must be after period_start")
+            raise ValidationFailed("The period must end after it starts")
+        if period_end > utcnow():
+            raise ValidationFailed(
+                "This period is not over yet. End it yesterday or earlier: what shops sell today goes on the next statement"
+            )
         created: list[dict[str, Any]] = []
         async with self.db.transaction() as s:
             rows = (
@@ -479,23 +618,42 @@ class AdminService:
         if restaurant_id:
             stmt = stmt.where(RestaurantSettlement.restaurant_id == restaurant_id)
         async with self.db.session() as s:
-            return [
-                {
-                    "id": r.id,
-                    "restaurant_id": r.restaurant_id,
-                    "period_start": r.period_start,
-                    "period_end": r.period_end,
-                    "orders_count": r.orders_count,
-                    "gross_kobo": r.gross_kobo,
-                    "commission_kobo": r.commission_kobo,
-                    "adjustments_kobo": r.adjustments_kobo,
-                    "net_kobo": r.net_kobo,
-                    "status": r.status,
-                    "payout_reference": r.payout_reference,
-                    "paid_at": r.paid_at,
-                }
-                for r in (await s.execute(stmt)).scalars()
-            ]
+            rows = list((await s.execute(stmt)).scalars())
+        # Whom to pay: the shop, and its business's bank account as far as it is kept here (Paystack has the full number).
+        shops = await self.repos.restaurants.get_many(sorted({r.restaurant_id for r in rows}))
+        businesses = await self.repos.businesses.get_many(
+            sorted({shop.business_id for shop in shops.values() if shop.business_id})
+        )
+
+        def bank(shop: Restaurant | None) -> dict[str, Any] | None:
+            business = businesses.get(shop.business_id) if shop and shop.business_id else None
+            if business is None or not business.settlement_account_last4:
+                return None
+            return {
+                "bank_name": business.settlement_bank_name,
+                "account_name": business.settlement_account_name,
+                "account_last4": business.settlement_account_last4,
+            }
+
+        return [
+            {
+                "id": r.id,
+                "restaurant_id": r.restaurant_id,
+                "restaurant_name": shops[r.restaurant_id].name if r.restaurant_id in shops else None,
+                "bank": bank(shops.get(r.restaurant_id)),
+                "period_start": r.period_start,
+                "period_end": r.period_end,
+                "orders_count": r.orders_count,
+                "gross_kobo": r.gross_kobo,
+                "commission_kobo": r.commission_kobo,
+                "adjustments_kobo": r.adjustments_kobo,
+                "net_kobo": r.net_kobo,
+                "status": r.status,
+                "payout_reference": r.payout_reference,
+                "paid_at": r.paid_at,
+            }
+            for r in rows
+        ]
 
     async def mark_settlement_paid(
         self, principal: Principal, settlement_id: str, bank_reference: str
@@ -567,22 +725,18 @@ class AdminService:
                 .scalars()
                 .all()
             )
-        deliveries = await self.repos.orders.find(
-            where=[("rider_id", "==", principal.uid), ("status", "==", S.COMPLETED.value)], limit=500
-        )
-        week_ago = utcnow() - timedelta(days=7)
+            last_week = await self.ledger.credited_since(s, account, utcnow() - timedelta(days=7))
+        profile = await self.repos.riders.get(principal.uid)
+        bank = await self.repos.rider_banks.get(principal.uid)
         return {
             "balance_kobo": balance,
             "pending_payouts_kobo": int(pending or 0),
             # Cash collected at the door is ours: it is netted off before a rider can withdraw earnings.
             "cash_held_kobo": cash_held,
             "available_kobo": max(0, balance - int(pending or 0) - cash_held),
-            "deliveries_completed": len(deliveries),
-            "earned_last_7_days_kobo": sum(
-                o.settlement.rider_pay_kobo
-                for o in deliveries
-                if o.completed_at and o.completed_at >= week_ago
-            ),
+            "deliveries_completed": profile.completed_deliveries if profile else 0,
+            "earned_last_7_days_kobo": last_week,
+            "bank": _bank_view(bank),
             "payouts": [
                 {
                     "id": p.id,
@@ -590,10 +744,48 @@ class AdminService:
                     "status": p.status,
                     "requested_at": p.requested_at,
                     "paid_at": p.paid_at,
+                    "bank_name": p.bank_name,
+                    "account_last4": p.account_number[-4:] if p.account_number else None,
                 }
                 for p in payouts
             ],
         }
+
+    async def set_rider_bank(self, principal: Principal, data: BankInput) -> dict[str, Any]:
+        """The bank account a rider's withdrawals are paid into. Withdrawals already asked for keep the account they
+        were asked with."""
+        require_rider(principal)
+        rider = await self.repos.riders.get(principal.uid)
+        if rider is None:
+            raise NotFound("Rider profile not found")
+        before = await self.repos.rider_banks.get(principal.uid)
+        bank_name, account_name = await self.businesses.check_account(data, sandbox_name=rider.name)
+        bank = RiderBank(
+            uid=principal.uid,
+            bank_code=data.bank_code,
+            bank_name=bank_name,
+            account_number=data.account_number,
+            account_name=account_name,
+            updated_at=utcnow(),
+        )
+        await self.repos.rider_banks.save(bank)
+        last4 = data.account_number[-4:]
+        await self.audit.record(
+            actor_id=principal.uid,
+            actor_roles=principal.audit_roles(),
+            action="rider.bank_set",
+            resource_type="rider",
+            resource_id=principal.uid,
+            details={"bank": bank_name, "account_name": account_name, "account_last4": last4},
+        )
+        await self.notifier.notify_user(  # so a change the rider did not make is noticed at once
+            principal.uid,
+            "Bank account changed" if before else "Bank account added",
+            f"Your withdrawals are now paid into {bank_name}, account ending {last4} ({account_name}). "
+            "If you did not do this, contact support straight away.",
+            {"kind": "rider_bank"},
+        )
+        return _bank_view(bank) or {}
 
     async def request_rider_payout(
         self, principal: Principal, amount_kobo: int, idempotency_key: str
@@ -601,6 +793,13 @@ class AdminService:
         require_rider(principal)
         if amount_kobo < MIN_PAYOUT_KOBO:
             raise ValidationFailed("Minimum withdrawal is ₦1,000")
+        bank = await self.repos.rider_banks.get(principal.uid)
+        if bank is None:
+            raise ValidationFailed(
+                "Add the bank account to pay you into first, under Earnings in the rider app. "
+                "If you cannot see it there, update the app.",
+                details={"bank_required": True},
+            )
         account = postings.rider_account(principal.uid)
         async with self.db.transaction() as s:
             existing = await s.scalar(
@@ -625,6 +824,9 @@ class AdminService:
             row = RiderPayout(
                 rider_id=principal.uid,
                 amount_kobo=amount_kobo,
+                bank_name=bank.bank_name[:80],
+                account_number=bank.account_number,
+                account_name=bank.account_name[:120],
                 idempotency_key=f"{principal.uid}:{idempotency_key}",
             )
             s.add(row)
@@ -639,18 +841,25 @@ class AdminService:
         if status:
             stmt = stmt.where(RiderPayout.status == status)
         async with self.db.session() as s:
-            return [
-                {
-                    "id": p.id,
-                    "rider_id": p.rider_id,
-                    "amount_kobo": p.amount_kobo,
-                    "status": p.status,
-                    "requested_at": p.requested_at,
-                    "decided_by": p.decided_by,
-                    "reference": p.reference,
-                }
-                for p in (await s.execute(stmt)).scalars()
-            ]
+            rows = list((await s.execute(stmt)).scalars())
+        riders = await self.repos.riders.get_many([p.rider_id for p in rows])
+        return [
+            {
+                "id": p.id,
+                "rider_id": p.rider_id,
+                "rider_name": riders[p.rider_id].name if p.rider_id in riders else None,
+                "rider_phone": riders[p.rider_id].phone if p.rider_id in riders else None,
+                "amount_kobo": p.amount_kobo,
+                "bank_name": p.bank_name,
+                "account_number": p.account_number,
+                "account_name": p.account_name,
+                "status": p.status,
+                "requested_at": p.requested_at,
+                "decided_by": p.decided_by,
+                "reference": p.reference,
+            }
+            for p in rows
+        ]
 
     async def decide_rider_payout(
         self, principal: Principal, payout_id: str, *, approve: bool, bank_reference: str | None
@@ -698,4 +907,17 @@ class AdminService:
                 resource_id=row.id,
                 details={"amount_kobo": row.amount_kobo, "reference": bank_reference},
             )
-            return {"id": row.id, "status": row.status}
+            amount, status, rider_id = format_naira(row.amount_kobo), row.status, row.rider_id
+            where = (
+                f" to {row.bank_name}, account ending {row.account_number[-4:]}" if row.account_number else ""
+            )
+        await self.notifier.notify_user(
+            rider_id,
+            "Withdrawal paid" if approve else "Withdrawal not paid",
+            f"{amount} was sent{where}. Your bank may take a little while to show it."
+            if approve
+            else f"Your withdrawal of {amount} was not approved, and the money is back in your balance. "
+            "Contact support to find out why.",
+            {"payout_id": payout_id},
+        )
+        return {"id": payout_id, "status": status}

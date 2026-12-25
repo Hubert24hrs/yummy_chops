@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 
 from ..errors import DomainError
+from .allergens import found_in, suits
 from .geo import GeoPoint, haversine_km
 from .hours import is_open
 from .models import (
@@ -113,9 +114,9 @@ def _default_selections(item: MenuItem, groups: dict[str, OptionGroup]) -> list[
 def _eligible_item(item: MenuItem, req: PlannerRequest) -> bool:
     if not (item.is_active and item.is_available):
         return False
-    if req.dietary and not req.dietary.issubset({d.lower() for d in item.dietary}):
+    if req.dietary and not suits(req.dietary, item):
         return False
-    return not (req.exclude_allergens and req.exclude_allergens & {a.lower() for a in item.allergens})
+    return not (req.exclude_allergens and found_in(req.exclude_allergens, item))
 
 
 def _candidates(
@@ -177,6 +178,7 @@ def plan_meals(
     best_per_restaurant: list[MealPlan] = []
     cheapest: int | None = None
     eligible_count = 0
+    left_out = False  # an open kitchen had mains, and none of them suited this customer
 
     for restaurant, items, groups in catalog:
         if restaurant.status != RestaurantStatus.ACTIVE or not restaurant.is_accepting_orders:
@@ -200,6 +202,9 @@ def plan_meals(
             key=lambda c: (-c.quality, c.unit_total),
         )[:TOP_MAINS]
         if not mains:
+            left_out = left_out or any(
+                i.is_active and i.is_available and i.kind in (ItemKind.MAIN, ItemKind.COMBO) for i in items
+            )
             continue
         eligible_count += 1
         drinks = sorted(
@@ -260,8 +265,10 @@ def plan_meals(
                     + 0.35 * (total / req.budget_kobo)
                     - 0.004 * eta
                 )
+                # 0 is no ratings yet (nobody can give less than 1), not the worst rating.
+                standing = f"rated {restaurant.rating:.1f}★" if restaurant.rating else "new"
                 rationale = [
-                    f"{restaurant.name} is rated {restaurant.rating:.1f}★ and delivers in about {eta} minutes",
+                    f"{restaurant.name} is {standing} and delivers in about {eta} minutes",
                     f"{distinct} different main dish{'es' if distinct > 1 else ''} for {party} "
                     f"{'people' if party > 1 else 'person'}",
                 ]
@@ -299,7 +306,16 @@ def plan_meals(
 
     best_per_restaurant.sort(key=lambda p: (-p.score, p.eta_minutes))
     if not best_per_restaurant:
-        if eligible_count == 0:
+        if eligible_count == 0 and left_out and (req.dietary or req.exclude_allergens):
+            wanted = " and ".join(sorted(req.dietary)) or "safe"
+            without = (
+                f" without {' or '.join(sorted(req.exclude_allergens))}" if req.exclude_allergens else ""
+            )
+            notes.append(
+                f"No open kitchen that delivers here lists a {wanted} main dish{without}. Kitchens may not have "
+                "marked all their dishes: the customer can ask one directly"
+            )
+        elif eligible_count == 0:
             notes.append("No open restaurant can deliver to this address in time")
         elif cheapest is not None:
             notes.append("No combination fits the budget")

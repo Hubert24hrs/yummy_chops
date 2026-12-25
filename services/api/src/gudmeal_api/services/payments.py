@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 
 from ..domain.models import Order
 from ..domain.money import allocate, format_naira
+from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
 from ..domain.pricing import vat_inclusive_split
 from ..errors import NotFound, PaymentProviderError, Unauthenticated, ValidationFailed
 from ..ledger import ledger as postings
@@ -41,8 +42,15 @@ logger = logging.getLogger(__name__)
 REUSE_WINDOW = timedelta(minutes=25)
 # A checkout nobody finished, or that the gateway never answers for, stops being asked about after this long.
 GIVE_UP_AFTER = timedelta(days=1)
+# Paystack calls a checkout "abandoned" as long as nobody has paid, and a bank transfer can arrive later.
+ASK_AGAIN_AFTER = timedelta(hours=1)
+# Refunds that stopped on the way: one that was approved but never sent, and one the provider has not settled.
+RESUME_REFUNDS_AFTER = timedelta(minutes=5)
+ASK_ABOUT_REFUNDS_AFTER = timedelta(hours=1)
 # Refunds that are still owed or on their way: they hold their amount, so it cannot be refunded twice.
 OPEN_REFUNDS = ("requested", "approved", "processing")
+# A pay-on-delivery order counts as on the way from the moment it is being placed.
+CASH_ON_THE_WAY = ACTIVE_FULFILMENT | {OrderStatus.PENDING_PAYMENT}
 # Run inside the transaction that records a new checkout, before the record is written (it may refuse).
 CheckoutGuard = Callable[[AsyncSession], Awaitable[None]]
 # Top-level domains reserved for testing and examples (RFC 2606, RFC 6761): no mailbox exists there.
@@ -842,11 +850,17 @@ class PaymentService:
         await self.relay.relay_pending()
         return view
 
-    async def start_cash_payment(self, order: Order, idempotency_key: str) -> dict[str, Any]:
-        """Pay on delivery: record the cash due (status pending) without touching the ledger yet."""
+    async def start_cash_payment(
+        self, order: Order, idempotency_key: str, *, together: Collection[str] = ()
+    ) -> dict[str, Any]:
+        """Pay on delivery: record the cash due (status pending) without touching the ledger yet.
+
+        One pay-on-delivery order at a time (with the rest of its cart, `together`): the rule is checked again
+        here, one checkout of a customer after the other, so two placed at the same moment cannot both pass."""
         now = utcnow()
         key = f"{order.id}:{idempotency_key}"
         async with self.db.transaction() as s:
+            await self.ledger.lock_account(s, postings.wallet_account(order.customer_id))
             prior = await s.scalar(
                 select(PaymentRecord).where(
                     (PaymentRecord.idempotency_key == key)
@@ -859,6 +873,21 @@ class PaymentService:
             )
             if prior is not None:
                 return self._init_view(prior)
+            others = (
+                await s.execute(
+                    select(PaymentRecord.order_id).where(
+                        PaymentRecord.customer_id == order.customer_id,
+                        PaymentRecord.provider == "cash",
+                        PaymentRecord.status == "pending",
+                        PaymentRecord.order_id.not_in([order.id, *together]),
+                    )
+                )
+            ).scalars()
+            on_the_way = await self.repos.orders.get_many([str(oid) for oid in others])
+            if any(o.status in CASH_ON_THE_WAY for o in on_the_way.values()):
+                raise ValidationFailed(
+                    "You already have a pay-on-delivery order on the way", details={"method": "cash"}
+                )
             rec = PaymentRecord(
                 id=new_id(),
                 order_id=order.id,
@@ -1201,19 +1230,34 @@ class PaymentService:
     ) -> dict[str, int]:
         now = utcnow()
         cutoff = now - older_than
+        columns = select(PaymentRecord.reference, PaymentRecord.created_at)
         async with self.db.session() as s:
-            rows = (
-                await s.execute(
-                    select(PaymentRecord.reference, PaymentRecord.created_at)
-                    .where(
-                        PaymentRecord.status.in_(("initialized", "pending")),
-                        PaymentRecord.provider.not_in(INTERNAL_PROVIDERS),  # cash waits for the rider
-                        PaymentRecord.created_at < cutoff,
+            rows = list(
+                (
+                    await s.execute(
+                        columns.where(
+                            PaymentRecord.status.in_(("initialized", "pending")),
+                            PaymentRecord.provider.not_in(INTERNAL_PROVIDERS),  # cash waits for the rider
+                            PaymentRecord.created_at < cutoff,
+                        )
+                        .order_by(PaymentRecord.created_at)
+                        .limit(limit)
                     )
-                    .order_by(PaymentRecord.created_at)
-                    .limit(limit)
-                )
-            ).all()
+                ).all()
+            )
+            if len(rows) < limit:  # with room to spare: the abandoned ones, now and then for a day
+                rows += (
+                    await s.execute(
+                        columns.where(
+                            PaymentRecord.status == "abandoned",
+                            PaymentRecord.provider.not_in(INTERNAL_PROVIDERS),
+                            PaymentRecord.created_at > now - GIVE_UP_AFTER,
+                            PaymentRecord.updated_at < now - ASK_AGAIN_AFTER,
+                        )
+                        .order_by(PaymentRecord.updated_at)
+                        .limit(limit - len(rows))
+                    )
+                ).all()
         checked = errors = abandoned = 0
         for ref, created_at in rows:
             still_open = True
@@ -1492,6 +1536,96 @@ class PaymentService:
             )
         return await self.process_refund(refund_id)
 
+    async def settle_unanswered_refund(
+        self, principal: Principal, refund_id: str, *, made: bool, note: str
+    ) -> dict[str, Any]:
+        """Finance looked a refund up at the payment provider, which never said how it ended (or gave no answer
+        when it was sent). Made: it is put on the books. Not made: it counts as failed and can be tried again."""
+        require(principal, Permission.REFUNDS_APPROVE)
+        note = note.strip()
+        if len(note) < 5:
+            raise ValidationFailed("Say what you found at the payment provider")
+        async with self.db.transaction() as s:
+            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+            if rec is None:
+                raise NotFound("Refund not found")
+            if rec.status != "processing":
+                raise ValidationFailed(f"This refund is not waiting for the provider; it is {rec.status}")
+            if not made:
+                rec.status = "failed"
+            rec.decision_note = note[:1000]
+            AuditLog.add(
+                s,
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="refund.confirmed_made" if made else "refund.confirmed_not_made",
+                resource_type="refund",
+                resource_id=rec.id,
+                details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo, "note": note[:300]},
+            )
+            view = refund_view(rec)
+        return await self.complete_refund(refund_id) if made else view
+
+    async def resume_refunds(self) -> int:
+        """Refunds that stopped on the way (used by the sweep; safe to repeat). One that was approved but never
+        paid out (the server stopped in between) is paid out now; one the provider has had for over an hour is
+        asked about, in case its message never reached us."""
+        now = utcnow()
+        async with self.db.session() as s:
+            approved = list(
+                (
+                    await s.execute(
+                        select(RefundRecord.id)
+                        .where(
+                            RefundRecord.status == "approved",
+                            RefundRecord.decided_at < now - RESUME_REFUNDS_AFTER,
+                        )
+                        .order_by(RefundRecord.decided_at)
+                        .limit(100)
+                    )
+                ).scalars()
+            )
+            waiting = (
+                await s.execute(
+                    select(RefundRecord.id, RefundRecord.provider_refund_id, PaymentRecord.provider)
+                    .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                    .where(
+                        RefundRecord.status == "processing",
+                        RefundRecord.provider_refund_id.is_not(None),
+                        RefundRecord.decided_at < now - ASK_ABOUT_REFUNDS_AFTER,
+                    )
+                    .order_by(RefundRecord.decided_at.desc())
+                    .limit(100)
+                )
+            ).all()
+        moved = 0
+        for refund_id in approved:
+            try:
+                await self.process_refund(refund_id)
+                moved += 1
+            except Exception:
+                logger.exception("refund not resumed", extra={"extra_fields": {"refund_id": refund_id}})
+        for refund_id, provider_refund_id, provider_name in waiting:
+            try:
+                result = await self.provider(provider_name).refund_status(provider_refund_id)
+                if result.status == "processed":
+                    await self.complete_refund(refund_id)
+                    moved += 1
+                elif result.status == "failed":
+                    moved += await self._refund_failed(refund_id, "the payment provider could not refund it")
+            except Exception:
+                logger.exception("refund not checked", extra={"extra_fields": {"refund_id": refund_id}})
+        return moved
+
+    async def _refund_failed(self, refund_id: str, note: str) -> int:
+        async with self.db.transaction() as s:
+            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+            if rec is None or rec.status != "processing":
+                return 0
+            rec.status = "failed"
+            rec.decision_note = note
+            return 1
+
     async def process_refund(self, refund_id: str) -> dict[str, Any]:
         async with self.db.transaction() as s:
             rec = await s.get(RefundRecord, refund_id, with_for_update=True)
@@ -1595,6 +1729,8 @@ class PaymentService:
                     "customer_id": payment.customer_id,
                     "amount_kobo": rec.amount_kobo,
                     "destination": rec.destination,
+                    "payment_reference": payment.reference,
+                    "payment_purpose": payment.purpose,
                     **(await self._refund_totals(s, rec, payment, order)),
                 },
             )
@@ -1727,15 +1863,42 @@ class PaymentService:
             ).scalars()
             return [payment_view(r) for r in rows]
 
-    async def orders_with_refunds(self, order_ids: list[str]) -> set[str]:
-        """Which of these orders have a refund on record, in any state (used by the sweep)."""
-        if not order_ids:
-            return set()
+    async def refund_was_started(self, order_id: str, key: str) -> bool:
+        """Whether the refund an order's status change asked for is on record (used by the sweep). An order can
+        have others: one that was rejected, one made earlier, a payment made twice."""
+        name = f"order:{order_id}:refund:{key}"
+        async with self.db.session() as s:
+            found = await s.scalar(
+                select(RefundRecord.id)
+                .where(
+                    or_(
+                        RefundRecord.idempotency_key == name,
+                        RefundRecord.idempotency_key.startswith(f"{name}:", autoescape=True),  # per share
+                    )
+                )
+                .limit(1)
+            )
+            return found is not None
+
+    async def orders_paid_twice(self, since: datetime, before: datetime) -> list[str]:
+        """Orders holding more than one whole payment, the last one made in this time (used by the sweep).
+        Shares of a split bill are not counted: there, several payments are how the order is paid."""
         async with self.db.session() as s:
             rows = await s.execute(
-                select(RefundRecord.order_id).where(RefundRecord.order_id.in_(order_ids)).distinct()
+                select(PaymentRecord.order_id)
+                .where(
+                    PaymentRecord.order_id.is_not(None),
+                    PaymentRecord.purpose == "order",
+                    PaymentRecord.status == "succeeded",
+                    PaymentRecord.refunded_kobo < PaymentRecord.amount_kobo,
+                )
+                .group_by(PaymentRecord.order_id)
+                .having(func.count() > 1)
+                .having(func.max(PaymentRecord.updated_at) >= since)
+                .having(func.max(PaymentRecord.updated_at) < before)
+                .limit(500)
             )
-            return set(rows.scalars())
+            return [str(oid) for oid in rows.scalars()]
 
     async def unrefunded_payments(self, order_ids: list[str]) -> list[dict[str, Any]]:
         """Money still held for these orders that no refund (in any state) points at (used by the sweep)."""
@@ -1759,6 +1922,7 @@ class PaymentService:
                 {
                     "id": r.id,
                     "order_id": r.order_id,
+                    "reference": r.reference,
                     "amount_kobo": r.amount_kobo,
                     "refunded_kobo": r.refunded_kobo,
                 }

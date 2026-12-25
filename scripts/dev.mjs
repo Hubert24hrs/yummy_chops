@@ -6,6 +6,7 @@
 // customer-web takes --port=5051, the spare address (see WEB_APP_PORTS below).
 // Several names run together, and --seed creates the demo accounts: `auth api agents downloads --lan --seed`.
 // --paystack: card payments in Paystack TEST mode, with the key from the git-ignored .env.paystack.
+// --empty: the API starts without the demo shops, riders, menus and vouchers, as on the first day of production.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -16,6 +17,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const isWin = process.platform === "win32";
 const py = (svc) => join(root, "services", svc, ".venv", isWin ? "Scripts/python.exe" : "bin/python");
 const lan = process.argv.includes("--lan");
+const empty = process.argv.includes("--empty");
 const ip = lan ? lanIp() : null;
 
 // The web build of the customer app is served on 5050. `customer-web --port=5051` is the spare address, for a
@@ -65,8 +67,10 @@ const targets = {
     cwd: join(root, "services/api"),
     env: {
       // Local dev creates tables directly (no migrations): bump the file name when the money schema changes
-      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030).
-      DATA_BACKEND: "memory", SEED_DEMO_DATA: "true", DATABASE_URL: "sqlite+aiosqlite:///./gudmeal_local_v5.db",
+      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030; v6: riders' bank accounts).
+      // --empty: no demo shops, riders, menus or vouchers, as on the first day of production.
+      DATA_BACKEND: "memory", SEED_DEMO_DATA: empty ? "false" : "true",
+      DATABASE_URL: `sqlite+aiosqlite:///./gudmeal_local_${empty ? "empty_" : ""}v6.db`,
       // With --lan the payment sandbox page is opened by the phone, so its links use the Wi-Fi address.
       PUBLIC_BASE_URL: `http://${ip ?? "localhost"}:8000`, PAYMENT_CALLBACK_URL: "http://localhost:3000/checkout/callback",
       // ...and they follow this computer when it joins another Wi-Fi and gets a new address.
@@ -84,7 +88,7 @@ const targets = {
       // after a few seconds. Set DEMO_SHOP_AUTOPILOT=false to play the shop in the partner dashboard instead.
       DEMO_SHOP_AUTOPILOT: process.env.DEMO_SHOP_AUTOPILOT ?? (lan ? "true" : "false"),
       // Yummy on WhatsApp with the sandbox sender: try it at http://localhost:8000/v1/dev/whatsapp
-      WHATSAPP_ENABLED: "true", WHATSAPP_PROVIDER: "sandbox", AGENTS_BASE_URL: "http://localhost:8100",
+      WHATSAPP_ENABLED: "true", WHATSAPP_PROVIDER: "sandbox", WHATSAPP_BUSINESS_NUMBER: "+234 000 000 0000", AGENTS_BASE_URL: "http://localhost:8100",
     },
   },
   agents: {

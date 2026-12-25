@@ -67,6 +67,7 @@ from .services.quotes import QuoteService
 from .services.receipts import ReceiptService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
+from .services.switches import Switches
 from .services.wallet import WalletService
 from .services.waybills import WaybillService
 from .services.whatsapp import (
@@ -101,6 +102,7 @@ class Container:
     rate_limiter: RateLimiter
     providers: dict[str, PaymentProvider]
     http: httpx.AsyncClient
+    switches: Switches
     catalog: CatalogService
     quotes: QuoteService
     parcels: ParcelService
@@ -284,8 +286,9 @@ async def build_container(
     notifier = Notifier(repos, use_fcm=settings.notifier == "fcm")
 
     # --- services ----------------------------------------------------------------------------------
-    catalog = CatalogService(repos)
-    quotes = QuoteService(repos, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
+    switches = Switches(repos, real=settings.environment in ("staging", "production"))
+    catalog = CatalogService(repos, switches)
+    quotes = QuoteService(repos, switches, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
     payments = PaymentService(
         db=db,
         ledger=ledger,
@@ -306,6 +309,7 @@ async def build_container(
         db=db,
         ledger=ledger,
         audit=audit,
+        switches=switches,
         enabled=settings.pay_on_delivery_enabled,
         max_order_kobo=settings.pay_on_delivery_max_kobo,
         min_completed_orders=settings.pay_on_delivery_min_completed_orders,
@@ -317,6 +321,7 @@ async def build_container(
         ledger=ledger,
         payments=payments,
         cash=cash,
+        switches=switches,
         enabled=settings.wallet_enabled,
         min_topup_kobo=settings.wallet_min_topup_kobo,
         max_topup_kobo=settings.wallet_max_topup_kobo,
@@ -385,6 +390,7 @@ async def build_container(
         rate_limiter=rate_limiter,
         providers=providers,
         http=http,
+        switches=switches,
         catalog=catalog,
         quotes=quotes,
         parcels=ParcelService(repos, maps=maps, rider_cash_limit_kobo=settings.rider_cash_limit_kobo),
@@ -401,7 +407,9 @@ async def build_container(
             sample_network_bookable=settings.environment in ("local", "test"),
             rider_cash_limit_kobo=settings.rider_cash_limit_kobo,
         ),
-        membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
+        membership=MembershipService(
+            repos, payments, db=db, ledger=ledger, notifier=notifier, switches=switches
+        ),
         rewards=RewardsService(repos, notifier=notifier, audit=audit),
         receipts=ReceiptService(repos),
         whatsapp=WhatsAppService(
@@ -429,11 +437,19 @@ async def build_container(
         kyc=kyc,
         menu_tools=MenuToolsService(repos, catalog, file_store, settings.public_base_url),
         reviews=ReviewService(repos, orders),
-        support=SupportService(repos, orders, audit),
+        support=SupportService(repos, orders, audit, notifier),
         meal_plans=MealPlanService(repos),
         analytics=analytics,
         admin=AdminService(
-            repos=repos, db=db, ledger=ledger, audit=audit, identity=identity, analytics=analytics
+            repos=repos,
+            db=db,
+            ledger=ledger,
+            audit=audit,
+            identity=identity,
+            analytics=analytics,
+            businesses=businesses,
+            notifier=notifier,
+            switches=switches,
         ),
         maps=maps,
         sandbox=sandbox,
@@ -523,6 +539,7 @@ def register_handlers(c: Container) -> None:
     r.route(orders_mod.TASK_RESTAURANT_TIMEOUT, c.orders.restaurant_timeout)
     r.route(orders_mod.TASK_UNPAID_EXPIRY, c.orders.expire_unpaid)
     r.route(orders_mod.TASK_PARCEL_RELEASE, c.orders.release_parcel)
+    r.route(orders_mod.TASK_SCHEDULED_RELEASE, c.orders.release_scheduled)
     r.route(dispatch_mod.TASK_OFFER_TIMEOUT, c.dispatch.handle_offer_timeout)
     r.route(dispatch_mod.TASK_DISPATCH_RETRY, c.dispatch.retry)
     r.route(TASK_WHATSAPP_MESSAGE, c.whatsapp.handle)

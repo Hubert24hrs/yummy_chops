@@ -34,6 +34,7 @@ from ..security.rbac import Permission, Principal, require
 from .infra import Notifier
 
 logger = logging.getLogger(__name__)
+GROWTH_PATH = "platform_configuration/growth"  # the document Repositories.get_growth_config reads
 NOT_YET_ORDERED = {OrderStatus.DRAFT, OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED}
 DONE = {OrderStatus.COMPLETED, OrderStatus.PARTIALLY_REFUNDED, OrderStatus.REFUNDED}
 
@@ -459,10 +460,22 @@ class RewardsService:
         return await self.repos.get_growth_config()
 
     async def save_config(self, principal: Principal, cfg: GrowthConfig) -> GrowthConfig:
+        """Like the prices: the page sends back the version it loaded, so a colleague's change is never undone."""
         require(principal, Permission.CONFIG_WRITE)
-        current = await self.repos.get_growth_config()
-        saved = cfg.model_copy(update={"version": current.version + 1})
-        await self.repos.save_growth_config(saved)
+
+        async def fn(tx: Transaction) -> GrowthConfig:
+            doc = await tx.get(GROWTH_PATH)
+            current = GrowthConfig.model_validate(doc) if doc else GrowthConfig()
+            if cfg.version != current.version:
+                raise Conflict(
+                    "These settings were changed after you opened this page. Reload it and make your changes again.",
+                    details={"your_version": cfg.version, "current_version": current.version},
+                )
+            new_cfg = cfg.model_copy(update={"version": current.version + 1})
+            tx.set(GROWTH_PATH, to_doc(new_cfg))
+            return new_cfg
+
+        saved = await self.repos.store.run_transaction(fn)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=sorted(principal.roles),

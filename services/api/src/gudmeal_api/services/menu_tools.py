@@ -18,6 +18,7 @@ import binascii
 import csv
 import hashlib
 import io
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -64,19 +65,47 @@ COLUMNS: dict[str, str] = {
     "stock": "available",
     "tags": "tags",
     "keywords": "tags",
+    "type": "kind",
+    "kind": "kind",
+    "serves": "serves",
+    "allergens": "allergens",
+    "contains": "allergens",
+    "suitable_for": "dietary",
+    "diet": "dietary",
+    "dietary": "dietary",
     "prescription": "prescription",
     "needs_prescription": "prescription",
     "prescription_only": "prescription",
 }
 REQUIRED = ("category", "name", "price")
+KINDS = tuple(k.value for k in ItemKind if k != ItemKind.PRODUCT)
+#: A restaurant's dish without a type: what its category is usually called. The meal planner builds a meal from mains, so a
+#: drink that passes for one ends up as somebody's dinner.
+KIND_BY_CATEGORY: tuple[tuple[ItemKind, re.Pattern[str]], ...] = (
+    (
+        ItemKind.DRINK,
+        re.compile(r"\b(drinks?|beverages?|juices?|smoothies?|water|wines?|beers?|cocktails?|tea|coffee)\b"),
+    ),
+    (ItemKind.DESSERT, re.compile(r"\b(desserts?|cakes?|ice creams?|sweets?|puddings?)\b")),
+    (
+        ItemKind.SNACK,
+        re.compile(r"\b(snacks?|small chops|pastry|pastries|finger foods?|starters?|appeti[sz]ers?)\b"),
+    ),
+    (
+        ItemKind.SIDE,
+        re.compile(r"\b(sides?|side dish(es)?|extras?|add ?-?ons?|proteins?|sauces?|toppings?)\b"),
+    ),
+    (ItemKind.COMBO, re.compile(r"\b(combos?|meal deals?)\b")),
+)
 YES = {"yes", "y", "true", "1", "in stock", "available", "instock"}
 NO = {"no", "n", "false", "0", "out of stock", "sold out", "unavailable", "outofstock"}
 
 #: The template a shop downloads: the headings and two example rows.
 TEMPLATE = (
-    "category,name,price,size,brand,description,available,tags\n"
-    "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water\n"
-    "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice\n"
+    "category,name,price,size,brand,description,available,tags,type,serves,allergens,suitable for\n"
+    "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water,drink,,,\n"
+    "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice,,,,\n"
+    'Rice dishes,Party jollof tray,18000,,,Smoky jollof with fried fish,yes,jollof,main,4,fish,"halal, gluten free"\n'
 )
 
 
@@ -146,6 +175,33 @@ def _yes_no(raw: str, column: str) -> bool | None:
     if text in NO:
         return False
     raise ValueError(f'"{raw}" in {column}: write yes or no')
+
+
+def _kind(raw: str) -> ItemKind | None:
+    text = raw.strip().lower()
+    if not text:
+        return None
+    if text not in KINDS:
+        raise ValueError(f'"{raw}" in type: write one of {", ".join(KINDS)}')
+    return ItemKind(text)
+
+
+def _kind_of(category: str) -> ItemKind:
+    """What a restaurant's dish is when the sheet does not say, from the name of its category."""
+    return next((kind for kind, rx in KIND_BY_CATEGORY if rx.search(category.lower())), ItemKind.MAIN)
+
+
+def _serves(raw: str) -> int | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if not text.isdigit() or not 1 <= int(text) <= 20:
+        raise ValueError(f'"{raw}" in serves: write how many people it feeds, from 1 to 20')
+    return int(text)
+
+
+def _words(raw: str) -> list[str]:
+    return [w.strip().lower() for w in raw.split(",") if w.strip()]
 
 
 def _read_csv(text: str) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
@@ -271,6 +327,10 @@ class MenuToolsService:
                 if len(description) > 400:
                     raise ValueError("Keep the description under 400 characters")
                 tags = [t.strip().lower() for t in row.get("tags", "").split(",") if t.strip()][:15]
+                kind = _kind(row.get("kind", ""))
+                serves = _serves(row.get("serves", ""))
+                allergens = _words(row.get("allergens", ""))[:15]
+                dietary = [d.replace(" ", "_").replace("-", "_") for d in _words(row.get("dietary", ""))][:10]
                 available = _yes_no(row.get("available", ""), "available")
                 prescription = _yes_no(row.get("prescription", ""), "prescription")
                 if prescription and restaurant.vertical != "pharmacy":
@@ -291,6 +351,14 @@ class MenuToolsService:
                     fields_given["description"] = description
                 if tags:
                     fields_given["tags"] = tags
+                if kind is not None and not shop:
+                    fields_given["kind"] = kind
+                if serves is not None:
+                    fields_given["serves"] = serves
+                if allergens:
+                    fields_given["allergens"] = allergens
+                if dietary:
+                    fields_given["dietary"] = dietary
                 if available is not None:
                     fields_given["is_available"] = available
                 if prescription is not None:
@@ -312,6 +380,14 @@ class MenuToolsService:
                                 fields_given.get("description", current.description),
                             ),
                             ("tags", current.tags, fields_given.get("tags", current.tags)),
+                            ("type", current.kind, fields_given.get("kind", current.kind)),
+                            ("serves", current.serves, fields_given.get("serves", current.serves)),
+                            (
+                                "allergens",
+                                current.allergens,
+                                fields_given.get("allergens", current.allergens),
+                            ),
+                            ("suitable for", current.dietary, fields_given.get("dietary", current.dietary)),
                             (
                                 "in stock",
                                 current.is_available,
@@ -355,7 +431,7 @@ class MenuToolsService:
                 body["category_id"] = ids[given["category"].lower()]
                 if current is None:
                     position += 1
-                    body.setdefault("kind", ItemKind.PRODUCT if shop else ItemKind.MAIN)
+                    body.setdefault("kind", ItemKind.PRODUCT if shop else _kind_of(given["category"]))
                     body["position"] = position
                     await self.catalog.create_item(principal, restaurant_id, ItemInput(**body))
                 else:

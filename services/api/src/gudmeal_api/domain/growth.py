@@ -125,7 +125,7 @@ def new_code(length: int) -> str:
 def referral_code_for(name: str | None) -> str:
     """Friendly referral code: up to four letters of the customer's name, then four random characters."""
     letters = "".join(ch for ch in (name or "").upper() if "A" <= ch <= "Z")[:4]
-    return (letters if len(letters) >= 2 else "GUD") + new_code(4)
+    return (letters if len(letters) >= 2 else "YUM") + new_code(4)
 
 
 def normalise_code(code: str) -> str:

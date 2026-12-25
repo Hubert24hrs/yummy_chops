@@ -18,12 +18,15 @@ def known_zone(name: str) -> ZoneInfo | None:
         return None
 
 
+# A shop that closes at midnight. The time fields partners fill in cannot say 24:00, so they type 23:59; without this such a
+# shop refused orders for the last minute of every day.
+MIDNIGHT = frozenset({"24:00", "23:59"})
+
+
 def _parse_hhmm(value: str) -> time:
     hours, minutes = value.split(":")
     h, m = int(hours), int(minutes)
-    if h == 24 and m == 0:
-        return time(23, 59, 59)
-    return time(h, m)
+    return time.max if h == 24 else time(h, m)
 
 
 class TimeRange(BaseModel):
@@ -74,7 +77,7 @@ def is_open(hours: OpeningHours, at: datetime) -> bool:
         if rng.overnight:
             if now_t >= o:
                 return True
-        elif o <= now_t < c:
+        elif o <= now_t and (now_t < c or rng.close in MIDNIGHT):
             return True
     # An overnight range that started yesterday may still be running.
     yesterday = (local.weekday() - 1) % 7
@@ -82,6 +85,13 @@ def is_open(hours: OpeningHours, at: datetime) -> bool:
         if rng.overnight and now_t < _parse_hhmm(rng.close):
             return True
     return False
+
+
+def scheduled_start(hours: OpeningHours, wanted: datetime, lead: timedelta, now: datetime) -> datetime:
+    """When a shop should start on an order the customer wants at `wanted`: `lead` (preparing it and riding there)
+    before, but never before now and never before the shop opens. The shop must be open at `wanted`."""
+    start = max(wanted - lead, now)
+    return next_opening(hours, start) or start
 
 
 def next_opening(hours: OpeningHours, after: datetime, horizon_days: int = 7) -> datetime | None:

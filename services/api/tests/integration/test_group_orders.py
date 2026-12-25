@@ -270,6 +270,26 @@ async def test_host_pays_mode(flow, client):
     assert (await client.get("/v1/rewards", headers=auth("customer2"))).json()["points"] == 0
 
 
+async def test_a_delivery_group_needs_a_number_the_rider_can_call_before_friends_join(client):
+    """Found out at checkout, after everyone had chosen, it could not be put right: the order was refused."""
+    no_phone = {k: v for k, v in ADDRESS.items() if k != "contact_phone"}
+    body = {"restaurant_id": "r-jollof-junction", "fulfillment": "delivery", "split_mode": "each"}
+    for address in (no_phone, {**no_phone, "contact_phone": "123"}):
+        r = await client.post(
+            "/v1/group-orders", json={**body, "delivery_address": address}, headers=auth("customer2")
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["details"] == {"field": "contact_phone"}
+    r = await client.post(
+        "/v1/group-orders", json={**body, "fulfillment": "pickup"}, headers=auth("customer2")
+    )
+    assert r.status_code == 201, r.text  # nobody rides to a pickup
+    g = await create(client, "customer2", delivery_address={**no_phone, "contact_phone": "+2348031234567"})
+    await add(client, g["id"], "customer2", JOLLOF)
+    placed = await place(client, g["id"], "customer2")
+    assert placed["order"]["status"] == "pending_payment"
+
+
 async def test_group_rules(client, container):
     r = await client.post(
         "/v1/group-orders",

@@ -303,7 +303,10 @@ class FirebaseIdentityAdmin:
     async def get_claims(self, uid: str) -> dict[str, Any]:
         from firebase_admin import auth
 
-        user = await asyncio.to_thread(auth.get_user, uid, app=self._app)
+        try:
+            user = await asyncio.to_thread(auth.get_user, uid, app=self._app)
+        except auth.UserNotFoundError:
+            return {}  # the account is gone, and its roles with it
         return dict(user.custom_claims or {})
 
     async def lookup(self, uid: str) -> dict[str, Any]:

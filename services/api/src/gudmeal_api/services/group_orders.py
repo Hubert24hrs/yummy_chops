@@ -327,6 +327,13 @@ class GroupOrderService:
             raise ValidationFailed("Group orders are for restaurants and Beauty & Skin Care shops")
         if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is None:
             raise ValidationFailed("Add the delivery address for the group order")
+        if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is not None:
+            # Checked again when the order is placed; said now, before friends join and choose their food.
+            phone = data.delivery_address.contact_phone or principal.phone or ""
+            if sum(ch.isdigit() for ch in phone) < 10:
+                raise ValidationFailed(
+                    "Add a phone number so the rider can reach you", details={"field": "contact_phone"}
+                )
         mine = await self.repos.group_orders.find(where=[("host_uid", "==", principal.uid)], limit=50)
         now = utcnow()
         if sum(1 for g in mine if self._status(g, now) in BEFORE_ORDER) >= MAX_ACTIVE_GROUPS_PER_HOST:
