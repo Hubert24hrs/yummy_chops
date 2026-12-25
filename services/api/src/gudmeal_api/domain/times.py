@@ -48,8 +48,9 @@ def can_be_collected(order: Order, now: datetime) -> datetime:
 
 def call_rider_at(orders: Sequence[Order], lead_minutes: int, now: datetime) -> datetime:
     """When to look for a rider for these orders: one, or those of a trip that their shops accepted and nobody collects
-    yet. So that the rider arrives as the last one is ready, but what is ready first does not get cold."""
-    ready = [can_be_collected(o, now) for o in orders]
+    yet. So that the rider arrives as the last one is ready, but what is ready first does not get cold. A shop that is
+    past its time could be finished any moment."""
+    ready = [now if is_late(o, now) else can_be_collected(o, now) for o in orders]
     if not ready:
         return now
     last = max(ready) - timedelta(minutes=lead_minutes) - NEXT_SHOP * (len(ready) - 1)

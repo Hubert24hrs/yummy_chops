@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import math
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -15,9 +15,13 @@ from ..domain.dispatch import (
     IN_WORDS,
     DispatchConfig,
     RankedRider,
+    Way,
     acceptance_rate,
+    go_together,
     ineligibility_reasons,
     rank_riders,
+    turned_down,
+    way_of,
 )
 from ..domain.geo import GeoPoint, geohash_decode, geohash_encode, haversine_km
 from ..domain.models import (
@@ -39,6 +43,7 @@ from ..domain.watch import TASK_WATCH_ORDER
 from ..domain.wording import almost_there
 from ..errors import (
     Conflict,
+    DomainError,
     InvalidTransition,
     NotFound,
     PermissionDenied,
@@ -91,6 +96,12 @@ GOOD_ACCURACY_M = 100.0
 #: Not worth a timer: the search may begin now.
 SOON = timedelta(seconds=30)
 EndedBy = Literal["rider", "staff", "watch", "system"]
+#: Whether this rider may have these orders, next to those they have in hand. Raises when not.
+Suits = Callable[[RiderProfile, Sequence[Order], Sequence[Order]], None]
+
+
+class _AnotherWay(InvalidTransition):
+    """The rider took something else since they were asked, and this does not go with it."""
 
 
 def utcnow() -> datetime:
@@ -298,35 +309,31 @@ class DispatchService:
             return None
         if order.rider_id:
             return None
+        now = utcnow()
         trip = await self.orders.trip_orders(order)
         # Every offer and job there ever was for the orders of this trip.
         made = await self.repos.assignments.find(where=[("order_id", "in", [o.id for o in trip])])
+
+        def ran_out(a: DeliveryAssignment) -> bool:
+            """Also when nobody closed it, because its timer was lost."""
+            late = a.status == AssignmentStatus.OFFERED and a.expires_at <= now
+            return late or a.status == AssignmentStatus.EXPIRED
+
         # A trip offer is recorded on one of its orders: a rider who declined it (or let it run out) declined this
         # order too.
         previous = [
             a
             for a in made
             if a.order_id == order_id
-            or (
-                order_id in a.trip_order_ids
-                and a.status in (AssignmentStatus.DECLINED, AssignmentStatus.EXPIRED)
-            )
+            or (order_id in a.trip_order_ids and (a.status == AssignmentStatus.DECLINED or ran_out(a)))
         ]
+        said_no = {a.rider_id for a in previous if turned_down(a)}
         if len(trip) > 1:
             # One rider collects a mixed cart's orders (ADR-0031): the rider already on this trip takes this one too,
             # unless that rider had this order and handed it back (or can no longer take it): then it is offered as
             # usual.
-            gave_back = {
-                a.rider_id
-                for a in previous
-                if a.status not in (AssignmentStatus.OFFERED, AssignmentStatus.EXPIRED)
-            }
             on_trip = next(
-                (
-                    o
-                    for o in trip
-                    if o.rider_id and o.status in ACTIVE_DELIVERY and o.rider_id not in gave_back
-                ),
+                (o for o in trip if o.rider_id and o.status in ACTIVE_DELIVERY and o.rider_id not in said_no),
                 None,
             )
             # Not once they have collected what there was and left for the door: a shop that accepts that late would
@@ -336,8 +343,7 @@ class DispatchService:
             )
             if on_trip is not None and not left and await self.join_trip(order, str(on_trip.rider_id)):
                 return None
-        now = utcnow()
-        if any(a.status == AssignmentStatus.OFFERED and a.expires_at > now for a in made):
+        if any(a.status == AssignmentStatus.OFFERED and not ran_out(a) for a in made):
             return None  # an offer is already outstanding: one for any order of the trip stands for all of it
         # A rider is called so that they arrive as the food is ready, not to stand and wait for it.
         waiting = [o for o in trip if o.rider_id is None and o.status in DISPATCHABLE]
@@ -355,15 +361,9 @@ class DispatchService:
         # skipped for a while (they may be away from the phone), then asked again. One whose app was closed at the
         # time waits for nothing: `_asleep` keeps them from being asked twice, and once the app is back it is theirs.
         resting = [
-            a
-            for a in previous
-            if a.status == AssignmentStatus.EXPIRED
-            and not a.unseen
-            and now - a.expires_at < self.reoffer_after
+            a for a in previous if ran_out(a) and not a.unseen and now - a.expires_at < self.reoffer_after
         ]
-        excluded = {a.rider_id for a in previous if a.status != AssignmentStatus.EXPIRED} | {
-            a.rider_id for a in resting
-        }
+        excluded = said_no | {a.rider_id for a in resting}
         excluded.add(order.customer_id)  # they hold the delivery code: nobody delivers to themselves
         riders = await self.repos.riders.find(
             where=[("is_online", "==", True), ("status", "==", RiderStatus.ACTIVE.value)], limit=500
@@ -373,28 +373,42 @@ class DispatchService:
         jobs = [order] + [
             o for o in trip if o.id != order.id and o.rider_id is None and o.status in TRIP_JOINABLE
         ]
+        in_hand = await self._in_hand(riders, now)
+        # One question at a time: whoever is being asked about something else answers that first.
+        asked = await self._being_asked(now)
+        excluded_now = excluded | asked.keys()
         # Nobody close enough last round (a small fleet, or a pickup far from every rider): look further each time.
         # Found on a phone test: a package picked up in Ajah never reached the only rider, 11.5 km away in Ikate.
         base = self.cfg.max_pickup_radius_km
         farthest = max(base, MAX_PICKUP_RADIUS_KM)
         radius = min(base + RADIUS_STEP_KM * order.dispatch_attempts, farthest)
         cfg = replace(self.cfg, max_pickup_radius_km=radius)
-        best = await self._best_rider(order, riders, cfg=cfg, exclude=excluded)
+        best = await self._best_rider(jobs, riders, cfg=cfg, exclude=excluded_now, in_hand=in_hand)
         # Someone with the app running further away goes first: the next rounds look that far.
         asleep = best is None and not await self._best_rider(
-            order, riders, cfg=replace(cfg, max_pickup_radius_km=farthest), exclude=excluded
+            jobs,
+            riders,
+            cfg=replace(cfg, max_pickup_radius_km=farthest),
+            exclude=excluded,
+            in_hand=in_hand,
         )
         if asleep:
             # Nobody with the app running can take it: ask someone whose phone can still be told.
             best = await self._best_rider(
-                order,
+                jobs,
                 [r for r in riders if self._asleep(r, now)],
                 cfg=replace(cfg, max_location_age_seconds=int(ASLEEP_FOR.total_seconds())),
-                exclude=excluded,
+                exclude=excluded_now,
+                in_hand=in_hand,
                 by_notice=True,
             )
         if best is None:
             if not count_round:
+                return None
+            soon = await self._best_rider(jobs, riders, cfg=cfg, exclude=excluded, in_hand=in_hand)
+            if soon is not None:  # somebody can take it, once they have answered
+                seconds = math.ceil((asked[soon.rider_id] - now).total_seconds()) + 1
+                await self._plan(order_id, TASK_DISPATCH_RETRY, {"order_id": order_id}, seconds)
                 return None
             attempts = order.dispatch_attempts + 1
             await self.repos.orders.update(order_id, {"dispatch_attempts": attempts})
@@ -523,23 +537,44 @@ class DispatchService:
         await self.tasks.enqueue(task, {**payload, "due": due.isoformat()}, delay_seconds=seconds)
         await self.repos.orders.update(order_id, {"dispatch_due_at": due})
 
+    async def _in_hand(self, riders: Iterable[RiderProfile], now: datetime) -> dict[str, list[Way]]:
+        """What those of them who are on a delivery have, from the orders themselves: their own list could still name one
+        that is over."""
+        ids = [order_id for rider in riders for order_id in rider.active_order_ids]
+        found: dict[str, list[Way]] = {}
+        for order in (await self.repos.orders.get_many(ids)).values() if ids else ():
+            if order.rider_id is not None and order.status in ACTIVE_DELIVERY:
+                found.setdefault(order.rider_id, []).append(way_of(order, now))
+        return found
+
+    async def _being_asked(self, now: datetime) -> dict[str, datetime]:
+        """The riders who have an offer in front of them, and until when they can answer."""
+        offers = await self.repos.assignments.find(
+            where=[("status", "==", AssignmentStatus.OFFERED.value)], limit=1000
+        )
+        return {a.rider_id: a.expires_at for a in offers if a.expires_at > now}
+
     async def _best_rider(
         self,
-        order: Order,
+        jobs: Sequence[Order],
         riders: list[RiderProfile],
         *,
         cfg: DispatchConfig,
         exclude: set[str],
+        in_hand: Mapping[str, Sequence[Way]],
         by_notice: bool = False,
     ) -> RankedRider | None:
-        """The best of these riders for the job, with `by_notice` only those whose phone can be told."""
+        """The best of these riders for the orders of an offer, with `by_notice` only those whose phone can be told."""
+        order, now = jobs[0], utcnow()
         for candidate in rank_riders(
             riders,
             restaurant_location=order.restaurant_location,
             delivery_distance_km=order.distance_km or 0.0,
-            now=utcnow(),
+            now=now,
             cfg=cfg,
             exclude=exclude,
+            in_hand=in_hand,
+            new=[way_of(o, now) for o in jobs],
         ):
             if by_notice and not await self.notifier.can_reach(candidate.rider_id, PhoneApp.RIDER):
                 continue
@@ -591,7 +626,28 @@ class DispatchService:
         # The offer was for the whole trip: its other orders that are waiting for a rider are theirs now too (the rest
         # join when their shops accept them).
         ids = dict.fromkeys([offer.order_id, *offer.trip_order_ids])
-        return (await self._give(principal.uid, list(ids), offer_id=assignment_id, who=principal.uid))[0]
+        try:
+            given = await self._give(
+                principal.uid,
+                list(ids),
+                offer_id=assignment_id,
+                who=principal.uid,
+                suits=self._goes_with_the_rest,
+            )
+        except _AnotherWay:
+            # Not a no: they took something else since we asked them. Somebody else is asked now.
+            if await self._close_offer(assignment_id, AssignmentStatus.CANCELLED, "took something else"):
+                await self._count_offers(principal.uid, -1, answered=True)
+                await self._restart(offer)
+            raise
+        return given[0]
+
+    def _goes_with_the_rest(self, rider: RiderProfile, new: Sequence[Order], theirs: Sequence[Order]) -> None:
+        now = utcnow()
+        if not go_together([way_of(o, now) for o in theirs], [way_of(o, now) for o in new], self.cfg):
+            raise _AnotherWay(
+                "You have another delivery that does not go with this one. Bring that one first."
+            )
 
     async def _give(
         self,
@@ -602,10 +658,12 @@ class DispatchService:
         offer_id: str | None = None,
         by_team: bool = False,
         reason: str | None = None,
+        suits: Suits | None = None,
     ) -> list[Order]:
         """These orders are this rider's now: the first one (or it fails and nothing happens) and those of its trip that
         wait for a rider. One step with the rider's list and the assignments, so that nobody else can take one in the same
-        moment. The team may also give what another rider has and did not collect yet."""
+        moment. The team may also give what another rider has and did not collect yet. `suits` is asked in the same step,
+        with what the rider has in hand then."""
         now = utcnow()
         actor = ActorType.STAFF if by_team else ActorType.SYSTEM
         actor_id = who if by_team else "dispatch"
@@ -645,6 +703,10 @@ class DispatchService:
                 for o in rest
                 if o.status in free and o.rider_id != rider_uid and (by_team or o.rider_id is None)
             ]
+            if suits is not None:
+                in_hand = [Order.model_validate(d) for i in others if (d := await tx.get(f"orders/{i}"))]
+                theirs = [o for o in in_hand if o.rider_id == rider_uid and o.status in ACTIVE_DELIVERY]
+                suits(rider, orders, theirs)
             former = {o.id: o.rider_id for o in orders if o.rider_id}
             before = {uid: await tx.get(f"rider_profiles/{uid}") for uid in set(former.values())}
             # --- everything is read: now the writes
@@ -859,28 +921,45 @@ class DispatchService:
             raise InvalidTransition(
                 "A rider can be chosen from when the shop accepts the order until it is collected"
             )
-        against = ineligibility_reasons(
-            rider,
-            restaurant_location=order.restaurant_location,
-            delivery_distance_km=order.distance_km or 0.0,
-            now=utcnow(),
-            cfg=self.cfg,
-        )
-        if against and not override:
-            problems = [IN_WORDS[code] for code in against]
-            raise RiderNotSuitable(
-                f"{rider.name} may not be right for this delivery", details={"problems": problems}
+        others = [o for o in await self.orders.trip_orders(order) if o.id != order_id]
+
+        def suits(rider: RiderProfile, new: Sequence[Order], theirs: Sequence[Order]) -> None:
+            now = utcnow()
+            against = ineligibility_reasons(
+                rider,
+                restaurant_location=order.restaurant_location,
+                delivery_distance_km=order.distance_km or 0.0,
+                now=now,
+                cfg=self.cfg,
+                in_hand=[way_of(o, now) for o in theirs],
+                new=[way_of(o, now) for o in new],
             )
-        trip = [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
-        for oid in (order_id, *trip):
-            await self._withdraw_offers(oid, look_again=False)
-        updated, *more = await self._give(
-            rider_uid,
-            [order_id, *trip],
-            who=principal.uid,
-            by_team=True,
-            reason=reason or "Chosen by our team",
-        )
+            if against:
+                raise RiderNotSuitable(
+                    f"{rider.name} may not be right for this delivery",
+                    details={"problems": [IN_WORDS[code] for code in against]},
+                )
+
+        if not override:  # before anything changes; and again in the moment they get it
+            suits(
+                rider,
+                [order, *(o for o in others if may_choose_rider(o))],
+                await self._active_deliveries(rider),
+            )
+        for o in (order, *others):
+            await self._withdraw_offers(o.id, look_again=False)
+        try:
+            updated, *more = await self._give(
+                rider_uid,
+                [order_id, *(o.id for o in others)],
+                who=principal.uid,
+                by_team=True,
+                reason=reason or "Chosen by our team",
+                suits=None if override else suits,
+            )
+        except DomainError:  # its offer is gone: somebody has to be asked again
+            await self.start(order_id)
+            raise
         places = ", ".join(dict.fromkeys(o.restaurant_name for o in (updated, *more)))
         await self.notifier.notify_user(
             rider_uid, "Delivery assigned", f"Pickup at {places}", {"order_id": order_id}, kind=Notice.JOB
@@ -1159,13 +1238,21 @@ class DispatchService:
         """Offer jobs still waiting for a rider right away (a rider came online, became visible again or finished a
         delivery) instead of at the next retry, and carry on with searches that stopped. Returns how many offers were
         made."""
-        waiting: list[Order] = []
-        for status in DISPATCHABLE:
-            waiting += await self.repos.orders.find(where=[("status", "==", status.value)], limit=100)
+        for offer in await self.repos.assignments.find(
+            where=[("status", "==", AssignmentStatus.OFFERED.value)], limit=1000
+        ):
+            if utcnow() - offer.expires_at > LOST_AFTER:  # its timer was lost: this ends it, and looks again
+                await self.handle_offer_timeout({"assignment_id": offer.id})
+        waiting = await self.repos.orders.find(
+            where=[
+                ("status", "in", sorted(s.value for s in DISPATCHABLE)),
+                ("fulfillment", "==", Fulfillment.DELIVERY.value),
+                ("rider_id", "==", None),
+            ],
+            limit=1000,
+        )
         offers = 0
         for order in sorted(waiting, key=lambda o: o.created_at):
-            if order.rider_id is not None or order.fulfillment != Fulfillment.DELIVERY:
-                continue
             # Between planned steps this is an extra look: it must not add steps or count as a round.
             stopped = utcnow() - (order.dispatch_due_at or order.updated_at) > LOST_AFTER
             try:
