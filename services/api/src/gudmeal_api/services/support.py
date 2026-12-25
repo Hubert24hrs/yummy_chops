@@ -905,7 +905,11 @@ class SupportService:
     async def _team_view(self, ticket: SupportTicket) -> dict[str, Any]:
         refunds = await self._refunds([ticket])
         return team_view(
-            ticket, await self._targets(), utcnow(), refund=_refund_for(refunds.get(ticket.id, []))
+            ticket,
+            await self._targets(),
+            utcnow(),
+            refund=_refund_for(refunds.get(ticket.id, [])),
+            order=await self.repos.orders.get(ticket.order_id) if ticket.lines and ticket.order_id else None,
         )
 
     async def _tell(self, before: SupportTicket, after: SupportTicket, text: str | None) -> None:

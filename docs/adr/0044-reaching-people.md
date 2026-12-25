@@ -27,11 +27,12 @@ offered when that way is set up (`notices` in `GET /v1/config/public`).
 |---|---|---|---|---|
 | Steps of an order | ✓ | – | – | ✓ |
 | Called off by the shop, by us, or because nobody answered | ✓ | ✓ | ✓ | ✓ |
+| Something is sold out and they have to choose ([ADR-0046](0046-sold-out-after-the-order.md)), until the time to answer is over | ✓ | – | ✓ | ✓ |
 | "You can cancel now": the search for a rider takes long | ✓ | – | ✓ | ✓ |
 | The rider is outside | ✓ | – | ✓ | ✓ |
 | Delivered (with the way to the receipt) | ✓ | ✓ | – | ✓ |
-| A refund that needs bank details | ✓ | ✓ | ✓ | – |
-| Other steps of a refund | ✓ | ✓ | – | – |
+| A refund that needs bank details | ✓ | ✓ | ✓ | ✓ |
+| Other steps of a refund | ✓ | ✓ | – | ✓ |
 | An answer from customer care | ✓ | ✓ | – | ✓ |
 | Points, Plus, jobs, a rider's account | ✓ | – | – | – |
 

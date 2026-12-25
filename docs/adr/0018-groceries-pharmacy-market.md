@@ -93,9 +93,8 @@ only through `OrderService.transition`; every seeded business is invented.
 
 ## Not built, and why
 
-- **Substitutions** ("if it is out of stock, replace it or refund it"): needs a choice at checkout and a
-  partial-refund flow at the shop. Today an out-of-stock product cannot be added, and a shop that cannot fill an
-  order rejects it, which refunds it in full.
+- **Substitutions** ("if it is out of stock, replace it or refund it"): built on 2026-12-25,
+  see [ADR-0046](0046-sold-out-after-the-order.md).
 - **Priced by the weight actually bought** (market meat and fish): products are sold in fixed weights for now, so
   the customer pays exactly the quoted total.
 - **Product photos:** partners cannot upload images yet; products show an emoji until they can.

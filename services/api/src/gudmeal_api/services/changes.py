@@ -118,7 +118,9 @@ class OrderChanges:
         if data.id and find(order, data.id):
             return order
         line = _missing(order, data)
-        offer, allergies = await self._offer(order, line, data) if data.replacement else (None, list[str]())
+        offer, allergies = None, list[str]()
+        if data.replacement and order.if_unavailable == "ask":  # else they don't want to be asked
+            offer, allergies = await self._offer(order, line, data)
         now = utcnow()
         minutes = (await self.limits.get()).changes.answer_minutes
         change = OrderChange(
@@ -144,7 +146,7 @@ class OrderChanges:
         if order.if_unavailable == "cancel":
             order = await self._call_off(order, change, by="rule", check=still, **by)
         elif order.if_unavailable == "remove":
-            change = change.model_copy(update={"replacement": None, "allergies": [], "answer_by": None})
+            change = change.model_copy(update={"answer_by": None})
             try:
                 order = await self._settle(order, change, "remove", by="rule", check=still, **by)
             except _NothingLeft:

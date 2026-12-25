@@ -53,6 +53,8 @@ about payments that failed during the last day, and carries on refunds that stop
   ledger and the customer's notice follow from that one step.
 - One refund is one transfer: it is sent under one key. A refund that waits for bank details goes on with them and is never
   replaced by a new one.
+- **Something was sold out** (`item_removed`, [ADR-0046](../adr/0046-sold-out-after-the-order.md)) is no rule and nobody asks for it: the order became
+  smaller, and the difference goes back. It stands next to the order's other refunds: they start from the smaller order.
 
 ## The daily check
 
@@ -124,7 +126,8 @@ discount `Dp`, delivery fee `F`, rider pay `P`, service + small-order fees `V`, 
 
 Balanced because `T = S + F + V + X − Dr − Dp`.
 
-**Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`.
+**Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`. The refund for something that was sold out after the order
+is always booked like this, also when it is made after the delivery: the completion only ever settled the smaller order.
 
 **Refund after completion**: Cr `cash:<provider>`, and each part is taken from where the completion put it:
 

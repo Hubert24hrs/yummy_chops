@@ -25,7 +25,7 @@ All money fields are integers in **kobo** and end with `_kobo`.
 | `food_categories/{id}` | slug | API | public | platform-wide categories for discovery |
 | `carts/{uid}` | uid | **owner** (validated) | owner | convenience only — never used for pricing |
 | `quotes/{quoteId}` | auto | API | owner | server price quote; TTL 10 min |
-| `orders/{orderId}` | auto | API only | customer, restaurant staff, assigned rider, staff | status machine, totals snapshot |
+| `orders/{orderId}` | auto | API only | customer, restaurant staff, assigned rider, staff | status machine, totals snapshot; `lines` and `breakdown` are what the order is now, `changes` what was sold out after it was placed, `change_due_at` when something has to happen with that ([ADR-0046](../adr/0046-sold-out-after-the-order.md)) |
 | `orders/{id}/customer_private/codes` | fixed | API | customer only | delivery / pickup codes |
 | `order_events/{eventId}` | auto | API | same as order | append-only status history |
 | `rider_profiles/{uid}` | uid | API | owner, staff | verification, vehicle, rating, status |

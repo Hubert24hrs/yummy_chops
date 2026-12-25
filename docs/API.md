@@ -105,6 +105,21 @@ do not repeat the rules.
 A rider who repeats a step gets the order as it is now. One who sends a step for an order that went to somebody else gets
 409 `not_your_delivery`, and the team gets an alert.
 
+## Something is sold out after the order ([ADR-0046](adr/0046-sold-out-after-the-order.md))
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /v1/quotes`, `POST /v1/group-orders/{id}/checkout`, `PATCH /v1/me/profile` | customer | `if_unavailable`: `ask`, `remove` or `cancel`. Left out, it is what they chose the last time (`ask` at first) |
+| `POST /v1/partner/restaurants/{id}/orders/{order}/changes` `{"line", "item_id", "quantity", "replacement"?, "same_price"?, "note"?, "sold_out"?, "id"?}` | shop, also kitchen staff; operations for them | While `actions.change_items`. `line` is the place in `lines`, `replacement` is `{"item_id", "selections"?}` from the same menu, `sold_out` also takes the thing off the menu, `id` (made by the page) makes a second tap harmless. 422 `dearer_replacement` with `details.difference_kobo`, unless `same_price`: then the shop gives the difference |
+| `DELETE …/orders/{order}/changes/{change}` | the same | It is there after all, while the customer has not decided |
+| `POST /v1/orders/{id}/changes/{change}` `{"answer": "accept" \| "remove" \| "cancel_order"}` | the order's customer, in a group the host | Answers with the order as it is now. 409 `already_decided` with `details.state` |
+
+An order has `changes`, the oldest first: `name`, `quantity`, `replacement`, `allergies`, `note`, `state` (`waiting`, `accepted`, `removed`,
+`order_cancelled`, `withdrawn`), `answer_by`, `answered_by` (`customer`, `rule`, `nobody`, `shop`), `refund_kobo` and `text`, ready to show. While it is
+`waiting` the customer also gets `choices`: each `answer` that is possible, with the `refund_kobo` it brings. `lines` and `breakdown` are always what the
+order is now. `ready` and `pickup` get 409 while a question is open; the rider sees `customer_is_choosing`. The time to answer is
+`changes.answer_minutes` in the operations settings.
+
 ## Refunds and the books ([ADR-0041](adr/0041-refund-rules-and-daily-check.md))
 
 | Method & path | Who | Purpose |

@@ -3,6 +3,7 @@ the books balance, whatever else happens to the order in the meantime."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -14,6 +15,8 @@ from test_refund_journeys import SHOP_ACCOUNT, books, decide, mine, sent_to
 
 from conftest import PRINCIPALS, auth, idem, join_plus, who_is
 from gudmeal_api.domain.models import CustomerProfile
+from gudmeal_api.domain.order_state import ActorType, OrderStatus
+from gudmeal_api.errors import InvalidTransition
 from gudmeal_api.ledger.tables import PaymentRecord
 from gudmeal_api.services.changes import TASK_CHANGE_ANSWER
 
@@ -449,6 +452,67 @@ async def test_only_while_the_shop_works_on_it(flow, client):
     await flow.ready(order_id)
     r = await sold_out(client, order_id)
     assert r.status_code == 409 and "not being prepared" in r.json()["error"]["message"]
+
+
+async def test_only_a_question_opens_these_steps(flow, client, container):
+    """Without something sold out the server never ends an order the shop works on, nor a customer one with a rider."""
+    order_id = await cooking(flow)
+
+    async def end(actor: ActorType, uid: str) -> None:
+        await container.orders.transition(
+            order_id, OrderStatus.REFUND_PENDING, actor_type=actor, actor_id=uid, reason="No reason"
+        )
+
+    with pytest.raises(InvalidTransition):
+        await end(ActorType.SYSTEM, "scheduler")
+    await flow.take(order_id)
+    for actor, uid in ((ActorType.SYSTEM, "scheduler"), (ActorType.CUSTOMER, "cust-1")):
+        with pytest.raises(InvalidTransition):
+            await end(actor, uid)
+    assert (await flow.get(order_id))["actions"]["cancel"] is False
+    assert (await finish(flow, client, order_id))["status"] == "completed"
+
+
+async def test_the_answer_and_the_end_of_the_time_at_the_same_moment(flow, client, container):
+    """One of them counts, and what goes back goes back once."""
+    order_id = await cooking(flow)
+    question = await reported(client, order_id, replacement={"item_id": MALT})
+    await flow.later(order_id, minutes=11)
+    late = {"order_id": order_id, "change_id": question["id"]}
+    r, *_ = await asyncio.gather(
+        answer(client, order_id, question["id"], "accept"),
+        container.changes.time_is_up(late),
+        container.changes.time_is_up(late),
+    )
+    [change] = (await flow.get(order_id))["changes"]
+    assert (r.status_code, change["state"], change["answered_by"]) in (
+        (200, "accepted", "customer"),
+        (409, "removed", "nobody"),
+    )
+    [refund] = await refunds(container, order_id)
+    assert refund.amount_kobo == change["refund_kobo"] > 0
+    await finish(flow, client, order_id)
+    await even(client)
+
+
+async def test_a_request_from_before_still_names_the_right_things(flow, client):
+    """The customer wrote about the third thing; the second was sold out afterwards, and the others moved up."""
+    lines = [{"item_id": item, "quantity": 1} for item in (DODO, CHAPMAN, MALT)]
+    order_id = await cooking(flow, lines=lines)
+    about = {"category": "other", "description": "Without ice, please", "order_id": order_id}
+    r = await client.post(
+        "/v1/support/tickets",
+        json={**about, "lines": [{"line": 1, "quantity": 1}, {"line": 2, "quantity": 1}]},
+        headers=auth("customer"),
+    )
+    assert r.status_code == 201, r.text
+    question = await reported(client, order_id, quantity=1)
+    await answered(client, order_id, question["id"], "remove")
+    r = await client.get(f"/v1/admin/support/tickets/{r.json()['id']}", headers=auth("support"))
+    assert [(thing["line"], thing["name"]) for thing in r.json()["lines"]] == [
+        (None, "Chapman"),
+        (1, "Malt drink"),
+    ]
 
 
 async def test_who_may(flow, client, container):

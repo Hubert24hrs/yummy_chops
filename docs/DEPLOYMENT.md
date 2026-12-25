@@ -78,6 +78,7 @@ GitHub Environment settings (per environment):
 | Variable | `MAPS_BROWSER_KEY` | optional Maps JavaScript key, restricted to the website domains |
 | Variable | `API_URL`, `AGENTS_URL`, `WEB_URL`, `PARTNER_URL`, `ADMIN_URL` | optional custom domains (default: the run.app URLs) |
 | Variable | `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_HOURS` | how customers reach the team; an empty number shows as "coming soon" |
+| Variable | the settings of §4a and §4b (`WHATSAPP_…`, `TERMII_BASE_URL`, `SMS_SENDER_ID`, `SMTP_…`, `EMAIL_FROM`, `CALL_MASKING_NUMBER`) | optional paid services; each is off while its variables are empty |
 | Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT` | Workload Identity Federation (no JSON keys) |
 
 The deploy job builds five images with Cloud Build (API, agents and the three websites), runs

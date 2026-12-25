@@ -47,3 +47,4 @@
 | [0043](0043-shop-and-rider-records.md) | How shops and riders are doing: figures from what was theirs only, one score for shops that our team sees, pauses that end by themselves, counting what is left, notices in shops' browsers, an optional photo at the door | Accepted |
 | [0044](0044-reaching-people.md) | Reaching people: a list of notices with a dot, few choices, text messages, e-mail and WhatsApp next to the app, one number between customer and rider | Accepted (no provider account yet: the other ways are off) |
 | [0045](0045-choosing-food.md) | Choosing food: the name finds the dish, only what can be delivered there, filters, dishes for each customer, ordering again, addresses with estate, building and gate | Accepted |
+| [0046](0046-sold-out-after-the-order.md) | Something is sold out after the order: the shop says so and may offer something else, the customer decides, nothing gets dearer, and what they don't get is refunded at once | Accepted |

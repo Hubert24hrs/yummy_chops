@@ -9,6 +9,9 @@ name: Deploy to Cloud Run
 #   vars.APP_CHECK_SITE_KEY (reCAPTCHA Enterprise; required for production, where the API enforces App Check)
 #   optional vars.MAPS_BROWSER_KEY, and custom domains vars.API_URL / AGENTS_URL / WEB_URL / PARTNER_URL / ADMIN_URL
 #   vars.SUPPORT_PHONE, vars.SUPPORT_WHATSAPP and vars.SUPPORT_HOURS: how customers reach the team ("coming soon" while empty)
+# Paid services, off while their variables are empty (docs/DEPLOYMENT.md 4a and 4b; the passwords and keys are in Secret Manager):
+#   vars.WHATSAPP_ENABLED, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_NUMBER, WHATSAPP_NOTICE_TEMPLATE, WHATSAPP_NOTICE_LANGUAGE
+#   vars.TERMII_BASE_URL and SMS_SENDER_ID · vars.SMTP_HOST, SMTP_PORT, SMTP_USERNAME and EMAIL_FROM · vars.CALL_MASKING_NUMBER
 on:
   workflow_dispatch:
     inputs:
@@ -75,4 +78,16 @@ jobs:
           SUPPORT_PHONE: ${{ vars.SUPPORT_PHONE }}
           SUPPORT_WHATSAPP: ${{ vars.SUPPORT_WHATSAPP }}
           SUPPORT_HOURS: ${{ vars.SUPPORT_HOURS }}
+          WHATSAPP_ENABLED: ${{ vars.WHATSAPP_ENABLED }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ vars.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_BUSINESS_NUMBER: ${{ vars.WHATSAPP_BUSINESS_NUMBER }}
+          WHATSAPP_NOTICE_TEMPLATE: ${{ vars.WHATSAPP_NOTICE_TEMPLATE }}
+          WHATSAPP_NOTICE_LANGUAGE: ${{ vars.WHATSAPP_NOTICE_LANGUAGE }}
+          TERMII_BASE_URL: ${{ vars.TERMII_BASE_URL }}
+          SMS_SENDER_ID: ${{ vars.SMS_SENDER_ID }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_USERNAME: ${{ vars.SMTP_USERNAME }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          CALL_MASKING_NUMBER: ${{ vars.CALL_MASKING_NUMBER }}
         run: infra/scripts/deploy.sh "${{ inputs.environment }}" "$PROJECT" "$REGION" "$REPO" "$TAG"

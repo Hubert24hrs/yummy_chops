@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Any
 
-from .models import REQUESTS, SupportTicket, TicketCategory, TicketMessage
+from .models import REQUESTS, Order, SupportTicket, TicketCategory, TicketMessage
 from .operations import PRIORITIES, Priority, SupportTargets
 
 #: Requests the team still has to do something about: the Support page opens on these.
@@ -223,17 +223,31 @@ def own_view(
     }
 
 
+def things_now(ticket: SupportTicket, order: Order | None) -> list[dict[str, Any]]:
+    """The things a request is about, at their place in the order as it is now. When something was sold out in between
+    (domain/changes.py) the others moved up, and what came off the order has no place any more."""
+    found = []
+    for thing in ticket.lines:
+        names = [line.name for line in order.lines] if order else []
+        same = names[thing.line : thing.line + 1] == [thing.name]
+        at = thing.line if same or order is None else names.index(thing.name) if thing.name in names else None
+        found.append({**thing.model_dump(), "line": at})
+    return found
+
+
 def team_view(
     ticket: SupportTicket,
     targets: SupportTargets,
     now: datetime,
     *,
     refund: Mapping[str, Any] | None = None,
+    order: Order | None = None,
 ) -> dict[str, Any]:
     overdue = is_overdue(ticket, targets, now)
     return {
         **ticket.model_dump(exclude={"photos", "waits_since", "shop_response"}),
         **_shared(ticket, names=True),
+        "lines": things_now(ticket, order),
         "refund": refund,
         "shop_response": ticket.shop_response.model_dump() if ticket.shop_response else None,
         "waiting_since": waiting_since(ticket),
