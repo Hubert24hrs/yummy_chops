@@ -403,7 +403,9 @@ UPDATE refund_records SET status = 'rejected' WHERE status = 'called_off';
 Leave the migration, the Firestore indexes and the jobs as they are: the old version does not mind the new columns, and
 the job it does not have (`daily-check`) only writes a 404 to the log. Orders, requests, notices and ratings that the new
 version wrote are read by the one before it; what it does not know (a sold-out question, a shop's count) stands still until
-the new version is back. Deploy the Command Centre of the same version together with the API.
+the new version is back. A shop, dish, option or customer profile that somebody **changes** in the old version loses the fields
+that version does not know (a count of what is left, a pause until a time, favourite shops): go back for hours, not for weeks.
+Deploy the Command Centre of the same version together with the API.
 
 ## 8. The online test server (`yummy-chops-dev`, ADR-0026)
 
