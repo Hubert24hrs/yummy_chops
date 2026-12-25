@@ -8,6 +8,12 @@ from conftest import PRINCIPALS, auth, who_is
 from gudmeal_api.ledger.tables import AuditEvent
 
 
+async def rider_actions(client, order_id: str, who: str = "ops") -> tuple[bool, bool]:
+    r = await client.get(f"/v1/admin/orders/{order_id}", headers=auth(who))
+    can = r.json()["rider_actions"]
+    return can["choose"], can["take_off"]
+
+
 async def moves(client, order_id: str, who: str = "ops") -> dict[str, dict]:
     r = await client.get(f"/v1/admin/orders/{order_id}", headers=auth(who))
     assert r.status_code == 200, r.text
@@ -35,7 +41,10 @@ async def test_a_delayed_order_is_helped_along(flow, client, container):
     assert set(await moves(client, order["id"])) == {"restaurant_accepted", "refund_pending"}
     r = await move(client, order["id"], "restaurant_accepted")
     assert r.status_code == 200 and r.json()["status"] == "restaurant_accepted", r.text
+    assert await rider_actions(client, order["id"]) == (True, False)
     first = await flow.take(order["id"])
+    assert await rider_actions(client, order["id"]) == (True, True)
+    assert await rider_actions(client, order["id"], "finance") == (False, False)
     r = await client.post(
         f"/v1/admin/orders/{order['id']}/unassign-rider",
         json={"reason": "Does not answer the phone"},

@@ -197,7 +197,9 @@ class QuoteService:
                     raise ItemUnavailable(old.name)
                 price_line(line, item, groups)  # a choice may be gone, or a new one asked for
             except (ItemUnavailable, ValidationFailed):
-                missing.append(old.name)
+                there = sold and item is not None and item.is_active and item.is_available
+                only_a_choice = there and not item.requires_prescription
+                missing.append(f"{old.name} as you had it" if only_a_choice else old.name)
             else:
                 lines.append(line)
         return lines, missing

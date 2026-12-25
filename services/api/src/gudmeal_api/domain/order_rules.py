@@ -23,6 +23,18 @@ WITH_THE_SENDER = (None, WaybillStage.AWAITING_DROPOFF, WaybillStage.PICKUP_SCHE
 DISPUTE_HOURS = 48  # orders completed before the limit was kept on the order
 
 
+# ---- the rider of an order ------------------------------------------------------------------------------------
+
+
+def may_choose_rider(order: Order) -> bool:
+    """The team can, from when the shop accepts it until it is collected."""
+    return order.fulfillment == Fulfillment.DELIVERY and order.status in AT_THE_SHOP
+
+
+def may_take_rider_off(order: Order) -> bool:
+    return order.rider_id is not None and order.status == S.RIDER_ASSIGNED
+
+
 # ---- the customer ---------------------------------------------------------------------------------------------
 
 

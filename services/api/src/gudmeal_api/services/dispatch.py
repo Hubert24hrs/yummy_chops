@@ -31,7 +31,7 @@ from ..domain.models import (
     Vertical,
 )
 from ..domain.notices import Notice, PhoneApp
-from ..domain.order_rules import needs_ready
+from ..domain.order_rules import may_choose_rider, may_take_rider_off, needs_ready
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.times import call_rider_at, ready_by
 from ..domain.trips import navigation_url, quickest_order
@@ -855,7 +855,7 @@ class DispatchService:
             raise ValidationFailed("This is the rider's own order: someone else must deliver it")
         if order.rider_id == rider_uid:
             return order
-        if order.fulfillment != Fulfillment.DELIVERY or order.status not in {*DISPATCHABLE, S.RIDER_ASSIGNED}:
+        if not may_choose_rider(order):
             raise InvalidTransition(
                 "A rider can be chosen from when the shop accepts the order until it is collected"
             )
@@ -894,7 +894,7 @@ class DispatchService:
         everything that they have not collected yet, so that one rider brings the rest too. Only when a shop is closed do
         they keep the other orders (and when an app from before the reasons hands one back)."""
         order = await self.orders.get(order_id)
-        if order.rider_id is None or order.status != S.RIDER_ASSIGNED:
+        if not may_take_rider_off(order):
             raise InvalidTransition("Order has no rider to unassign before pickup")
         theirs = principal.uid == order.rider_id
         if not theirs:

@@ -1,6 +1,8 @@
 """What the customer's app and website read: buttons, words and times come from the server (ADR-0040)."""
 
 from conftest import ADDRESS, PRINCIPALS, auth, idem
+from gudmeal_api.api.serializers import rider_view
+from gudmeal_api.domain.order_state import OrderStatus
 
 SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
 HIDDEN = (
@@ -88,6 +90,41 @@ async def test_instructions_can_change_until_it_arrives(flow, client, container)
     assert r.status_code == 409
 
 
+async def test_a_package_goes_to_the_number_that_was_changed(client, container):
+    """The rider calls the number at the drop-off, not the one on the account."""
+    from test_services_and_parcels import paid_parcel
+
+    order = await paid_parcel(client)
+    r = await client.patch(
+        f"/v1/orders/{order['id']}/instructions",
+        json={"contact_phone": "+234 (803) 555-0199", "instructions": "Ask at the gate"},
+        headers=auth("customer"),
+    )
+    assert r.status_code == 200, r.text
+    stored = await container.repos.orders.get(order["id"])
+    job = rider_view(
+        stored.model_copy(update={"status": OrderStatus.RIDER_ASSIGNED, "rider_id": "demo-rider-1"})
+    )
+    assert job["parcel"]["dropoff"]["phone"] == "+2348035550199"
+    assert job["parcel"]["dropoff"]["instructions"] == "Ask at the gate"
+    assert job["parcel"]["pickup"]["phone"] == order["parcel"]["pickup"]["phone"]
+
+
+async def test_wrong_input_says_what_is_wrong(flow, client):
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    url = f"/v1/partner/restaurants/r-jollof-junction/orders/{order['id']}/more-time"
+
+    async def said(body: dict) -> str:
+        r = await client.post(url, json=body, headers=auth("kitchen"))
+        assert r.status_code == 422
+        return r.json()["error"]["message"]
+
+    assert (await said({"minutes": 0})).startswith("Please check minutes: it should be greater than")
+    assert await said({"minutes": "soon"}) == "Please check minutes: it should be a whole number"
+    assert await said({}) == "Please fill in: minutes"
+
+
 async def test_the_history_is_in_plain_words(flow, client):
     order = await flow.paid_order()
     await flow.deliver(order["id"])
@@ -103,6 +140,9 @@ async def test_the_history_is_in_plain_words(flow, client):
     assert "Your order is ready" in texts and texts[-1] == "Completed"
     assert all(set(e) >= {"id", "at", "kind", "text", "to_status"} for e in events)
     assert "metadata" not in events[0] and "actor_id" not in events[0]
+    ours = (await client.get(f"/v1/orders/{order['id']}/events", headers=auth("support"))).json()
+    assert [e["text"] for e in ours if e["text"]] == texts
+    assert all(e["kind"] in ("step", "note") and e["actor_id"] and "metadata" in e for e in ours)
 
 
 async def test_somebody_on_the_team_orders_like_everybody_else(flow, client, container):

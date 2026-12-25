@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
 from ...domain.operations import OperationsConfig
-from ...domain.order_rules import staff_moves
+from ...domain.order_rules import may_choose_rider, may_take_rider_off, staff_moves
 from ...domain.order_state import OrderStatus
 from ...domain.pricing import PricingConfig
 from ...domain.refunds import Liability, ReasonCode, RefundLine
@@ -25,7 +25,7 @@ from ...services.shop_records import LeaveOut
 from ...services.support import TicketUpdate
 from ...services.watch import AlertUpdate, IncidentInput
 from ..deps import Ctr, CurrentPrincipal, limit
-from ..serializers import staff_view
+from ..serializers import staff_view, team_event_view
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
@@ -132,8 +132,11 @@ async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> di
     order = await c.orders.get(order_id)
     detail: dict[str, Any] = {
         "order": staff_view(order),
-        "events": await c.orders.events(principal, order_id),
+        "events": [team_event_view(e, order) for e in await c.orders.events(principal, order_id)],
         "moves": [m.view() for m in staff_moves(order)] if principal.can(Permission.ORDERS_INTERVENE) else [],
+        "rider_actions": {"choose": may_choose_rider(order), "take_off": may_take_rider_off(order)}
+        if principal.can(Permission.DISPATCH_MANUAL)
+        else {"choose": False, "take_off": False},
         "offers": await c.dispatch.offers_for(order),
         "alerts": await c.watch.for_order(principal, order_id),
         "notices": await c.notifier.about_order(order.customer_id, order_id),

@@ -10,7 +10,7 @@ from .changes import SOLD_OUT, choices
 from .hours import LAGOS
 from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical
 from .money import format_naira
-from .order_rules import AT_THE_SHOP, WAITING, needs_ready
+from .order_rules import AT_THE_SHOP, WAITING, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
 from .refunds import SMALLER_ORDER
 
@@ -569,6 +569,8 @@ def cancel_note(order: Order, now: datetime) -> str | None:
         return None
     if order.cancel_offered_at is not None and order.rider_id is None:
         return MONEY_BACK
+    if asked := open_changes(order):
+        return f"You can still cancel it when you answer about {asked[0].name}."
     if order.cancel_until is not None and now < order.cancel_until:
         return f"Free until {clock(order.cancel_until)}."
     return f"The {word} has started on it. Write to us if something is wrong."

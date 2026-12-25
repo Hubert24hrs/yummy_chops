@@ -258,6 +258,16 @@ def event_view(event: OrderEvent, order: Order) -> dict[str, Any] | None:
     }
 
 
+def team_event_view(event: OrderEvent, order: Order) -> dict[str, Any]:
+    """The same line for the team, with who did it and all its facts. `text` is what the customer reads, None when they
+    don't see it."""
+    return {
+        **event.model_dump(mode="json"),
+        "kind": "note" if is_note(event) else "step",
+        "text": event_text(event, order),
+    }
+
+
 def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
     """A job as the rider who is asked sees it. `expires_in_seconds` is how long it has left by the server's clock: apps
     count down from it, so a phone (or server) whose clock is wrong still shows the right time to answer."""
@@ -346,6 +356,7 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
         "arrived_at_shop_at": data["arrived_at_shop_at"],
         "picked_up_at": data["picked_up_at"],
         "arrived_at_door_at": data["arrived_at_door_at"],
+        "delivered_at": data["delivered_at"],
         "can_hand_back": may_hand_back(order),
         "pickup_code_required": pickup_code and needs_ready(order) and on_the_job,
         "estimated_delivery_at": data["estimated_delivery_at"],

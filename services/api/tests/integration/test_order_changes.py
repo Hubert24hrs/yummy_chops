@@ -123,6 +123,7 @@ async def test_something_else_comes_instead(flow, client, container):
         f"/v1/partner/restaurants/{SHOP}/orders/{order_id}/ready", headers=auth("kitchen")
     )
     assert ready.status_code == 409 and "has not chosen yet" in ready.json()["error"]["message"]
+    assert "when you answer about Chapman" in (await flow.get(order_id))["cancel_note"]
     [job] = (await client.get("/v1/rider/deliveries", headers=auth(rider))).json()
     assert job["customer_is_choosing"] is True and job["ready"] is False
     r = await client.post(f"/v1/rider/deliveries/{order_id}/pickup", headers=auth(rider))

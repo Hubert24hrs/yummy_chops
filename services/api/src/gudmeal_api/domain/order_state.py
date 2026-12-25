@@ -151,9 +151,10 @@ ACTIVE_FULFILMENT: frozenset[OrderStatus] = frozenset(
     }
 )
 
-# Coarse progress used by customer UIs.
+# The customer's timeline: placed · accepted · being made · on the way · delivered, counted from 0. The step is the one in
+# progress, and 5 says that all of them are done.
 CUSTOMER_PROGRESS: dict[OrderStatus, tuple[int, str]] = {
-    S.DRAFT: (0, "Draft"),
+    S.DRAFT: (0, "Awaiting payment"),
     S.PENDING_PAYMENT: (0, "Awaiting payment"),
     S.PAID: (1, "Payment confirmed"),
     S.SUBMITTED_TO_RESTAURANT: (1, "Sent to restaurant"),
@@ -161,8 +162,8 @@ CUSTOMER_PROGRESS: dict[OrderStatus, tuple[int, str]] = {
     S.PREPARING: (2, "Preparing your food"),
     S.READY_FOR_PICKUP: (3, "Ready for pickup"),
     S.RIDER_ASSIGNED: (3, "Rider on the way to restaurant"),
-    S.PICKED_UP: (4, "Picked up"),
-    S.IN_TRANSIT: (4, "On the way to you"),
+    S.PICKED_UP: (3, "Picked up"),
+    S.IN_TRANSIT: (3, "On the way to you"),
     S.DELIVERED: (5, "Delivered"),
     S.COMPLETED: (5, "Completed"),
     S.CANCELLED: (-1, "Cancelled"),
@@ -222,7 +223,7 @@ PROGRESS_LABELS: dict[str, dict[OrderStatus, str]] = {
 # Step numbers per service where the food timeline doesn't fit. Parcels: 0 booked · 1 rider found · 2 heading to
 # pickup · 3 on the way · 4 delivered (the current step is the one in progress).
 PROGRESS_STEPS: dict[str, dict[OrderStatus, int]] = {
-    "parcel": {S.PAID: 1, S.READY_FOR_PICKUP: 1, S.RIDER_ASSIGNED: 2, S.PICKED_UP: 3, S.IN_TRANSIT: 3},
+    "parcel": {S.PAID: 1, S.READY_FOR_PICKUP: 1, S.RIDER_ASSIGNED: 2},
 }
 
 

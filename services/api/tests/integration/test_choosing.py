@@ -111,6 +111,14 @@ async def test_order_again(flow, client, container):
     quote = (await client.post(url, json={}, headers=auth("customer"))).json()
     assert len(quote["lines"]) == 1 and quote["missing"] == cart["missing"]
 
+    # The dish is there, but not with the meat they had.
+    [meat] = old["lines"][0]["selections"]
+    group = await container.repos.option_groups.get(meat["group_id"])
+    left = [c.model_copy(update={"is_available": c.id not in meat["choice_ids"]}) for c in group.choices]
+    await container.repos.option_groups.update(group.id, {"choices": [c.model_dump() for c in left]})
+    cart = (await client.post(url, json={"cart_only": True}, headers=auth("customer"))).json()
+    assert cart["missing"] == ["Party Jollof Rice as you had it", old["lines"][1]["name"]]
+
     await container.repos.items.update("jj-party-jollof", {"is_active": False})
     r = await client.post(url, json={}, headers=auth("customer"))
     assert (r.status_code, r.json()["error"]["code"]) == (409, "item_unavailable")

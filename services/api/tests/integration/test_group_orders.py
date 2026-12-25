@@ -143,6 +143,8 @@ async def test_split_bill_end_to_end(flow, client, container):
     await card(client, await pay(client, g["id"], "customer"))
     final = await view(client, g["id"], "customer3")
     assert final["remaining_kobo"] == 0 and final["order"]["status"] == "submitted_to_restaurant"
+    assert final["order"]["progress"] == {"step": 1, "total_steps": 5, "label": "Sent to restaurant"}
+    assert final["order"]["estimated_delivery_at"]  # every friend sees when it comes
     paid = await flow.get(order["id"])
     assert paid["payment"]["provider"] == "group" and paid["payment"]["status"] == "paid"
     payments = await container.payments.group_share_payments(order["id"])

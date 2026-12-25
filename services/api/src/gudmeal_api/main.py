@@ -31,7 +31,7 @@ from .api.v1 import (
 )
 from .config import Settings, get_settings
 from .container import Container, build_container
-from .errors import DomainError
+from .errors import DomainError, what_is_wrong
 from .logging_setup import configure_logging, log_event, request_id_var
 
 logger = logging.getLogger("gudmeal_api")
@@ -192,7 +192,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             {
                 "error": {
                     "code": "validation_failed",
-                    "message": "Request validation failed",
+                    "message": what_is_wrong(errors),
                     "details": {"errors": errors},
                 }
             },

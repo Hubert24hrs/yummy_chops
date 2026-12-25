@@ -856,13 +856,22 @@ class OrderService:
                 "Give a phone number the rider can call", details={"field": "contact_phone"}
             )
         wanted = {field: text.strip() or None for field, text in given.items()}
+        at_the_door = {  # the same for the person who gets a package
+            **({"instructions": wanted["instructions"]} if "instructions" in wanted else {}),
+            **({"phone": _dialled(phone)} if phone is not None else {}),
+        }
 
         def change(o: Order) -> dict[str, Any] | None:
             if not may_edit_instructions(o):
                 raise InvalidTransition("The delivery instructions of this order can no longer be changed")
             assert o.delivery_address is not None
             address = o.delivery_address.model_copy(update=wanted)
-            return None if address == o.delivery_address else {"delivery_address": address}
+            if address == o.delivery_address:
+                return None
+            if o.parcel is None:
+                return {"delivery_address": address}
+            dropoff = o.parcel.dropoff.model_copy(update=at_the_door)
+            return {"delivery_address": address, "parcel": o.parcel.model_copy(update={"dropoff": dropoff})}
 
         riders: set[str] = set()
         for each in await self.trip_orders(order):
@@ -2182,6 +2191,11 @@ def _flow_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:
         raise InvalidTransition("Only waybills are marked delivered by the system")
     if to == S.SUBMITTED_TO_RESTAURANT and order.vertical in (Vertical.PARCEL, Vertical.WAYBILL):
         raise InvalidTransition("Packages are not sent to a merchant")
+
+
+def _dialled(phone: str) -> str:
+    """A phone number without brackets and dashes, as the address of a package keeps it."""
+    return ("+" if phone.strip().startswith("+") else "") + "".join(c for c in phone if c.isdigit())
 
 
 def _change_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:

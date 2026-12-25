@@ -46,9 +46,11 @@ from ..domain.models import (
 )
 from ..domain.money import format_naira
 from ..domain.notices import Notice
+from ..domain.order_rules import UNDERWAY
 from ..domain.order_state import ActorType
 from ..domain.pricing import price_line, split_bill
 from ..domain.refunds import ReasonCode
+from ..domain.wording import progress
 from ..errors import (
     Conflict,
     InvalidTransition,
@@ -236,6 +238,7 @@ class GroupOrderService:
         awaiting = order is not None and order.status in (S.DRAFT, S.PENDING_PAYMENT)
         paid = sum(s.amount_kobo for s in g.shares if s.status == "paid")
         mine = g.share(viewer)
+        step, label = progress(order) if order else (0, "")
         return {
             "id": g.id,
             "code": g.code,
@@ -273,6 +276,8 @@ class GroupOrderService:
                 "status": order.status.value,
                 "total_kobo": order.breakdown.total_kobo,
                 "breakdown": order.breakdown.model_dump(),
+                "progress": {"step": step, "total_steps": 5, "label": label},
+                "estimated_delivery_at": order.estimated_delivery_at if order.status in UNDERWAY else None,
             },
             "total_kobo": g.total_kobo,
             "shares": [

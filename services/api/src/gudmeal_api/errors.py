@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
+
+#: What the checks of the input call it, and what people call it.
+_PLAIN = {"a valid integer": "a whole number", "a valid number": "a number", "a valid string": "text"}
+
+
+def what_is_wrong(errors: Sequence[Mapping[str, Any]]) -> str:
+    """Input that was refused before any rule saw it, in a sentence for whoever filled it in: "Please check minutes: it should
+    be less than or equal to 180". Our own checks bring their own sentence."""
+    first = errors[0] if errors else {}
+    text = str(first.get("msg") or "")
+    if text.startswith("Value error, "):
+        return text.removeprefix("Value error, ")
+    names = [part for part in list(first.get("loc") or [])[1:] if isinstance(part, str)]
+    if not names:
+        return "Please check what you entered"
+    field = names[-1].removesuffix("_kobo").replace("_", " ")
+    if first.get("type") == "missing":
+        return f"Please fill in: {field}"
+    rule = text.partition(" should ")[2].partition(", ")[0]
+    for theirs, ours in _PLAIN.items():
+        rule = rule.replace(theirs, ours)
+    return f"Please check {field}: it should {rule}" if rule else f"Please check {field}"
 
 
 class DomainError(Exception):

@@ -28,7 +28,7 @@ from ...services.payments import GatewayName
 from ...services.refunds import RefundAccount
 from ...services.support import AnswerReport, TicketInput, TicketRating, TicketReason, TicketText
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
-from ..serializers import event_view, order_view, quote_view, rider_of
+from ..serializers import event_view, order_view, quote_view, rider_of, team_event_view
 
 router = APIRouter(prefix="/v1", tags=["customer"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -337,7 +337,7 @@ async def order_events(order_id: str, c: Ctr, principal: CurrentPrincipal) -> An
     order = await c.orders.get_for(principal, order_id)
     events = await c.orders.events(principal, order_id)
     if principal.is_staff and order.customer_id != principal.uid:
-        return events
+        return [team_event_view(e, order) for e in events]
     return [view for e in events if (view := event_view(e, order)) is not None]
 
 
