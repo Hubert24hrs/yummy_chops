@@ -64,10 +64,13 @@
 ## Compliance notes (Nigeria)
 
 - Nigeria Data Protection Act 2023 (NDPA) and NDPC guidance: lawful basis & consent records for marketing and
-  personalisation, data subject access / deletion procedure (`/v1/me/data-export`, `/v1/me` delete request),
+  personalisation, data subject access and deletion (`GET /v1/me/export`, `DELETE /v1/me`; ADR-0035),
   breach notification runbook, Data Protection Impact Assessment before launch, local DPO designation.
 - Location data: precise rider location retained 30 days by default, customer addresses only while saved. A
-  location shared on WhatsApp is kept on the number's link and deleted when the customer disconnects.
+  location shared on WhatsApp is kept on the number's link and deleted when the customer disconnects or deletes the
+  account.
+- A customer we have blocked is known by marks of their phone number and e-mail address (HMAC-SHA256 with `CODE_PEPPER`),
+  which cannot be read back. They stay when the account is deleted, to prevent fraud; the privacy notice must say so.
 - WhatsApp: Meta processes the chat. The privacy notice must say so and explain how to disconnect (`STOP` or the
   app). Message ids used for de-duplication expire after 7 days.
 - Payment data: card data never touches Yummy Chops systems (provider-hosted checkout) — PCI DSS scope stays SAQ-A.

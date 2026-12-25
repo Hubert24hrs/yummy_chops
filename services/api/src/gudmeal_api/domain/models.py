@@ -951,6 +951,7 @@ class BlockedCustomer(Model):
     by: str
     by_name: str | None = None
     at: datetime
+    marks: list[str] = Field(default_factory=list)  # of their number and e-mail address (services/blocks.py)
 
 
 class SavedAddress(DeliveryAddress):

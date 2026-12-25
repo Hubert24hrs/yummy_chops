@@ -22,7 +22,9 @@ the ledger is append-only, and an order's status only changes through `OrderServ
    100 s). It is refused with 409 and a plain-English reason while something still ties the person to the
    platform:
    - an unfinished order (paid and on its way, delivered but not yet completed, refund pending, disputed, or a
-     payment started in the last two hours), or a group order that is still open;
+     payment started in the last two hours), or a group order that is still open or not finished yet;
+   - a payment page for a share of a group order or for Plus, opened in the last two hours;
+   - a refund that is not finished yet: afterwards nobody could say where the money should go;
    - money in the Yummy Chops wallet (spend it, or customercare@yummy247.com pays it back);
    - any work role (rider, shop owner/manager/staff, a business owner, anyone on the team), checked in the token,
      the current custom claims, the rider profile and the businesses: these accounts hold earnings, payouts and
@@ -33,6 +35,12 @@ the ledger is append-only, and an order's status only changes through `OrderServ
      `customer_phone`, the street, area, instructions, contact phone and place ID of the delivery address (the pin
      is rounded to about 1 km), the names, phones and streets of parcel and waybill parties, and the private
      delivery codes. This is a field update, not a status change; the ledger is never touched;
+   - what the person wrote goes as a whole, because any sentence can hold a name or a street: requests to our team with
+     their photos, the reason they gave for cancelling, notes on their dishes (also in a friend's group order). What
+     others wrote about them stays, without the names, streets, numbers and e-mail addresses we know of: our answers and
+     notes, the shop's answer, the history of the order, the reasons on refunds, the text of a review;
+   - WhatsApp is disconnected; quotes are deleted; of an application that was turned down only the name of the business and
+     the kind of vehicle stay;
    - group orders show "Deleted customer" instead of the name;
    - saved addresses, kept receipts, in-app notifications, the customer profile (name, phone, email, favourites,
      diet, consents) and the `users/{uid}` document (push tokens, devices) are deleted;
@@ -40,10 +48,10 @@ the ledger is append-only, and an order's status only changes through `OrderServ
    - last, the Firebase Auth user is deleted (`IdentityAdmin.delete_user`; already gone counts as done, so a retry
      after a failure part-way finishes the job). The Auth emulator takes the same call; tests use
      `MemoryIdentityAdmin`.
-   Reviews, loyalty points and the Plus membership hold no contact details and stay with the bare user id. Support
-   requests stay too, without the photos and with names, numbers and addresses taken out of the texts; the photo a
-   rider took at the door is deleted (since [ADR-0042](0042-support-requests.md) and
-   [ADR-0043](0043-shop-and-rider-records.md)).
+   Reviews, loyalty points, the Plus membership and what is left of the support requests stay with the bare user id; the
+   photo a rider took at the door is deleted ([ADR-0042](0042-support-requests.md),
+   [ADR-0043](0043-shop-and-rider-records.md)). A block stays as well, without a name: otherwise deleting the account would
+   lift it (ADR-0042, point 8).
 3. **Chats with Yummy** live in the agents service, so the apps first call its new `DELETE /v1/threads` (every
    conversation of the caller, one by one as for deleting one), then `DELETE /v1/me`. A failure there does not
    block the account deletion.

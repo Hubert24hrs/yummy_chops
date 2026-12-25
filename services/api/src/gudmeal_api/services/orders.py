@@ -91,7 +91,7 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.compare import same_code
 from ..security.rbac import Permission, Principal, require, require_restaurant
 from .arrivals import Arrivals
-from .blocks import ensure_may_order
+from .blocks import Blocks
 from .infra import Emitter, TaskQueue
 from .limits import OperationsLimits
 from .notices import Notifier
@@ -156,10 +156,12 @@ class OrderService:
         limits: OperationsLimits,
         arrivals: Arrivals,
         audit: AuditLog,
+        blocks: Blocks,
         unpaid_order_ttl_seconds: int = 1800,
         code_max_attempts: int = 5,
     ) -> None:
         self.repos = repos
+        self.blocks = blocks
         self.quotes = quotes
         self.emitter = emitter
         self.notifier = notifier
@@ -422,7 +424,13 @@ class OrderService:
         quote = await self.quotes.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)  # creating twice from one quote is idempotent
-        await ensure_may_order(self.repos, principal.uid)
+        address = quote.delivery_address
+        phone = (
+            contact_phone or (address.contact_phone if address else None) or principal.phone or ""
+        ).strip()
+        await self.blocks.ensure_may_order(
+            principal.uid, phones=[principal.phone, phone], emails=[principal.email]
+        )
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please review your cart again")
@@ -459,10 +467,6 @@ class OrderService:
             )
 
         order_id = uuid.uuid4().hex
-        address = quote.delivery_address
-        phone = (
-            contact_phone or (address.contact_phone if address else None) or principal.phone or ""
-        ).strip()
         if (
             quote.fulfillment == Fulfillment.DELIVERY
             and len("".join(ch for ch in phone if ch.isdigit())) < 10
@@ -1204,7 +1208,8 @@ class OrderService:
         quote = await parcels.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)
-        await ensure_may_order(self.repos, principal.uid)
+        phone = principal.phone or quote.details.pickup.phone
+        await self.blocks.ensure_may_order(principal.uid, phones=[phone], emails=[principal.email])
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")

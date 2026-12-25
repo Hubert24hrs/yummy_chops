@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -18,6 +19,7 @@ from ..domain.models import (
     DeliveryAddress,
     IfUnavailable,
     MenuCategory,
+    Order,
     PlainText,
     Restaurant,
     RestaurantStatus,
@@ -28,22 +30,27 @@ from ..domain.models import (
     VehicleType,
     Vertical,
 )
+from ..domain.money import format_naira
 from ..domain.notices import Notice, PhoneApp
-from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
+from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
 from ..domain.people import first_profile, search_names
-from ..domain.wording import CARE_EMAIL
+from ..domain.support import without_person
+from ..domain.wording import CARE_EMAIL, OWN_REASONS
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require
+from .blocks import Blocks
 from .business import BranchInput, BusinessService
 from .catalog import slugify
 from .infra import IdentityAdmin
 from .notices import Notifier
 from .orders import OrderService
+from .payments import ENDED_REFUNDS, PaymentService
 from .proofs import Proofs
 from .rider_kyc import RiderKycService
 from .support import SupportService
+from .whatsapp import WhatsAppService
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +95,8 @@ UNFINISHED_ORDER_STATUSES: frozenset[OrderStatus] = ACTIVE_FULFILMENT | {
 }
 # A payment started this recently may still go through, so the order counts as unfinished until then.
 PAYMENT_GRACE = timedelta(hours=2)
+#: How a refund ends. Until then we may still have to ask where the money should go.
+NOTHING_OWED = frozenset({"succeeded", *ENDED_REFUNDS})
 
 
 def _round_pin(location: Any) -> dict[str, Any] | None:
@@ -127,6 +136,27 @@ def _scrub_change(change: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _who_they_are(
+    principal: Principal,
+    profile: CustomerProfile | None,
+    addresses: Sequence[SavedAddress],
+    orders: Sequence[Order],
+) -> tuple[list[str | None], list[str | None]]:
+    """Every name and door we know of somebody and of the people they sent things to: to look for in what others wrote."""
+    names: list[str | None] = [principal.name, profile.display_name if profile else None]
+    places: list[str | None] = []
+    for home in [*addresses, *(o.delivery_address for o in orders if o.delivery_address)]:
+        places += [home.line1, home.estate, home.building]
+    for order in orders:
+        names.append(order.customer_name)
+        stops = [order.parcel.pickup, order.parcel.dropoff] if order.parcel else []
+        stops += [order.waybill.sender, order.waybill.recipient] if order.waybill else []
+        for stop in stops:
+            names.append(stop.name)
+            places.append(stop.line1)
+    return names, places
+
+
 def _scrub_party(party: Any) -> Any:
     """A parcel stop or waybill party: name, phone and street go; the city stays."""
     if not isinstance(party, dict):
@@ -151,6 +181,9 @@ class ProfileService:
         notifier: Notifier | None = None,
         support: SupportService,
         proofs: Proofs,
+        payments: PaymentService,
+        blocks: Blocks,
+        whatsapp: WhatsAppService,
     ) -> None:
         self.repos = repos
         self.identity = identity
@@ -158,6 +191,9 @@ class ProfileService:
         self.notifier = notifier or Notifier(repos)
         self.support = support
         self.proofs = proofs
+        self.payments = payments
+        self.blocks = blocks
+        self.whatsapp = whatsapp
 
     async def get(self, principal: Principal) -> CustomerProfile:
         doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
@@ -259,14 +295,31 @@ class ProfileService:
         contact details, and the sign-in account is removed last."""
         uid = principal.uid
         await self.assert_can_delete(principal)
+        await self.whatsapp.unlink(principal)
 
+        # First what was written about them, while we still know what to look for in it.
         orders = await self.repos.orders.find(where=[("customer_id", "==", uid)])
+        addresses = await self.repos.list_addresses(uid)
+        profile = await self.repos.customers.get(uid)
+        clean = without_person(*_who_they_are(principal, profile, addresses, orders))
+        tickets = await self.support.forget(uid, [o.id for o in orders], clean)
+        await self.payments.forget(uid, clean)
+        await self.blocks.forget(uid, clean)
+        for order in orders:
+            await self._scrub_history(order.id, clean)
+        for review in await self.repos.reviews.find(where=[("customer_id", "==", uid)]):
+            if review.comment:
+                await self.repos.reviews.update(review.id, {"comment": clean(review.comment)[:1000]})
+
         for order in orders:
             await self.proofs.forget(order)
-            await self._scrub_order(order.id)
+            await self._scrub_order(order.id, clean)
         group_orders = await self._scrub_group_orders(uid)
+        await self._scrub_applications(uid)
+        for quotes in (self.repos.quotes, self.repos.parcel_quotes, self.repos.waybill_quotes):
+            for quote in await quotes.find(where=[("customer_id", "==", uid)]):
+                await quotes.delete(quote.id)
 
-        addresses = await self.repos.list_addresses(uid)
         for address in addresses:
             await self.repos.delete_address(uid, address.id)
         receipts = await self.repos.store.query(f"customer_profiles/{uid}/receipts")
@@ -276,10 +329,8 @@ class ProfileService:
         for note in notes:
             await self.repos.notifications.delete(note.id)
         phones = await self.notifier.forget_phones(uid)
-        tickets = await self.support.forget(uid)
         # Profile (name, phone, email, favourites, diet) and the users doc (roles).
         await self.repos.customers.delete(uid)
-        await self.repos.blocked_customers.delete(uid)
         await self.repos.store.delete(f"users/{uid}")
 
         summary = {
@@ -289,7 +340,7 @@ class ProfileService:
             "receipts_deleted": len(receipts),
             "notifications_deleted": len(notes),
             "phones_deleted": phones,
-            "tickets_kept_without_contact_details": tickets,
+            "tickets_kept_without_what_they_wrote": tickets,
         }
         if self.audit is not None:
             await self.audit.record(
@@ -324,12 +375,39 @@ class ProfileService:
             raise Conflict(
                 "You are in a group order that is still open. Leave it or let it finish, then delete your account."
             )
+        shared = await self.repos.orders.get_many([g.order_id for g in groups if g.order_id])
+        if any(o.status in UNFINISHED_ORDER_STATUSES for o in shared.values()):
+            raise Conflict(
+                "You are in a group order that is not finished yet. Please wait until it is delivered, completed or "
+                "cancelled, then delete your account."
+            )
+        if await self.payments.checkout_open(uid, now - PAYMENT_GRACE):
+            raise Conflict(
+                "You opened a payment page a short while ago, and the payment may still arrive. Please try again in two hours."
+            )
+        await self._assert_nothing_owed(uid)
         pending = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
         if any(a.status in ("submitted", "in_review") for a in pending):
             raise Conflict(
                 "You have an application to ride or sell on Yummy Chops that is still being reviewed. Please "
                 f"contact {CARE_EMAIL} to withdraw it and close your account."
             )
+
+    async def _assert_nothing_owed(self, uid: str) -> None:
+        """Afterwards there is nobody left to ask where the money should go."""
+        waiting = [r for r in await self.payments.refunds_to(uid) if r["status"] not in NOTHING_OWED]
+        if not waiting:
+            return
+        refund = next((r for r in waiting if r["status"] == "needs_attention"), waiting[0])
+        order = await self.repos.orders.get(refund["order_id"]) if refund["order_id"] else None
+        what = f"Your refund of {format_naira(refund['amount_kobo'])}"
+        what += f" for order {order.short_code}" if order else ""
+        raise Conflict(
+            f"{what} needs your bank details. Please add your bank account on the order's page. Once the money is there "
+            "you can delete your account."
+            if refund["status"] == "needs_attention"
+            else f"{what} is not finished yet. Once the money is there you can delete your account."
+        )
 
     async def _has_work_role(self, principal: Principal) -> bool:
         uid = principal.uid
@@ -347,13 +425,26 @@ class ProfileService:
             return True
         return bool(await self.repos.businesses.find(where=[("owner_uid", "==", uid)], limit=1))
 
-    async def _scrub_order(self, order_id: str) -> None:
+    async def _scrub_history(self, order_id: str, clean: Callable[[str], str]) -> None:
+        """What people wrote along the way: the customer's own words go, the others' lose them."""
+        for event in await self.repos.order_events.find(where=[("order_id", "==", order_id)]):
+            if event.reason:
+                words = None if event.actor_type == ActorType.CUSTOMER else clean(event.reason)
+                if words != event.reason:
+                    await self.repos.order_events.update(event.id, {"reason": words})
+
+    async def _scrub_order(self, order_id: str, clean: Callable[[str], str]) -> None:
         """Contact details off a finished order, and what they wrote and are allergic to. Status, money, things and
         version stay as they are: this is not a status change, and the ledger never sees it."""
         doc = await self.repos.store.get(f"orders/{order_id}")
         if doc is None:
             return
         fields: dict[str, Any] = {"customer_name": None, "customer_phone": None}
+        if (why := doc.get("cancellation_reason")) and why not in OWN_REASONS:
+            fields["cancellation_reason"] = None if doc.get("cancelled_by") == "customer" else clean(why)
+        if doc.get("not_counted"):
+            note = doc["not_counted"]
+            fields["not_counted"] = {**note, "reason": clean(note["reason"])[:500]}
         if doc.get("lines"):
             fields["lines"] = [{**line, "notes": None} for line in doc["lines"]]
         if doc.get("changes"):
@@ -367,6 +458,8 @@ class ProfileService:
                 "pickup": _scrub_party(parcel.get("pickup")),
                 "dropoff": _scrub_party(parcel.get("dropoff")),
             }
+            for job in await self.repos.assignments.find(where=[("order_id", "==", order_id)]):
+                await self.repos.assignments.update(job.id, {"pickup": _round_pin(to_doc(job.pickup))})
         if isinstance(doc.get("waybill"), dict):
             waybill = doc["waybill"]
             fields["waybill"] = {
@@ -376,6 +469,17 @@ class ProfileService:
             }
         await self.repos.orders.update(order_id, fields)
         await self.repos.store.delete(self.repos.codes_path(order_id))
+
+    async def _scrub_applications(self, uid: str) -> None:
+        """To ride or to sell with us. An open one keeps the account, so these were turned down."""
+        for application in await self.repos.applications.find(where=[("applicant_uid", "==", uid)]):
+            kept = {
+                k: v for k, v in application.data.items() if k in ("business_name", "vertical", "vehicle")
+            }
+            name = "full_name" if application.type == "rider" else "contact_name"
+            await self.repos.applications.update(
+                application.id, {"data": {**kept, name: DELETED_NAME}, "document_paths": []}
+            )
 
     async def _scrub_group_orders(self, uid: str) -> int:
         groups = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
@@ -387,6 +491,9 @@ class ProfileService:
                 "shares": [
                     {**to_doc(s), "name": DELETED_NAME} if s.uid == uid else to_doc(s) for s in g.shares
                 ],
+                "lines": [
+                    {**to_doc(ln), "notes": None} if ln.member_uid == uid else to_doc(ln) for ln in g.lines
+                ],
             }
             if g.host_uid == uid:
                 fields["host_name"] = DELETED_NAME
@@ -394,9 +501,14 @@ class ProfileService:
                     fields["delivery_address"] = _scrub_address(to_doc(g.delivery_address))
             await self.repos.group_orders.update(g.id, fields)
             order = await self.repos.store.get(f"orders/{g.order_id}") if g.order_id else None
-            if order and any(c.get("member_uid") == uid for c in order.get("changes") or []):
-                changes = [_scrub_change(c) if c.get("member_uid") == uid else c for c in order["changes"]]
-                await self.repos.orders.update(order["id"], {"changes": changes})
+            if order:
+                lines = [
+                    {**ln, "notes": None} if ln.get("member_uid") == uid else ln for ln in order["lines"]
+                ]
+                changes = [
+                    _scrub_change(c) if c.get("member_uid") == uid else c for c in order.get("changes") or []
+                ]
+                await self.repos.orders.update(order["id"], {"lines": lines, "changes": changes})
         return len(groups)
 
 

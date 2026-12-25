@@ -11,6 +11,7 @@ import logging
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -50,7 +51,6 @@ from ..domain.support import (
     shop_view,
     team_view,
     waiting_since,
-    without_contacts,
 )
 from ..domain.wording import REFUND_STEP, back_to, refund_text
 from ..errors import Conflict, InvalidTransition, NotFound, PermissionDenied, ValidationFailed
@@ -91,6 +91,8 @@ TICKET_NEWS = {
     "closed": ("Your ticket is closed", _LOOK_AGAIN),
 }
 ANSWERED = "We answered your ticket"
+#: Instead of what somebody wrote before they deleted their account.
+GONE = "(removed with the account)"
 
 
 def utcnow() -> datetime:
@@ -377,7 +379,7 @@ class SupportService:
         await self.files.put(path, raw, content_type)
         try:
             _, ticket = await self._change(ticket_id, add)
-        except InvalidTransition:
+        except Exception:  # no ticket names it, so nobody would ever look for it
             await self.files.delete(path)
             raise
         return await self._own_view(ticket)
@@ -415,7 +417,7 @@ class SupportService:
             }
 
         _, ticket = await self._change(ticket_id, write)
-        await self._audit(principal, "ticket.passed_on", ticket, reason=data.reason or None)
+        await self._audit(principal, "ticket.passed_on", ticket)  # what they wrote is on the ticket
         return await self._own_view(ticket)
 
     async def reopen(self, principal: Principal, ticket_id: str, data: TicketText) -> dict[str, Any]:
@@ -468,27 +470,43 @@ class SupportService:
         _, ticket = await self._change(ticket_id, write)
         return await self._own_view(ticket)
 
-    async def forget(self, uid: str) -> int:
-        """Somebody deleted their account: their name, photos and contact details leave what they wrote to us."""
-        tickets = await self.repos.tickets.find(where=[("opened_by", "==", uid)])
-        for ticket in tickets:
-            for photo in ticket.photos:
-                await self.files.delete(photo.path)
-            await self.repos.tickets.update(
-                ticket.id,
-                to_doc(
-                    {
-                        "opened_by_name": None,
-                        "photos": [],
-                        "location": None,
-                        "description": without_contacts(ticket.description),
-                        "messages": [
-                            m.model_copy(update={"text": without_contacts(m.text)}) for m in ticket.messages
-                        ],
-                    }
-                ),
-            )
-        return len(tickets)
+    async def forget(self, uid: str, order_ids: Sequence[str], clean: Callable[[str], str]) -> int:
+        """Somebody deleted their account. What they wrote to us goes, with their photos: any of it can say who they are.
+        What we answered, and what others and the watch wrote about their orders, stays without them (`clean`)."""
+
+        def tidy(text: str | None, most: int = 2000) -> str | None:
+            return clean(text)[:most] if text else text
+
+        def written(ticket: SupportTicket, own: bool) -> dict[str, Any]:
+            answer = ticket.shop_response
+            theirs = ticket.opened_by_role if own else None
+            return {
+                "messages": [
+                    m.model_copy(update={"text": GONE if m.sender == theirs else tidy(m.text)})
+                    for m in ticket.messages
+                ],
+                "resolution": tidy(ticket.resolution),
+                "shop_response": answer and answer.model_copy(update={"text": tidy(answer.text)}),
+                "notes": [{**n, "text": tidy(str(n.get("text") or ""))} for n in ticket.notes],
+            }
+
+        own = await self.repos.tickets.find(where=[("opened_by", "==", uid)])
+        for ticket in own:
+            await self.files.delete_folder(f"support/{ticket.id}")
+            gone = {"opened_by_name": None, "photos": [], "location": None, "description": GONE}
+            gone |= {"rating_comment": None, "escalation_reason": None}
+            await self.repos.tickets.update(ticket.id, to_doc({**written(ticket, True), **gone}))
+        for ids in batched(order_ids, 30):
+            for ticket in await self.repos.tickets.find(where=[("order_id", "in", list(ids))]):
+                if ticket.opened_by == uid:
+                    continue
+                said = {
+                    "description": tidy(ticket.description),
+                    "rating_comment": tidy(ticket.rating_comment, 1000),
+                    "escalation_reason": tidy(ticket.escalation_reason),
+                }
+                await self.repos.tickets.update(ticket.id, to_doc({**written(ticket, False), **said}))
+        return len(own)
 
     # ============================================================================ a rider's emergency
     async def emergency(
@@ -914,7 +932,7 @@ class SupportService:
             liability=data.refund_liability,
             lines=data.lines,
         )
-        reason = f"Support ticket {reference_of(ticket)}: {data.resolution or label(ticket)}"
+        reason = f"Support ticket {reference_of(ticket)}: {label(ticket)}"  # the answer is on the ticket
         await self.orders.transition(
             order.id,
             OrderStatus.REFUND_PENDING,

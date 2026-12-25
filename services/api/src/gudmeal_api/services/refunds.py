@@ -64,10 +64,13 @@ class RefundService:
         if "refund_amount_kobo" not in meta:
             return
         order_id, event_id, by = str(payload["order_id"]), payload.get("event_id"), payload.get("actor_type")
+        reason = str(meta.get("reason") or payload.get("reason") or "Order refund")
+        if by == "customer":  # what they wrote stays with the order: this record is kept for years
+            reason = IN_WORDS.get(meta.get("refund_reason_code") or "other", "Cancelled by the customer")
         made = await self.payments.give_back(
             Wanted(
                 order_id=order_id,
-                reason=str(meta.get("reason") or payload.get("reason") or "Order refund"),
+                reason=reason,
                 liability=meta.get("refund_liability", "platform"),
                 stage=meta.get("refund_stage", "before_completion"),
                 requested_by=str(payload.get("actor_id") or "staff")

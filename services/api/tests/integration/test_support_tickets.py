@@ -6,6 +6,8 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timedelta
 
+import pytest
+
 from conftest import PRINCIPALS, auth
 from gudmeal_api.services.support import PHOTOS
 
@@ -210,16 +212,36 @@ async def test_photos_are_for_whoever_sent_them_and_our_team(flow, client, conta
     assert {"image/jpeg", "image/png", "image/webp"} == PHOTOS
 
 
-async def test_a_deleted_account_leaves_no_name_photo_or_number(flow, client, container):
-    ticket = await ask(client, category="other", description="Call me on 0803 123 4567")
+async def test_a_deleted_account_leaves_nothing_they_wrote_and_no_name(flow, client, container):
+    """An address or a name can stand in any sentence of theirs. What we answered loses the ones we know."""
+    ticket = await ask(client, category="other", description="I live at 9 Bourdillon Road, ask for Ada")
     await do(client, ticket, "photos", **data_url())
-    await answer(client, ticket, status="closed")
+    await answer(client, ticket, resolution="Hello Ada, we ring you on 0803 123 4567")
+    await do(client, ticket, "messages", text="Ring the bell of flat 3")
+    await do(client, ticket, "escalate", reason="Nobody rang at Bourdillon Road")
+    await answer(client, ticket, status="resolved", resolution="Solved")
+    r = await do(client, ticket, "rating", stars=1, comment="Ask my neighbour at number 7")
+    assert r.status_code == 200, r.text
     r = await client.delete("/v1/me", headers=auth("customer"))
     assert r.status_code == 200, r.text
     left = await seen(client, ticket, "support")
-    assert left["description"] == "Call me on (number hidden)"
-    assert left["photos"] == 0 and left["opened_by_name"] is None
+    text = str(left)
+    assert not [w for w in ("Bourdillon", "Ada", "0803", "flat 3", "neighbour") if w in text], text
+    assert "Hello (removed), we ring you on (number hidden)" in text and "Solved" in text
+    assert left["rating"] == 1 and left["photos"] == 0 and left["opened_by_name"] is None
     assert not [p for p in container.support.files.files if ticket["id"] in p]
+
+
+async def test_a_photo_that_could_not_be_saved_does_not_stay(client, container, monkeypatch):
+    ticket = await ask(client, category="other", description="Look at this")
+
+    async def no_answer(*args):
+        raise RuntimeError("the database did not answer")
+
+    monkeypatch.setattr(container.support, "_change", no_answer)
+    with pytest.raises(RuntimeError):
+        await do(client, ticket, "photos", **data_url())
+    assert not container.support.files.files
 
 
 # ------------------------------------------------------------------------------------------- in time

@@ -34,6 +34,7 @@ from .services import dispatch as dispatch_mod
 from .services import orders as orders_mod
 from .services.admin import AdminService, AnalyticsService
 from .services.arrivals import Arrivals
+from .services.blocks import Blocks
 from .services.business import BusinessService
 from .services.calls import Calls
 from .services.carriers import CarrierService
@@ -345,12 +346,14 @@ async def build_container(
     )
     catalog = CatalogService(repos, switches, limits)
     quotes = QuoteService(repos, switches, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
+    blocks = Blocks(repos, settings.code_pepper.get_secret_value())
     payments = PaymentService(
         db=db,
         ledger=ledger,
         audit=audit,
         relay=relay,
         repos=repos,
+        blocks=blocks,
         providers=providers,
         default_provider=default_provider,
         callback_url=_payment_callback_url(settings),
@@ -370,6 +373,7 @@ async def build_container(
         limits=limits,
         arrivals=arrivals,
         audit=audit,
+        blocks=blocks,
         unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
         code_max_attempts=settings.delivery_code_max_attempts,
     )
@@ -418,7 +422,16 @@ async def build_container(
         watch=watch,
         support=support,
     )
-    people = People(repos, payments, notifier, identity, audit, admin)
+    people = People(repos, payments, notifier, identity, audit, admin, blocks)
+    whatsapp = WhatsAppService(
+        repos,
+        settings=settings,
+        sender=wa_sender,
+        agents=AgentsClient(http, settings.agents_base_url),
+        tasks=tasks,
+        rate_limiter=rate_limiter,
+        audit=audit,
+    )
     payments.others_who_may = people.others_who_may  # two people look at money that goes out
     container = Container(
         settings=settings,
@@ -464,15 +477,7 @@ async def build_container(
         money_checks=MoneyChecks(db, ledger, payments, watch),
         reports=ReportService(db),
         calls=Calls(repos, settings.call_masking_number.strip()),
-        whatsapp=WhatsAppService(
-            repos,
-            settings=settings,
-            sender=wa_sender,
-            agents=AgentsClient(http, settings.agents_base_url),
-            tasks=tasks,
-            rate_limiter=rate_limiter,
-            audit=audit,
-        ),
+        whatsapp=whatsapp,
         groups=GroupOrderService(
             repos,
             quotes,
@@ -488,7 +493,15 @@ async def build_container(
         dispatch=dispatch,
         watch=watch,
         profiles=ProfileService(
-            repos, identity=identity, audit=audit, notifier=notifier, support=support, proofs=proofs
+            repos,
+            identity=identity,
+            audit=audit,
+            notifier=notifier,
+            support=support,
+            proofs=proofs,
+            payments=payments,
+            blocks=blocks,
+            whatsapp=whatsapp,
         ),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,

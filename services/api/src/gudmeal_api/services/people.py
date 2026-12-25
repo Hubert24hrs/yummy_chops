@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Iterable, Mapping
+from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,6 +22,7 @@ from ..ledger.audit import AuditLog
 from ..repositories import Repositories
 from ..security.rbac import STAFF_ROLES, Permission, Principal, Role, require
 from .admin import AdminService, RolesInput
+from .blocks import Blocks
 from .infra import IdentityAdmin
 from .notices import Notifier
 from .payments import PaymentService
@@ -73,8 +74,10 @@ class People:
         identity: IdentityAdmin,
         audit: AuditLog,
         admin: AdminService,
+        blocks: Blocks,
     ) -> None:
         self.repos = repos
+        self.blocks = blocks
         self.payments = payments
         self.notifier = notifier
         self.identity = identity
@@ -88,8 +91,10 @@ class People:
         q = data.q.strip()
         if "@" in q:
             looks = [self._profiles("email", "in", list(dict.fromkeys([q, q.lower()])))]
+            looks.append(self._blocked_as([], [q]))
         elif numbers := phone_forms(q):
             looks = [self._profiles("phone", "in", numbers), self._of_orders("customer_phone", "in", numbers)]
+            looks.append(self._blocked_as([q], []))
         else:
             looks = [self._named(words_of(q))]
             if code := order_code(q):
@@ -102,7 +107,18 @@ class People:
                 found.setdefault(row["uid"], row)
         rows = list(found.values())[:FOUND]
         blocked = await self.repos.blocked_customers.get_many([r["uid"] for r in rows])
-        return [{**row, "blocked": row["uid"] in blocked} for row in rows]
+        marks = {r["uid"]: self.blocks.marks([r["phone"]], [r["email"]]) for r in rows}
+        known = {
+            m for b in await self.blocks.known_by([m for ms in marks.values() for m in ms]) for m in b.marks
+        }
+        return [
+            {**row, "blocked": row["uid"] in blocked or not known.isdisjoint(marks[row["uid"]])}
+            for row in rows
+        ]
+
+    async def _blocked_as(self, phones: list[str], emails: list[str]) -> list[dict[str, Any]]:
+        """Whom we have blocked under this number or address: also when their account is deleted."""
+        return [_row_of_nobody(b.uid) for b in await self.blocks.known_by(self.blocks.marks(phones, emails))]
 
     async def _profiles(self, field: str, op: str, value: Any) -> list[dict[str, Any]]:
         return [_row(p) for p in await self.repos.customers.find(where=[(field, op, value)], limit=FOUND)]
@@ -142,16 +158,21 @@ class People:
             self.payments.refunds_to(uid, SHOWN),
             self.notifier.latest(uid, SHOWN),
         )
-        if profile is None and not orders:
+        if profile is None and not orders and block is None:
             raise NotFound("Customer not found")
+        block = block or next(iter(await self.blocks.known_by(self._marks(profile, orders))), None)
         logger.info(
             "customer page opened", extra={"extra_fields": {"staff_uid": principal.uid, "customer_uid": uid}}
         )
         ordered = [o for o in orders if o.status not in (OrderStatus.DRAFT, OrderStatus.PENDING_PAYMENT)]
         codes = {o.id: o.short_code for o in orders}
         return {
-            "customer": _row(profile) if profile else _row_of_order(orders[0]),
-            "blocked": block.model_dump(mode="json", exclude={"uid"}) if block else None,
+            "customer": _row(profile)
+            if profile
+            else _row_of_order(orders[0])
+            if orders
+            else _row_of_nobody(uid),
+            "blocked": block.model_dump(mode="json", exclude={"uid", "marks"}) if block else None,
             "counts": {
                 "orders": len(ordered),
                 "completed": sum(o.completed_at is not None for o in ordered),
@@ -187,20 +208,41 @@ class People:
             "notices": notices,
         }
 
+    def _marks(self, profile: CustomerProfile | None, orders: Sequence[Order]) -> list[str]:
+        """The account's own number and address; a guest's number is the one they gave with their orders."""
+        own = profile.phone if profile else None
+        return self.blocks.marks(
+            [own] if own else [o.customer_phone for o in orders], [profile.email] if profile else []
+        )
+
     async def set_blocked(self, principal: Principal, uid: str, data: BlockInput) -> dict[str, Any]:
-        """A blocked customer places no new orders. The reason is for the team; the customer is asked to write to us."""
+        """A blocked customer places no new orders, also as a new guest with the same number. The reason is for the team; the
+        customer is asked to write to us. Somebody who may order again has no block left, whichever account it was set on."""
         require(principal, Permission.ORDERS_INTERVENE)
-        if await self.repos.customers.get(uid) is None and not await self.repos.orders.find(
-            where=[("customer_id", "==", uid)], limit=1
-        ):
+        profile, block, orders = await asyncio.gather(
+            self.repos.customers.get(uid),
+            self.repos.blocked_customers.get(uid),
+            self.repos.orders.find(
+                where=[("customer_id", "==", uid)], order_by=[("created_at", "desc")], limit=SHOWN
+            ),
+        )
+        if profile is None and not orders and block is None:
             raise NotFound("Customer not found")
+        marks = self._marks(profile, orders)
         if data.blocked:
             await self.repos.blocked_customers.save(
                 BlockedCustomer(
-                    uid=uid, reason=data.reason, by=principal.uid, by_name=principal.name, at=utcnow()
+                    uid=uid,
+                    reason=data.reason,
+                    by=principal.uid,
+                    by_name=principal.name,
+                    at=utcnow(),
+                    marks=sorted({*marks, *(block.marks if block else ())}),
                 )
             )
         else:
+            for each in await self.blocks.known_by(marks):
+                await self.repos.blocked_customers.delete(each.uid)
             await self.repos.blocked_customers.delete(uid)
         await self.audit.record(
             actor_id=principal.uid,
@@ -294,6 +336,11 @@ def _row(profile: CustomerProfile) -> dict[str, Any]:
         "email": profile.email,
         "since": profile.created_at,
     }
+
+
+def _row_of_nobody(uid: str) -> dict[str, Any]:
+    """All we know is that they are blocked: their account is deleted."""
+    return {"uid": uid, "name": None, "phone": None, "email": None, "since": None}
 
 
 def _row_of_order(order: Order) -> dict[str, Any]:

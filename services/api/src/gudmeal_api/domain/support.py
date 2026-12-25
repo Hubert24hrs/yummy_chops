@@ -4,7 +4,7 @@ person who asked can do with it, and who sees what of it."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from statistics import median
 from typing import Any
@@ -278,6 +278,20 @@ def shop_view(ticket: SupportTicket) -> dict[str, Any]:
 def without_contacts(text: str) -> str:
     """People write their phone number into anything."""
     return _NUMBERS.sub("(number hidden)", _EMAILS.sub("(email hidden)", text))
+
+
+def without_person(names: Iterable[str | None], places: Iterable[str | None]) -> Callable[[str], str]:
+    """Takes somebody out of what others wrote about them: their name and where they live, and every number and address."""
+    words = {word for name in names for word in re.findall(r"\w{3,}", name or "")}
+    doors = {place.strip() for place in places if place and len(place.split()) > 1}
+    known = "|".join(re.escape(k) for k in sorted(words | doors, key=len, reverse=True))
+    about_them = re.compile(rf"(?<!\w)(?:{known})(?!\w)", re.IGNORECASE) if known else None
+
+    def clean(text: str) -> str:
+        text = without_contacts(text)
+        return about_them.sub("(removed)", text) if about_them else text
+
+    return clean
 
 
 def by_urgency(tickets: Iterable[SupportTicket], targets: SupportTargets) -> list[SupportTicket]:

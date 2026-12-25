@@ -59,6 +59,8 @@
   ],
   "fieldOverrides": [
     { "collectionGroup": "quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
+    { "collectionGroup": "parcel_quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
+    { "collectionGroup": "waybill_quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
     { "collectionGroup": "food_items", "fieldPath": "search_keywords", "indexes": [
       { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" } ] },
     { "collectionGroup": "orders", "fieldPath": "lines", "indexes": [] },

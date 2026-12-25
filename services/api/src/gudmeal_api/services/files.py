@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import shutil
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -71,6 +72,8 @@ class FileStore(Protocol):
 
     async def delete(self, path: str) -> None: ...  # one that is not there is already deleted
 
+    async def delete_folder(self, folder: str) -> None: ...  # everything in it
+
 
 class MemoryFileStore:
     def __init__(self) -> None:
@@ -86,6 +89,10 @@ class MemoryFileStore:
 
     async def delete(self, path: str) -> None:
         self.files.pop(path, None)
+
+    async def delete_folder(self, folder: str) -> None:
+        for path in [p for p in self.files if p.startswith(f"{folder}/")]:
+            del self.files[path]
 
 
 class LocalFileStore:
@@ -131,6 +138,9 @@ class LocalFileStore:
 
         await asyncio.to_thread(remove)
 
+    async def delete_folder(self, folder: str) -> None:
+        await asyncio.to_thread(shutil.rmtree, self._file(folder), ignore_errors=True)
+
 
 class GcsFileStore:
     """The project's Cloud Storage bucket (Firebase Storage)."""
@@ -162,6 +172,13 @@ class GcsFileStore:
 
         def remove() -> None:
             if blob.exists():
+                blob.delete()
+
+        await asyncio.to_thread(remove)
+
+    async def delete_folder(self, folder: str) -> None:
+        def remove() -> None:
+            for blob in self.bucket.list_blobs(prefix=f"{folder}/"):
                 blob.delete()
 
         await asyncio.to_thread(remove)

@@ -58,7 +58,7 @@ In the tables: **secret** means that the value never goes into a file of this re
 | `INTERNAL_SHARED_SECRET` | **Secret.** For `shared_secret`, sent as `X-Internal-Token` | none | not used |
 | `INTERNAL_OIDC_AUDIENCE` | For `oidc`: the address the token must be made for | none | `deploy.sh` |
 | `INTERNAL_OIDC_SERVICE_ACCOUNTS` | For `oidc`: who may call, as a JSON list | none | `deploy.sh` |
-| `CODE_PEPPER` | **Secret.** Mixed into pickup, delivery and other one-time codes before they are stored. 32 characters or more | a placeholder for this computer | secret `api-code-pepper` |
+| `CODE_PEPPER` | **Secret.** The key of the marks by which a block knows a customer's number and e-mail address (ADR-0042). 32 characters or more. With another value older blocks no longer know the numbers, only the accounts | a placeholder for this computer | secret `api-code-pepper` |
 
 `FIREBASE_AUTH_EMULATOR_HOST`, `FIRESTORE_EMULATOR_HOST`, `FIREBASE_STORAGE_EMULATOR_HOST` and `STORAGE_EMULATOR_HOST` send
 Google's libraries to pretend services on this computer. An API online does not start when one of them is set: they accept

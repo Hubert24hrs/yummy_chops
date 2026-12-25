@@ -65,7 +65,7 @@ from ..payments.base import (
 )
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
-from .blocks import ensure_may_order
+from .blocks import Blocks
 
 logger = logging.getLogger(__name__)
 REUSE_WINDOW = timedelta(minutes=25)
@@ -222,6 +222,7 @@ class PaymentService:
         audit: AuditLog,
         relay: OutboxRelay,
         repos: Repositories,
+        blocks: Blocks,
         providers: Mapping[str, PaymentProvider],
         default_provider: str,
         callback_url: str | Callable[[], str],
@@ -235,6 +236,7 @@ class PaymentService:
         self.audit = audit
         self.relay = relay
         self.repos = repos
+        self.blocks = blocks
         self.providers = dict(providers)
         self.default_provider = default_provider
         self.failover_provider = failover_provider
@@ -447,7 +449,7 @@ class PaymentService:
         """Start a gateway checkout, failing over to the next gateway when one cannot start it. A `split` is used only
         by gateways that can split (the backup gateway takes the whole payment; the business is paid out later).
         A `guard` runs in the transaction that records the checkout and may refuse it."""
-        await ensure_may_order(self.repos, customer_id)
+        await self.blocks.ensure_may_order(customer_id, phones=[principal.phone], emails=[principal.email])
         email = self.payer_email(principal)
         last_error: PaymentProviderError | None = None
         for attempt, name in enumerate(names):
@@ -2342,6 +2344,38 @@ class PaymentService:
                 .limit(limit)
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
+
+    async def forget(self, payer: str, clean: Callable[[str], str]) -> None:
+        """Somebody deleted their account: what was written about their refunds loses them. The amounts, the dates and who
+        decided stay."""
+        async with self.db.transaction() as s:
+            rows = await s.scalars(
+                select(RefundRecord)
+                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                .where(PaymentRecord.customer_id == payer)
+                .with_for_update(of=RefundRecord)
+            )
+            for refund in rows:
+                label = IN_WORDS.get(refund.reason_code or "", "Refund")  # type: ignore[call-overload]
+                refund.reason = label if refund.requested_by == "customer" else clean(refund.reason)
+                refund.decision_note = clean(refund.decision_note) if refund.decision_note else None
+                refund.provider_note = clean(refund.provider_note) if refund.provider_note else None
+
+    async def checkout_open(self, payer: str, since: datetime) -> bool:
+        """Whether somebody opened a payment page lately that may still bring money: for a share of a group order, or Plus.
+        (An order's own is seen on the order.)"""
+        async with self.db.session() as s:
+            found = await s.scalar(
+                select(PaymentRecord.id)
+                .where(
+                    PaymentRecord.customer_id == payer,
+                    PaymentRecord.purpose.in_(("group_share", "plus")),
+                    PaymentRecord.status.in_(("initialized", "pending")),
+                    PaymentRecord.created_at > since,
+                )
+                .limit(1)
+            )
+        return found is not None
 
     async def refunds_of_tickets(self, ticket_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
         """The refunds that support tickets led to, with who had paid and how."""

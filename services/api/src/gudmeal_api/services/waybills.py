@@ -66,7 +66,6 @@ from ..errors import (
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
-from .blocks import ensure_may_order
 from .infra import TaskQueue
 from .notices import Notifier
 from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
@@ -453,7 +452,8 @@ class WaybillService:
         quote = await self.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.orders.get(quote.order_id)
-        await ensure_may_order(self.repos, principal.uid)
+        phone = principal.phone or quote.details.sender.phone
+        await self.orders.blocks.ensure_may_order(principal.uid, phones=[phone], emails=[principal.email])
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")

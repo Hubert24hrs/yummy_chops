@@ -7,6 +7,9 @@ import logging
 import pytest
 from test_money_fixes import refunds
 from test_refund_journeys import ask, decide
+from test_services_and_parcels import DROPOFF_VI, PICKUP, parcel_quote
+from test_waybills import SENDER
+from test_waybills import quote as waybill_quote
 
 from conftest import PRINCIPALS, auth, idem
 
@@ -143,6 +146,84 @@ async def test_who_may_block(flow, client):
     await flow.order()
     assert (await block(client, uid, True, who="support")).status_code == 403
     assert (await block(client, uid, True, reason="  ")).status_code == 422
+
+
+async def test_a_block_knows_a_new_guest_by_their_number(flow, client):
+    """Whoever signs out is a new guest: another account, but the same number at the door."""
+    await flow.order()
+    assert (await block(client, PRINCIPALS["customer"].uid, True)).status_code == 200
+
+    async def tries(url: str, quote: dict, **more):
+        headers = {**auth("customer2"), **idem()}  # Bayo has no number on the account
+        return await client.post(url, json={"quote_id": quote["id"], **more}, headers=headers)
+
+    quote = await flow.quote("customer2")
+    r = await tries("/v1/orders", quote, channel="web", contact_phone="0801 111 1111")
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "account_blocked"), r.text
+    blocked = {"phone": "08011111111"}
+    package = await parcel_quote(client, "customer2", pickup={**PICKUP, **blocked})
+    assert (await tries("/v1/parcels", package)).status_code == 403
+    interstate = await waybill_quote(client, who="customer2", sender={**SENDER, **blocked})
+    assert (await tries("/v1/waybills", interstate)).status_code == 403
+    # Somebody else's number is theirs, and a package may go to whom we have blocked.
+    r = await tries("/v1/orders", quote, channel="web", contact_phone="0805 000 1111")
+    assert r.status_code == 201, r.text
+    package = await parcel_quote(
+        client, "customer2", pickup={**PICKUP, "phone": "08050001111"}, dropoff={**DROPOFF_VI, **blocked}
+    )
+    assert (await tries("/v1/parcels", package)).status_code == 201
+
+
+async def test_a_block_outlives_the_account_without_a_name(flow, client, container):
+    uid = PRINCIPALS["customer"].uid
+    await flow.order()
+    await container.repos.orders.update(
+        (await container.repos.orders.find())[0].id, {"status": "cancelled", "cancelled_at": None}
+    )
+    await client.get("/v1/me/profile", headers=auth("customer"))
+    r = await block(client, uid, True, reason="Ada Obi, 0801 111 1111, five false claims")
+    assert r.status_code == 200 and "marks" not in r.text
+    r = await client.delete("/v1/me", headers=auth("customer"))
+    assert r.status_code == 200, r.text
+
+    kept = await container.repos.blocked_customers.get(uid)
+    assert kept.reason == "(removed) (removed), (number hidden), five false claims"
+    assert len(kept.marks) == 2 and not [m for m in kept.marks if "801" in m and "111" in m]
+    # Our team finds it by the number or the address that somebody writes to us with, and nothing else about them.
+    nobody = {"uid": uid, "name": None, "phone": None, "email": None, "since": None, "blocked": True}
+    assert await look(client, "0801 111 1111") == [nobody]
+    assert await look(client, "ADA@example.com") == [nobody]
+    page = (await client.get(f"/v1/admin/customers/{uid}", headers=auth("support"))).json()
+    assert page["blocked"]["reason"] == kept.reason and "marks" not in str(page)
+
+    # The same person, back with a new account.
+    quote = await flow.quote("customer2")
+    body = {"quote_id": quote["id"], "channel": "web"}
+    assert (
+        await client.post("/v1/orders", json=body, headers={**auth("customer2"), **idem()})
+    ).status_code == 403
+    r = await block(client, uid, False, reason="It was somebody else")
+    assert r.status_code == 200, r.text
+    assert await look(client, "0801 111 1111") == []
+    assert (
+        await client.post("/v1/orders", json=body, headers={**auth("customer2"), **idem()})
+    ).status_code == 201
+
+
+async def test_a_block_is_seen_and_lifted_on_the_new_account_too(flow, client, container):
+    await flow.order()
+    await block(client, PRINCIPALS["customer"].uid, True)
+    new = PRINCIPALS["customer3"].uid
+    await client.get("/v1/me/profile", headers=auth("customer3"))
+    await container.repos.customers.update(new, {"phone": "+2348011111111"})
+    assert {r["uid"]: r["blocked"] for r in await look(client, "08011111111")} == {
+        PRINCIPALS["customer"].uid: True,
+        new: True,
+    }
+    page = (await client.get(f"/v1/admin/customers/{new}", headers=auth("support"))).json()
+    assert page["blocked"]["reason"] == "Three false claims", "our team sees why they cannot order"
+    assert (await block(client, new, False, reason="Cleared up")).json()["blocked"] is None
+    assert [r["blocked"] for r in await look(client, "08011111111")] == [False, False]
 
 
 # ================================================================================================ the team

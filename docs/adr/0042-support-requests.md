@@ -48,13 +48,20 @@ searched for is sent as a body, because request addresses are logged. Who opened
 goes on, and they can write to us. The reason stays with the team, and the audit log has who did it. The block is kept apart from the
 profile, which its owner can read and change.
 
+Whoever signs out is a new guest (ADR-0032), so a block also knows the account's phone number and e-mail address, or the numbers a
+guest gave with their orders. They are kept as marks (an HMAC with `CODE_PEPPER`): two can be compared, none can be read back. An order
+is refused when the account, or the number given for the door or for the sender of a package, has such a mark; a package may be sent to
+somebody we have blocked. The block outlives a deleted account, without the name. Our team finds it by searching for the number, and
+lifting it on one account lifts it for the number.
+
 **9. The team's own page.** An administrator finds somebody by the address of their account and gives or takes roles on our team; what the
 person is as a rider or at a shop stays. An address nobody has confirmed gets no role. A role that is taken away signs the person out.
 The first administrator still comes from `scripts/staff_roles.py`, and is on the list once they have opened the Command Centre.
 
 ## Consequences
 
-- Deleting an account also deletes the photos of its requests and hides names, numbers and addresses in the texts (ADR-0035).
+- Deleting an account also removes what the person wrote in its requests, with the photos. Our answers and the shop's stay, without
+  the names, numbers and streets we know of (ADR-0035).
 - Old requests get their reference from their id; their one answer is shown as a message.
 - New Firestore indexes for `support_tickets` have to be there before the server that uses them.
 - Names are searched by the beginnings of their words, which are kept next to the name. A profile from before is found by name once its
