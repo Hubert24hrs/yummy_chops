@@ -156,6 +156,16 @@ Future<List<RiderTrip>> tripsOrNone(GudMealApi api) async {
   }
 }
 
+/// For what its page asks for again every few seconds anyway. Riverpod would first try ten times by itself, and only
+/// then say what is wrong to whoever waits for the answer.
+Duration? failAtOnce(int tries, Object error) => null;
+
+/// Asks the server again, unless its last answer is still on the way: on a slow connection the rider would otherwise
+/// never see one, nor hear that there is no connection.
+void askAgain<T>(WidgetRef ref, FutureProvider<T> provider) {
+  if (!ref.read(provider).isLoading) ref.invalidate(provider);
+}
+
 /// Opens a link outside the app (Google Maps, the dialer, WhatsApp). Replaced in tests.
 typedef UrlOpener = Future<bool> Function(Uri uri);
 final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));

@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../account.dart';
+import '../job_widgets.dart';
 import '../notices.dart';
 import '../providers.dart';
 import '../safety.dart';
+import '../saved_steps.dart';
 import 'kyc_screen.dart';
 import 'trip_screen.dart';
 
@@ -31,9 +33,9 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     super.initState();
     // Offers expire in ~45 s, so look often. A phone that is told by Google looks at once (see `RiderNoticeDesk`).
     _poll = Timer.periodic(const Duration(seconds: 5), (_) {
-      ref.invalidate(offersProvider);
-      ref.invalidate(activeDeliveriesProvider);
-      ref.invalidate(riderTripsProvider);
+      askAgain(ref, offersProvider);
+      askAgain(ref, activeDeliveriesProvider);
+      askAgain(ref, riderTripsProvider);
     });
     // App reopened while still online: resume sharing the position.
     ref.listenManual(riderProfileProvider, (_, next) {
@@ -57,6 +59,14 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
         _activeCount = count;
       }
     }, fireImmediately: true);
+    // A customer's code that waited for a connection was right. The trip says so itself while it is open.
+    ref.listenManual(savedStepsProvider, (before, after) {
+      final sent = before?.waiting.where((s) => s.saved && s.kind == StepKind.deliver && after.delivered(s.orderId));
+      if (sent == null || sent.isEmpty || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('#${sent.first.orderCode} is delivered. Well done!')));
+    });
   }
 
   @override
@@ -99,12 +109,16 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   /// The rider is signed out even when the server cannot be told (no connection).
   Future<void> _signOut() async {
     final auth = ref.read(authRepositoryProvider);
-    if (_delivering) {
+    final unsent = ref.read(savedStepsProvider).waiting.isNotEmpty;
+    if (_delivering || unsent) {
       final leave = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Sign out now?'),
-          content: const Text('You still have a delivery to finish. If you sign out, the customer can no longer see where you are.'),
+          content: Text([
+            if (_delivering) 'You still have a delivery to finish. If you sign out, the customer can no longer see where you are.',
+            if (unsent) 'Something you tapped has not been sent yet. We send it when you sign in again on this phone.',
+          ].join('\n\n')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Sign out')),
             FilledButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Stay signed in')),
@@ -132,6 +146,21 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     if (mounted) setState(() => _message = message);
   }
 
+  /// Everything on this page, again.
+  Future<void> _reload() async {
+    ref.invalidate(riderKycProvider);
+    ref.invalidate(riderProfileProvider);
+    ref.invalidate(earningsProvider);
+    ref.invalidate(offersProvider);
+    ref.invalidate(activeDeliveriesProvider);
+    ref.invalidate(riderTripsProvider);
+    try {
+      await ref.read(activeDeliveriesProvider.future).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // The page says what is wrong, and goes on trying by itself.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(riderProfileProvider);
@@ -146,6 +175,10 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     final offerList = offers.value ?? const <DeliveryOffer>[];
     final activeList = active.value ?? const <Order>[];
     final jobs = activeJobs(activeList, ref.watch(riderTripsProvider).value ?? const <RiderTrip>[]);
+    final steps = ref.watch(savedStepsProvider);
+    final newcomer = switch (profile.error) { ApiException(status: 403 || 404) => p == null, _ => false };
+    // Without a connection it is the same for everything on this page: said once.
+    final failed = newcomer ? null : [profile, offers, active].where((answer) => answer.hasError).firstOrNull?.error;
 
     return Scaffold(
       appBar: AppBar(
@@ -173,20 +206,13 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: theme.colorScheme.error,
-        foregroundColor: Colors.white,
+        foregroundColor: theme.colorScheme.onError,
         onPressed: () => raiseEmergency(context, ref),
         icon: const Icon(Icons.sos_rounded),
         label: const Text('Emergency'),
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(riderKycProvider);
-          ref.invalidate(riderProfileProvider);
-          ref.invalidate(earningsProvider);
-          ref.invalidate(offersProvider);
-          ref.invalidate(activeDeliveriesProvider);
-          ref.invalidate(riderTripsProvider);
-        },
+        onRefresh: _reload,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 96), children: [
           // New riders: their KYC comes first; the team's verification lets them go online (the Verified badge).
           if (kyc != null && !verified)
@@ -194,23 +220,21 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
               padding: const EdgeInsets.only(bottom: 8),
               child: KycStatusCard(kyc: kyc, onTap: () => context.push('/kyc')),
             ),
-          profile.when(
-            loading: () => const LinearProgressIndicator(),
-            error: (e, _) => e is ApiException && (e.status == 403 || e.status == 404)
-                ? Card(
-                    key: const ValueKey('not-a-rider'),
-                    child: ListTile(
-                      leading: const Icon(Icons.two_wheeler_rounded),
-                      title: const Text('This account is not a rider yet'),
-                      subtitle: const Text('Sign up as a rider, then send a photo of your ID card.'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => context.push('/sign-up'),
-                    ),
-                  )
-                : Text('$e'),
-            data: (p) => _StatusCard(
-                profile: p, reporter: reporter, sharing: !_declined, onChanged: p.status == 'active' ? _setOnline : null),
-          ),
+          if (p != null)
+            _StatusCard(profile: p, reporter: reporter, sharing: !_declined, onChanged: p.status == 'active' ? _setOnline : null)
+          else if (newcomer)
+            Card(
+              key: const ValueKey('not-a-rider'),
+              child: ListTile(
+                leading: const Icon(Icons.two_wheeler_rounded),
+                title: const Text('This account is not a rider yet'),
+                subtitle: const Text('Sign up as a rider, then send a photo of your ID card.'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/sign-up'),
+              ),
+            )
+          else if (!profile.hasError)
+            const LinearProgressIndicator(),
           if (_message != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!, style: TextStyle(color: theme.colorScheme.error))),
           if (p != null) const NoticesOffCard(),
@@ -221,16 +245,25 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
             _SectionTitle('New offers', count: offerList.length),
             for (final offer in offerList) OfferCard(offer: offer),
           ],
-          if (offers.hasError) Text('${offers.error}', style: TextStyle(color: theme.colorScheme.error)),
+          // Below the offers: "Accept" must not move away under the rider's finger. With something to show already it is
+          // only a line: the page looks again by itself.
+          if (failed != null)
+            p != null && active.hasValue
+                ? JobLine(icon: Icons.wifi_off_rounded, text: '$failed', news: true)
+                : LoadError(failed, onRetry: _reload),
           const SizedBox(height: 20),
           _SectionTitle('Active deliveries', count: jobs.length),
-          if (active.hasError) Text('${active.error}', style: TextStyle(color: theme.colorScheme.error)),
-          if (jobs.isEmpty)
+          for (final no in steps.unread)
+            if (!no.isOver(ready: activeList.any((o) => o.id == no.orderId && o.ready == true))) RefusalCard(no),
+          _WaitingToBeSent(steps),
+          if (jobs.isEmpty && (active.hasValue || newcomer))
             const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text('No active deliveries'))
+          else if (jobs.isEmpty && !active.hasError)
+            const LinearProgressIndicator()
           else
             for (final job in jobs)
               if (job.trip != null)
-                TripCard(trip: job.trip!)
+                TripCard(trip: job.trip!, steps: steps)
               else
                 Card(
                   child: ListTile(
@@ -241,12 +274,11 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
                     onTap: () => context.push('/deliveries/${job.order!.id}'),
                   ),
                 ),
-          if (offerList.isEmpty) ...[
+          if (offerList.isEmpty && p != null) ...[
             const SizedBox(height: 16),
             ValueListenableBuilder(
               valueListenable: ref.watch(phoneNoticesProvider).allowed,
-              builder: (_, rings, _) =>
-                  _WaitingCard(online: p?.isOnline ?? false, busy: activeList.isNotEmpty, rings: rings ?? false),
+              builder: (_, rings, _) => _WaitingCard(online: p.isOnline, busy: activeList.isNotEmpty, rings: rings ?? false),
             ),
           ],
         ]),
@@ -309,6 +341,26 @@ class _OfferCardState extends ConsumerState<OfferCard> {
     super.dispose();
   }
 
+  /// With a reason, in one tap, or without one. The card can leave the dashboard while the rider chooses (the offer ran
+  /// out), so what this needs is taken before.
+  Future<void> _decline() async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final id = widget.offer.id;
+    setState(() => _busy = true);
+    unawaited(container.read(offerBellProvider).silence());
+    final why = await askWhyNot(context);
+    if (why != null) {
+      try {
+        await container.read(apiProvider).declineOffer(id, null, code: why.isEmpty ? null : why);
+      } on ApiException catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      container.invalidate(offersProvider);
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final o = widget.offer;
@@ -353,6 +405,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
                 onPressed: expired || _busy
                     ? null
                     : () async {
+                        if (_busy) return; // two quick presses: the second can come before this is drawn as busy
                         // Taken before the request: the dashboard's poll can drop this offer (it was just
                         // accepted) and remove this card while the request runs, and the rider must still get
                         // to the trip.
@@ -378,23 +431,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
             ),
             const SizedBox(width: 8),
             OutlinedButton(
-              onPressed: expired || _busy
-                  ? null
-                  : () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      setState(() => _busy = true);
-                      unawaited(ref.read(offerBellProvider).silence());
-                      try {
-                        await ref.read(apiProvider).declineOffer(o.id, 'Declined in app');
-                      } on ApiException catch (e) {
-                        messenger.showSnackBar(SnackBar(content: Text(e.message)));
-                      } finally {
-                        if (mounted) {
-                          setState(() => _busy = false);
-                          ref.invalidate(offersProvider);
-                        }
-                      }
-                    },
+              onPressed: expired || _busy ? null : _decline,
               child: const Text('Decline'),
             ),
           ]),
@@ -423,18 +460,21 @@ List<ActiveJob> activeJobs(List<Order> orders, List<RiderTrip> trips) {
 
 /// A trip on the dashboard: where to go next, how many stops and how long it takes. Opens the trip screen.
 class TripCard extends StatelessWidget {
-  const TripCard({super.key, required this.trip});
+  const TripCard({super.key, required this.trip, this.steps = const SavedSteps()});
   final RiderTrip trip;
+
+  /// What the rider has done and the plan does not know yet.
+  final SavedSteps steps;
 
   @override
   Widget build(BuildContext context) {
-    final next = trip.nextStop < trip.stops.length ? trip.stops[trip.nextStop] : null;
+    final next = nextStopOf(trip, steps);
     final title = next == null
         ? 'Trip ${trip.tripId}'
         : next.isPickup
             ? 'Next: pick up at ${next.name}'
             : 'Next: deliver to ${next.name}';
-    final left = trip.stops.where((s) => !s.done).length;
+    final left = trip.stops.where((s) => isOpen(s, steps)).length;
     return Card(
       key: ValueKey('trip-${trip.tripId}'),
       child: ListTile(
@@ -448,6 +488,39 @@ class TripCard extends StatelessWidget {
         ].join(' · ')),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => context.push('/trips/${Uri.encodeComponent(trip.tripId)}'),
+      ),
+    );
+  }
+}
+
+/// What the rider tapped without a connection. It goes out by itself; until the server has answered it is not done.
+class _WaitingToBeSent extends StatelessWidget {
+  const _WaitingToBeSent(this.steps);
+  final SavedSteps steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final orders = <String, List<RiderStep>>{};
+    for (final step in steps.waiting) {
+      if (step.saved) (orders[step.orderId] ??= []).add(step);
+    }
+    if (orders.isEmpty) return const SizedBox.shrink();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Waiting to be sent', style: TextStyle(fontWeight: FontWeight.w800)),
+          for (final mine in orders.values) ...[
+            const SizedBox(height: 6),
+            Text('#${mine.first.orderCode} · ${mine.map((step) => switch (step.kind) {
+                  StepKind.pickup => 'Picked up',
+                  StepKind.inTransit => 'On the way',
+                  StepKind.deliver => 'Delivery code',
+                }).join(', ')}'),
+            SavedLine(steps.line(mine.first)),
+          ],
+        ]),
       ),
     );
   }
@@ -505,12 +578,18 @@ class _StatusCard extends StatelessWidget {
             Switch(value: online, onChanged: onChanged),
           ]),
           const SizedBox(height: 10),
-          Row(children: [
-            Icon(reporter.active && !reporter.lost ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
-            const SizedBox(width: 6),
-            Expanded(child: Text(location, style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
-            Text('${profile.vehicle} · ★ ${profile.rating.toStringAsFixed(1)}', style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
-          ]),
+          // Side by side, or below each other where there is no room for that (large letters).
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, runSpacing: 4, children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(reporter.active && !reporter.lost ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
+                const SizedBox(width: 6),
+                Flexible(child: Text(location, style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
+              ]),
+              Text('${profile.vehicle} · ★ ${profile.rating.toStringAsFixed(1)}', style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
+            ]),
+          ),
         ]),
       ),
     );
@@ -542,7 +621,7 @@ class _Stats extends StatelessWidget {
       ]),
       const SizedBox(height: 10),
       Row(children: [
-        tile(Icons.check_circle_rounded, '${profile?.completedDeliveries ?? e?.deliveriesCompleted ?? 0}', 'Deliveries done'),
+        tile(Icons.check_circle_rounded, '${profile?.completedDeliveries ?? e?.deliveriesCompleted ?? '…'}', 'Deliveries done'),
         const SizedBox(width: 10),
         tile(Icons.star_rounded, profile == null ? '…' : profile!.rating.toStringAsFixed(2), 'Your rating'),
       ]),
@@ -589,7 +668,7 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(children: [
-        Text(text, style: theme.textTheme.titleLarge),
+        Flexible(child: Text(text, style: theme.textTheme.titleLarge)),
         if (count > 0) ...[
           const SizedBox(width: 8),
           Container(

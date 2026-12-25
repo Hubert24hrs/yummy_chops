@@ -8,6 +8,8 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import 'app.dart';
 import 'providers.dart';
+import 'saved_steps.dart';
+import 'step_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -41,6 +43,7 @@ Future<void> main() async {
         configProvider.overrideWithValue(config),
         authRepositoryProvider.overrideWithValue(auth),
         phoneNoticesProvider.overrideWithValue(notices),
+        stepStoreProvider.overrideWithValue(phoneStepStore()),
       ],
       child: const RiderApp(),
     ),

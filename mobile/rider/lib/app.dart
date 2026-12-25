@@ -7,6 +7,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import 'notices.dart';
 import 'providers.dart';
+import 'saved_steps.dart';
 import 'screens/earnings_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/kyc_screen.dart';
@@ -67,6 +68,7 @@ class RiderApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(noticeDeskProvider);
+    ref.watch(savedStepsProvider.notifier); // sends what was tapped without a connection, on whatever page the app opens
     return MaterialApp.router(
       title: 'Yummy Chops Rider',
       debugShowCheckedModeBanner: false,

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_rider/job_widgets.dart';
 import 'package:gud_meal_rider/providers.dart';
 import 'package:gud_meal_rider/screens/delivery_screen.dart';
 import 'package:gud_meal_rider/screens/home_screen.dart';
@@ -463,7 +464,7 @@ class _DeliveryApi extends GudMealApi {
   Future<List<Order>> activeDeliveries() async => [onTheWay];
 
   @override
-  Future<Order> deliver(String orderId, String code) async {
+  Future<Order> deliver(String orderId, String code, {DateTime? at}) async {
     delivered.add((orderId, code));
     return onTheWay.copyWith(status: 'delivered');
   }
@@ -506,6 +507,7 @@ void hubLegTests() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('Interstate · to the hub · small'), findsOneWidget);
+    expect(find.text('Start trip to the hub'), findsOneWidget);
     expect(find.byKey(const ValueKey('hub-handover')), findsOneWidget);
     expect(find.byType(DeliveryCodeForm), findsNothing);
   });
