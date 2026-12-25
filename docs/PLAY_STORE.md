@@ -113,13 +113,14 @@ shop and the rider of an order.
 | Address | Collected: delivery addresses | Collected: the home address given when signing up |
 | Other info | Not collected | Collected: which ID card it is, vehicle |
 | Approximate and precise location | Collected only when the customer taps "Use my location"; optional | Collected while online or on a delivery; needed for the job |
-| User payment info | Not collected: cards are typed on Paystack's page, which the app only shows | Collected: the bank account for withdrawals |
+| User payment info | Collected: a bank account, only when a refund needs one (it goes to Paystack; we keep the bank's name and the last four digits). Cards are typed on Paystack's page, which the app only shows | Collected: the bank account for withdrawals |
 | Purchase history | Collected: orders | Not collected |
 | Other financial info | Collected: points | Collected: earnings |
 | Health info | Collected: allergies and diet; optional | Not collected |
-| Other in-app messages | Collected: chats with Yummy, support messages | Collected: support messages, emergency alerts |
-| Photos, Files and docs | Not collected | Collected: a photo of one ID card |
+| Other in-app messages | Collected: chats with Yummy, support messages | Collected: support messages, reports about a delivery, emergency alerts |
+| Photos | Collected: up to four photos in a request for help; optional | Collected: one ID card (needed); a photo at the door and photos in a request for help (optional) |
 | Other user-generated content | Collected: reviews; optional | Not collected |
+| Other actions | Collected: favourite shops; optional | Collected: jobs taken, declined and given back |
 | Voice or sound recordings | Not collected: the phone turns speech into text | Not collected |
 | Diagnostics | Collected: the error when a phone cannot register for notifications | the same |
 | Device or other IDs | Collected: the Firebase installation ID, the address notifications are sent to. Kept with the account until the person signs out, turns notifications off (noticed when the app is next opened) or deletes the account | the same |
