@@ -2,6 +2,7 @@
 what with an order."""
 
 from datetime import UTC, datetime, timedelta
+from typing import get_args
 
 import pytest
 
@@ -20,7 +21,7 @@ from gudmeal_api.domain.models import (
 )
 from gudmeal_api.domain.operations import OperationsConfig, with_defaults
 from gudmeal_api.domain.order_state import ActorType, OrderStatus, can_transition
-from gudmeal_api.domain.rider_reasons import REPORTS, in_words
+from gudmeal_api.domain.rider_reasons import ReportKind, in_words, words_for
 from gudmeal_api.domain.times import (
     arrives_with_rider,
     arrives_without_rider,
@@ -386,12 +387,21 @@ def test_the_history_reads_like_a_story():
         assert wording.event_text(event(status, S.DRAFT), o), status
 
 
-@pytest.mark.parametrize("report", REPORTS.values())
-def test_every_report_tells_the_rider_what_to_do(report):
+@pytest.mark.parametrize("kind", get_args(ReportKind))
+@pytest.mark.parametrize("collected", [False, True])
+@pytest.mark.parametrize("what", ["order", "package", "waybill"])
+def test_every_report_tells_the_rider_what_to_do(kind, collected, what):
+    report = words_for(kind, collected=collected, package=what == "package", waybill=what == "waybill")
     assert report.title and report.next_step
     for words in (report.customer, report.shop):
         if words:
             assert "{" not in words[1].format(rider="Tunde", code="ABC123")
+    if what != "order" and kind in ("customer_unreachable", "wrong_address", "customer_refused"):
+        said = " ".join((report.title, report.next_step, *(report.customer or ())))
+        assert "customer" not in said and "order" not in said  # there is a sender and a recipient
+    if what == "waybill":  # nobody is told but our team, so nothing else is claimed
+        assert report.customer is None
+        assert "We asked" not in report.next_step and "We sent" not in report.next_step
 
 
 def test_a_reason_is_what_was_chosen_and_what_was_typed():

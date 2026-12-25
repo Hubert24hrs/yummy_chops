@@ -462,6 +462,45 @@ async def test_an_order_that_never_came(flow, client, container):
     assert (r.status_code, r.json()["status"]) == (200, "completed"), r.text
 
 
+async def test_saying_twice_that_it_never_came(flow, client):
+    """The answer to the first tap was lost, or our team had stopped the order before."""
+
+    async def never_came(order_id: str, words: str = "") -> None:
+        r = await client.post(
+            f"/v1/orders/{order_id}/dispute", json={"reason": words}, headers=auth("customer")
+        )
+        assert (r.status_code, r.json()["status"]) == (200, "disputed"), r.text
+
+    async def about(order_id: str) -> list[dict]:
+        mine = (await client.get(MINE, headers=auth("customer"))).json()
+        return [await seen(client, t) for t in mine if t["order_id"] == order_id]
+
+    first = (await flow.paid_order())["id"]
+    await flow.deliver(first)
+    for words in ("Nobody came", "Nobody came", "", "I was at home all evening"):
+        await never_came(first, words)
+    [ticket] = await about(first)
+    assert ticket["description"] == "Nobody came"
+    assert [m["text"] for m in ticket["messages"]] == ["I was at home all evening"]
+
+    second = (await flow.paid_order())["id"]
+    await flow.deliver(second)
+    r = await client.post(
+        f"/v1/admin/orders/{second}/transition",
+        json={"to": "disputed", "reason": "The photo shows another door"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    assert await about(second) == []
+    await never_came(second)
+    [ticket] = await about(second)
+    assert ticket["category"] == "not_received" and ticket["description"] == "It never came"
+    # Answered, the order is still under review, and they say it again: that must reach us too.
+    await answer(client, ticket, status="resolved", resolution="Your neighbour has it")
+    await never_came(second, "My neighbour has nothing")
+    assert [t["status"] for t in await about(second)] == ["open", "resolved"]
+
+
 async def test_a_refund_that_finance_refuses_opens_its_ticket_again(flow, client, container):
     order = await flow.paid_order()
     await flow.deliver(order["id"])

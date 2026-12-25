@@ -743,25 +743,51 @@ class SupportService:
                 logger.exception("ticket not passed on", extra={"extra_fields": {"ticket_id": ticket.id}})
         return {"tickets_passed_on": passed_on}
 
+    async def never_came(self, principal: Principal, order_id: str, words: str) -> Order:
+        """A customer says that an order did not arrive. It goes under review, which makes the request. When it is under
+        review already, because they pressed twice or our team was quicker, their words still have to reach us."""
+        try:
+            return await self.orders.dispute(principal, order_id, words or IN_WORDS["not_received"])
+        except InvalidTransition:
+            order = await self.orders.get(order_id)
+            if order.status != OrderStatus.DISPUTED or order.is_leg:
+                raise
+        step = await self.orders.last_step(order_id, OrderStatus.DISPUTED)
+        await self._never_came(order, words, step.id if step else order_id, again=True)
+        return order
+
     async def on_order_disputed(self, payload: Mapping[str, Any]) -> None:
         """A customer says that an order never came: it waits for us, so it is a request like any other. Our team finds it on
         its list, and the customer can add to it and sees what becomes of it."""
         if payload.get("actor_type") != ActorType.CUSTOMER.value:
             return
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None:
-            return
-        theirs = await self._of(order.customer_id)
-        if any(is_active(t) and (t.order_id, t.category) == (order.id, "not_received") for t in theirs):
-            return
-        words = str((payload.get("metadata") or {}).get("reason") or "").strip()
+        if order is not None:
+            words = str((payload.get("metadata") or {}).get("reason") or "")
+            await self._never_came(order, words, str(payload["event_id"]))
+
+    async def _never_came(self, order: Order, words: str, step_id: str, *, again: bool = False) -> None:
+        """One request for each time that an order goes under review: the event, or their tap, can come twice. What they
+        say while we look into it is added to the request. `again`: they say it about an order that is under review."""
+        words = words.strip()
+        about = [
+            t
+            for t in await self._of(order.customer_id)
+            if (t.order_id, t.category) == (order.id, "not_received")
+        ]
+        for ticket in about:
+            if is_active(ticket):
+                await self._change(ticket.id, lambda t, now: _more_words(t, words, now))
+                return
+        if again and any(t.id == step_id for t in about):  # we answered, and it is still not there
+            step_id = f"{step_id}-{len(about) + 1}"
         ticket = _new(
             order.customer_id,
             utcnow(),
             role="customer",
             name=order.customer_name,
             order=order,
-            id=str(payload["event_id"]),  # the event can come twice
+            id=step_id,
             restaurant_id=None if order.is_parcel or order.is_waybill else order.restaurant_id,
             restaurant_name=None if order.is_parcel or order.is_waybill else order.restaurant_name,
             category="not_received",
@@ -1030,6 +1056,16 @@ class SupportService:
 
 
 # ---- small pieces ---------------------------------------------------------------------------------------------
+
+
+def _more_words(ticket: SupportTicket, words: str, now: datetime) -> dict[str, Any]:
+    known = {ticket.description, *(m.text for m in ticket.messages)}
+    if not words or words in known or len(ticket.messages) >= MESSAGES_PER_TICKET:
+        return {}
+    return {
+        "messages": [*said(ticket), TicketMessage(at=now, sender=ticket.opened_by_role, text=words)],
+        "waits_since": waiting_since(ticket) or now,
+    }
 
 
 def _new(

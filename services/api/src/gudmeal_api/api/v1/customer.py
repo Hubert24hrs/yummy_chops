@@ -376,11 +376,14 @@ async def order_tracking(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
     if tracking.get("rider_id") != order.rider_id:
         tracking = {}  # of a rider who does not bring it any more
     underway = order.status.value in LIVE_STATUSES
-    # Counted down between two positions, so that it says the same as the time of arrival.
-    arrives_at = tracking.get("arrives_at") if underway else None
-    minutes = tracking.get("eta_minutes") if underway else None
+    # Counted down between two positions, so that it says the same as the time of arrival. Without news of the rider for
+    # some minutes nobody knows: "1 minute" for a quarter of an hour would not be true.
+    now, seen = datetime.now(UTC), tracking.get("updated_at")
+    fresh = seen is not None and (now - seen).total_seconds() <= c.dispatch.cfg.max_location_age_seconds
+    arrives_at = tracking.get("arrives_at") if underway and fresh else None
+    minutes = tracking.get("eta_minutes") if underway and fresh else None
     if arrives_at is not None:
-        minutes = max(1, round((arrives_at - datetime.now(UTC)).total_seconds() / 60))
+        minutes = max(1, round((arrives_at - now).total_seconds() / 60))
     # A shop sees how the delivery is going, but not where the rider is or the customer's exact pin (ADR-0028). A rider
     # knows people's doors only as long as they are on their way there.
     sees_map = (
@@ -470,9 +473,8 @@ async def cancel_order(
 async def dispute_order(
     order_id: str, data: ReasonInput, c: Ctr, principal: CurrentPrincipal
 ) -> dict[str, Any]:
-    return order_view(
-        await c.orders.dispute(principal, order_id, data.reason or "Customer dispute"), principal
-    )
+    """It never came. The order goes under review, and a request with their words is opened by itself."""
+    return order_view(await c.support.never_came(principal, order_id, data.reason or ""), principal)
 
 
 @router.get("/orders/{order_id}/photo")

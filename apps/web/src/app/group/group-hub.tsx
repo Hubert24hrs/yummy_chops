@@ -56,7 +56,7 @@ export function GroupHub() {
                   <Users className="size-5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
                     <span className="block font-bold">{g.restaurant.name}</span>
-                    <span className="block text-sm text-muted">{groupStatusLabel(g)} · {g.members.length} people{g.is_host ? " · you're the host" : ""}</span>
+                    <span className="block text-sm text-muted">{groupStatusLabel(g)} · {g.members.length === 1 ? "1 person" : `${g.members.length} people`}{g.is_host ? " · you're the host" : ""}</span>
                   </span>
                   {g.my_share && <span className="text-sm font-semibold">{formatNaira(g.my_share.amount_kobo)}</span>}
                 </Link>

@@ -458,6 +458,18 @@ def bring_to_hub(w: WaybillDetails, hub: Hub, *, back: bool) -> Words:
     )
 
 
+def called_back(order: Order) -> str | None:
+    """The same on the rider's job, for as long as they have the package."""
+    if order.recalled_at is None or order.parcel is None or order.status not in (S.PICKED_UP, S.IN_TRANSIT):
+        return None
+    hub = order.parcel.dropoff
+    do = "Please bring it" if order.leg_kind == "first_mile" else "Please don't deliver it: bring it back"
+    return (
+        f"This delivery was stopped. {do} to {hub.name}, {hub.line1}. The team there takes it in, and you are paid for "
+        "the trip."
+    )
+
+
 def package_at_hub(order: Order, w: WaybillDetails, hub: Hub) -> Words:
     """To the sender, when a rider brought it there because the waybill was stopped or called off."""
     if order.status == S.DISPUTED:

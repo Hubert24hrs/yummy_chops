@@ -115,6 +115,8 @@ REPAIR_WINDOW = timedelta(days=3)  # how far back the sweep looks for money paid
 #: The payment company is asked about an unpaid order this long; then it ends without an answer.
 ASK_ABOUT_PAYMENT_FOR = timedelta(days=1)
 #: A rider's tap that could not be sent at once counts from when it was made, but not from longer ago than this.
+ASK_CUSTOMER = "Ask the customer to read it out again"  # after a wrong code
+ASK_RECIPIENT = "Ask the person who receives it to read it out again"
 TAPS_COUNT_FOR = timedelta(minutes=30)
 
 
@@ -941,6 +943,13 @@ class OrderService:
             order_id, S.DISPUTED, actor_type=A.CUSTOMER, actor_id=principal.uid, reason=reason
         )
 
+    async def last_step(self, order_id: str, status: OrderStatus) -> OrderEvent | None:
+        """How it got to this status the last time."""
+        events = await self.repos.order_events.find(
+            where=[("order_id", "==", order_id)], order_by=[("at", "asc")]
+        )
+        return _step_to(status, events)
+
     # ============================================================================ payment hooks
     async def on_payment_succeeded(self, payload: dict[str, Any]) -> None:
         order_id = str(payload["order_id"])
@@ -1606,7 +1615,7 @@ class OrderService:
             raise InvalidTransition("Only pickup orders are handed over at the counter")
         if order.status == S.COMPLETED:
             return order  # the answer to their first tap was lost
-        await self.verify_code(order_id, "pickup_code", code)
+        await self.verify_code(order_id, "pickup_code", code, ask=ASK_CUSTOMER)
         now = utcnow()
         return await self.transition(
             order_id,
@@ -1769,7 +1778,7 @@ class OrderService:
         if cfg.pickup_code and needs_ready(order):
             if not code:  # not a wrong one: it does not use up a try
                 raise CodeNeeded("Ask the shop for the pickup code of this order.")
-            await self.verify_code(order_id, "pickup_code", code)
+            await self.verify_code(order_id, "pickup_code", code, ask="Ask the shop to read it out again")
         now = utcnow()
         return await self._collected(
             order,
@@ -1825,7 +1834,8 @@ class OrderService:
         # A trip's orders share one delivery code: wrong guesses count against all of them, or each extra order
         # of the cart would give the rider more tries at the same code.
         linked = [o.id for o in await self.trip_orders(order) if o.id != order.id]
-        await self.verify_code(order_id, "delivery_code", code, linked=linked)
+        ask = ASK_RECIPIENT if order.parcel is not None else ASK_CUSTOMER
+        await self.verify_code(order_id, "delivery_code", code, linked=linked, ask=ask)
 
         def brought(o: Order) -> dict[str, Any]:
             at = _when(tapped_at, o.picked_up_at, utcnow())
@@ -1846,10 +1856,11 @@ class OrderService:
         field: Literal["delivery_code", "pickup_code"],
         code: str,
         *,
+        ask: str,
         linked: Sequence[str] = (),
     ) -> None:
         """Check a confirmation code; too many wrong tries lock it. `linked` orders (the rest of a trip) that have
-        the same code share its tries and its lock."""
+        the same code share its tries and its lock. `ask` is what to do about a wrong one."""
         path = self.repos.codes_path(order_id)
         max_attempts = self.code_max_attempts
 
@@ -1882,7 +1893,8 @@ class OrderService:
             raise PermissionDenied("Too many incorrect codes. Please contact support.")
         if outcome == "missing":
             raise InvalidTransition("This order has no confirmation code")
-        raise IncorrectCode("Incorrect code")
+        kind = "pickup" if field == "pickup_code" else "delivery"
+        raise IncorrectCode(f"This is not the {kind} code. {ask}.")
 
     async def complete_after_delivery(self, payload: dict[str, Any]) -> None:
         order = await self.repos.orders.get(str(payload["order_id"]))
@@ -1997,7 +2009,7 @@ class OrderService:
             field: Literal["delivery_code", "pickup_code"] = (
                 "pickup_code" if order.fulfillment == Fulfillment.PICKUP else "delivery_code"
             )
-            await self.verify_code(order.id, field, how.code or "")
+            await self.verify_code(order.id, field, how.code or "", ask=ASK_CUSTOMER)
             return {"kind": "code"}
         if len((how.note or "").strip()) < 5:
             raise ValidationFailed(

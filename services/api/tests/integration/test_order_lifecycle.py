@@ -103,7 +103,11 @@ async def test_full_delivery_flow(flow, client, container):
     r = await client.post(
         f"/v1/rider/deliveries/{order['id']}/deliver", json={"code": wrong}, headers=auth(rider_name)
     )
-    assert r.status_code == 422 and r.json()["error"]["message"] == "Incorrect code"
+    assert r.status_code == 422
+    assert (
+        r.json()["error"]["message"]
+        == "This is not the delivery code. Ask the customer to read it out again."
+    )
     r = await client.post(
         f"/v1/rider/deliveries/{order['id']}/deliver",
         json={"code": codes["delivery_code"]},

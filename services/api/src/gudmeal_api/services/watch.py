@@ -401,7 +401,8 @@ class OrderWatch:
         order = await self.orders.rider_order(principal, order_id)
         if order.status not in ON_THE_WAY:
             raise InvalidTransition("This delivery is over")
-        now, words = utcnow(), words_for(kind, collected=order.picked_up_at is not None)
+        now, collected = utcnow(), order.picked_up_at is not None
+        words = words_for(kind, collected=collected, package=order.is_parcel, waybill=order.is_leg)
         rider = order.rider_name or "The rider"
         said = " ".join((note or "").split())[:500]
         text = f"{rider} has order {order.short_code} from {order.restaurant_name}."
@@ -426,8 +427,11 @@ class OrderWatch:
                 kind=kind,
             )
         fill = {"rider": rider, "code": order.short_code}
-        again = f"{order.id}:{kind}:{int(now.timestamp()) // SAY_AGAIN}"
-        if words.customer is not None and not order.is_leg:
+        at_the = (
+            "door" if collected else "pickup"
+        )  # nobody opens there, and later nobody here: that is other news
+        again = f"{order.id}:{kind}:{at_the}:{int(now.timestamp()) // SAY_AGAIN}"
+        if words.customer is not None:
             title, body = words.customer
             await self.notifier.notify_user(
                 order.customer_id,
@@ -744,9 +748,9 @@ class OrderWatch:
                 return True
             alert = self.repos.tickets.parse(doc)
             if alert.status in ACTIVE:
-                if rule in WORDS_FOLLOW and alert.description != text:
+                if rule in WORDS_FOLLOW and (alert.title, alert.description) != (title, text):
                     facts = {**alert.facts, "since": since.isoformat()}
-                    tx.update(path, {"description": text, "facts": facts, "updated_at": now})
+                    tx.update(path, {"title": title, "description": text, "facts": facts, "updated_at": now})
                 elif order is not None and alert.order_id != order.id:
                     # The order of a trip that it was about is over, and the same is true of the next one.
                     about = {"order_id": order.id, "restaurant_id": shop, "rider_id": order.rider_id}

@@ -68,7 +68,14 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .infra import TaskQueue
 from .notices import Notifier
-from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
+from .orders import (
+    ASK_RECIPIENT,
+    PARCEL_MERCHANT_ID,
+    TASK_UNPAID_EXPIRY,
+    OrderService,
+    new_code,
+    short_code,
+)
 from .parcels import refuse_cash_on_delivery
 
 logger = logging.getLogger(__name__)
@@ -1055,7 +1062,7 @@ class WaybillService:
             raise ValidationFailed(f"This package is collected at {w.destination_hub_name}")
         if parent.status != S.IN_TRANSIT or w.stage != W.READY_FOR_COLLECTION:
             raise _refused(parent)
-        await self.orders.verify_code(parent.id, "pickup_code", data.code)
+        await self.orders.verify_code(parent.id, "pickup_code", data.code, ask=ASK_RECIPIENT)
         updated = await self._deliver(
             parent,
             actor=A.STAFF,

@@ -35,7 +35,7 @@ from ..domain.models import (
     Vertical,
 )
 from ..domain.notices import Notice, PhoneApp
-from ..domain.order_rules import may_choose_rider, may_take_rider_off, needs_ready
+from ..domain.order_rules import may_choose_rider, may_collect, may_take_rider_off, needs_ready
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.times import call_rider_at, ready_by
 from ..domain.trips import navigation_url, quickest_order
@@ -1013,12 +1013,13 @@ class DispatchService:
         """The rider cannot bring it, or the team takes them off: before it is collected. In a trip this counts for
         everything that they have not collected yet, so that one rider brings the rest too. Only when a shop is closed do
         they keep the other orders (and when an app from before the reasons hands one back)."""
-        order = await self.orders.get(order_id)
+        if principal.can(Permission.DISPATCH_MANUAL):
+            order = await self.orders.get(order_id)
+        else:  # one they gave back already, and did not hear of it, is not theirs any more: that is what they are told
+            order = await self.orders.rider_order(principal, order_id)
         if not may_take_rider_off(order):
             raise InvalidTransition("Order has no rider to unassign before pickup")
         theirs = principal.uid == order.rider_id
-        if not theirs:
-            require(principal, Permission.DISPATCH_MANUAL)
         only_this = theirs and code in (None, "shop_closed")
         trip = [] if only_this else [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
         taken = await self.take_off(
@@ -1393,6 +1394,7 @@ class DispatchService:
         if not active:
             return []
         cfg = await self.repos.get_pricing_config()
+        ready_first = (await self.limits.get()).riders.pickup_needs_ready
         groups: dict[str, list[Order]] = {}
         for o in sorted(active, key=lambda o: o.created_at):
             groups.setdefault(o.trip_id or o.id, []).append(o)
@@ -1427,6 +1429,7 @@ class DispatchService:
                         ],
                         "status": o.status.value,
                         "ready": o.ready_at is not None or not needs_ready(o),
+                        "can_collect": may_collect(o, ready_first=ready_first),
                         "ready_by": ready_by(o),
                         "arrived": o.arrived_at_shop_at is not None,
                         "done": o.status != S.RIDER_ASSIGNED,

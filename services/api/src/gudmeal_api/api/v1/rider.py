@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -109,8 +109,23 @@ async def offers(c: Ctr, principal: CurrentPrincipal) -> Any:
     return [offer_view(offer, now) for offer in pending]
 
 
+async def _views(c: Any, orders: Sequence[Order]) -> list[dict[str, Any]]:
+    """The rider's jobs, with the number to call at each place to collect from while they are on the job."""
+    rules = (await c.limits.get()).riders
+    phones: dict[str, str | None] = {}
+    views = []
+    for order in orders:
+        view = rider_view(order, pickup_code=rules.pickup_code, ready_first=rules.pickup_needs_ready)
+        shop = order.restaurant_id
+        busy = order.status.value in ON_THE_JOB
+        if busy and shop not in phones:
+            phones[shop] = await c.dispatch.shop_phone(shop)
+        views.append({**view, "restaurant_phone": phones[shop] if busy else None})
+    return views
+
+
 async def _answer(c: Any, order: Order) -> dict[str, Any]:
-    return rider_view(order, pickup_code=(await c.limits.get()).riders.pickup_code)
+    return (await _views(c, [order]))[0]
 
 
 async def _with_code(c: Any, uid: str, step: Callable[[], Awaitable[Order]]) -> Order:
@@ -145,15 +160,7 @@ ON_THE_JOB = ("rider_assigned", "picked_up", "in_transit")
 @router.get("/deliveries")
 async def deliveries(c: Ctr, principal: CurrentPrincipal, active: bool = True) -> list[dict[str, Any]]:
     require_rider(principal)
-    orders = await c.orders.list_for_rider(principal.uid, ACTIVE if active else None)
-    pickup_code = (await c.limits.get()).riders.pickup_code
-    views = [rider_view(o, pickup_code=pickup_code) for o in orders]
-    phones: dict[str, str | None] = {}
-    for o, view in zip(orders, views, strict=True):  # the number to call at each place to collect from
-        if o.restaurant_id not in phones:
-            phones[o.restaurant_id] = await c.dispatch.shop_phone(o.restaurant_id)
-        view["restaurant_phone"] = phones[o.restaurant_id] if o.status.value in ON_THE_JOB else None
-    return views
+    return await _views(c, await c.orders.list_for_rider(principal.uid, ACTIVE if active else None))
 
 
 @router.get("/trip")

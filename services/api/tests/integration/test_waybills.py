@@ -426,6 +426,7 @@ async def test_called_off_while_a_rider_brings_it_from_the_sender(flow, client, 
     assert flow.told(rider)[-1] == "Bring the package to the hub"
     job = (await client.get(f"/v1/orders/{leg_id}", headers=auth(rider))).json()
     assert job["hub_handover"] and job["called_back"] and "Lekki" in job["parcel"]["dropoff"]["name"]
+    assert "Please bring it to Yummy Chops Hub" in job["called_back_text"]
     await hub(client, "receive", {"hub_id": "lagos-ikeja", "tracking_code": code}, expect=422)
     taken = await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code})
     assert taken["stage"] == "cancelled" and "Keep it here for the sender" in taken["label"]
@@ -468,10 +469,15 @@ async def test_stopped_while_the_last_rider_has_it(flow, client, container):
     rider = await accept_leg(client, container, leg_id)
     await flow.collect(leg_id, rider)
     pin = (await flow.codes(order_id))["delivery_code"]
+    told, path = flow.told("customer"), f"/v1/rider/deliveries/{leg_id}"
+    r = await client.post(f"{path}/report", json={"kind": "customer_unreachable"}, headers=auth(rider))
+    assert "Our team can see it and will call the recipient" in r.json()["text"]
+    assert flow.told("customer") == told  # so nothing else is claimed
     await stop(client, order_id)
     assert flow.told(rider)[-1] == "Bring the package to the hub"
     job = (await client.get(f"/v1/orders/{leg_id}", headers=auth(rider))).json()
     assert job["hub_handover"] and job["called_back"]
+    assert "Please don't deliver it: bring it back to" in job["called_back_text"]
     where = (job["parcel"]["dropoff"]["name"], job["delivery_address"]["line1"])
     assert "Yummy Chops Hub" in where[0] and "21 Nike Lake" not in where[1]  # not to the recipient any more
     r = await client.post(f"/v1/rider/deliveries/{leg_id}/deliver", json={"code": pin}, headers=auth(rider))

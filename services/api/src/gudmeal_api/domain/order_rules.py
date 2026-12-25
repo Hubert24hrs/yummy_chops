@@ -145,6 +145,12 @@ def needs_ready(order: Order) -> bool:
     return not order.is_parcel and not order.is_waybill
 
 
+def may_collect(order: Order, *, ready_first: bool = True) -> bool:
+    """Whether the rider can take it with them now. `ready_first`: the shop has to say that it is ready (a setting)."""
+    waits = ready_first and needs_ready(order) and order.ready_at is None
+    return order.status == S.RIDER_ASSIGNED and not waits and not open_changes(order)
+
+
 # ---- the team -------------------------------------------------------------------------------------------------
 
 

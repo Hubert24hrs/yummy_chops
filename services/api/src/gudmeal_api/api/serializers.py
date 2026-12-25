@@ -12,6 +12,7 @@ from ..domain.order_rules import (
     MOVING,
     UNDERWAY,
     customer_actions,
+    may_collect,
     may_hand_back,
     needs_ready,
     open_changes,
@@ -20,6 +21,7 @@ from ..domain.order_rules import (
 from ..domain.order_state import ActorType, OrderStatus, progress_label
 from ..domain.times import is_late, ready_by
 from ..domain.wording import (
+    called_back,
     cancel_note,
     cancellation,
     change_text,
@@ -312,8 +314,9 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
     }
 
 
-def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
-    """What the rider of an order needs (`pickup_code`: the shop reads them a code before they may take it).
+def rider_view(order: Order, *, pickup_code: bool = False, ready_first: bool = True) -> dict[str, Any]:
+    """What the rider of an order needs (`pickup_code`: the shop reads them a code before they may take it; `ready_first`:
+    it has to say that the order is ready).
 
     The rider endpoints always answer with this one: a rider may also be the customer, on the shop's staff or on ours, and
     `order_view` would show them the order as that person."""
@@ -372,7 +375,9 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
         "leg_kind": order.leg_kind,
         "hub_handover": order.leg_kind == "first_mile" or order.recalled_at is not None,
         "called_back": order.recalled_at is not None,  # stopped: the package goes to the hub
+        "called_back_text": called_back(order),
         "ready": order.ready_at is not None or not needs_ready(order),
+        "can_collect": may_collect(order, ready_first=ready_first),
         "customer_is_choosing": bool(open_changes(order)),  # something is sold out: it can't be ready yet
         "ready_by": due.isoformat() if due else None,  # when the shop said it would be
         "ready_at": data["ready_at"],
