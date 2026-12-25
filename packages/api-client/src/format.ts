@@ -13,19 +13,26 @@ export function formatNaira(kobo: number | null | undefined): string {
 
 export const nairaToKobo = (naira: number): number => Math.round(naira * 100);
 
+/** Browsers write "2:20 pm" for Nigeria; our server's texts and the apps say "2:20 PM", often on the same page. */
+const upperCasePm = (time: string): string => time.replace(/\b[ap]m\b/, (m) => m.toUpperCase());
+
+/** "2:20 PM", in Lagos. */
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos" });
+  return upperCasePm(
+    new Date(iso).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos" }),
+  );
 }
 
+/** "25 Dec, 2:20 PM", in Lagos. */
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-NG", {
+  return upperCasePm(new Date(iso).toLocaleString("en-NG", {
     day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos",
-  });
+  }));
 }
 
-/** "1:00 pm" when it is today in Lagos, "25 Dec, 1:00 pm" on any other day (scheduled orders). */
+/** "1:00 PM" when it is today in Lagos, "25 Dec, 1:00 PM" on any other day (scheduled orders). */
 export function formatWhen(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return "—";
   const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });

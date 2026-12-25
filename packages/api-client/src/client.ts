@@ -23,6 +23,12 @@ export interface ClientOptions {
 
 type Query = Record<string, string | number | boolean | null | undefined | string[]>;
 
+/** How long an answer may take to begin before a page stops waiting for it. */
+const ANSWER_MS = 30_000;
+
+/** Nothing came back. */
+const unreachable = () => new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
+
 export function newIdempotencyKey(prefix = "gm"): string {
   const rand = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID().replace(/-/g, "")
@@ -72,6 +78,33 @@ export function createApi(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/$/, "");
   const doFetch = opts.fetchImpl ?? fetch;
 
+  /** The signed-in user's token. It is renewed every hour, which needs a connection too. */
+  async function idToken(): Promise<string | null> {
+    try {
+      return (await opts.getToken?.()) ?? null;
+    } catch (error) {
+      throw (error as { code?: string } | null)?.code === "auth/network-request-failed" ? unreachable() : error;
+    }
+  }
+
+  /**
+   * The API's answer. A question is given up when no answer begins: on a line that is there but carries nothing a browser
+   * waits for minutes, and a page that asks again and again would stand still without a word. A change is never cut off,
+   * since nobody could tell whether it was made. Nor is a question on a server: there React shares it among the parts of
+   * a page, but only without a signal.
+   */
+  async function answer(url: URL, init: RequestInit): Promise<Response> {
+    const stop = init.method === "GET" && typeof window !== "undefined" ? new AbortController() : undefined;
+    const timer = stop && setTimeout(() => stop.abort(), ANSWER_MS);
+    try {
+      return await doFetch(url, stop ? { ...init, signal: stop.signal } : init);
+    } catch {
+      throw unreachable();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function request<R>(method: string, path: string, init: { body?: unknown; query?: Query; idempotencyKey?: string; auth?: boolean } = {}): Promise<R> {
     const url = new URL(base + path);
     for (const [k, v] of Object.entries(init.query ?? {})) {
@@ -82,22 +115,17 @@ export function createApi(opts: ClientOptions) {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
     if (init.idempotencyKey) headers["Idempotency-Key"] = init.idempotencyKey;
-    if (init.auth !== false && opts.getToken) {
-      const token = await opts.getToken();
+    if (init.auth !== false) {
+      const token = await idToken();
       if (token) headers.Authorization = `Bearer ${token}`;
     }
     if (opts.getAppCheckToken) {
       const ac = await opts.getAppCheckToken();
       if (ac) headers["X-Firebase-AppCheck"] = ac;
     }
-    let res: Response;
-    try {
-      res = await doFetch(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
-    } catch {
-      throw new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
-    }
+    const res = await answer(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
     if (res.status === 204) return undefined as R;
-    const text = await res.text();
+    const text = await res.text().catch(() => { throw unreachable(); }); // it broke off
     let data;
     try {
       data = text ? JSON.parse(text) : undefined;
@@ -116,20 +144,13 @@ export function createApi(opts: ClientOptions) {
   /** A private file (a rider's KYC photo or scan) as a Blob, fetched with the signed-in user's token. */
   async function file(path: string): Promise<Blob> {
     const headers: Record<string, string> = {};
-    if (opts.getToken) {
-      const token = await opts.getToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-    }
+    const token = await idToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
     if (opts.getAppCheckToken) {
       const ac = await opts.getAppCheckToken();
       if (ac) headers["X-Firebase-AppCheck"] = ac;
     }
-    let res: Response;
-    try {
-      res = await doFetch(new URL(base + path), { method: "GET", headers });
-    } catch {
-      throw new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
-    }
+    const res = await answer(new URL(base + path), { method: "GET", headers });
     if (!res.ok) {
       let err: { code?: string; message?: string } = {};
       try {
@@ -139,7 +160,7 @@ export function createApi(opts: ClientOptions) {
       }
       throw new ApiError(res.status, err.code ?? "error", err.message ?? "Could not load the file");
     }
-    return res.blob();
+    return res.blob().catch(() => { throw unreachable(); });
   }
 
   const get = <R>(path: string, query?: Query, auth = true) => request<R>("GET", path, { query, auth });
@@ -220,9 +241,16 @@ export function createApi(opts: ClientOptions) {
       codes: (id: string) => get<{ delivery_code: string | null; pickup_code: string | null }>(`/v1/orders/${id}/codes`),
       tracking: (id: string) => get<T.Tracking>(`/v1/orders/${id}/tracking`),
       cancel: (id: string, reason?: string) => post<T.Order>(`/v1/orders/${id}/cancel`, { reason }),
+      /** How the rider finds the customer, until it is delivered. What is left out stays as it is; "" clears the instructions. */
+      updateInstructions: (id: string, body: { instructions?: string; contact_phone?: string }) =>
+        patch<T.Order>(`/v1/orders/${id}/instructions`, body),
+      /** "I did not receive this order". */
+      dispute: (id: string, reason?: string) => post<T.Order>(`/v1/orders/${id}/dispute`, { reason }),
       review: (id: string, body: { food_rating: number; delivery_rating?: number; comment?: string }) =>
         post(`/v1/orders/${id}/review`, body),
-      reorder: (id: string, delivery_address?: T.DeliveryAddress) => post<T.Quote>(`/v1/orders/${id}/reorder`, { delivery_address }),
+      /** "Order again": today's price for what the shop still sells. `missing` names the rest; with nothing left it is refused. */
+      reorder: (id: string, delivery_address?: T.DeliveryAddress) =>
+        post<T.Quote & { missing?: string[] }>(`/v1/orders/${id}/reorder`, { delivery_address }),
       payments: (id: string) => get<T.PaymentView[]>(`/v1/orders/${id}/payments`),
       summary: () => get<T.OrderSummary>("/v1/me/order-summary"),
     },
@@ -304,6 +332,14 @@ export function createApi(opts: ClientOptions) {
       document: () => file("/v1/rider/kyc/documents/id_card"),
       submit: () => post<T.RiderKyc>("/v1/rider/kyc/submit"),
     },
+    /** A rider's delivery. */
+    rider: {
+      /** At the shop (or the sender's), or outside the customer's door: they hear of it. */
+      arrived: (orderId: string, where: "shop" | "door") => post<T.RiderOrder>(`/v1/rider/deliveries/${orderId}/arrived`, { where }),
+      /** Something is in the way: the team sees it at once, and `text` says what to do next. */
+      report: (orderId: string, kind: T.RiderReportKind, note?: string) =>
+        post<{ ticket_id: string; text: string }>(`/v1/rider/deliveries/${orderId}/report`, { kind, note }),
+    },
     partner: {
       restaurants: () => get<{ restaurant: T.Restaurant; role: string }[]>("/v1/partner/restaurants"),
       /** The owner's business: its ID, branches and bank account (docs/adr/0028-business-branches-and-split-payments.md). */
@@ -333,9 +369,17 @@ export function createApi(opts: ClientOptions) {
       setAccepting: (rid: string, accepting: boolean) => put<T.Restaurant>(`/v1/partner/restaurants/${rid}/accepting`, { accepting }),
       orders: (rid: string, status?: T.OrderStatus[]) => get<T.Order[]>(`/v1/partner/restaurants/${rid}/orders`, { status, limit: 100 }),
       accept: (rid: string, oid: string, prep_minutes: number) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/accept`, { prep_minutes }),
-      reject: (rid: string, oid: string, reason: string) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/reject`, { reason }),
+      /** Also after accepting ("Can't fulfil"), until the rider has it. The items named as sold out are switched off on the menu. */
+      reject: (rid: string, oid: string, reason: string, sold_out_item_ids?: string[]) =>
+        post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/reject`, { reason, sold_out_item_ids }),
       preparing: (rid: string, oid: string) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/preparing`),
-      ready: (rid: string, oid: string) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/ready`),
+      /** 1 to 60 more minutes; the customer and the rider hear of the new time. `ready_by`: the order's, as it was on the
+       * screen; when it is another one by now (pressed twice, or a colleague was faster) nothing more is added. */
+      moreTime: (rid: string, oid: string, minutes: number, ready_by?: string | null) =>
+        post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/more-time`, { minutes, ready_by }),
+      /** `checked_lines`: the lines ticked while packing, as positions in `order.lines`. */
+      ready: (rid: string, oid: string, checked_lines?: number[]) =>
+        post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/ready`, { checked_lines }),
       handover: (rid: string, oid: string, code: string) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/handover`, { code }),
       analytics: (rid: string, days = 14) => get<T.Analytics>(`/v1/partner/restaurants/${rid}/analytics`, { days }),
       settlements: (rid: string) => get<T.Settlement[]>(`/v1/partner/restaurants/${rid}/settlements`),
@@ -347,10 +391,18 @@ export function createApi(opts: ClientOptions) {
       overview: () => get<T.Overview>("/v1/admin/overview"),
       analytics: (days = 14) => get<T.Analytics>("/v1/admin/analytics", { days }),
       orders: (status?: T.OrderStatus) => get<T.Order[]>("/v1/admin/orders", { status, limit: 200 }),
-      order: (id: string) => get<{ order: T.Order; events: T.OrderEvent[]; payments?: T.PaymentView[]; ledger?: { kind: string; account: string; direction: string; amount_kobo: number }[] }>(`/v1/admin/orders/${id}`),
-      transition: (id: string, body: { to: T.OrderStatus; reason: string; refund_amount_kobo?: number; liability?: string }) =>
-        post<T.Order>(`/v1/admin/orders/${id}/transition`, body),
-      assignRider: (id: string, rider_uid: string, reason: string) => post<T.Order>(`/v1/admin/orders/${id}/assign-rider`, { rider_uid, reason }),
+      order: (id: string) => get<T.AdminOrder>(`/v1/admin/orders/${id}`),
+      /** A step from `moves`. `confirmation` where the move `needs_confirmation`: how the team knows that the customer has it. */
+      transition: (id: string, body: {
+        to: T.OrderStatus; reason: string; refund_amount_kobo?: number; liability?: string; confirmation?: T.DeliveryConfirmation;
+      }) => post<T.Order>(`/v1/admin/orders/${id}/transition`, body),
+      /** Also changes the rider of an order that is not collected yet. One who does not fit now is refused with
+       * `rider_not_suitable` and `details.problems`; with `override` they get it all the same. A rider who is not active
+       * (not checked yet, or suspended), or whose own order it is, never does. */
+      assignRider: (id: string, rider_uid: string, reason?: string, override?: boolean) =>
+        post<T.Order>(`/v1/admin/orders/${id}/assign-rider`, { rider_uid, reason, override }),
+      /** Takes the rider off an order they have not collected; another one is looked for at once. */
+      unassignRider: (id: string, reason: string) => post<T.Order>(`/v1/admin/orders/${id}/unassign-rider`, { reason }),
       applications: (status?: string) => get<T.Application[]>("/v1/admin/applications", { status }),
       decideApplication: (id: string, approve: boolean, reason?: string) => post<T.Application>(`/v1/admin/applications/${id}/decision`, { approve, reason }),
       /** Riders' KYC, checked by hand by the team (ADR-0039). */
@@ -405,6 +457,11 @@ export function createApi(opts: ClientOptions) {
         put<T.PromoCode>(`/v1/admin/vouchers/${encodeURIComponent(code)}`, body),
       pricing: () => get<T.PricingConfig>("/v1/admin/config/pricing"),
       updatePricing: (cfg: T.PricingConfig) => put<T.PricingConfig>("/v1/admin/config/pricing", cfg),
+      /** How long shops may take to answer, when riders are called, when an alert opens. */
+      operationsConfig: () => get<T.OperationsConfig>("/v1/admin/config/operations"),
+      /** The whole document; `defaults` is only for reading. `version_conflict` when somebody else saved it in between. */
+      saveOperationsConfig: ({ defaults: _defaults, ...cfg }: T.OperationsConfig) =>
+        put<T.OperationsConfig>("/v1/admin/config/operations", cfg),
       flags: () => get<Record<string, { key: string; name: string; enabled: boolean; description: string }>>("/v1/admin/flags"),
       setFlag: (key: string, enabled: boolean) => put(`/v1/admin/flags/${key}`, { enabled }),
       audit: (q: { resource_type?: string; resource_id?: string; actor_id?: string } = {}) => get<T.AuditEvent[]>("/v1/admin/audit", q),
@@ -412,6 +469,14 @@ export function createApi(opts: ClientOptions) {
       tickets: (status?: string) => get<T.SupportTicket[]>("/v1/admin/support/tickets", { status }),
       /** Riders' emergency alerts that are still open. */
       emergencies: () => get<T.Emergency[]>("/v1/admin/emergencies"),
+      /** What the order watch and the team have found that needs a person now, the most urgent first. */
+      alerts: () => get<T.AlertList>("/v1/admin/alerts"),
+      /** "I'm on it" (in_progress), "Solved" (resolved), or only a note. */
+      updateAlert: (id: string, body: { status?: "in_progress" | "resolved"; note?: string }) =>
+        post<T.WatchAlert>(`/v1/admin/alerts/${id}`, body),
+      /** An alert opened by a person, for what the watch cannot see. */
+      openIncident: (body: { title: string; description: string; priority: T.AlertPriority; order_id?: string }) =>
+        post<T.WatchAlert>("/v1/admin/incidents", body),
       resolveTicket: (id: string, body: Record<string, unknown>) => patch<T.SupportTicket>(`/v1/admin/support/tickets/${id}`, body),
     },
   };

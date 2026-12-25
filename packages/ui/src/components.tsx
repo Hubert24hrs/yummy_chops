@@ -184,10 +184,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
  * Switch with a visible label. Pass `ariaLabel` when several switches share the same visible text
  * (e.g. "Open" per weekday) so screen-reader users can tell them apart; keep the visible text inside it.
  */
-export function Toggle({ checked, onChange, label, disabled, ariaLabel }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; ariaLabel?: string }) {
+export function Toggle({ checked, onChange, label, disabled, ariaLabel, className }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; ariaLabel?: string; className?: string;
+}) {
   const id = useId();
   return (
-    <label htmlFor={id} className={cn("inline-flex cursor-pointer items-center gap-2 text-sm", disabled && "cursor-not-allowed opacity-60")}>
+    <label htmlFor={id} className={cn("inline-flex cursor-pointer items-center gap-2 text-sm", disabled && "cursor-not-allowed opacity-60", className)}>
       <span className="relative inline-flex">
         <input id={id} type="checkbox" role="switch" aria-label={ariaLabel} className="peer sr-only" checked={checked} disabled={disabled}
           onChange={(e) => onChange(e.target.checked)} />
@@ -218,7 +220,7 @@ export function Dialog({ open, onClose, title, children, footer }: { open: boole
       <div className="flex max-h-[85vh] flex-col">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <h2 className="font-display text-xl">{title}</h2>
-          <button onClick={onClose} className="rounded-full p-1 text-muted hover:bg-surface-muted" aria-label="Close">✕</button>
+          <button type="button" onClick={onClose} className="-my-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-muted" aria-label="Close">✕</button>
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="border-t border-border px-5 py-4">{footer}</div>}

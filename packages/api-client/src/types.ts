@@ -132,6 +132,29 @@ export interface Quote {
   allergy_warnings?: { item: string; allergies: string[] }[];
 }
 
+/** What the reader of an order may do with it now, decided by the server (ADR-0040): show a button only for what is
+ * true. The team gets `moves` instead (`AdminOrder`). */
+export interface OrderActions {
+  // the customer's
+  pay?: boolean; cancel?: boolean; edit_instructions?: boolean; reorder?: boolean; review?: boolean; report_problem?: boolean;
+  /** "I did not receive this order": `orders.dispute`. */
+  not_received?: boolean;
+  // the shop's
+  accept?: boolean; reject?: boolean; preparing?: boolean; ready?: boolean; more_time?: boolean; handover?: boolean;
+  /** Once it is accepted, until the rider has it: also `partner.reject`. */
+  cannot_fulfil?: boolean;
+}
+/** Who called an order off and why; `text` is written for the reader. `by` is null when it was not kept (old orders). */
+export interface OrderCancellation { by: "customer" | "shop" | "rider" | "system" | "team" | null; text: string }
+/** Who brings an order. Customers see the vehicle, and the number only while the rider has their order. Shops see
+ * (in their list of orders) about how many minutes away the rider is while coming to collect it, null when unknown,
+ * and whether the team checked their ID. */
+export interface OrderRider {
+  name: string | null; phone: string | null; vehicle?: string | null; eta_minutes?: number | null; verified?: boolean;
+}
+/** What the customer waits for longer than usual: no rider has taken the order yet. */
+export interface OrderWaiting { kind: "rider"; since: string | null; text: string }
+
 export interface Order {
   id: string; short_code: string; vertical?: Vertical; parcel?: ParcelDetails | null; customer_id: string; customer_name: string | null; restaurant_id: string;
   restaurant_name: string; restaurant_address: string; restaurant_location: GeoPoint; status: OrderStatus;
@@ -144,7 +167,9 @@ export interface Order {
   };
   rider_id: string | null; rider_name: string | null; prep_minutes: number | null; estimated_delivery_at: string | null;
   accepted_at: string | null; ready_at: string | null; picked_up_at: string | null; delivered_at: string | null;
-  completed_at: string | null; cancelled_at: string | null; cancellation_reason: string | null;
+  completed_at: string | null; cancelled_at: string | null;
+  /** The staff's own words, for the team only. Everybody else reads `cancellation`. */
+  cancellation_reason?: string | null;
   refund_total_kobo: Kobo; reviewed: boolean; channel: string; created_at: string; updated_at: string;
   /** Placed by the host of a group order (split bill). */
   group_order_id?: string | null;
@@ -152,24 +177,90 @@ export interface Order {
   progress: { step: number; total_steps: number; label: string; steps?: string[] };
   audience: "customer" | "restaurant" | "rider" | "staff";
   waybill?: WaybillDetails | null;
+  // reliable orders (ADR-0040): an answer from before has none of these
+  actions?: OrderActions;
+  /** Next to the customer's Cancel button, or in its place: "Free until the restaurant accepts." */
+  cancel_note?: string | null;
+  cancellation?: OrderCancellation | null;
+  rider?: OrderRider | null;
+  waiting?: OrderWaiting | null;
+  /** For the customer and the team: it will arrive later than promised. For the shop: it is not ready in time. */
+  late?: boolean;
+  /** When it should arrive, as first promised; `estimated_delivery_at` is kept up to date. */
+  promised_delivery_at?: string | null;
+  /** When the shop got it, and until when it can answer. */
+  submitted_at?: string | null; accept_by?: string | null;
+  /** The time the shop gave first; `prep_minutes` has what it added. */
+  prep_promised_minutes?: number | null;
+  /** The shop's, the rider's and the team's view: when the shop said it would be ready. */
+  ready_by?: string | null;
+  rider_assigned_at?: string | null; arrived_at_shop_at?: string | null; arrived_at_door_at?: string | null;
+  /** Until then the customer can say that it never arrived. */
+  dispute_until?: string | null;
+  /** The number on the customer's account: their own and the team's view. */
+  customer_phone?: string | null;
+  /** Orders with the same one are brought together by one rider (a cart from several shops). */
+  trip_id?: string | null;
   // restaurant view
   restaurant_earning_kobo?: Kobo; commission_kobo?: Kobo;
-  /** The rider on the way to the shop or with the order: their number, and about how many minutes away they are
-   * while coming to collect it (null when unknown). */
-  rider?: { name: string; phone: string | null; eta_minutes: number | null; verified: boolean } | null;
+  /** Seconds left to answer, by the server's clock: count down from it, a till's own clock may be wrong. */
+  accept_seconds_left?: number | null;
+  /** What the customer is allergic to, in their own words (also the team's view). */
+  allergy_notes?: string[];
+  /** The lines ticked while packing: positions in `lines` (also the team's view). */
+  checked_lines?: number[];
+  /** The shop reads it to the rider, who types it in to collect the order. Null unless the team switched that on. */
+  pickup_code?: string | null;
   // rider view: waybill legs (first mile ends with hub staff)
   leg_kind?: "first_mile" | "last_mile" | null; hub_handover?: boolean;
   // staff view
   settlement?: { commission_bps: number; commission_kobo: Kobo; rider_pay_kobo: Kobo; restaurant_earning_kobo: Kobo };
+  /** As they were when the rider took it. */
+  rider_phone?: string | null; rider_vehicle?: string | null;
+  /** Riders who had it and did not bring it; looked for one since then, with so many searches that found nobody to ask;
+   * the ride in minutes, as quoted. */
+  rider_changes?: number; search_since?: string | null; dispatch_attempts?: number; travel_minutes?: number | null;
+  cancelled_by?: "customer" | "restaurant" | "rider" | "system" | "staff" | null;
+  /** Free cancelling after the shop accepted, until then; and since when the customer may cancel because no rider came. */
+  cancel_until?: string | null; cancel_offered_at?: string | null;
+  /** What the customer was told last: the arrival, that no rider was found yet, that the rider is almost there. */
+  told_delivery_at?: string | null; wait_told_at?: string | null; near_told_at?: string | null;
+  /** A group order whose members each pay their own part. */
+  paid_by_shares?: boolean;
 }
 
+/** A delivery as its rider gets it (`/v1/rider/deliveries`): who to meet and what to collect, without prices. */
+export interface RiderOrder {
+  id: string; short_code: string; vertical: Vertical; status: OrderStatus; progress: Order["progress"];
+  fulfillment: Fulfillment; restaurant_name: string; restaurant_address: string; restaurant_location: GeoPoint;
+  /** The number to call at the shop: in the list of deliveries, while the job is in progress. */
+  restaurant_phone?: string | null;
+  trip_id: string | null; customer_name: string | null; delivery_address: DeliveryAddress | null;
+  items: { name: string; quantity: number }[]; rider_pay_kobo: Kobo;
+  leg_kind: "first_mile" | "last_mile" | null; hub_handover: boolean;
+  /** Whether the shop marked it ready (packages always are), and when it said it would be. */
+  ready?: boolean; ready_by?: string | null; ready_at: string | null;
+  arrived_at_shop_at?: string | null; picked_up_at?: string | null; arrived_at_door_at?: string | null;
+  can_hand_back?: boolean; pickup_code_required?: boolean;
+  estimated_delivery_at: string | null; parcel: Omit<ParcelDetails, "city"> | null; audience: "rider";
+}
+/** What a rider can report about a delivery. */
+export type RiderReportKind =
+  | "shop_not_ready" | "shop_closed" | "customer_unreachable" | "wrong_address" | "customer_refused" | "other";
+
+/** A line of an order's history. `text` is what the customer reads, ready to show; a "note" is something that happened
+ * without a new status. The team also gets who did it (`actor_id`) and the facts (`metadata`; a note's name is in
+ * `metadata.note`, e.g. "more_time" with `minutes`), and the lines that customers don't see, whose `text` is null. */
 export interface OrderEvent {
   id: string; order_id: string; from_status: OrderStatus | null; to_status: OrderStatus; actor_type: string;
-  actor_id: string; reason: string | null; at: string; metadata: Record<string, unknown>;
+  reason: string | null; at: string; kind?: "step" | "note"; text?: string | null;
+  actor_id?: string; metadata?: Record<string, unknown>;
 }
 
 export interface Tracking {
-  order_id: string; status: OrderStatus; rider_name: string | null;
+  order_id: string; status: OrderStatus; rider_name: string | null; rider?: OrderRider | null;
+  /** Where the rider is: on the way to the shop (or the sender), there, or on the way to the customer. */
+  phase?: "to_shop" | "at_shop" | "to_you" | null;
   /** Only while a rider is on this delivery (the API enforces it). */
   rider_location: GeoPoint | null;
   eta_minutes: number | null; updated_at: string | null; estimated_delivery_at: string | null;
@@ -304,6 +395,68 @@ export interface Overview {
   pending_refunds: number; flagged_payments: number;
   /** Refunds that did not go through: the provider refused them, could not be reached, or needs the customer's bank details. */
   failed_refunds?: number;
+  /** Orders in progress by status, whatever day they were placed (`orders_by_status` has today's orders). */
+  active_by_status?: Record<string, number>;
+  /** The first open alerts, the most urgent first, and how many there are. Nothing for staff who may not see alerts. */
+  alerts?: WatchAlert[]; alert_counts?: Partial<AlertCounts>;
+  /** Orders without a rider: since when one is looked for, and how many searches found nobody to ask. */
+  waiting_for_rider?: { order_id: string; code: string; shop: string; since: string | null; rounds: number }[];
+  /** How long the steps took today; null while no order went through that step. */
+  averages_today?: {
+    accept_minutes: number | null; prep_minutes: number | null; find_rider_minutes: number | null; delivery_minutes: number | null;
+  };
+}
+
+/** Something that needs a person now, found by the order watch or opened by the team (ADR-0040). */
+export type AlertPriority = "normal" | "high" | "urgent";
+export interface WatchAlert {
+  id: string;
+  /** not_accepted, prep_late, no_rider, rider_not_at_shop, rider_silent, delivery_late, not_collected, waybill_late,
+   * rider_report, rider_suspended, shop_rejections, shop_delays, rider_drops, under_review, refund_waiting, payment_check,
+   * chargeback, books_differ, or manual (opened by the team). */
+  rule: string;
+  title: string; text: string; priority: AlertPriority; status: "open" | "in_progress" | "escalated" | "resolved";
+  /** How long it has been going on. */
+  minutes: number; created_at: string; order_id: string | null; order_code: string | null;
+  shop: { id: string; name: string; phone: string | null } | null;
+  rider: { id: string; name: string; phone: string | null } | null;
+  /** Who said "I'm on it". */
+  assigned_name: string | null; resolution: string | null; notes: { at: string; by: string; text: string }[];
+}
+export type AlertCounts = Record<AlertPriority, number>;
+export interface AlertList { items: WatchAlert[]; counts: AlertCounts }
+
+/** A step the team can take for somebody else now. With `needs_confirmation` it has to say how it knows that the
+ * customer has the order (`DeliveryConfirmation`). */
+export interface OrderMove { to: OrderStatus; label: string; needs_refund_amount: boolean; needs_confirmation: boolean }
+export interface DeliveryConfirmation {
+  kind: "code" | "called_customer" | "customer_message" | "photo";
+  /** The customer's code, for "code". */
+  code?: string;
+  /** What they said or what the photo shows, for the others. */
+  note?: string;
+}
+/** A rider who was asked to bring an order, what they said and how it ended. */
+export interface OrderOffer {
+  id: string; rider_id: string; rider_name: string | null;
+  status: "offered" | "accepted" | "declined" | "expired" | "cancelled" | "completed";
+  offered_at: string; responded_at: string | null; accepted_at: string | null; reason: string | null;
+  /** To the pickup, when they were asked; null: nobody knew where they were. */
+  distance_km: number | null;
+  /** Who took the rider off the order again. */
+  by: "rider" | "staff" | "watch" | "system" | null;
+}
+/** What the customer was told about an order. */
+export interface OrderNotice {
+  id: string; title: string; body: string; created_at: string; queued_at: string | null; read_at: string | null;
+}
+/** The team's page of one order. Payments and the ledger are only there for staff who may see money. */
+export interface AdminOrder {
+  order: Order; events: OrderEvent[]; moves?: OrderMove[]; offers?: OrderOffer[]; alerts?: WatchAlert[];
+  /** Whether this person can choose the rider now, and take the one it has off again. */
+  rider_actions?: { choose: boolean; take_off: boolean };
+  notices?: OrderNotice[]; payments?: PaymentView[];
+  ledger?: { kind: string; account: string; direction: string; amount_kobo: Kobo }[];
 }
 
 export interface Application {
@@ -399,6 +552,32 @@ export interface PricingConfig {
   zones: { id: string; name: string; center: GeoPoint; radius_km: number; is_active: boolean; surge_bps: number }[];
   plus?: PlusPlanConfig;
 }
+
+/** The limits for running orders (`/v1/admin/config/operations`, ADR-0040), in minutes unless the name says otherwise. */
+export interface OperationsLimits {
+  shops: {
+    /** How long a shop has to answer; null: the server's own setting. */
+    accept_seconds: number | null;
+    /** The team hears of it when this much of that time is over. */
+    accept_alert_percent: number; prep_late_minutes: number;
+    /** What a shop may add to its time in all. */
+    more_time_max_minutes: number; rejections_per_day: number; late_orders_per_week: number;
+  };
+  riders: {
+    /** A rider is called this long before the order should be ready; null: the server's own setting. */
+    call_lead_minutes: number | null;
+    /** Collecting needs the shop's "Ready", and the code on the shop's order card. */
+    pickup_needs_ready: boolean; pickup_code: boolean;
+    no_rider_minutes: number; to_shop_minutes: number; release_after_minutes: number; release_automatically: boolean;
+    silent_minutes: number; dropped_jobs_per_week: number;
+  };
+  delivery: {
+    late_minutes: number; tell_customer_minutes: number; almost_there_minutes: number; no_rider_choice_minutes: number; not_collected_minutes?: number;
+  };
+  cancellations: { free_minutes_after_accept: number; dispute_hours: number };
+}
+/** `defaults`: the values that count now where the document has null. */
+export interface OperationsConfig extends OperationsLimits { version: number; defaults: OperationsLimits }
 
 export interface ChatCard { type: string; [key: string]: unknown }
 export interface ChatApproval {
@@ -559,7 +738,11 @@ export interface GroupOrder {
   restaurant: { id: string; name: string }; vertical: Vertical; fulfillment: Fulfillment; delivery_area: string | null;
   members: GroupMemberView[]; max_members: number; lines: GroupLineView[]; estimated_items_kobo: Kobo;
   expires_at: string;
-  order: { id: string; short_code: string; status: OrderStatus; total_kobo: Kobo; breakdown: PriceBreakdown } | null;
+  /** Everybody in the group follows it: where it is, and when it arrives (null when it is over). */
+  order: {
+    id: string; short_code: string; status: OrderStatus; total_kobo: Kobo; breakdown: PriceBreakdown;
+    progress?: Order["progress"]; estimated_delivery_at?: string | null;
+  } | null;
   total_kobo: Kobo; shares: GroupShareView[];
   my_share: { amount_kobo: Kobo; items_kobo: Kobo; status: "unpaid" | "paid" } | null;
   paid_kobo: Kobo; remaining_kobo: Kobo; pay_by: string | null; can_pay: boolean; can_cover_rest: boolean;
