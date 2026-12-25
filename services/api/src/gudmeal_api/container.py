@@ -56,6 +56,7 @@ from .services.infra import (
     TaskQueue,
     TaskRouter,
 )
+from .services.limits import OperationsLimits
 from .services.membership import MembershipService
 from .services.menu_tools import MenuToolsService
 from .services.notices import TASK_SEND_NOTICE, FcmSender, Notifier
@@ -101,6 +102,7 @@ class Container:
     providers: dict[str, PaymentProvider]
     http: httpx.AsyncClient
     switches: Switches
+    limits: OperationsLimits
     catalog: CatalogService
     quotes: QuoteService
     parcels: ParcelService
@@ -284,6 +286,13 @@ async def build_container(
 
     # --- services ----------------------------------------------------------------------------------
     switches = Switches(repos, real=settings.environment in ("staging", "production"))
+    limits = OperationsLimits(
+        repos,
+        audit,
+        accept_seconds=settings.restaurant_accept_timeout_seconds,
+        call_lead_minutes=settings.dispatch_call_lead_minutes,
+        keep_seconds=0 if settings.environment == "test" else 30,
+    )
     catalog = CatalogService(repos, switches)
     quotes = QuoteService(repos, switches, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
     payments = PaymentService(
@@ -362,6 +371,7 @@ async def build_container(
         providers=providers,
         http=http,
         switches=switches,
+        limits=limits,
         catalog=catalog,
         quotes=quotes,
         parcels=ParcelService(repos, maps=maps),

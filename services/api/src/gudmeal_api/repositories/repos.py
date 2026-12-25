@@ -35,6 +35,7 @@ from ..domain.models import (
     Voucher,
     WaybillQuote,
 )
+from ..domain.operations import OperationsConfig
 from ..domain.pricing import PricingConfig
 from ..errors import NotFound, ValidationFailed
 from .store import DocumentStore, Filter, OrderBy, to_doc
@@ -215,6 +216,11 @@ class Repositories:
 
     async def save_pricing_config(self, cfg: PricingConfig) -> None:
         await self.store.set("platform_configuration/pricing", to_doc(cfg))
+
+    async def get_operations_config(self) -> OperationsConfig:
+        """The limits as the team saved them. What counts, without gaps, comes from services/limits.py."""
+        doc = await self.store.get("platform_configuration/operations")
+        return OperationsConfig.model_validate(doc) if doc else OperationsConfig()
 
     async def get_growth_config(self) -> GrowthConfig:
         doc = await self.store.get("platform_configuration/growth")

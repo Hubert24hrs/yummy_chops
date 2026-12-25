@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
+from ...domain.operations import OperationsConfig
 from ...domain.order_state import OrderStatus
 from ...domain.pricing import PricingConfig
 from ...security.rbac import Permission, require
@@ -286,6 +287,18 @@ async def get_pricing(c: Ctr, principal: CurrentPrincipal) -> PricingConfig:
 @router.put("/config/pricing")
 async def put_pricing(data: PricingConfig, c: Ctr, principal: CurrentPrincipal) -> PricingConfig:
     return await c.admin.update_pricing(principal, data)
+
+
+@router.get("/config/operations")
+async def get_operations(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """How long a shop has to answer, when a rider is called, what counts as late. `defaults`: the values that count
+    where the document leaves them open."""
+    return await c.limits.document(principal)
+
+
+@router.put("/config/operations")
+async def put_operations(data: OperationsConfig, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.limits.save(principal, data)
 
 
 @router.get("/flags")
