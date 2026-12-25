@@ -60,6 +60,7 @@ class FakeApi extends GudMealApi {
     DeliveryAddress? address,
     String? voucher,
     DateTime? scheduledFor,
+    String? ifUnavailable,
   }) async {
     quotes.add(lines);
     scheduled.add(scheduledFor);
@@ -95,6 +96,7 @@ class _OrderingApi extends FakeApi {
     DeliveryAddress? address,
     String? voucher,
     DateTime? scheduledFor,
+    String? ifUnavailable,
   }) async =>
       (await super.quote(restaurantId: restaurantId, lines: lines, fulfillment: fulfillment, address: address, voucher: voucher, scheduledFor: scheduledFor))
           .copyWith(id: 'q${quotes.length}');
@@ -143,6 +145,7 @@ class _MixedApi extends FakeApi {
     DeliveryAddress? address,
     String? voucher,
     DateTime? scheduledFor,
+    String? ifUnavailable,
   }) async {
     quoted.add((restaurantId, voucher, lines, scheduledFor, address));
     final pharmacy = restaurantId == 'r-pharm';

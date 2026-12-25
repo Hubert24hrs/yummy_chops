@@ -291,8 +291,8 @@ describe("reliable orders (ADR-0040)", () => {
       delivery: { late_minutes: 15, tell_customer_minutes: 10, almost_there_minutes: 3, no_rider_choice_minutes: 30 },
       cancellations: { free_minutes_after_accept: 0, dispute_hours: 48 },
     };
-    // `support` stands for a section that a newer server has and this page doesn't know: it has to come back unchanged.
-    const newer = { support: { first_answer_minutes: 30 } };
+    // A section that a newer server has and this page doesn't know has to come back unchanged.
+    const newer = { weather: { storm_minutes: 30 } };
     const document = { ...limits, ...newer, version: 4, shops: { ...limits.shops, accept_seconds: null } };
     const cfg: OperationsConfig = { ...document, defaults: limits };
     expect(await sent((api) => api.admin.operationsConfig(), cfg)).toEqual(["GET /v1/admin/config/operations", undefined]);

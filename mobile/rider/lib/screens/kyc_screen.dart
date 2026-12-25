@@ -6,8 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../job_widgets.dart' show ProblemNote;
 import '../providers.dart';
-import 'delivery_screen.dart' show ProblemNote;
 
 /// The rider's KYC (docs/adr/0039-riders-one-id-card.md): one valid ID card, which the team checks before the rider may
 /// go online.

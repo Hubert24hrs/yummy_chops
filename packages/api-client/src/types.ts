@@ -29,6 +29,8 @@ export interface RestaurantCard {
   id: string; vertical: MerchantVertical; city: string; promotions: PromoBadge[]; name: string; slug: string; description: string; cuisines: string[]; tags: string[];
   image_url: string | null; cover_url: string | null; area: string; rating: number; rating_count: number;
   price_level: number; is_open: boolean; is_accepting_orders: boolean; is_featured: boolean;
+  /** Open by its hours, but not taking orders: until then, when the shop said how long. */
+  paused_until?: string | null;
   next_opening_at: string | null; distance_km: number | null; eta_minutes: number | null;
   delivery_fee_kobo: Kobo | null; min_order_kobo: Kobo; supports_delivery: boolean; supports_pickup: boolean;
   delivers_to_location: boolean | null;
@@ -54,11 +56,15 @@ export interface DiscoverDish {
   is_new_kitchen: boolean; distance_km?: number | null; eta_minutes?: number | null; delivery_fee_kobo?: Kobo | null;
   delivers_to_location?: boolean | null;
 }
-export type DiscoverSectionId = "most_loved" | "new_kitchens" | "top_rated";
+export type DiscoverSectionId = "most_loved" | "new_kitchens" | "top_rated" | "for_you";
 export interface DiscoverSection { id: DiscoverSectionId; title: string; subtitle: string; dishes: DiscoverDish[] }
 export interface DiscoverFeed { city: string | null; generated_at: string; sections: DiscoverSection[] }
 
-export interface OptionChoice { id: string; name: string; price_delta_kobo: Kobo; is_available: boolean }
+export interface OptionChoice {
+  id: string; name: string; price_delta_kobo: Kobo; is_available: boolean;
+  /** Sold out for today only: it comes back by itself then. */
+  sold_out_until?: string | null;
+}
 export interface OptionGroup {
   id: string; restaurant_id: string; name: string; min_select: number; max_select: number; choices: OptionChoice[];
 }
@@ -68,6 +74,10 @@ export interface MenuItem {
   image_url: string | null; kind: ItemKind; tags: string[]; dietary: string[]; allergens: string[]; serves: number;
   spice_level: number; is_available: boolean; is_active: boolean; popularity: number; option_group_ids: string[];
   prep_minutes: number | null; position: number;
+  /** Sold out for today only: it comes back by itself then. */
+  sold_out_until?: string | null;
+  /** How many are left, when the shop counts them. Customers get it only from 10 down: "Only 3 left". */
+  stock_left?: number | null;
   /** Size or measure: "75 cl x 12", "derica", "12 tablets". */
   unit_label?: string | null;
   brand?: string | null;
@@ -87,7 +97,11 @@ export interface Restaurant {
   location: GeoPoint; rating: number; rating_count: number; avg_prep_minutes: number; opening_hours: OpeningHours;
   is_accepting_orders: boolean; status: "pending" | "active" | "suspended"; min_order_kobo: Kobo;
   supports_delivery: boolean; supports_pickup: boolean; image_url: string | null; cover_url: string | null;
-  owner_uid: string | null; commission_bps: number | null; phone: string | null;
+  owner_uid: string | null; commission_bps: number | null; phone: string | null; price_level?: number;
+  /** A pause ends by itself then. */
+  paused_until?: string | null;
+  /** In the team's list only: last night's score, null while there are too few orders for one. */
+  reliability?: { score: number | null; orders: number; at: string } | null;
   /** A branch of a business (ADR-0028): its business ID, the branch's name and its manager's number. A branch sells
    * the menu of `menu_restaurant_id` (the main branch). */
   business_id?: string | null; branch_name?: string | null; manager_phone?: string | null; menu_restaurant_id?: string | null;
@@ -95,6 +109,8 @@ export interface Restaurant {
 
 export interface DeliveryAddress {
   label?: string | null; line1: string; area?: string | null; city?: string; state?: string; location: GeoPoint;
+  /** The estate, "House, block, floor or flat", and "Gate or entrance". */
+  estate?: string | null; building?: string | null; gate?: string | null;
   instructions?: string | null; contact_phone?: string | null;
   /** Google place ID when the address came from search. */
   place_id?: string | null;
@@ -107,7 +123,12 @@ export interface CartLine { item_id: string; quantity: number; selections: Optio
 export interface QuoteRequest {
   restaurant_id: string; lines: CartLine[]; fulfillment: Fulfillment; delivery_address?: DeliveryAddress | null;
   scheduled_for?: string | null; voucher_code?: string | null;
+  /** Left out: what they chose the last time (the quote's answer says which one counts). */
+  if_unavailable?: IfUnavailable | null;
 }
+
+/** What happens when something is sold out after the order: we ask, take it off, or cancel the whole order (ADR-0046). */
+export type IfUnavailable = "ask" | "remove" | "cancel";
 
 export interface PricedLine {
   item_id: string; name: string; kind: ItemKind; quantity: number; unit_price_kobo: Kobo;
@@ -128,6 +149,7 @@ export interface Quote {
   estimated_delivery_at: string; scheduled_for: string | null; created_at: string; expires_at: string;
   /** Road distance the delivery fee used, and whether Google measured it. */
   road_distance_km?: number | null; route_source?: "google" | "estimate" | null;
+  if_unavailable?: IfUnavailable;
   /** Items that have, or may have, something the customer's profile says they are allergic to (in their own words). */
   allergy_warnings?: { item: string; allergies: string[] }[];
 }
@@ -143,6 +165,46 @@ export interface OrderActions {
   accept?: boolean; reject?: boolean; preparing?: boolean; ready?: boolean; more_time?: boolean; handover?: boolean;
   /** Once it is accepted, until the rider has it: also `partner.reject`. */
   cannot_fulfil?: boolean;
+  /** Something of it can be reported as sold out (`partner.reportSoldOut`). While a question to the customer is open,
+   * `ready` is false. */
+  change_items?: boolean;
+}
+export type ChangeAnswer = "accept" | "remove" | "cancel_order";
+/** Something that was sold out after the shop took the order, and what became of it (ADR-0046). `text` is written for the
+ * reader: show it as it is. */
+export interface OrderChange {
+  id: string; item_id: string; name: string; options: string[]; quantity: number;
+  replacement: { item_id: string; name: string; quantity: number; selection_labels: string[]; line_total_kobo: Kobo } | null;
+  /** What the replacement has, or may have, that the customer is allergic to. */
+  allergies: string[];
+  /** The shop's own words. */
+  note: string | null;
+  state: "waiting" | "accepted" | "removed" | "order_cancelled" | "withdrawn";
+  asked_at: string;
+  /** Without an answer until then it is left out and refunded. */
+  answer_by: string;
+  answered_at: string | null; answered_by: "customer" | "shop" | "system" | "team" | "rule" | null;
+  /** What came back, once it is decided. */
+  refund_kobo: Kobo;
+  text: string;
+  /** The customer's view, only while it is `waiting`: what they can answer, and what each answer pays back. */
+  choices?: { answer: ChangeAnswer; refund_kobo: Kobo }[];
+  /** The shop's and the team's view: its place in `lines`, null when it is decided. */
+  line?: number | null;
+  /** The team's view: who at the shop reported it, and the refund it led to. */
+  asked_by?: string; refund_id?: string | null;
+}
+/** A shop's report. `id` is made by the page, a new one per report and the same one when it is sent again. */
+export interface SoldOutReport {
+  id: string;
+  /** The place in `order.lines`, with the item there as a check. */
+  line: number; item_id: string; quantity: number;
+  replacement?: { item_id: string; selections: OptionSelection[] } | null;
+  /** The replacement costs more, and the shop gives the difference. */
+  same_price?: boolean;
+  note?: string | null;
+  /** Also take it off the menu. */
+  sold_out?: boolean;
 }
 /** Who called an order off and why; `text` is written for the reader. `by` is null when it was not kept (old orders). */
 export interface OrderCancellation { by: "customer" | "shop" | "rider" | "system" | "team" | null; text: string }
@@ -184,6 +246,11 @@ export interface Order {
   cancellation?: OrderCancellation | null;
   rider?: OrderRider | null;
   waiting?: OrderWaiting | null;
+  /** What was sold out after the shop took it. One that is `waiting` needs the customer's answer first of all. */
+  changes?: OrderChange[];
+  if_unavailable?: IfUnavailable;
+  /** When the rider took a photo of what they handed over (`orders.photo`). */
+  photo_at?: string | null;
   /** For the customer and the team: it will arrive later than promised. For the shop: it is not ready in time. */
   late?: boolean;
   /** When it should arrive, as first promised; `estimated_delivery_at` is kept up to date. */
@@ -227,6 +294,8 @@ export interface Order {
   told_delivery_at?: string | null; wait_told_at?: string | null; near_told_at?: string | null;
   /** A group order whose members each pay their own part. */
   paid_by_shares?: boolean;
+  /** Left out of the shop's figures by the team, with the reason. */
+  not_counted?: { reason: string; by: string; by_name: string | null; at: string } | null;
 }
 
 /** A delivery as its rider gets it (`/v1/rider/deliveries`): who to meet and what to collect, without prices. */
@@ -240,6 +309,8 @@ export interface RiderOrder {
   leg_kind: "first_mile" | "last_mile" | null; hub_handover: boolean;
   /** Whether the shop marked it ready (packages always are), and when it said it would be. */
   ready?: boolean; ready_by?: string | null; ready_at: string | null;
+  /** Something is sold out and the customer has not answered yet: it can't be ready. */
+  customer_is_choosing?: boolean;
   arrived_at_shop_at?: string | null; picked_up_at?: string | null; arrived_at_door_at?: string | null;
   can_hand_back?: boolean; pickup_code_required?: boolean;
   estimated_delivery_at: string | null; parcel: Omit<ParcelDetails, "city"> | null; audience: "rider";
@@ -287,6 +358,8 @@ export interface PaymentView {
   purpose?: "order" | "basket" | "plus" | "group_share"; provider: string; reference: string;
   amount_kobo: Kobo; status: string; paid_at: string | null; refunded_kobo: Kobo; created_at: string;
   failure_reason: string | null; channel: string | null;
+  /** What arrived, when it is not what we asked for (`status` "flagged"). */
+  received_kobo?: Kobo | null;
 }
 
 /** A rider's withdrawal, as finance sees it. The bank fields are null on requests made before riders gave an account. */
@@ -367,6 +440,19 @@ export interface Me {
 export interface CustomerProfile {
   uid: string; display_name: string | null; dietary: string[]; allergens: string[]; favourite_cuisines: string[];
   favourite_restaurant_ids: string[]; personalisation_consent: boolean; marketing_consent: boolean; loyalty_points: number;
+  if_unavailable?: IfUnavailable;
+  /** What they want to hear, and where. News about an order, their money or an answer always comes in the app. */
+  notices?: NoticeChoices;
+}
+export interface NoticeChoices { rewards: boolean; email: boolean; sms: boolean; whatsapp: boolean }
+/** News for one person (`/v1/me/notifications`): `data` says which page it opens, like a tap on a phone's notice. An answer
+ * from customer care has `ticket_id` and `role` in it, for a shop also `restaurant_id`. */
+export interface PersonalNotice {
+  id: string; kind: string; title: string; body: string; data: Record<string, string>; created_at: string; read_at: string | null;
+}
+/** "Order again": what the shop still sells of an order, for the cart. `missing` names the rest. */
+export interface ReorderLines {
+  restaurant_id: string; restaurant_name: string; vertical: MerchantVertical; lines: CartLine[]; missing: string[];
 }
 
 export interface MealPlan {
@@ -385,6 +471,51 @@ export interface Analytics {
   net_earnings_kobo: Kobo; average_order_kobo: Kobo; acceptance_rate: number | null; avg_prep_minutes: number | null;
   top_items: { name: string; quantity: number }[]; series: { date: string; orders: number; gross_kobo: Kobo }[];
   forecast_next_7_days_orders: number; top_restaurants?: { name: string; gross_kobo: Kobo }[];
+  // a shop's own figures (ADR-0043): rates from 0 to 1, null when there is nothing to work them out from
+  orders?: ShopOrderCounts; keeping_rate?: number | null; late_rate?: number | null; correct_rate?: number | null;
+  accept_minutes?: number | null; prep_minutes?: number | null; reasons?: { text: string; count: number }[];
+  /** How many complaints of each category. */
+  complaints?: Record<string, number>;
+  rating?: number; rating_count?: number; reviews?: { stars: number; comment: string | null; at: string }[];
+}
+export interface ShopOrderCounts {
+  received: number; accepted: number; rejected: number; unanswered: number; called_off: number; cancelled_by_customers: number;
+  late: number; completed: number; wrong: number; not_counted: number;
+  /** Orders in which something was sold out after they were taken. */
+  sold_out?: number;
+}
+/** The team's page of one shop: what its score is made of, and the orders that counted. */
+export interface ShopRecord {
+  restaurant: { id: string; name: string; status: string }; days: number;
+  figures: {
+    orders: ShopOrderCounts; acceptance_rate: number | null; accept_minutes: number | null; prep_minutes: number | null;
+    keeping_rate: number | null; late_rate: number | null; correct_rate: number | null; reasons: { text: string; count: number }[];
+  };
+  /** `score` is null while there are fewer than `rules.min_orders` orders. */
+  reliability: { score: number | null; orders: number; parts: Partial<Record<ScorePart, number | null>> };
+  rules: ReliabilityLimits; complaints: Record<string, number>; rating: number; rating_count: number;
+  counted: {
+    order_id: string; code: string; at: string; why: string[]; text: string[]; reason: string | null;
+    not_counted: { reason: string; by: string; by_name: string | null; at: string } | null;
+  }[];
+  counted_total: number;
+}
+export type ScorePart = "accepting" | "keeping" | "on_time" | "correct" | "rating";
+/** A rider's figures over some days, the same for the rider and for the team. */
+export interface RiderFigures {
+  days: number; offers: number; accepted: number; declined: number; missed: number; handed_back: number; taken_away: number;
+  delivered: number; acceptance_rate: number | null; on_time_rate: number | null; to_shop_minutes: number | null;
+  wait_at_shop_minutes: number | null; complaints: number;
+}
+export interface RiderRecord extends RiderFigures {
+  reasons: { text: string; count: number }[]; rating: number; rating_count: number;
+}
+export interface AdminRiderRecord extends RiderRecord {
+  rider: { uid: string; name: string; status: string };
+  jobs: {
+    id: string; order_id: string; code: string | null; shop: string | null; status: string; offered_at: string;
+    accepted_at: string | null; reason: string | null; ended_by: string | null;
+  }[];
 }
 
 export interface Overview {
@@ -449,6 +580,8 @@ export interface OrderOffer {
 /** What the customer was told about an order. */
 export interface OrderNotice {
   id: string; title: string; body: string; created_at: string; queued_at: string | null; read_at: string | null;
+  /** The other ways it took ("email", "sms", "whatsapp"), and when. */
+  sent?: Record<string, string>;
 }
 /** The team's page of one order. Payments and the ledger are only there for staff who may see money. */
 export interface AdminOrder {
@@ -489,17 +622,100 @@ export interface RiderKycSummary {
   id_label: string | null; missing: number;
 }
 
+/** What a refund is made of. A part that is not in it is not paid back. */
+export interface RefundParts { food?: Kobo; delivery?: Kobo; service?: Kobo; vat?: Kobo }
+export interface RefundLine { line: number; quantity: number }
+/** A refund as the team sees it (ADR-0041). */
 export interface Refund {
-  id: string; order_id: string; payment_id: string; amount_kobo: Kobo; reason: string; liability: string; stage: string;
-  /** "needs_attention": Paystack needs the customer's bank details to send it. */
+  id: string;
+  /** Null for a payment without an order. */
+  order_id: string | null;
+  payment_id: string; amount_kobo: Kobo; reason: string; liability: string; stage: string;
+  /** requested, approved, processing, needs_attention (the provider needs the customer's bank details to send it), failed,
+   * succeeded, rejected, called_off (the customer's bank took the money back meanwhile: nothing is left to pay). */
   status: string; requested_by: string; decided_by: string | null; decision_note: string | null; created_at: string;
   decided_at?: string | null; completed_at?: string | null;
+  reason_code?: string | null; reason_label?: string | null; parts?: RefundParts | null; lines?: RefundLine[];
+  /** What the shop and the rider are paid all the same. */
+  shop_kobo?: Kobo; rider_kobo?: Kobo;
+  requested_by_name?: string | null; decided_by_name?: string | null; ticket_id?: string | null;
+  /** The payment provider's words, its number for the refund, and where it was sent when we gave it an account. */
+  provider_note?: string | null; provider_refund_id?: string | null; sent_to?: string | null; sent_at?: string | null;
+}
+/** A refund as the person who paid sees it. `text` is one or two finished sentences: show it as it is, and no own promise
+ * next to it. */
+export interface CustomerRefund {
+  id: string; amount_kobo: Kobo; status: "reviewing" | "on_the_way" | "needs_details" | "paid_back" | "declined"; text: string;
+  destination: string | null; parts: RefundParts | null; requested_at: string; completed_at: string | null;
+}
+/** The two steps of giving an account: without `confirm` whose it is ("Is this your account?"), then sent. */
+export interface BankDetails { bank_code: string; account_number: string; confirm?: boolean }
+export interface BankDetailsAnswer<R> { bank_name: string; account_name: string; sent: boolean; refund?: R }
+/** What the rules give back for a reason and the ticked items. */
+export interface RefundPlan {
+  reason_code: string; amount_kobo: Kobo; parts: RefundParts; lines: RefundLine[]; liability: "platform" | "restaurant"; auto: boolean;
+  shop_kobo: Kobo; rider_kobo: Kobo;
+}
+export interface RefundProposal {
+  reason_code: string;
+  /** The order stops and everything goes back: no amount and no items to choose. */
+  in_full: boolean;
+  reasons: { code: string; label: string; about_items: boolean }[];
+  lines: { line: number; name: string; quantity: number; left: number; paid_kobo: Kobo }[];
+  paid: RefundParts; left: RefundParts; left_kobo: Kobo; plan: RefundPlan;
+}
+/** The rule for one reason: per cent of the food, the delivery and the fees; who bears it; without asking anybody; and what
+ * the shop and the rider are paid all the same (per cent of what they would have had). */
+export interface RefundRule {
+  food: number; delivery: number; fees: number; liability: "platform" | "restaurant"; auto: boolean; pay_shop: number; pay_rider: number;
+}
+/** A comparison of one day's payments and refunds with the provider's own lists. */
+export interface MoneyCheck {
+  id: string; kind: string; day: string; started_at: string; finished_at: string | null; checked: number; changed: number;
+  errors: number; differences: number; details: { what: string; text: string; [fact: string]: unknown }[];
+}
+/** For the accountant. Received less refunded, provider fees and paid out is always `result_kobo` + `vat_kobo` + the four in
+ * `owed_change`. */
+export interface MoneyReport {
+  from: string; to: string; received_kobo: Kobo; refunded_kobo: Kobo; provider_fees_kobo: Kobo; paid_out_kobo: Kobo;
+  income: { key: string; label: string; amount_kobo: Kobo }[]; costs: { key: string; label: string; amount_kobo: Kobo }[];
+  result_kobo: Kobo; vat_kobo: Kobo; owed_change: { customer: Kobo; restaurant: Kobo; rider: Kobo; carrier: Kobo };
+  orders_completed: number; refunds: number;
 }
 
-export interface SupportTicket {
-  id: string; opened_by: string; order_id: string | null; category: string; description: string;
-  missing_item_ids: string[]; status: string; priority: "low" | "normal" | "high" | "urgent"; channel: string;
-  resolution: string | null; created_at: string; updated_at: string;
+/** What a request can be about (ADR-0042). The server sends the words with every request (`category_label`). */
+export type TicketCategory =
+  | "missing_item" | "wrong_order" | "damaged" | "quality" | "substitution" | "late_delivery" | "not_received" | "payment"
+  | "rider" | "shop" | "account" | "other";
+export type TicketStatus = "open" | "in_progress" | "escalated" | "resolved" | "closed";
+export interface TicketLine { line: number | null; name: string; quantity: number }
+/** What a request, as every reader gets it, has in common. */
+interface TicketBase {
+  id: string; order_id: string | null; category: string; description: string; status: TicketStatus; resolution: string | null;
+  created_at: string; updated_at: string;
+  // since ADR-0042: an answer from before has none of these
+  /** "HELP-7K2M9Q": what somebody says on the phone. */
+  reference?: string;
+  order_code?: string | null; restaurant_name?: string | null; category_label?: string; status_label?: string;
+  lines?: TicketLine[];
+  /** How many photos there are; they are numbered from 0. */
+  photos?: number;
+  payment_reference?: string | null; resolved_at?: string | null; rating?: number | null; rating_comment?: string | null;
+}
+export interface TicketMessage { at: string; from: "customer" | "rider" | "shop" | "team"; text: string; by_name?: string | null }
+/** A request as the team sees it. */
+export interface SupportTicket extends TicketBase {
+  opened_by: string; missing_item_ids: string[]; priority: "low" | "normal" | "high" | "urgent"; channel: string;
+  opened_by_role?: "customer" | "rider" | "shop" | "team"; opened_by_name?: string | null; messages?: TicketMessage[];
+  notes?: { at: string; by: string; text: string }[];
+  shop_response?: { at: string; by_name: string | null; text: string } | null;
+  assigned_to?: string | null; assigned_name?: string | null; restaurant_id?: string | null; rider_id?: string | null;
+  rider_name?: string | null;
+  /** Since when somebody waits for us, and until when we want to have answered and solved it. */
+  waiting_since?: string | null; answer_due_at?: string | null; solve_due_at?: string | null; overdue?: boolean;
+  escalated_at?: string | null; escalation_reason?: string | null; reopened?: number; title?: string | null; emergency?: boolean;
+  first_answer_at?: string | null; reopened_at?: string | null;
+  refund?: { id: string; amount_kobo: Kobo; status: string; decision_note: string | null } | null;
 }
 
 /** A rider's emergency alert that is still open. `escalated` until someone on the team has taken it. */
@@ -510,16 +726,64 @@ export interface Emergency {
   rider: { uid: string; name: string | null; phone: string | null; vehicle: string | null };
 }
 
-/** A customer's own ticket, with the team's answer once there is one. */
-export interface MyTicket {
-  id: string; order_id: string | null; category: string; description: string;
-  status: "open" | "in_progress" | "escalated" | "resolved" | "closed"; resolution: string | null; created_at: string; updated_at: string;
+/** A person's own request, with the team's answer once there is one. */
+export interface MyTicket extends TicketBase {
+  /** What was written since; `description` is not repeated in it. */
+  messages?: TicketMessage[];
+  refund?: { id: string; amount_kobo: Kobo; status: CustomerRefund["status"]; text: string } | null;
+  /** "We usually answer within 2 hours.", null when nothing is to be waited for. */
+  answer_text?: string | null;
+  /** What they can do with it now: show a button only for what is true. */
+  can?: { reply: boolean; photo: boolean; escalate: boolean; reopen: boolean; rate: boolean };
+}
+export interface NewTicket {
+  category: TicketCategory | string; description: string; order_id?: string;
+  /** Which things, and how many of each. */
+  lines?: { line: number; quantity: number }[];
+  payment_reference?: string; role?: "customer" | "rider" | "shop";
+  /** For a shop's own request. */
+  restaurant_id?: string;
+  channel?: string; missing_item_ids?: string[];
+}
+/** A complaint as the shop reads it: nothing about who the customer is. */
+export interface Complaint {
+  id: string; reference: string; order_id: string | null; order_code: string | null; category: string; category_label: string;
+  lines: TicketLine[]; text: string; status: TicketStatus; created_at: string;
+  shop_response: { at: string; by_name: string | null; text: string } | null; can_reply: boolean;
+}
+export interface SupportStats {
+  days: number; opened: number; solved: number; first_answer_minutes: number | null; solve_hours: number | null;
+  on_time_percent: number | null; overdue: number; rating: number | null; ratings: number;
+  by_category: { category: string; label: string; count: number }[];
+  by_person: { uid: string; name: string | null; requests: number; solved: number; rating: number | null }[];
+}
+
+// ------------------------------------------------------------------------------- people (Command Centre)
+export interface CustomerRow { uid: string; name: string | null; phone: string | null; email: string | null; since: string | null; blocked: boolean }
+export interface CustomerPage {
+  customer: { uid: string; name: string | null; phone: string | null; email: string | null; since: string | null };
+  blocked: { reason: string; by: string; by_name: string | null; at: string } | null;
+  counts: { orders: number; completed: number; called_off_by_customer: number };
+  orders: { id: string; code: string; vertical: Vertical; shop: string; status: OrderStatus; total_kobo: Kobo; created_at: string }[];
+  tickets: {
+    id: string; reference: string; category: string; category_label: string; status: TicketStatus; order_id: string | null; created_at: string;
+  }[];
+  refunds: (Refund & { order_code: string | null })[];
+  notices: OrderNotice[];
+}
+export type StaffRole =
+  | "support_agent" | "operations_manager" | "finance_manager" | "marketing_manager" | "hub_agent" | "super_admin";
+export interface TeamMember {
+  uid: string; name: string | null; email: string | null; email_verified: boolean; phone: string | null; disabled: boolean;
+  roles: StaffRole[]; restaurant_roles: Record<string, string>; seen_at?: string | null;
 }
 
 export interface RiderProfile {
   uid: string; name: string; phone: string | null; vehicle: "bicycle" | "motorcycle" | "car"; status: string;
   is_online: boolean; rating: number; acceptance_rate: number; active_order_ids: string[]; completed_deliveries: number;
   last_location: GeoPoint | null; last_location_at: string | null;
+  /** Last night's figures over 30 days, null when there are none yet. */
+  record?: (RiderFigures & { at: string }) | null;
 }
 
 export interface AuditEvent {
@@ -551,6 +815,8 @@ export interface PricingConfig {
   avg_speed_kmh: string; dispatch_buffer_minutes: number;
   zones: { id: string; name: string; center: GeoPoint; radius_km: number; is_active: boolean; surge_bps: number }[];
   plus?: PlusPlanConfig;
+  /** What goes back for each reason (ADR-0041). */
+  refunds?: { rules: Record<string, RefundRule> };
 }
 
 /** The limits for running orders (`/v1/admin/config/operations`, ADR-0040), in minutes unless the name says otherwise. */
@@ -575,6 +841,16 @@ export interface OperationsLimits {
     late_minutes: number; tell_customer_minutes: number; almost_there_minutes: number; no_rider_choice_minutes: number; not_collected_minutes?: number;
   };
   cancellations: { free_minutes_after_accept: number; dispute_hours: number };
+  /** How long a customer has to answer when something of their order is sold out. */
+  changes?: { answer_minutes: number };
+  support?: { first_answer_minutes: UrgencyTimes; solve_hours: UrgencyTimes; reopen_days: number };
+  reliability?: ReliabilityLimits;
+}
+export type UrgencyTimes = Record<"urgent" | "high" | "normal" | "low", number>;
+/** How a shop's score is worked out. `affects_listing`: shops with a low one come after others that are as near. */
+export interface ReliabilityLimits {
+  days: number; min_orders: number; late_tolerance_minutes: number; weights: Record<ScorePart, number>;
+  affects_listing: boolean; low_score: number;
 }
 /** `defaults`: the values that count now where the document has null. */
 export interface OperationsConfig extends OperationsLimits { version: number; defaults: OperationsLimits }

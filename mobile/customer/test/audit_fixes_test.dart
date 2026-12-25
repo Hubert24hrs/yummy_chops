@@ -116,10 +116,20 @@ class _Api extends GudMealApi {
   final tickets = <({String category, String description, String? orderId})>[];
   List<MyTicket> answered = const [];
   @override
-  Future<void> openSupportTicket({required String category, required String description, String? orderId}) async =>
-      tickets.add((category: category, description: description, orderId: orderId));
+  Future<MyTicket> openSupportTicket({
+    required String category,
+    required String description,
+    String? orderId,
+    Map<int, int> lines = const {},
+    String? paymentReference,
+    String? role,
+  }) async {
+    tickets.add((category: category, description: description, orderId: orderId));
+    return MyTicket(id: 'new', category: category, description: description, status: 'open', createdAt: DateTime.utc(2026, 12, 25));
+  }
+
   @override
-  Future<List<MyTicket>> myTickets() async => answered;
+  Future<List<MyTicket>> myTickets({String? role}) async => answered;
   @override
   Future<List<Order>> myOrders() async => const [];
   final reviews = <(String, int, int?, String?)>[];

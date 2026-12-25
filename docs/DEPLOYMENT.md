@@ -360,8 +360,15 @@ gcloud logging read "resource.labels.service_name=gudmeal-api AND jsonPayload.lo
 - Only "notification": nobody is signed in with that account on a phone, or notifications are off there.
 
 Requires an upload keystore (`android/key.properties` or `UPLOAD_KEY_PROPERTIES`, never committed) and Play Console setup; iOS needs an
-Apple Developer account, signing certificates and App Store Connect. The apps do not send App Check tokens yet,
-so they cannot use the production API (which enforces App Check) until they do (see [PROGRESS.md](PROGRESS.md)).
+Apple Developer account, signing certificates and App Store Connect.
+
+**App Check in the apps.** The bundles for Google Play are built with `--dart-define=APP_CHECK=play`: the app asks Play
+Integrity for a proof that it is ours and sends it with every request (`X-Firebase-AppCheck`). It works only for apps that
+Google Play installed, after both Android apps are registered in the Firebase console (App Check → Apps → Play Integrity,
+with the SHA-256 of Play's app signing key) and the Google Cloud project is linked in Play Console (App integrity).
+Test builds send no proof, and the test server asks for none. To try the production server with another build, use
+`APP_CHECK=debug` and enter the debug token that the phone writes to its log under App Check → Manage debug tokens. Not
+tried with Google Play yet.
 
 ## 7. Rollback
 

@@ -3,7 +3,7 @@
 import type { DiscoverDish, DiscoverSectionId } from "@gudmeal/api-client";
 import { ErrorState } from "@gudmeal/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Flame, Star, Store } from "lucide-react";
+import { Flame, Sparkles, Star, Store } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { publicApi } from "@/lib/api";
 import { useLocation } from "@/lib/location";
@@ -11,6 +11,7 @@ import { DishOrbitCarousel } from "./dish-orbit-carousel";
 import { FilterPill } from "./storefront";
 
 const SECTIONS: Record<DiscoverSectionId, { short: string; icon: ReactNode }> = {
+  for_you: { short: "For you", icon: <Sparkles className="size-4 text-primary" aria-hidden="true" /> },
   most_loved: { short: "Most loved", icon: <Flame className="size-4 text-primary" aria-hidden="true" /> },
   new_kitchens: { short: "New kitchens", icon: <Store className="size-4 text-primary" aria-hidden="true" /> },
   top_rated: { short: "Top rated", icon: <Star className="size-4 text-primary" aria-hidden="true" /> },

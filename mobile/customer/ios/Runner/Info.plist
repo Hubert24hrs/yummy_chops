@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Yummy Chops uses the camera when you add a photo to a request for help.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Yummy Chops lets you choose a photo for a request for help.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Yummy Chops uses your location once, when you ask, to find your delivery address.</string>
 	<key>GMSApiKey</key>

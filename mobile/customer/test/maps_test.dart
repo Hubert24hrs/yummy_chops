@@ -65,7 +65,7 @@ class MapsApi extends GudMealApi {
   Future<List<DeliveryAddress>> addresses() async => const [];
 
   @override
-  Future<Quote> quote({required String restaurantId, required List<CartLine> lines, required String fulfillment, DeliveryAddress? address, String? voucher, DateTime? scheduledFor}) async {
+  Future<Quote> quote({required String restaurantId, required List<CartLine> lines, required String fulfillment, DeliveryAddress? address, String? voucher, DateTime? scheduledFor, String? ifUnavailable}) async {
     quoted.add(address);
     return Quote(
       id: 'q1', restaurantName: 'Suya Lane', fulfillment: fulfillment, etaMinutes: 35,

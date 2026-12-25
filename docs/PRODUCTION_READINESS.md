@@ -36,14 +36,14 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - 👤 Enable App Check enforcement in production (`APP_CHECK_ENFORCED=true`) after registering apps
 - 🟡 Websites send App Check tokens (reCAPTCHA Enterprise) once `APP_CHECK_SITE_KEY` is set; verify with a real
   key
-- ⬜ Mobile apps: add Firebase App Check (Play Integrity, App Attest). Without it they cannot use the production
-  API
+- 🟡 Mobile apps send App Check tokens (Play Integrity) in the bundles for Google Play; verify with an app from
+  internal testing ([DEPLOYMENT.md](DEPLOYMENT.md), section 6)
 - ✅ Audit of the whole platform on 24–25 Dec 2026, with tests for what was corrected ([PROGRESS.md](PROGRESS.md))
 - ⬜ External penetration test / OWASP ASVS L2 review; SAST in CI (Dependabot alerts are on)
 - ⬜ Distributed rate limiting (current limiter is per instance)
 
 ## AI
-- ✅ LangGraph orchestrator, 8 agents, 43 tools, approvals, Postgres/SQLite checkpointers, cost tracking
+- ✅ LangGraph orchestrator, 8 agents, 46 tools, approvals, Postgres/SQLite checkpointers, cost tracking
 - ✅ Tool schemas convert to Gemini function declarations (offline test)
 - 👤 Provide `GOOGLE_API_KEY`; pin a stable Gemini Flash model id; run the live test (`pytest -m live_gemini`)
 - 👤 Yummy on WhatsApp: Meta account, number, keys and templates, and approval of Meta's messaging charges
@@ -110,7 +110,8 @@ this order:
    jobs, a standby database with a quiet maintenance window, backups, monitoring and alerts (5xx, webhook failures,
    stuck orders), App Check enforced, and api.yummy247.com / assistant.yummy247.com mapped. Never put a live key on
    `yummy-chops-dev`: its shops are invented and run by a job every minute.
-4. ⬜ **App Check in the phone apps** (Play Integrity): production enforces it and the apps send none today.
+4. 👤 **App Check in the phone apps** (Play Integrity): built; register both apps in the Firebase console and link the
+   project in Play Console ([PLAY_STORE.md](PLAY_STORE.md), section 4), then check it with an app from internal testing.
 5. 👤 **Real shops and riders** (the pilot), with real menus, prices and bank accounts.
 6. 👤 **Legal and money rules:** terms, refunds, NDPA items, Paystack's settlement and refund terms; the
    courier licence (NIPOST) and the states' rules for delivery bikes; the PCN licence before pharmacies open;

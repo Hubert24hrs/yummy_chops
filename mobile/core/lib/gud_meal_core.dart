@@ -2,6 +2,7 @@
 library;
 
 export 'src/api_client.dart';
+export 'src/app_check.dart';
 export 'src/auth.dart';
 export 'src/preferences.dart';
 export 'src/config.dart';

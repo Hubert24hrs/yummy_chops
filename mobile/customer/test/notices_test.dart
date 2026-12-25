@@ -38,7 +38,7 @@ class _Api extends GudMealApi {
         DeliveryAddress(label: 'Home', line1: '1 Test Close', location: GeoPoint(lat: 6.45, lng: 3.47)),
       ];
   @override
-  Future<List<MyTicket>> myTickets() async => const [];
+  Future<List<MyTicket>> myTickets({String? role}) async => const [];
 }
 
 /// The server's side of the phone's address: takes everything.

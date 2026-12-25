@@ -64,7 +64,7 @@ function Refunds() {
       {list.isLoading ? <Skeleton className="h-64" /> : list.error ? <ErrorState message={(list.error as Error).message} /> : (
         <DataTable rows={list.data ?? []} rowKey={(r) => r.id} empty="No refunds" columns={[
           { key: "when", header: "Requested", render: (r) => formatDateTime(r.created_at) },
-          { key: "order", header: "Order", render: (r) => <Link className="text-primary" href={`/orders/${r.order_id}`}>{r.order_id.slice(0, 8)}</Link> },
+          { key: "order", header: "Order", render: (r) => r.order_id ? <Link className="text-primary" href={`/orders/${r.order_id}`}>{r.order_id.slice(0, 8)}</Link> : "None" },
           { key: "amount", header: "Amount", render: (r) => <strong>{formatNaira(r.amount_kobo)}</strong> },
           { key: "reason", header: "Reason", render: (r) => (
             <div className="max-w-xs">

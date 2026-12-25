@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Yummy Chops Rider uses the camera for your KYC: a photo of your ID card.</string>
+	<string>Yummy Chops Rider uses the camera for your KYC (a photo of your ID card), for a photo of what you hand over, and when you add one to a request for help.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Yummy Chops Rider lets you choose a photo of your ID card for your KYC.</string>
+	<string>Yummy Chops Rider lets you choose a photo of your ID card for your KYC, or one for a request for help.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

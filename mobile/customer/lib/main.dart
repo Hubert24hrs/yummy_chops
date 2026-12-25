@@ -32,6 +32,8 @@ Future<void> main() async {
   if (config.useEmulators) {
     await connectAuthEmulator(FirebaseAuth.instance, config.emulatorHost, port: config.emulatorPort);
   }
+  // Before the first request: the servers in production answer only our own apps.
+  await AppCheck.start(config.appCheck);
   if (mapsEnabled && kIsWeb) {
     googleMapsReady = await loadGoogleMapsScript(const String.fromEnvironment('MAPS_BROWSER_KEY'));
   }

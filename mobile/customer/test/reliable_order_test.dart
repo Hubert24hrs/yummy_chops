@@ -365,7 +365,14 @@ class _Api extends GudMealApi {
   @override
   Future<Order> cancel(String id) => _do('cancel', _now);
   @override
-  Future<Order> updateInstructions(String id, {String? instructions, String? contactPhone}) =>
+  Future<Order> updateInstructions(
+    String id, {
+    String? instructions,
+    String? contactPhone,
+    String? estate,
+    String? building,
+    String? gate,
+  }) =>
       _do({'instructions': ?instructions, 'phone': ?contactPhone}, _now);
   @override
   Future<Order> dispute(String id, {String? reason}) => _do('not received: $reason', _now);

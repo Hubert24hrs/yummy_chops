@@ -31,7 +31,7 @@ banners (`assets/store`).
 
 | # | What | Who |
 |---|---|---|
-| 6 | **App Check in both apps** (Play Integrity). The production server refuses apps that don't prove they are genuine, and the apps don't do it yet | Code |
+| 6 | **App Check in both apps** (Play Integrity): built, and on in the bundles for Google Play. It can only be tried once the apps are in Play's internal testing. Left: step 5 of section 4 | You click, code checks |
 | 7 | **Notifications in both apps**: built on 25 December ([ADR-0037](adr/0037-phone-notices.md)). New jobs ring; order news, refunds and answers from customer care come to the phone. Online since 25 December. Left: see and hear it on a real phone, also with the app closed | You |
 | 8 | **A production server** with an empty database, backups and alerts ([DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production"). Paid: about $430 to $820 a month at 300 orders a day, less at the start ([COST_ESTIMATE.md](COST_ESTIMATE.md)) | You approve the cost, then code |
 | 9 | Vercel Pro for the websites ($20 a month): the free plan is for non-commercial use only | You |
@@ -139,7 +139,10 @@ guest account.
    without production: `--server test`, for internal testing only.
 4. **Test and release → Internal testing**: upload, add up to 100 testers by email, install through the link on a phone.
 5. **App integrity**: copy the SHA-1 of the app signing key into both Firebase Android apps and the Google Maps key.
-   Link the app to Play Integrity for App Check.
+   For App Check: in Play Console under **App integrity → Play Integrity API** link the Google Cloud project of the
+   server the bundle is for; in the Firebase console under **App Check → Apps** register both Android apps with **Play
+   Integrity** and the SHA-256 of the app signing key. Until then the apps work with the test server only, because the
+   production server refuses requests without this proof.
 6. Fill in **App content** (section 3) and the **store page** (section 2).
 7. Send for review. A first review can take several days; plan at least two weeks before the opening day.
 8. **Production** for Nigeria only, starting with a small share of users, and watch crashes and orders before raising it.

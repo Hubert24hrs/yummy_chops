@@ -24,6 +24,12 @@ abstract class RestaurantCard with _$RestaurantCard {
     @Default(0) int ratingCount,
     @Default(false) bool isOpen,
     @Default(true) bool isAcceptingOrders,
+    /// Open by its hours but not taking orders ([isAcceptingOrders] is false): until then, when the shop said how long.
+    DateTime? pausedUntil,
+    /// Closed by its hours: when it opens again.
+    DateTime? nextOpeningAt,
+    /// 1 (₦) to 4; 0 when the server does not say.
+    @Default(0) int priceLevel,
     @Default(false) bool isFeatured,
     String? coverUrl,
     double? distanceKm,
@@ -46,6 +52,8 @@ abstract class OptionChoice with _$OptionChoice {
     required String name,
     @Default(0) int priceDeltaKobo,
     @Default(true) bool isAvailable,
+    /// Sold out for today only: it comes back then.
+    DateTime? soldOutUntil,
   }) = _OptionChoice;
   factory OptionChoice.fromJson(Map<String, dynamic> json) => _$OptionChoiceFromJson(json);
 }
@@ -76,6 +84,10 @@ abstract class MenuItem with _$MenuItem {
     @Default(1) int serves,
     @Default(0) int spiceLevel,
     @Default(true) bool isAvailable,
+    /// Sold out for today only: it comes back then.
+    DateTime? soldOutUntil,
+    /// Only when there are 10 or fewer and the shop counts them: "Only 3 left".
+    int? stockLeft,
     @Default(<String>[]) List<String> optionGroupIds,
     String? unitLabel,
     /// Products (shops, pharmacies, markets): brand, a picture placeholder and how popular the product is.
@@ -138,6 +150,10 @@ abstract class DeliveryAddress with _$DeliveryAddress {
     @Default('Lagos') String city,
     @Default('Lagos') String state,
     required GeoPoint location,
+    /// The estate, "House, block, floor or flat", and "Gate or entrance".
+    String? estate,
+    String? building,
+    String? gate,
     String? instructions,
     String? contactPhone,
     /// The id of an address saved in the customer's address book (`GET /v1/me/addresses`); never sent back with a
@@ -206,6 +222,9 @@ abstract class Quote with _$Quote {
     /// "Order again" (`GudMealApi.reorder`): the shop it is from, and the names of what the shop no longer sells.
     @Default('') String restaurantId,
     @Default(<String>[]) List<String> missing,
+    /// What happens when something is sold out after the order: one of `ifUnavailableChoices`. The server fills in what
+    /// the customer chose the last time.
+    @Default('ask') String ifUnavailable,
   }) = _Quote;
   factory Quote.fromJson(Map<String, dynamic> json) => _$QuoteFromJson(json);
 }
@@ -282,6 +301,146 @@ abstract class OrderEvent with _$OrderEvent {
   factory OrderEvent.fromJson(Map<String, dynamic> json) => _$OrderEventFromJson(json);
 }
 
+/// Something that was sold out after the shop took the order, and what became of it (ADR-0046). [text] is ready to show.
+/// [state]: 'waiting' (the customer has to choose), 'accepted', 'removed', 'order_cancelled' or 'withdrawn'.
+@freezed
+abstract class OrderChange with _$OrderChange {
+  const OrderChange._();
+  const factory OrderChange({
+    required String id,
+    @Default('') String name,
+    @Default(1) int quantity,
+    @Default(<String>[]) List<String> options,
+    ChangeReplacement? replacement,
+    /// What the replacement has, or may have, that the customer is allergic to.
+    @Default(<String>[]) List<String> allergies,
+    /// The shop's own words.
+    String? note,
+    @Default('') String state,
+    DateTime? askedAt,
+    /// Without an answer until then it is left out and refunded.
+    DateTime? answerBy,
+    /// What came back, once it is decided.
+    @Default(0) int refundKobo,
+    @Default('') String text,
+    /// Only while it is waiting.
+    @Default(<ChangeChoice>[]) List<ChangeChoice> choices,
+  }) = _OrderChange;
+  factory OrderChange.fromJson(Map<String, dynamic> json) => _$OrderChangeFromJson(json);
+
+  bool get isWaiting => state == 'waiting';
+}
+
+/// What a shop offers instead.
+@freezed
+abstract class ChangeReplacement with _$ChangeReplacement {
+  const factory ChangeReplacement({
+    @Default('') String itemId,
+    required String name,
+    @Default(1) int quantity,
+    @Default(<String>[]) List<String> selectionLabels,
+    @Default(0) int lineTotalKobo,
+  }) = _ChangeReplacement;
+  factory ChangeReplacement.fromJson(Map<String, dynamic> json) => _$ChangeReplacementFromJson(json);
+}
+
+/// One answer a customer can give ('accept', 'remove' or 'cancel_order'), and what it pays back.
+@freezed
+abstract class ChangeChoice with _$ChangeChoice {
+  const factory ChangeChoice({required String answer, @Default(0) int refundKobo}) = _ChangeChoice;
+  factory ChangeChoice.fromJson(Map<String, dynamic> json) => _$ChangeChoiceFromJson(json);
+}
+
+/// A refund as the person who paid sees it. [status]: 'reviewing', 'on_the_way', 'needs_details' (the bank account has to
+/// be given), 'paid_back' or 'declined'. [text] is one or two finished sentences: show it as it is, and no own promise
+/// next to it.
+@freezed
+abstract class CustomerRefund with _$CustomerRefund {
+  const CustomerRefund._();
+  const factory CustomerRefund({
+    required String id,
+    @Default(0) int amountKobo,
+    @Default('') String status,
+    @Default('') String text,
+    String? destination,
+    DateTime? requestedAt,
+    DateTime? completedAt,
+  }) = _CustomerRefund;
+  factory CustomerRefund.fromJson(Map<String, dynamic> json) => _$CustomerRefundFromJson(json);
+
+  bool get needsDetails => status == 'needs_details';
+}
+
+/// Whose account a refund would go to; [refund] once it was [sent] there.
+@freezed
+abstract class RefundAccount with _$RefundAccount {
+  const factory RefundAccount({
+    @Default('') String bankName,
+    @Default('') String accountName,
+    @Default(false) bool sent,
+    CustomerRefund? refund,
+  }) = _RefundAccount;
+  factory RefundAccount.fromJson(Map<String, dynamic> json) => _$RefundAccountFromJson(json);
+}
+
+/// "Order again": what the shop still sells of an order, for the cart. [missing] names the rest.
+@freezed
+abstract class ReorderLines with _$ReorderLines {
+  const factory ReorderLines({
+    required String restaurantId,
+    @Default('') String restaurantName,
+    @Default('food') String vertical,
+    @Default(<CartLine>[]) List<CartLine> lines,
+    @Default(<String>[]) List<String> missing,
+  }) = _ReorderLines;
+  factory ReorderLines.fromJson(Map<String, dynamic> json) => _$ReorderLinesFromJson(json);
+}
+
+/// One line of the list of notices. [data] says which page it opens, like a tap on a notice of the phone.
+@freezed
+abstract class PersonalNotice with _$PersonalNotice {
+  const factory PersonalNotice({
+    required String id,
+    @Default('') String kind,
+    @Default('') String title,
+    @Default('') String body,
+    @Default(<String, dynamic>{}) Map<String, dynamic> data,
+    DateTime? createdAt,
+    DateTime? readAt,
+  }) = _PersonalNotice;
+  factory PersonalNotice.fromJson(Map<String, dynamic> json) => _$PersonalNoticeFromJson(json);
+}
+
+/// A rider's own figures over some days (ADR-0043): rates from 0 to 1, null when there is nothing to work them out from.
+@freezed
+abstract class RiderRecord with _$RiderRecord {
+  const factory RiderRecord({
+    @Default(30) int days,
+    @Default(0) int offers,
+    @Default(0) int accepted,
+    @Default(0) int declined,
+    @Default(0) int missed,
+    @Default(0) int handedBack,
+    @Default(0) int takenAway,
+    @Default(0) int delivered,
+    double? acceptanceRate,
+    double? onTimeRate,
+    double? toShopMinutes,
+    double? waitAtShopMinutes,
+    @Default(<RecordReason>[]) List<RecordReason> reasons,
+    @Default(0) int complaints,
+    @Default(0) double rating,
+    @Default(0) int ratingCount,
+  }) = _RiderRecord;
+  factory RiderRecord.fromJson(Map<String, dynamic> json) => _$RiderRecordFromJson(json);
+}
+
+@freezed
+abstract class RecordReason with _$RecordReason {
+  const factory RecordReason({@Default('') String text, @Default(0) int count}) = _RecordReason;
+  factory RecordReason.fromJson(Map<String, dynamic> json) => _$RecordReasonFromJson(json);
+}
+
 @freezed
 abstract class Order with _$Order {
   const factory Order({
@@ -349,6 +508,21 @@ abstract class Order with _$Order {
     @Default(false) bool canHandBack,
     /// Rider view: collecting needs the code that the shop reads to the rider.
     @Default(false) bool pickupCodeRequired,
+    /// What was sold out after the shop took it (ADR-0046). One that is waiting needs the customer's answer first of all.
+    @Default(<OrderChange>[]) List<OrderChange> changes,
+    /// What the customer chose for that case: one of `ifUnavailableChoices`.
+    String? ifUnavailable,
+    /// Rider view: something is sold out and the customer has not answered yet, so it can't be ready.
+    @Default(false) bool customerIsChoosing,
+    /// For its rider: whether they can take it with them now. Null from a server that does not say; then [ready] counts.
+    bool? canCollect,
+    /// For the rider of a waybill that was stopped: the package goes to the hub ([parcel]'s drop-off is the hub then).
+    @Default(false) bool calledBack,
+    /// What they should do, ready to show.
+    String? calledBackText,
+    /// When the rider took a photo of what they handed over (`GudMealApi.orderPhoto`).
+    DateTime? photoAt,
+    DateTime? deliveredAt,
   }) = _Order;
   factory Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 }
@@ -886,6 +1060,8 @@ abstract class TripStop with _$TripStop {
     @Default(<TripItem>[]) List<TripItem> items,
     String? status,
     @Default(false) bool ready,
+    /// Whether the rider can take it with them now. Null from a server that does not say; then [ready] counts.
+    bool? canCollect,
     /// When the shop said it would be ready.
     DateTime? readyBy,
     /// The rider is, or was, there.

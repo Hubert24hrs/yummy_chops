@@ -176,6 +176,10 @@ export function createApi(opts: ClientOptions) {
       restaurants: (q: {
         lat?: number; lng?: number; cuisine?: string; q?: string; open_now?: boolean; sort?: string; limit?: number;
         vertical?: T.MerchantVertical | "all"; city?: string; category?: string; pickup?: boolean;
+        /** Only rated shops from here up; 1 (₦) to 4; and, only with `lat` and `lng`, how far and how long at most. */
+        min_rating?: number; price_level?: string[]; max_km?: number; max_minutes?: number;
+        /** These shops only, comma separated: somebody's favourites. */
+        ids?: string;
       } = {}) => get<T.RestaurantCard[]>("/v1/restaurants", q, false),
       services: (city?: string) => get<T.ServiceInfo[]>("/v1/services", city ? { city } : undefined, false),
       categories: (vertical: T.MerchantVertical, city?: string) =>
@@ -183,17 +187,22 @@ export function createApi(opts: ClientOptions) {
       areas: (city?: string) => get<T.PlaceArea[]>("/v1/places/areas", city ? { city } : undefined, false),
       resolvePlace: (q: string, city?: string) => get<T.PlaceArea>("/v1/places/resolve", { q, ...(city ? { city } : {}) }, false),
       restaurant: (id: string, loc?: { lat: number; lng: number }) => get<T.RestaurantDetail>(`/v1/restaurants/${id}`, loc, false),
-      search: (q: string, loc?: { lat: number; lng: number }, vertical?: T.MerchantVertical) =>
+      /** With the address, or at least its city, only what is sold there. */
+      search: (q: string, loc?: { lat: number; lng: number }, vertical?: T.MerchantVertical, city?: string) =>
         get<{
-          items: { item: T.MenuItem; restaurant_id: string; restaurant_name: string; vertical?: T.MerchantVertical }[];
+          items: {
+            item: T.MenuItem; restaurant_id: string; restaurant_name: string; vertical?: T.MerchantVertical; distance_km?: number | null;
+          }[];
           restaurants: T.RestaurantCard[];
-        }>("/v1/search", { q, ...loc, ...(vertical ? { vertical } : {}) }, false),
+        }>("/v1/search", { q, ...loc, ...(vertical ? { vertical } : {}), ...(city ? { city } : {}) }, false),
       cuisines: () => get<{ name: string; restaurants: number }[]>("/v1/cuisines", undefined, false),
       /** Hero dishes for the Discover carousel; with lat/lng each dish carries its delivery fee and ETA. */
       discover: (q: { city?: string; lat?: number; lng?: number; limit?: number } = {}) =>
         get<T.DiscoverFeed>("/v1/discover/dishes", q, false),
       publicConfig: () => get<Record<string, unknown>>("/v1/config/public", undefined, false),
     },
+    /** The banks an account can be at. */
+    banks: () => get<T.Bank[]>("/v1/banks"),
     /** Address search and distances. Google runs behind the API (no key in browsers); without it, estimates. */
     places: {
       suggestions: (q: string, session: string, near?: T.GeoPoint, city?: string) =>
@@ -211,9 +220,20 @@ export function createApi(opts: ClientOptions) {
       updateProfile: (data: Partial<T.CustomerProfile>) => patch<T.CustomerProfile>("/v1/me/profile", data),
       addresses: () => get<T.SavedAddress[]>("/v1/me/addresses"),
       addAddress: (a: T.DeliveryAddress) => post<T.SavedAddress>("/v1/me/addresses", a),
+      updateAddress: (id: string, a: T.DeliveryAddress) => put<T.SavedAddress>(`/v1/me/addresses/${id}`, a),
       deleteAddress: (id: string) => del<void>(`/v1/me/addresses/${id}`),
-      setFavourite: (rid: string, favourite: boolean) => put(`/v1/me/favourites/${rid}`, { favourite }),
-      notifications: () => get<{ id: string; title: string; body: string; created_at: string }[]>("/v1/me/notifications"),
+      setFavourite: (rid: string, favourite: boolean) => put<T.CustomerProfile>(`/v1/me/favourites/${rid}`, { favourite }),
+      /** Dishes from what this person orders and likes; an empty list while there is nothing to go by. */
+      forYou: (q: { lat?: number; lng?: number; city?: string; limit?: number } = {}) => get<T.DiscoverSection>("/v1/me/for-you", q),
+      /** The newest 50 of this website: a shop's on the partner site ("shop"), a rider's only in the rider app. */
+      notifications: (app: "customer" | "shop" = "customer") => get<T.PersonalNotice[]>("/v1/me/notifications", { app }),
+      unreadNotifications: (app: "customer" | "shop" = "customer") => get<{ unread: number }>("/v1/me/notifications/unread", { app }),
+      /** Without `ids`: all of them. */
+      readNotifications: (ids?: string[], app: "customer" | "shop" = "customer") =>
+        post<{ unread: number }>("/v1/me/notifications/read", { ids, app }),
+      /** This browser hears of new orders: `installation_id` is its Firebase messaging token. */
+      registerDevice: (installation_id: string) => post<void>("/v1/me/devices", { installation_id, app: "shop", platform: "web" }),
+      forgetDevice: (installation_id: string) => post<void>("/v1/me/devices/forget", { installation_id }),
       /** Delete the signed-in customer's account (ADR-0035). A 409 ApiError carries the reason in plain English. */
       /** Resolves when the account could be deleted now; throws the API's reason (409) when it cannot be yet. */
       checkAccountDeletion: () => get<void>("/v1/me/deletion-check"),
@@ -242,8 +262,20 @@ export function createApi(opts: ClientOptions) {
       tracking: (id: string) => get<T.Tracking>(`/v1/orders/${id}/tracking`),
       cancel: (id: string, reason?: string) => post<T.Order>(`/v1/orders/${id}/cancel`, { reason }),
       /** How the rider finds the customer, until it is delivered. What is left out stays as it is; "" clears the instructions. */
-      updateInstructions: (id: string, body: { instructions?: string; contact_phone?: string }) =>
-        patch<T.Order>(`/v1/orders/${id}/instructions`, body),
+      updateInstructions: (id: string, body: {
+        instructions?: string; contact_phone?: string; estate?: string; building?: string; gate?: string;
+      }) => patch<T.Order>(`/v1/orders/${id}/instructions`, body),
+      /** What comes back, one row per refund (in a split bill only the reader's own). Empty when there is none. */
+      refunds: (id: string) => get<T.CustomerRefund[]>(`/v1/orders/${id}/refunds`),
+      /** Where a refund goes that the bank could not send by itself (`needs_details`): first whose account it is, then with
+       * `confirm` it is sent. */
+      refundBankDetails: (id: string, refundId: string, body: T.BankDetails) =>
+        post<T.BankDetailsAnswer<T.CustomerRefund>>(`/v1/orders/${id}/refunds/${refundId}/bank-details`, body),
+      /** What to do about something that is sold out. 409 `already_decided` when it was too late: read the order again. */
+      answerChange: (id: string, changeId: string, answer: T.ChangeAnswer) =>
+        post<T.Order>(`/v1/orders/${id}/changes/${changeId}`, { answer }),
+      /** The rider's photo of what they handed over (`photo_at`). */
+      photo: (id: string) => file(`/v1/orders/${id}/photo`),
       /** "I did not receive this order". */
       dispute: (id: string, reason?: string) => post<T.Order>(`/v1/orders/${id}/dispute`, { reason }),
       review: (id: string, body: { food_rating: number; delivery_rating?: number; comment?: string }) =>
@@ -251,6 +283,8 @@ export function createApi(opts: ClientOptions) {
       /** "Order again": today's price for what the shop still sells. `missing` names the rest; with nothing left it is refused. */
       reorder: (id: string, delivery_address?: T.DeliveryAddress) =>
         post<T.Quote & { missing?: string[] }>(`/v1/orders/${id}/reorder`, { delivery_address }),
+      /** The same, for the cart: nothing is quoted, so it also works while the shop is closed. */
+      reorderLines: (id: string) => post<T.ReorderLines>(`/v1/orders/${id}/reorder`, { cart_only: true }),
       payments: (id: string) => get<T.PaymentView[]>(`/v1/orders/${id}/payments`),
       summary: () => get<T.OrderSummary>("/v1/me/order-summary"),
     },
@@ -297,7 +331,9 @@ export function createApi(opts: ClientOptions) {
       unlock: (id: string) => post<T.GroupOrder>(`/v1/group-orders/${id}/unlock`),
       removeMember: (id: string, uid: string) =>
         del<T.GroupOrder | { left: true }>(`/v1/group-orders/${id}/members/${uid}`),
-      checkout: (id: string, key: string, body: { voucher_code?: string; contact_phone?: string; channel?: "web" | "app" } = {}) =>
+      checkout: (id: string, key: string, body: {
+        voucher_code?: string; contact_phone?: string; channel?: "web" | "app"; if_unavailable?: T.IfUnavailable;
+      } = {}) =>
         post<T.GroupOrder>(`/v1/group-orders/${id}/checkout`, { channel: "web", ...body }, key),
       pay: (id: string, key: string, body: { cover_rest?: boolean } = {}) =>
         post<T.GroupPayResult>(`/v1/group-orders/${id}/pay`, body, key),
@@ -310,13 +346,23 @@ export function createApi(opts: ClientOptions) {
     },
     mealPlans: (body: { budget_kobo: number; party_size: number; location: T.GeoPoint; deliver_by?: string | null }) =>
       post<T.MealPlanResult>("/v1/meal-plans", body),
+    /** Requests to our team (ADR-0042). Everything but the list and the photos answers with the request. */
     support: {
-      open: (body: { order_id?: string; category: string; description: string; missing_item_ids?: string[]; channel?: string }) =>
-        post<T.SupportTicket>("/v1/support/tickets", { channel: "web", ...body }),
+      /** Sent twice within ten minutes it is the same request. */
+      open: (body: T.NewTicket) => post<T.MyTicket>("/v1/support/tickets", { channel: "web", ...body }),
+      get: (id: string) => get<T.MyTicket>(`/v1/support/tickets/${id}`),
+      reply: (id: string, text: string) => post<T.MyTicket>(`/v1/support/tickets/${id}/reply`, { text }),
+      /** `data` is base64 or a data: URL (JPEG, PNG or WebP, at most 5 MB). */
+      addPhoto: (id: string, data: string) => post<T.MyTicket>(`/v1/support/tickets/${id}/photos`, { data }),
+      /** For whoever sent it, and for our team. The photos are numbered from 0. */
+      photo: (id: string, n: number) => file(`/v1/support/tickets/${id}/photos/${n}`),
+      escalate: (id: string, reason: string) => post<T.MyTicket>(`/v1/support/tickets/${id}/escalate`, { reason }),
+      reopen: (id: string, text: string) => post<T.MyTicket>(`/v1/support/tickets/${id}/reopen`, { text }),
+      rate: (id: string, stars: number, comment?: string) => post<T.MyTicket>(`/v1/support/tickets/${id}/rating`, { stars, comment }),
       /** Reports something Yummy, the AI assistant, wrote: the team gets the answer with the question. */
       reportAnswer: (body: { reason: "offensive" | "wrong" | "other"; answer: string; question?: string }) =>
         post<T.MyTicket>("/v1/support/answer-reports", { channel: "web", ...body }),
-      mine: () => get<T.MyTicket[]>("/v1/support/tickets"),
+      mine: (role?: "customer" | "rider" | "shop") => get<T.MyTicket[]>("/v1/support/tickets", { role }),
     },
     applications: {
       restaurant: (body: Record<string, unknown>) => post<T.Application>("/v1/applications/restaurant", body),
@@ -356,8 +402,18 @@ export function createApi(opts: ClientOptions) {
       setCategories: (rid: string, names: string[]) => put(`/v1/partner/restaurants/${rid}/categories`, { names }),
       createItem: (rid: string, item: Record<string, unknown>) => post<T.MenuItem>(`/v1/partner/restaurants/${rid}/items`, item),
       updateItem: (rid: string, id: string, item: Record<string, unknown>) => put<T.MenuItem>(`/v1/partner/restaurants/${rid}/items/${id}`, item),
-      setAvailability: (rid: string, id: string, available: boolean) =>
-        patch<T.MenuItem>(`/v1/partner/restaurants/${rid}/items/${id}/availability`, { available }),
+      /** Sold out "today" comes back by itself in the morning; "changed" stays until somebody switches it on. */
+      setAvailability: (rid: string, id: string, available: boolean, until?: "changed" | "today") =>
+        patch<T.MenuItem>(`/v1/partner/restaurants/${rid}/items/${id}/availability`, { available, until }),
+      setChoiceAvailability: (rid: string, groupId: string, choiceId: string, available: boolean, until?: "changed" | "today") =>
+        patch<T.OptionGroup>(`/v1/partner/restaurants/${rid}/option-groups/${groupId}/choices/${choiceId}`, { available, until }),
+      createOptionGroup: (rid: string, group: Omit<T.OptionGroup, "id" | "restaurant_id">) =>
+        post<T.OptionGroup>(`/v1/partner/restaurants/${rid}/option-groups`, group),
+      updateOptionGroup: (rid: string, id: string, group: Omit<T.OptionGroup, "id" | "restaurant_id">) =>
+        put<T.OptionGroup>(`/v1/partner/restaurants/${rid}/option-groups/${id}`, group),
+      /** How many are left; null: the shop does not count them. */
+      setStock: (rid: string, id: string, left: number | null) =>
+        put<T.MenuItem>(`/v1/partner/restaurants/${rid}/items/${id}/stock`, { left }),
       deleteItem: (rid: string, id: string) => del<void>(`/v1/partner/restaurants/${rid}/items/${id}`),
       /** A photo for a menu item: a data URL or base64 (JPEG, PNG or WebP, at most 5 MB). */
       setItemPhoto: (rid: string, id: string, data: string) => post<T.MenuItem>(`/v1/partner/restaurants/${rid}/items/${id}/photo`, { data }),
@@ -366,7 +422,9 @@ export function createApi(opts: ClientOptions) {
       importMenu: (rid: string, csv: string, apply = false) =>
         post<T.MenuImportResult>(`/v1/partner/restaurants/${rid}/menu/import`, { csv, apply }),
       settings: (rid: string, body: Record<string, unknown>) => patch<T.Restaurant>(`/v1/partner/restaurants/${rid}/settings`, body),
-      setAccepting: (rid: string, accepting: boolean) => put<T.Restaurant>(`/v1/partner/restaurants/${rid}/accepting`, { accepting }),
+      /** With `minutes` a pause ends by itself; without, it lasts until the shop opens again. */
+      setAccepting: (rid: string, accepting: boolean, minutes?: 15 | 30 | 60 | 120) =>
+        put<T.Restaurant>(`/v1/partner/restaurants/${rid}/accepting`, { accepting, minutes }),
       orders: (rid: string, status?: T.OrderStatus[]) => get<T.Order[]>(`/v1/partner/restaurants/${rid}/orders`, { status, limit: 100 }),
       accept: (rid: string, oid: string, prep_minutes: number) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/accept`, { prep_minutes }),
       /** Also after accepting ("Can't fulfil"), until the rider has it. The items named as sold out are switched off on the menu. */
@@ -381,6 +439,17 @@ export function createApi(opts: ClientOptions) {
       ready: (rid: string, oid: string, checked_lines?: number[]) =>
         post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/ready`, { checked_lines }),
       handover: (rid: string, oid: string, code: string) => post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/handover`, { code }),
+      /** "Something is sold out". 422 `dearer_replacement` (`details.difference_kobo`): ask whether the shop gives it for the
+       * same price, and send it again with `same_price`. */
+      reportSoldOut: (rid: string, oid: string, report: T.SoldOutReport) =>
+        post<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/changes`, report),
+      /** "We have it after all", while the customer has not answered. */
+      withdrawSoldOut: (rid: string, oid: string, changeId: string) =>
+        del<T.Order>(`/v1/partner/restaurants/${rid}/orders/${oid}/changes/${changeId}`),
+      complaints: (rid: string) => get<T.Complaint[]>(`/v1/partner/restaurants/${rid}/complaints`),
+      /** For our team; the customer does not see it. */
+      replyToComplaint: (rid: string, ticketId: string, text: string) =>
+        post<T.Complaint>(`/v1/partner/restaurants/${rid}/complaints/${ticketId}/reply`, { text }),
       analytics: (rid: string, days = 14) => get<T.Analytics>(`/v1/partner/restaurants/${rid}/analytics`, { days }),
       settlements: (rid: string) => get<T.Settlement[]>(`/v1/partner/restaurants/${rid}/settlements`),
       location: (rid: string) => get<T.RestaurantLocation>(`/v1/partner/restaurants/${rid}/location`),
@@ -395,7 +464,19 @@ export function createApi(opts: ClientOptions) {
       /** A step from `moves`. `confirmation` where the move `needs_confirmation`: how the team knows that the customer has it. */
       transition: (id: string, body: {
         to: T.OrderStatus; reason: string; refund_amount_kobo?: number; liability?: string; confirmation?: T.DeliveryConfirmation;
+        /** Which rule the refund follows, and for which things. */
+        reason_code?: string; lines?: T.RefundLine[];
       }) => post<T.Order>(`/v1/admin/orders/${id}/transition`, body),
+      /** What the rules give back for a reason and the ticked items; without a reason, for the one that fits best. */
+      refundProposal: (id: string, reason_code?: string, lines: T.RefundLine[] = []) =>
+        get<T.RefundProposal>(`/v1/admin/orders/${id}/refund-proposal`, {
+          reason_code, lines: lines.map((l) => `${l.line}:${l.quantity}`).join(","),
+        }),
+      /** The rider's photo of what they handed over. */
+      orderPhoto: (id: string) => file(`/v1/admin/orders/${id}/photo`),
+      /** Leaves an order out of the shop's figures, or counts it again. */
+      excludeFromScore: (id: string, excluded: boolean, reason?: string) =>
+        put<T.Order>(`/v1/admin/orders/${id}/score-exclusion`, { excluded, reason }),
       /** Also changes the rider of an order that is not collected yet. One who does not fit now is refused with
        * `rider_not_suitable` and `details.problems`; with `override` they get it all the same. A rider who is not active
        * (not checked yet, or suspended), or whose own order it is, never does. */
@@ -416,9 +497,20 @@ export function createApi(opts: ClientOptions) {
       /** The commission agreed with one shop, in all its branches; null: the one in the price settings. */
       setCommission: (id: string, commission_bps: number | null, reason: string) =>
         put<void>(`/v1/admin/restaurants/${id}/commission`, { commission_bps, reason }),
+      restaurantRecord: (id: string, days = 30) => get<T.ShopRecord>(`/v1/admin/restaurants/${id}/record`, { days }),
       businesses: () => get<T.Business[]>("/v1/admin/businesses"),
       setRestaurantStatus: (id: string, status: string, reason: string) => put(`/v1/admin/restaurants/${id}/status`, { status, reason }),
       riders: () => get<T.RiderProfile[]>("/v1/admin/riders"),
+      riderRecord: (uid: string, days = 30) => get<T.AdminRiderRecord>(`/v1/admin/riders/${uid}/record`, { days }),
+      /** By phone number, email address, order code or name. */
+      searchCustomers: (q: string) => post<T.CustomerRow[]>("/v1/admin/customers/search", { q }),
+      customer: (uid: string) => get<T.CustomerPage>(`/v1/admin/customers/${uid}`),
+      blockCustomer: (uid: string, blocked: boolean, reason?: string) =>
+        put<T.CustomerPage>(`/v1/admin/customers/${uid}/blocked`, { blocked, reason }),
+      team: () => get<T.TeamMember[]>("/v1/admin/team"),
+      /** Somebody with an account, to give them a role. */
+      findTeamMember: (email: string) => post<T.TeamMember>("/v1/admin/team/find", { email }),
+      setTeamRoles: (uid: string, roles: T.StaffRole[]) => put<T.TeamMember>(`/v1/admin/team/${uid}`, { roles }),
       liveRiders: () => get<T.LiveRider[]>("/v1/admin/riders/live"),
       mapsStatus: () => get<T.MapsStatus>("/v1/admin/maps/status"),
       setRiderStatus: (uid: string, status: string, reason: string) => put(`/v1/admin/riders/${uid}/status`, { status, reason }),
@@ -426,9 +518,25 @@ export function createApi(opts: ClientOptions) {
       decideRefund: (id: string, approve: boolean, note?: string) => post<T.Refund>(`/v1/admin/refunds/${id}/decision`, { approve, note }),
       /** Send a refund that failed at the payment provider again. */
       retryRefund: (id: string) => post<T.Refund>(`/v1/admin/refunds/${id}/retry`),
-      /** How a refund the provider never settled turned out, looked up in its dashboard. */
-      refundOutcome: (id: string, made: boolean, note: string) => post<T.Refund>(`/v1/admin/refunds/${id}/outcome`, { made, note }),
+      /** How a refund turned out. The provider is asked and its answer counts: the row says how it is. 409 `still_running`
+       * when nothing can be said yet; 422 with `details.field` "provider_refund_id" when its number there is needed. */
+      refundOutcome: (id: string, made: boolean, note: string, provider_refund_id?: string) =>
+        post<T.Refund>(`/v1/admin/refunds/${id}/outcome`, { made, note, provider_refund_id }),
+      /** The customer's account for a refund that needs it, given to our team: the same two steps as their own form. */
+      refundBankDetails: (id: string, body: T.BankDetails) =>
+        post<T.BankDetailsAnswer<T.Refund>>(`/v1/admin/refunds/${id}/bank-details`, body),
       payments: (status?: string) => get<T.PaymentView[]>("/v1/admin/payments", { status }),
+      /** A payment that did not fit: taken as paid when it is exactly right after all, or what arrived is given back. */
+      resolvePayment: (id: string, action: "accept" | "refund", note: string) =>
+        post<T.PaymentView>(`/v1/admin/payments/${id}/resolve`, { action, note }),
+      /** The daily comparisons with the payment provider's own lists. */
+      checks: () => get<T.MoneyCheck[]>("/v1/admin/checks"),
+      /** `day` as 2026-12-24. */
+      runCheck: (day: string) => post<T.MoneyCheck>("/v1/admin/checks", { day }),
+      moneyReport: (from: string, to: string) => get<T.MoneyReport>("/v1/admin/reports/money", { from, to }),
+      /** Every booking of a period as a CSV file, at most 366 days. */
+      bookingsFile: (from: string, to: string) =>
+        file(`/v1/admin/reports/transactions.csv?${new URLSearchParams({ from, to }).toString()}`),
       ledger: () => get<T.LedgerOverview>("/v1/admin/ledger"),
       settlements: () => get<T.Settlement[]>("/v1/admin/settlements"),
       generateSettlements: (period_start: string, period_end: string) => post<unknown[]>("/v1/admin/settlements/generate", { period_start, period_end }),
@@ -465,8 +573,14 @@ export function createApi(opts: ClientOptions) {
       flags: () => get<Record<string, { key: string; name: string; enabled: boolean; description: string }>>("/v1/admin/flags"),
       setFlag: (key: string, enabled: boolean) => put(`/v1/admin/flags/${key}`, { enabled }),
       audit: (q: { resource_type?: string; resource_id?: string; actor_id?: string } = {}) => get<T.AuditEvent[]>("/v1/admin/audit", q),
-      /** `active`: every ticket the team still has to do something about. */
-      tickets: (status?: string) => get<T.SupportTicket[]>("/v1/admin/support/tickets", { status }),
+      /** `active`: every request the team still has to do something about. `before`: `created_at` of the last row. */
+      tickets: (q?: string | {
+        status?: string; category?: string; restaurant_id?: string; assigned_to?: string; overdue?: boolean; q?: string; before?: string;
+      }) => get<T.SupportTicket[]>("/v1/admin/support/tickets", typeof q === "string" ? { status: q } : q),
+      ticket: (id: string) => get<T.SupportTicket>(`/v1/admin/support/tickets/${id}`),
+      /** Whom a request can be passed on to. */
+      supportPeople: () => get<{ uid: string; name: string }[]>("/v1/admin/support/people"),
+      supportStats: (days = 30) => get<T.SupportStats>("/v1/admin/support/stats", { days }),
       /** Riders' emergency alerts that are still open. */
       emergencies: () => get<T.Emergency[]>("/v1/admin/emergencies"),
       /** What the order watch and the team have found that needs a person now, the most urgent first. */
@@ -477,7 +591,12 @@ export function createApi(opts: ClientOptions) {
       /** An alert opened by a person, for what the watch cannot see. */
       openIncident: (body: { title: string; description: string; priority: T.AlertPriority; order_id?: string }) =>
         post<T.WatchAlert>("/v1/admin/incidents", body),
-      resolveTicket: (id: string, body: Record<string, unknown>) => patch<T.SupportTicket>(`/v1/admin/support/tickets/${id}`, body),
+      /** What is left out stays. `resolution` is an answer, sent to the person; `note` is only for us; `assigned_to` is "me", a
+       * uid, or null for nobody. */
+      resolveTicket: (id: string, body: {
+        status?: string; resolution?: string; note?: string; assigned_to?: string | null; priority?: T.SupportTicket["priority"];
+        reason_code?: string; lines?: T.RefundLine[]; refund_amount_kobo?: number; refund_liability?: string;
+      } | Record<string, unknown>) => patch<T.SupportTicket>(`/v1/admin/support/tickets/${id}`, body),
     },
   };
 }

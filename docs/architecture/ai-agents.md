@@ -118,7 +118,7 @@ flowchart TD
 
   `open_screen` gains `plus`, `rewards` and `group`. Yummy never joins Plus, redeems points, applies codes
   or pays shares; the customer does that on the screen Yummy opens. Offline mode answers these questions in
-  English and Pidgin. Yummy now has 43 tools.
+  English and Pidgin. Yummy now has 46 tools.
 - **WhatsApp (phase 5, [ADR-0017](../adr/0017-assistant-on-whatsapp.md)).** The API runs Yummy for linked WhatsApp
   numbers through the normal `POST /v1/chat`, with `channel: "whatsapp"` and a short-lived channel token that
   carries only the `customer` role. There are no new tools.
