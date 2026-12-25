@@ -135,7 +135,7 @@ void main() {
       expect(req.headers['Idempotency-Key'], 'app-key-12345678');
     });
 
-    test('checkoutMany posts every order id once, with the key and the provider', () async {
+    test('checkoutMany posts every order id once, with the key', () async {
       final adapter = FakeAdapter(200, {
         'order_ids': ['o1', 'o2'],
         'provider': 'local_sandbox',
@@ -151,21 +151,74 @@ void main() {
       });
       final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = adapter;
       final api = GudMealApi(baseUrl: 'http://api.test', token: () async => 'tok-123', dio: dio);
-      final result = await api.checkoutMany(['o1', 'o2'], 'checkout-key-1', provider: 'wallet');
+      final result = await api.checkoutMany(['o1', 'o2'], 'checkout-key-1');
       final req = adapter.requests.single;
       expect(req.path, '/v1/checkouts');
       expect(req.method, 'POST');
       expect(req.headers['Idempotency-Key'], 'checkout-key-1');
-      expect(req.data, {'order_ids': ['o1', 'o2'], 'provider': 'wallet'});
+      expect(req.data, {'order_ids': ['o1', 'o2']}, reason: 'the server picks the gateway');
       expect(result.orderIds, ['o1', 'o2']);
       expect(result.reference, 'YC-B-1A2B3C4D');
       expect(result.authorizationUrl, 'https://pay.test/YC-B-1A2B3C4D');
       expect(result.amountKobo, 1234500);
       expect(result.paymentStatus, 'pending');
       expect(result.orders.map((o) => o.amountKobo), [600000, 634500]);
+    });
 
-      await api.checkoutMany(['o1'], 'checkout-key-2');
-      expect(adapter.requests.last.data, {'order_ids': ['o1']}, reason: 'no provider: the server picks the gateway');
+    test('an order, Plus and a group share are each asked for with a key and paid on the page that comes back', () async {
+      const payment = {
+        'provider': 'paystack',
+        'reference': 'YC-1A2B3C',
+        'authorization_url': 'https://pay.test/YC-1A2B3C',
+        'amount_kobo': 150000,
+        'currency': 'NGN',
+        'payment_status': 'pending',
+      };
+      final adapter = FakeAdapter(200, {
+        'order_id': 'o1',
+        'status': 'pending_payment',
+        ...payment, // an order's checkout
+        'payment': payment, // Plus and a group share
+        'plan': {'price_kobo': 150000},
+        'group': {
+          'id': 'g1',
+          'code': 'AB3K7P',
+          'status': 'ordered',
+          'restaurant': {'id': 'r1', 'name': 'Suya Lane'},
+        },
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = adapter;
+      final api = GudMealApi(baseUrl: 'http://api.test', token: () async => 'tok-123', dio: dio);
+      final order = await api.checkout('o1', 'key-1');
+      final plus = await api.subscribePlus('key-2');
+      final share = await api.payGroupShare('g1', 'key-3');
+      final rest = await api.payGroupShare('g1', 'key-4', coverRest: true);
+
+      expect(adapter.requests.map((r) => (r.path, r.headers['Idempotency-Key'])), [
+        ('/v1/orders/o1/checkout', 'key-1'),
+        ('/v1/plus/subscribe', 'key-2'),
+        ('/v1/group-orders/g1/pay', 'key-3'),
+        ('/v1/group-orders/g1/pay', 'key-4'),
+      ]);
+      expect(adapter.requests.map((r) => r.data), [
+        <String, dynamic>{},
+        <String, dynamic>{},
+        {'cover_rest': false},
+        {'cover_rest': true},
+      ]);
+      expect((order.reference, order.authorizationUrl), ('YC-1A2B3C', 'https://pay.test/YC-1A2B3C'));
+      for (final started in [plus.payment, share.payment, rest.payment]) {
+        expect((started.reference, started.authorizationUrl), ('YC-1A2B3C', 'https://pay.test/YC-1A2B3C'));
+      }
+    });
+
+    test("a rider completes a delivery with the customer's code", () async {
+      final adapter = FakeAdapter(200, {...orderJson, 'status': 'delivered'});
+      final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = adapter;
+      final api = GudMealApi(baseUrl: 'http://api.test', token: () async => 'tok-123', dio: dio);
+      expect((await api.deliver('o1', '4821')).status, 'delivered');
+      expect(adapter.requests.single.path, '/v1/rider/deliveries/o1/deliver');
+      expect(adapter.requests.single.data, {'code': '4821'});
     });
 
     test('maps API errors to ApiException', () async {

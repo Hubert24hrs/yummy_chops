@@ -38,7 +38,9 @@ def upgrade() -> None:
         "refund_records",
         sa.Column("destination", sa.String(length=16), server_default="original", nullable=False),
     )
-    op.create_check_constraint("ck_refund_destination", "refund_records", "destination IN ('original','wallet')")
+    op.create_check_constraint(
+        "ck_refund_destination", "refund_records", "destination IN ('original','wallet')"
+    )
 
     op.create_table(
         "vendor_payouts",

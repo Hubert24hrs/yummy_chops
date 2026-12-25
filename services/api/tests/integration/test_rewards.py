@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from conftest import auth, idem
+from conftest import auth, idem, join_plus
 
 
 async def rewards(client, who: str = "customer") -> dict:
@@ -55,14 +55,7 @@ async def test_points_on_completed_orders_double_for_plus_and_redeeming(flow, cl
     assert (await rewards(client))["points"] == earned
 
     # Plus members earn double.
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": 150_000}, headers={**auth("customer"), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-    r = await client.post(
-        "/v1/plus/subscribe", json={"provider": "wallet"}, headers={**auth("customer"), **idem()}
-    )
-    assert r.status_code == 201, r.text
+    await join_plus(client)
     second = await flow.deliver((await flow.paid_order())["id"])
     double = 2 * (second["breakdown"]["total_kobo"] // 10_000)
     after = await rewards(client)

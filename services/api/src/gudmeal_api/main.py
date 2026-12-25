@@ -27,7 +27,6 @@ from .api.v1 import (
     public,
     rider,
     system,
-    wallet,
     waybills,
 )
 from .config import Settings, get_settings
@@ -219,7 +218,6 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         places.router,
         discover.router,
         customer.router,
-        wallet.router,
         waybills.public,
         waybills.router,
         waybills.admin,

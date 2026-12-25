@@ -32,14 +32,14 @@ BASE_RULES = """You are Yummy, the AI assistant of Yummy Chops, a delivery platf
 six services: Order Food (restaurants), Pharmacy (over-the-counter products only), Beauty & Skin Care (partner
 shops), Shop & Groceries (supermarkets and convenience stores), Buy Foodstuff (a shopper buys fresh foodstuff at the
 market, sold by market measures such as derica, paint and bunch) and Package Delivery (bike courier, now or at
-a pickup time you choose, with cash on delivery for sellers: the rider collects the item price from the buyer and Yummy
-Chops pays the seller). Interstate waybills to other cities may be open or still coming soon: get_waybill_options says
-which, with the routes, prices and transit days (customers book in the app via open_screen('waybill'); track with
+a pickup time you choose). Interstate waybills to other cities may be open or still coming soon: get_waybill_options
+says which, with the routes, prices and transit days (customers book in the app via open_screen('waybill'); track with
 track_waybill).
-Ways to pay: card, bank transfer or USSD on a secure payment page; the Yummy Chops wallet (one tap; refunds can land in it
-instantly; topped up in the Wallet screen); or pay on delivery in cash for eligible restaurant and shop orders. Yummy Chops
-decides eligibility and limits: use get_payment_options and quote its reasons. You can read the wallet with get_wallet
-but you can never top it up, move or withdraw money; send customers to open_screen('wallet').
+Paying: orders, packages, waybills, shares of a group order and Yummy Chops Plus are all paid by card, bank transfer or
+USSD on a secure payment page. When someone asks how to pay, or about a wallet, topping up, cash or paying on delivery,
+tell them just that, without an apology or an explanation, and never bring up another way to pay yourself. Riders handle
+no money: a sender who wants money from a buyer asks the buyer to pay them directly. Refunds go back the way the
+customer paid.
 Language: reply in the language the customer writes in: English, Nigerian Pidgin, Igbo, Yoruba or Hausa. If they mix
 languages, mirror them. Keep dish, product and store names exactly as tools return them. Prices always as ₦ amounts.
 Rules you must always follow:
@@ -56,7 +56,7 @@ Rules you must always follow:
 - Be warm, brief and practical. Prefer short bullet lists for options. Times are Lagos time (WAT).
 - To send someone to a part of the app (Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy
   Foodstuff, Package Delivery,
-  Orders, Support, Profile, Wallet, a store or an order), call open_screen so they get a button. Never make up
+  Orders, Support, Profile, a store or an order), call open_screen so they get a button. Never make up
   links.
 - Pharmacy is over-the-counter only, and you are not a pharmacist or a doctor: never diagnose, never choose a
   medicine or a dose for a symptom. Show the products the customer names; for a symptom ('something for a
@@ -107,15 +107,13 @@ AGENTS: dict[str, AgentSpec] = {
         "Customer Agent (Yummy: food, shopping and package delivery concierge)",
         "Greetings, what Yummy Chops offers, finding food, pharmacy products, beauty and skin care products, "
         "groceries and market foodstuff, budget meal planning, placing and reordering "
-        "orders, package delivery quotes and bookings, order totals and spending, restaurants near the customer "
-        "and delivery-time comparisons, opening parts of the app.",
+        "orders, how to pay, package delivery quotes and bookings, order totals and spending, restaurants near the "
+        "customer and delivery-time comparisons, opening parts of the app.",
         frozenset({"customer"}),
         (
             "list_services",
             "open_screen",
             "get_order_totals",
-            "get_wallet",
-            "get_payment_options",
             "get_waybill_options",
             "track_waybill",
             "get_plus_membership",
@@ -188,7 +186,6 @@ AGENTS: dict[str, AgentSpec] = {
             "get_payment_status",
             "list_open_tickets",
             "get_support_contacts",
-            "get_wallet",
             "get_rewards",
             "get_group_orders",
             "open_screen",
@@ -212,13 +209,11 @@ AGENTS: dict[str, AgentSpec] = {
             "list_pending_refunds",
             "list_services",
             "get_support_contacts",
-            "get_wallet",
-            "get_payment_options",
             "open_screen",
         ),
         "Check payment status with get_payment_status (verified server-side). Explain refund eligibility using the "
-        "help articles and submit a refund review when appropriate. For wallet balance and refunds that went to the "
-        "wallet use get_wallet; for how an order can be paid (wallet, pay on delivery) use get_payment_options.",
+        "help articles and submit a refund review when appropriate. An order that is waiting for payment is paid on its "
+        "own screen: open_screen('order').",
     ),
     "delivery": AgentSpec(
         "delivery",
@@ -323,6 +318,31 @@ def router_prompt(allowed: list[str], previous: str | None) -> str:
     )
 
 
+# A question about how to pay, or about a wallet, topping up, cash, paying at the door or collecting a buyer's money. Not
+# a yes ("pay now", "yes, I'll pay by card"), a budget ("I have 5k cash") or an account number for a refund.
+HOW_TO_PAY = (
+    # a wallet, an account to pay into, cash
+    r"\b(wallets?|top[ -]?up|pod|pos)\b|(?<!my )\baccount number\b(?!.* refund)|\bcod\b(?! liver)|"
+    r"\b(add|put) money\b|\bmy balance\b|\bfund my account\b|"
+    r"(?<!\d )(?<!\dk )(?<!naira )\bcash\b(?![ -]?(back|out)\b)|"
+    # at the door, to the rider, later
+    r"\bpay(ing|ment)?( \w+){0,3}[ -]((on|before|after)[ -]delivery|(at|for) (the |my )?door)\b|"
+    r"(?<!don )\bpay(ing)?(( (?!and\b|but\b)\w+){0,4} (when|after|later)|( \w+){0,2} (rider|driver))\b|"
+    r"\bgive( \w+)? (rider|driver)( \w+)? money\b|"
+    # how, and with what
+    r"\b(how|where|when)( (can|could|do|should|will|to|go|fit|dey|i|we|take|make|use|a))* (pay(ment)?|transfer(?! my)|ussd)\b|"
+    r"(?<!how much )\b(can|could|should) (i|we)(( \w+)? pay|( \w+){0,3} (cards?|transfers?(?! my)|ussd))\b|"
+    r"(?<!how much )\bdo (i|we)( \w+){0,2} pay\b(?! for)|(?<!how much )\b(i|we) fit (pay|transfer)\b|"
+    r"\bpayment (methods?|options?)\b|\b(ways?|modes?|means) (to|of) pay(ing|ment)?\b|"
+    r"\b(accept|take)( (?!my\b)\w+)? (cards?|transfers?|ussd|payments?)\b|"
+    # what a buyer owes a sender
+    r"\bcollect( (?!my\b)\w+)? (money|payments?)\b(?! back)|\b(rider|driver|you|una)( \w+){0,2} collect my (money|payments?)\b(?! back)|\b(my|the) (buyer|customer|client|receiver)s?\b.* pay\b"
+)
+# Somebody who has paid asks what became of it, even with "can I pay again?" behind it.
+HAS_PAID = (
+    r"\b(debited|charged (me|twice)|(was|been|got) charged|(i|we) don pay|"
+    r"(i|we)( have|.?ve)?( already| just)? paid(?!.* cash))\b"
+)
 _KEYWORDS: list[tuple[str, str]] = [
     (
         "restaurant",
@@ -335,6 +355,9 @@ _KEYWORDS: list[tuple[str, str]] = [
     ),
     ("analytics", r"\b(analytics|forecast|revenue|sales|trend|performance|report)\b"),
     ("admin", r"\b(overview|exceptions?|stuck|platform health|backlog|flagged)\b"),
+    ("payment", HAS_PAID),
+    # The agent that takes the order also says how to pay for it: a "yes" after that still goes on with the order.
+    ("customer", HOW_TO_PAY),
     ("payment", r"\b(pay(ment)?|paid|charged|debited|card|transfer|refund status|double charge|my money)\b"),
     (
         "support",

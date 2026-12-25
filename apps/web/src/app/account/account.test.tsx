@@ -12,7 +12,6 @@ const api = {
     profile: vi.fn(async (): Promise<typeof profile> => profile), addresses: vi.fn(async () => saved),
     updateProfile: vi.fn(async (_p: object) => profile), deleteAddress: vi.fn(),
   },
-  wallet: { get: vi.fn(async () => ({ enabled: true, balance_kobo: 0 })) },
 };
 const user = { uid: "u1", isAnonymous: false, displayName: "Ada" };
 vi.mock("@/lib/api", () => ({ useApi: () => api, useAgentsApi: () => ({}) }));
@@ -50,6 +49,16 @@ describe("profile page (audit of 24 December 2026)", () => {
       body: expect.objectContaining({ line1: "5 Admiralty Way", contact_phone: "+2348031234567" }),
     }));
     expect(api.request.mock.calls[0]![2]!.body).not.toHaveProperty("id");
+  });
+
+  it("says how to pay, and has no wallet", async () => {
+    const alert = vi.fn();
+    vi.stubGlobal("alert", alert);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Payment methods/ }));
+    expect(alert).toHaveBeenCalledWith("Pay by card, bank transfer or USSD on a secure payment page. Yummy Chops never stores your card.");
+    expect(document.body.textContent).not.toMatch(/wallet|pay on delivery|cash/i);
+    vi.unstubAllGlobals();
   });
 
   it("does not ask when it has one", async () => {

@@ -1,15 +1,13 @@
-"""Rider sign-up and KYC, checked by hand by the team (docs/adr/0027-rider-kyc.md).
+"""Rider sign-up and the check of one valid ID card, done by hand by the team (docs/adr/0039-riders-one-id-card.md).
 
 1. Sign-up (website `/ride` or the rider app): full name, WhatsApp number, email, residential address. The person gets
-   the rider app at once (the `rider` role), with a pending rider profile and a KYC draft. They cannot go online yet.
-2. KYC, in the rider app: permanent address, NIN, photos of the plate number, Hackney permit, rider's card or licence
-   and the bike, two guarantors (details plus their signed guarantor form) and a selfie for the face check. Then
-   Submit.
-3. The team reviews it in the Command Centre and either verifies the rider (the Verified badge; they may now go
-   online) or says what must change; the rider fixes it and submits again.
+   the rider app at once (the `rider` role), with a pending rider profile. They cannot go online yet.
+2. In the rider app: which ID it is (national ID or NIN slip, driver's licence, voter's card, passport) and one photo
+   of it. Then Submit. Nothing else is asked for.
+3. The team looks at it in the Command Centre (a clear photo, the same name, not expired) and either verifies the
+   rider (the Verified badge; they may now go online) or says what must change; the rider sends a new photo.
 
-The NIN is shown in full only to the reviewing team; the rider sees its last four digits. Files stay private (see
-services/files.py).
+Files stay private (see services/files.py).
 """
 
 from __future__ import annotations
@@ -17,15 +15,16 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-import re
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from ..domain.models import (
-    KYC_DOCUMENTS,
-    Guarantor,
+    EARLIER_DOCUMENTS,
+    ID_CARD,
+    ID_TYPES,
+    IdType,
     KycDocument,
     RiderKyc,
     RiderProfile,
@@ -44,39 +43,22 @@ from .notices import Notifier
 logger = logging.getLogger(__name__)
 
 IMAGES = {"image/jpeg", "image/png", "image/webp"}
-FORMS = IMAGES | {"application/pdf"}  # a guarantor's signed form may be a scan
-NIN = re.compile(r"^\d{11}$")
-EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 EDITABLE = ("draft", "needs_changes")
-REVIEW_ITEMS = {*KYC_DOCUMENTS, "details", "guarantors"}
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def mask_nin(nin: str) -> str:
-    return f"{'•' * 7}{nin[-4:]}" if nin else ""
+OLD_APP = "Only a photo of your ID card is needed now. Please update the app."
 
 
-class GuarantorInput(BaseModel):
-    name: str = Field(default="", max_length=80)
-    phone: str = Field(default="", max_length=20)
-    email: str = Field(default="", max_length=120)
-    address: str = Field(default="", max_length=200)
-    occupation: str = Field(default="", max_length=80)
-
-
-class KycDetailsInput(BaseModel):
-    """What the rider types on the KYC dashboard. Saved as they go; checked in full on Submit."""
-
-    permanent_address: str | None = Field(default=None, max_length=200)
-    nin: str | None = Field(default=None, max_length=20)
-    guarantors: list[GuarantorInput] | None = Field(default=None, min_length=2, max_length=2)
+class KycInput(BaseModel):
+    id_type: IdType | None = None  # rider apps from before ADR-0039 send their longer form without it
 
 
 class KycUploadInput(BaseModel):
-    """A photo or scan, base64-encoded (at most 5 MB once decoded)."""
+    """A photo, base64-encoded (at most 5 MB once decoded)."""
 
     data: str = Field(min_length=4, max_length=7_200_000)
 
@@ -84,7 +66,6 @@ class KycUploadInput(BaseModel):
 class KycDecisionInput(BaseModel):
     approve: bool
     note: str | None = Field(default=None, max_length=500)
-    changes_needed: list[str] = Field(default_factory=list, max_length=12)
 
 
 class RiderKycService:
@@ -114,7 +95,10 @@ class RiderKycService:
         vehicle: VehicleType = VehicleType.MOTORCYCLE,
         plate_number: str | None = None,
     ) -> RiderKyc:
-        """A new rider signed up: they get the rider app (role), a pending profile and a KYC draft."""
+        """A new rider signed up: they get the rider app (role) and a pending profile, and can send their ID card. Somebody
+        who was turned down may sign up again: the team decides once more."""
+        kyc = await self.repos.rider_kyc.get(uid)
+        again = kyc is not None and kyc.status == "rejected"
         if await self.repos.riders.get(uid) is None:
             await self.repos.riders.create(
                 RiderProfile(
@@ -127,7 +111,10 @@ class RiderKycService:
                     created_at=utcnow(),
                 )
             )
-        kyc = await self.repos.rider_kyc.get(uid)
+        elif again:
+            await self.repos.riders.update(
+                uid, {"name": full_name, "phone": whatsapp_phone, "status": RiderStatus.PENDING.value}
+            )
         if kyc is None:
             kyc = RiderKyc(
                 uid=uid,
@@ -138,50 +125,46 @@ class RiderKycService:
                 updated_at=utcnow(),
             )
             await self.repos.rider_kyc.create(kyc)
+        elif again:
+            await self.repos.rider_kyc.update(
+                uid,
+                {
+                    "status": "draft",
+                    "full_name": full_name,
+                    "whatsapp_phone": whatsapp_phone,
+                    "email": email,
+                    "residential_address": residential_address,
+                    "submitted_at": None,
+                    "reviewed_at": None,
+                    "reviewed_by": None,
+                    "review_note": None,
+                    "updated_at": utcnow(),
+                },
+            )
+            kyc = await self._get(uid)
         claims = await self.identity.get_claims(uid)
         roles = set(claims.get("roles", [])) | {Role.RIDER.value}
         await self.identity.set_claims(uid, sorted(roles), claims.get("restaurant_roles", {}))
         return kyc
 
     # ------------------------------------------------------------------------------------------------ the rider
+
     async def mine(self, principal: Principal) -> dict[str, Any]:
         require_rider(principal)
-        return self.view(await self._get(principal.uid, create=True), reviewer=False)
+        return self.view(await self._get(principal.uid, create=True))
 
-    async def update(self, principal: Principal, data: KycDetailsInput) -> dict[str, Any]:
+    async def update(self, principal: Principal, data: KycInput) -> dict[str, Any]:
         require_rider(principal)
+        if data.id_type is None:
+            raise ValidationFailed(OLD_APP)
         kyc = self._editable(await self._get(principal.uid, create=True))
-        patch: dict[str, Any] = {"updated_at": utcnow()}
-        if data.permanent_address is not None:
-            patch["permanent_address"] = data.permanent_address.strip()
-        if data.nin is not None:
-            nin = re.sub(r"\s", "", data.nin)
-            if nin and not NIN.match(nin):
-                raise ValidationFailed("The NIN has 11 digits")
-            patch["nin"] = nin
-        if data.guarantors is not None:
-            guarantors = []
-            for n, g in enumerate(data.guarantors, start=1):
-                email = g.email.strip()
-                if email and not EMAIL.match(email):
-                    raise ValidationFailed(f"Guarantor {n}'s email does not look right")
-                guarantors.append(
-                    Guarantor(
-                        name=g.name.strip(),
-                        phone=g.phone.strip(),
-                        email=email,
-                        address=g.address.strip(),
-                        occupation=g.occupation.strip(),
-                    ).model_dump()
-                )
-            patch["guarantors"] = guarantors
-        await self.repos.rider_kyc.update(kyc.uid, patch)
-        return self.view(await self._get(kyc.uid), reviewer=False)
+        await self.repos.rider_kyc.update(kyc.uid, {"id_type": data.id_type, "updated_at": utcnow()})
+        return self.view(await self._get(kyc.uid))
 
     async def upload(self, principal: Principal, kind: str, data: str) -> dict[str, Any]:
         require_rider(principal)
-        if kind not in KYC_DOCUMENTS:
-            raise NotFound("Unknown document")
+        if kind != ID_CARD:
+            raise NotFound(OLD_APP)
         kyc = self._editable(await self._get(principal.uid, create=True))
         if data.startswith("data:") and "," in data:
             data = data.split(",", 1)[1]  # a data URL from a browser
@@ -189,14 +172,14 @@ class RiderKycService:
             raw = base64.b64decode(data, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise ValidationFailed("The file could not be read") from exc
-        content_type = check_upload(raw, FORMS if kind.endswith("_form") else IMAGES)
-        # One file per document (a new photo replaces the old one), so storage cannot grow with every upload.
+        content_type = check_upload(raw, IMAGES)
+        # A new photo replaces the old one, so storage cannot grow with every upload.
         path = f"applications/{kyc.uid}/kyc/{kind}.{EXTENSIONS[content_type]}"
         await self.files.put(path, raw, content_type)
         document = KycDocument(path=path, content_type=content_type, size=len(raw), uploaded_at=utcnow())
 
         async def add(tx: Transaction) -> str | None:
-            # Read again: another document may have arrived, or the KYC been submitted, while this file was stored.
+            # Read again: it may have been submitted while this file was stored.
             latest = self._editable(RiderKyc.model_validate(await tx.get(f"rider_kyc/{kyc.uid}")))
             documents = {**latest.documents, kind: document}
             tx.update(
@@ -216,7 +199,7 @@ class RiderKycService:
                 await self.files.delete(replaced)
             except Exception:
                 logger.exception("could not delete a replaced KYC document")
-        return self.view(await self._get(kyc.uid), reviewer=False)
+        return self.view(await self._get(kyc.uid))
 
     async def document(self, principal: Principal, uid: str, kind: str) -> tuple[bytes, str]:
         """A file, for the rider who uploaded it or the reviewing team."""
@@ -237,7 +220,7 @@ class RiderKycService:
             raise ValidationFailed("Still to do: " + "; ".join(missing))
         now = utcnow()
         await self.repos.rider_kyc.update(
-            kyc.uid, {"status": "submitted", "submitted_at": now, "changes_needed": [], "updated_at": now}
+            kyc.uid, {"status": "submitted", "submitted_at": now, "updated_at": now}
         )
         await self.audit.record(
             actor_id=principal.uid,
@@ -245,9 +228,9 @@ class RiderKycService:
             action="rider_kyc.submitted",
             resource_type="rider_kyc",
             resource_id=kyc.uid,
-            details={},
+            details={"id_type": kyc.id_type},
         )
-        return self.view(await self._get(kyc.uid), reviewer=False)
+        return self.view(await self._get(kyc.uid))
 
     # ------------------------------------------------------------------------------------------------ the team
     async def list(self, principal: Principal, status: str | None = None) -> list[dict[str, Any]]:
@@ -264,28 +247,41 @@ class RiderKycService:
                 "whatsapp_phone": k.whatsapp_phone,
                 "status": k.status,
                 "submitted_at": k.submitted_at.isoformat() if k.submitted_at else None,
-                "nin": mask_nin(k.nin),
-                "documents": len(k.documents),
+                "id_label": ID_TYPES[k.id_type] if k.id_type else None,
                 "missing": len(self.missing(k)),
             }
             for k in found
         ]
 
     async def detail(self, principal: Principal, uid: str) -> dict[str, Any]:
+        """The rider's own view, plus what they sent with the longer form before ADR-0039."""
         require(principal, Permission.APPLICATIONS_REVIEW)
-        return self.view(await self._get(uid), reviewer=True)
+        kyc = await self._get(uid)
+        return {
+            **self.view(kyc),
+            "id_label": ID_TYPES[kyc.id_type] if kyc.id_type else None,
+            "earlier_documents": [
+                {
+                    "kind": kind,
+                    "label": EARLIER_DOCUMENTS.get(kind, kind.replace("_", " ").capitalize()),
+                    "content_type": doc.content_type,
+                    "uploaded_at": doc.uploaded_at,
+                }
+                for kind, doc in sorted(kyc.documents.items())
+                if kind != ID_CARD
+            ],
+        }
 
     async def decide(self, principal: Principal, uid: str, data: KycDecisionInput) -> dict[str, Any]:
         require(principal, Permission.APPLICATIONS_REVIEW)
         kyc = await self._get(uid)
         if kyc.status != "submitted":
-            raise InvalidTransition("Only a submitted KYC can be reviewed")
+            raise InvalidTransition("The rider has not sent anything to check yet")
+        note = (data.note or "").strip() or None
         if data.approve:
-            await self.verify(uid, reviewer_uid=principal.uid, note=data.note)
+            await self.verify(uid, reviewer_uid=principal.uid, note=note)
         else:
-            if unknown := set(data.changes_needed) - REVIEW_ITEMS:
-                raise ValidationFailed(f"Unknown items: {', '.join(sorted(unknown))}")
-            if not data.note and not data.changes_needed:
+            if note is None:
                 raise ValidationFailed("Say what the rider must change")
             now = utcnow()
             await self.repos.rider_kyc.update(
@@ -294,15 +290,14 @@ class RiderKycService:
                     "status": "needs_changes",
                     "reviewed_at": now,
                     "reviewed_by": principal.uid,
-                    "review_note": data.note,
-                    "changes_needed": data.changes_needed,
+                    "review_note": note,
                     "updated_at": now,
                 },
             )
             await self.notifier.notify_user(
                 uid,
-                "Your rider KYC needs changes",
-                data.note or "Open the rider app to see what to change",
+                "Please send your ID card again",
+                note,
                 kind=Notice.RIDER_KYC,
             )
         await self.audit.record(
@@ -311,16 +306,21 @@ class RiderKycService:
             action=f"rider_kyc.{'verified' if data.approve else 'changes_requested'}",
             resource_type="rider_kyc",
             resource_id=uid,
-            details={"note": data.note, "changes_needed": data.changes_needed},
+            details={"note": note},
         )
-        return self.view(await self._get(uid), reviewer=True)
+        return await self.detail(principal, uid)
 
     async def verify(self, uid: str, *, reviewer_uid: str, note: str | None) -> str:
-        """The team checked the KYC: the rider is verified (the badge) and may go online. Also closes their sign-up
+        """The team checked the ID card: the rider is verified (the badge) and may go online. Also closes their sign-up
         application, so it no longer waits on the Applications page."""
         kyc = await self.repos.rider_kyc.get(uid)
-        if kyc is None or kyc.status != "submitted":
-            raise Conflict("The rider has not submitted their KYC yet")
+        if (
+            kyc is None or kyc.status != "submitted" or self.missing(kyc)
+        ):  # or it is the longer form of before
+            raise Conflict("The rider has not sent their ID card yet")
+        profile = await self.repos.riders.get(uid)
+        if profile is not None and profile.status == RiderStatus.SUSPENDED:
+            raise Conflict("This rider is suspended. End the suspension on the Riders page first.")
         now = utcnow()
         await self.repos.rider_kyc.update(
             uid,
@@ -329,11 +329,10 @@ class RiderKycService:
                 "reviewed_at": now,
                 "reviewed_by": reviewer_uid,
                 "review_note": note,
-                "changes_needed": [],
                 "updated_at": now,
             },
         )
-        if await self.repos.riders.get(uid) is None:
+        if profile is None:
             await self.repos.riders.create(
                 RiderProfile(uid=uid, name=kyc.full_name, phone=kyc.whatsapp_phone, created_at=now)
             )
@@ -355,7 +354,7 @@ class RiderKycService:
         await self.notifier.notify_user(
             uid,
             "You're verified",
-            "Your KYC passed: you can now go online and take deliveries",
+            "Your ID card was accepted: you can now go online and take deliveries",
             kind=Notice.RIDER_KYC,
         )
         return uid
@@ -377,7 +376,7 @@ class RiderKycService:
         if kyc is not None:
             return kyc
         if not create:
-            raise NotFound("No KYC for this rider")
+            raise NotFound("This rider has not signed up for the ID check")
         profile = await self.repos.riders.get(uid)
         kyc = RiderKyc(
             uid=uid,
@@ -392,44 +391,37 @@ class RiderKycService:
     def _editable(kyc: RiderKyc) -> RiderKyc:
         if kyc.status not in EDITABLE:
             raise InvalidTransition(
-                "Your KYC is with the team for review"
-                if kyc.status == "submitted"
-                else f"Your KYC is {kyc.status.replace('_', ' ')}"
+                {
+                    "submitted": "Your ID card is with the team for review",
+                    "verified": "You are verified already",
+                }.get(kyc.status, "Your sign-up was turned down. Please contact support.")
             )
         return kyc
 
     @staticmethod
     def missing(kyc: RiderKyc) -> list[str]:
-        """What is still needed before the KYC can be submitted, in the order the app shows it."""
-        out = []
-        if not kyc.permanent_address.strip():
-            out.append("permanent address")
-        if not NIN.match(kyc.nin or ""):
-            out.append("NIN")
-        out += [label for kind, label in KYC_DOCUMENTS.items() if kind not in kyc.documents]
-        guarantors = [*kyc.guarantors, Guarantor(), Guarantor()][:2]
-        for n, g in enumerate(guarantors, start=1):
-            if not all(part.strip() for part in (g.name, g.phone, g.address, g.occupation)):
-                out.append(f"guarantor {n}'s details")
-        return out
+        """What is still needed before it can be submitted, in the order the app shows it."""
+        return [
+            *([] if kyc.id_type else ["the kind of ID"]),
+            *([] if ID_CARD in kyc.documents else ["a photo of the ID"]),
+        ]
 
-    def view(self, kyc: RiderKyc, *, reviewer: bool) -> dict[str, Any]:
-        data = kyc.model_dump(mode="json")
-        data["documents"] = {
-            kind: {
-                "label": label,
-                "uploaded": kind in kyc.documents,
-                "content_type": kyc.documents[kind].content_type if kind in kyc.documents else None,
-                "uploaded_at": data["documents"].get(kind, {}).get("uploaded_at"),
-                "needs_change": kind in kyc.changes_needed,
-            }
-            for kind, label in KYC_DOCUMENTS.items()
+    def view(self, kyc: RiderKyc) -> dict[str, Any]:
+        card = kyc.documents.get(ID_CARD)
+        return {
+            **kyc.model_dump(mode="json", exclude={"documents"}),
+            "id_types": [{"key": key, "label": label} for key, label in ID_TYPES.items()],
+            "documents": {
+                ID_CARD: {
+                    "label": "Photo of the ID",
+                    "uploaded": card is not None,
+                    "content_type": card.content_type if card else None,
+                    "uploaded_at": card.uploaded_at.isoformat() if card else None,
+                }
+            },
+            "missing": self.missing(kyc),
+            "editable": kyc.status in EDITABLE,
         }
-        if not reviewer:
-            data["nin"] = mask_nin(kyc.nin)
-        data["missing"] = self.missing(kyc)
-        data["editable"] = kyc.status in EDITABLE
-        return data
 
 
-__all__ = ["KycDecisionInput", "KycDetailsInput", "KycUploadInput", "RiderKycService", "mask_nin"]
+__all__ = ["KycDecisionInput", "KycInput", "KycUploadInput", "RiderKycService"]

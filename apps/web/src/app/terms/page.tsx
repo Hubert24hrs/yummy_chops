@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { BusinessDetails, ContactSection, Decision, PolicyPage, PolicySection, policyMetadata } from "@/components/legal";
-import { currentRules } from "@/lib/rules";
+import { currentFees } from "@/lib/fees";
 
-/** The amounts come from the settings, which change rarely. */
+/** The fees come from the settings, which change rarely. */
 export const revalidate = 3600;
 
 export const metadata = policyMetadata("/terms", "Terms of Service",
@@ -11,7 +11,7 @@ export const metadata = policyMetadata("/terms", "Terms of Service",
 const link = "font-semibold text-primary";
 
 export default async function TermsPage() {
-  const now = await currentRules();
+  const fees = await currentFees();
   return (
     <PolicyPage
       href="/terms"
@@ -47,13 +47,13 @@ export default async function TermsPage() {
         <p>
           The shop you order from prepares or packs your order and is responsible for what it sells: the products, their
           description, ingredients, quality and packing. Yummy Chops runs the website and the app, takes your payment
-          through our payment providers, and arranges the delivery with a rider. Every rider is checked by our team
-          (identity, vehicle documents and two guarantors) before they can deliver.
+          through our payment providers, and arranges the delivery with a rider. Our team checks every rider&apos;s ID
+          card before they can deliver.
         </p>
         <p>
           Yummy, our AI assistant, can suggest meals, search menus and prepare an order for you. It asks for your approval
-          before it confirms an order, you pay on the usual secure payment page, and it cannot move money in your wallet.
-          Yummy can make mistakes: check the items and the price before you approve.
+          before it confirms an order, and you pay on the usual secure payment page. Yummy can make mistakes: check the
+          items and the price before you approve.
         </p>
         <p>We serve Lagos and Enugu. A shop delivers anywhere in its own city.</p>
       </PolicySection>
@@ -86,9 +86,8 @@ export default async function TermsPage() {
             total first.
           </li>
           <li>
-            When your payment is confirmed (or, with pay on delivery, when you place the order), the order goes to the
-            shop, which accepts or declines it. If the shop declines it or does not confirm it in time, the order is
-            cancelled and, if you paid, refunded in full automatically.
+            When your payment is confirmed, the order goes to the shop, which accepts or declines it. If the shop declines
+            it or does not confirm it in time, the order is cancelled and refunded in full automatically.
           </li>
           <li>
             A cart with items from several shops becomes one order per shop, paid with one payment. Each order is
@@ -96,7 +95,7 @@ export default async function TermsPage() {
           </li>
           <li>
             You can order for as soon as possible, or schedule an order from 30 minutes to 7 days ahead, for a time the
-            shop is open. A scheduled order is paid online when you place it, and goes to the shop in time to be ready.
+            shop is open. You pay for a scheduled order when you place it, and it goes to the shop in time to be ready.
           </li>
           <li>
             A note on an item (for example &ldquo;less pepper&rdquo;) is a request to the shop, which does its best to
@@ -125,50 +124,22 @@ export default async function TermsPage() {
           <li><strong className="text-text">Small-order fee:</strong> on delivery orders below a minimum.</li>
           <li><strong className="text-text">Packages within a city:</strong> a delivery fee based on the size and the distance, and a booking fee.</li>
           <li><strong className="text-text">Interstate waybills:</strong> a fee for the trip between cities, priced by route, size and weight; fees for a home pickup and a door delivery if you choose them; and a booking fee.</li>
-          <li><strong className="text-text">Cash collection fee:</strong> if the rider collects cash from the recipient for you{now.cashCollectionFee ? `, currently ${now.cashCollectionFee}` : ""}.</li>
           <li><strong className="text-text">VAT:</strong> added to our fees and shown on its own line. Product prices are set by the shops and include VAT where it applies.</li>
         </ul>
-        {now.fees && <p><strong className="text-text">The current amounts for orders from shops:</strong> {now.fees}</p>}
+        {fees && <p><strong className="text-text">The current amounts for orders from shops:</strong> {fees}</p>}
         <p>Yummy Chops Plus members pay no delivery fee on qualifying orders and a lower service fee (see below). Vouchers reduce the total as shown at checkout.</p>
       </PolicySection>
 
       <PolicySection id="paying" title="Paying">
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            You can pay by card, bank transfer or USSD on the secure page of our payment provider, Paystack (or
-            Flutterwave if Paystack is not available), with your Yummy Chops wallet, or for some orders in cash on
-            delivery.
+            You pay by card, bank transfer or USSD on the secure payment page of our payment provider, Paystack (or
+            Flutterwave if Paystack is not available): for orders, packages, group orders and Yummy Chops Plus alike.
           </li>
           <li>We never see your card number, PIN or one-time codes, and we will never ask you for them.</li>
           <li>
             An order that is not paid within 30 minutes is cancelled. A payment that arrives after that, or a second
             payment for an order that is already paid, is refunded in full automatically.
-          </li>
-          <li>
-            <strong className="text-text">Pay on delivery</strong> is offered for delivery
-            orders{now.payOnDeliveryMax ? ` (currently up to ${now.payOnDeliveryMax})` : ""} once you have completed an order with us, one
-            cash order at a time. It is not offered for pickup orders, scheduled orders, packages or group orders. Pay the
-            rider in cash when your order arrives.
-            If you refuse to pay at the door, the order is cancelled and we may turn pay on delivery off for your account.
-          </li>
-        </ul>
-      </PolicySection>
-
-      <PolicySection id="wallet" title="Your Yummy Chops wallet">
-        <ul className="list-disc space-y-1 pl-5">
-          <li>
-            The wallet holds money you add and refunds paid into it: refunds of wallet and cash payments, and of card
-            payments if you turned on instant refunds. You can spend it only on Yummy Chops: orders, packages and Plus.
-          </li>
-          <li>Wallet money cannot be withdrawn to a bank account or as cash, and cannot be sent to another person.</li>
-          {now.walletTopUp && now.walletMax && (
-            <li>Each top-up is currently between {now.walletTopUp.min} and {now.walletTopUp.max}, and the wallet holds at most {now.walletMax}.</li>
-          )}
-          <li>If you close your account, email us and we will pay back what is left in your wallet.</li>
-          <li>
-            If you sell things and our rider collects cash for you on delivery, that money is kept for you separately:
-            you can move it into your wallet straight away, or ask us to pay it to your bank account, which we review
-            and pay within 1&ndash;2 working days.
           </li>
         </ul>
       </PolicySection>
@@ -181,20 +152,18 @@ export default async function TermsPage() {
             a period and the benefits are shown on the Plus page before you join.
           </li>
           <li>
-            You pay one period at a time, by card or from your wallet. If auto-renew is on, we try to renew from your
-            wallet from 24 hours before the period ends until a day after it ends. If your wallet does not have enough
-            money, we remind you once and your benefits stop when the period ends; if the renewal has not gone through a
-            day later, the membership ends and you can join again on the Plus page. We never renew from your card.
+            You pay one period at a time. Nothing is charged by itself: we remind you once before the period ends, and you
+            renew by paying again.
           </li>
-          <li>You can pay for the next period during the last 7 days of the current one.</li>
-          <li>To cancel, turn off auto-renew. Your benefits last until the end of the period you paid for. We do not refund part of a period.</li>
+          <li>You can pay for the next period during the last 7 days of the current one, or join again later on the Plus page.</li>
+          <li>If you do not renew, your benefits stop at the end of the period you paid for. We do not refund part of a period.</li>
         </ul>
       </PolicySection>
 
       <PolicySection id="rewards" title="Vouchers, Yummy points and referrals">
         <ul className="list-disc space-y-1 pl-5">
           <li>You earn Yummy points on completed orders and can turn them into personal vouchers. Referral rewards are vouchers too.</li>
-          <li>Points, vouchers and referral rewards have no cash value: they cannot be exchanged for money, moved into the wallet or given to someone else.</li>
+          <li>Points, vouchers and referral rewards have no cash value: they cannot be exchanged for money or given to someone else.</li>
           <li>Each voucher shows its conditions (for example a minimum order and an end date). A refund after an order is completed takes back the points it earned, in proportion.</li>
           <li>We may cancel points, vouchers or rewards gained by fraud or abuse, for example with fake accounts.</li>
         </ul>
@@ -226,10 +195,6 @@ export default async function TermsPage() {
             If a package is lost or damaged while we carry it, tell us as soon as you can.{" "}
             <Decision name="lostOrDamaged" />
           </li>
-          <li>
-            If you sell things, the rider can collect the price from the recipient in
-            cash{now.cashCollectionMax ? ` (currently up to ${now.cashCollectionMax} per package)` : ""}, for the cash collection fee above. The money is credited to you when the package is delivered.
-          </li>
         </ul>
       </PolicySection>
 
@@ -239,8 +204,8 @@ export default async function TermsPage() {
           <li>Treat riders, shop staff and our team with respect.</li>
           <li>Reviews must be honest and about your own order. We may remove reviews that are abusive or unlawful.</li>
           <li>
-            We may refuse an order, turn off pay on delivery, or suspend or close an account that breaks these terms or
-            that we reasonably believe is involved in fraud. Where we can, we tell you why.
+            We may refuse an order, or suspend or close an account that breaks these terms or that we reasonably believe
+            is involved in fraud. Where we can, we tell you why.
           </li>
         </ul>
       </PolicySection>

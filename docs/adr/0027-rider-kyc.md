@@ -1,6 +1,7 @@
 # ADR-0027: Rider sign-up and KYC, checked by hand, with a Verified badge
 
-- **Status:** Accepted
+- **Status:** Accepted; the list of documents was replaced on 2026-12-25 by one valid ID card
+  ([ADR-0039](0039-riders-one-id-card.md)). The team still checks by hand
 - **Date:** 2026-11-24
 - **Context owner:** owner's spec of 2026-11-23, "Become our rider": sign up with full name, WhatsApp phone number,
   email and residential address; then, signed in, a KYC dashboard (permanent address, plate number, Hackney permit,

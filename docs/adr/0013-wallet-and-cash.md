@@ -1,6 +1,7 @@
 # ADR-0013: Yummy Chops wallet, pay on delivery and vendor cash-on-delivery
 
-- **Status:** Accepted (product), legal review pending before launch
+- **Status:** Replaced on 2026-12-25 by [ADR-0038](0038-everything-paid-in-the-app.md): no wallet, no pay on delivery,
+  no cash for senders. The gateway failover described here stays
 - **Date:** 2026-11-15
 - **Context owner:** owner's product decisions of 2026-11-15 (see [ROADMAP](../ROADMAP.md)), phase 2
 

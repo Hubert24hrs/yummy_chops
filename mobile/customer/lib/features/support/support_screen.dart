@@ -12,14 +12,13 @@ import '../../ui/gudy.dart';
 const _faqs = [
   ('How do refunds work?',
       'If a store rejects your order, or you cancel before it is accepted (or before a rider is assigned to your package), you get a full refund automatically. For anything else, open a ticket and our team reviews it within 24 hours.'),
-  ('How do I pay?',
-      'Card, bank transfer or USSD on a secure payment page (Yummy Chops never sees your card details), from your Yummy Chops wallet in one tap, or in cash on delivery once you have completed an order.'),
+  ('How do I pay?', 'By card, bank transfer or USSD on a secure payment page. Yummy Chops never sees your card details.'),
   ('What is the delivery code?',
       'A 4-digit code in your order. Only give it to the rider once you have your order. For packages, share it with the person receiving it.'),
   ('Where do you deliver?', 'Lagos and Enugu for now. Choose your area at the top of Home; more cities are coming.'),
   (
     'Can I schedule a delivery?',
-    'Yes. At checkout, tap Schedule and choose a time up to 7 days ahead when the shop is open; scheduled orders are paid online. '
+    'Yes. At checkout, tap Schedule and choose a time up to 7 days ahead when the shop is open. '
         'Package pickups can be scheduled too, between 7am and 9pm.',
   ),
   ('Is Yummy a real person?',

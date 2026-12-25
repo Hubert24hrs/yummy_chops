@@ -81,7 +81,6 @@ const _foodJob = Order(
   riderPayKobo: 90000,
   customerName: 'Ada Obi',
   items: [OrderItem(name: 'Party Jollof Rice', quantity: 2)],
-  paymentMethod: 'prepaid',
   deliveryAddress: DeliveryAddress(
     label: 'Home',
     line1: '5 Admiralty Way',
@@ -110,15 +109,14 @@ void customerTests() {
     expect(find.text('Home, 5 Admiralty Way, Lekki Phase 1, Lagos'), findsOneWidget);
     expect(find.text('Note: Blue gate, call on arrival'), findsOneWidget);
     expect(find.text('+234 801 111 1111'), findsOneWidget);
-    expect(find.text('Paid online: nothing to collect'), findsOneWidget);
+    // Nothing about money the customer would have to pay.
+    expect(find.textContaining(RegExp('cash|nothing to collect|on delivery', caseSensitive: false)), findsNothing);
     expect(find.byTooltip('Call Ada Obi'), findsOneWidget);
     expect(find.byTooltip('WhatsApp Ada Obi'), findsOneWidget);
   });
 
-  testWidgets('without a number there is nothing to call, and cash orders say what to collect', (tester) async {
+  testWidgets('without a number there is nothing to call', (tester) async {
     final job = _foodJob.copyWith(
-      paymentMethod: 'cash',
-      collectCashKobo: 1136500,
       deliveryAddress: _foodJob.deliveryAddress!.copyWith(contactPhone: null, instructions: null),
     );
     await tester.pumpWidget(screen(job));
@@ -126,7 +124,6 @@ void customerTests() {
     expect(find.byTooltip('Call Ada Obi'), findsNothing);
     expect(find.byTooltip('WhatsApp Ada Obi'), findsNothing);
     expect(find.textContaining('Note:'), findsNothing);
-    expect(find.text('Pays ₦11,365 in cash on delivery'), findsOneWidget);
     expect(find.byTooltip('Navigate'), findsWidgets);
   });
 
@@ -146,7 +143,7 @@ Future<void> _until(bool Function() there) async {
 
 void main() {
   parcelTests();
-  cashTests();
+  deliveryTests();
   hubLegTests();
   customerTests();
   safetyTests();
@@ -446,31 +443,29 @@ class _ParcelApi extends GudMealApi {
       ];
 }
 
-class _CashApi extends GudMealApi {
-  _CashApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
-  final delivered = <(String, bool)>[];
+class _DeliveryApi extends GudMealApi {
+  _DeliveryApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
+  final delivered = <(String, String)>[];
 
-  static const cashOrder = Order(
-    id: 'c1',
-    shortCode: 'CASH12',
+  static const onTheWay = Order(
+    id: 'd1',
+    shortCode: 'DOOR12',
     status: 'in_transit',
     restaurantName: 'Jollof Junction',
     restaurantLocation: GeoPoint(lat: 6.44, lng: 3.46),
     riderPayKobo: 90000,
     // The API gives riders `items` (names and quantities, no prices), not the customer's priced `lines`.
     items: [OrderItem(name: 'Party Jollof Rice', quantity: 2), OrderItem(name: 'Chapman')],
-    paymentMethod: 'cash',
-    collectCashKobo: 1136500,
     deliveryAddress: DeliveryAddress(line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: GeoPoint(lat: 6.44, lng: 3.47)),
   );
 
   @override
-  Future<List<Order>> activeDeliveries() async => [cashOrder];
+  Future<List<Order>> activeDeliveries() async => [onTheWay];
 
   @override
-  Future<Order> deliver(String orderId, String code, {bool cashCollected = false}) async {
-    delivered.add((code, cashCollected));
-    return cashOrder.copyWith(status: 'delivered');
+  Future<Order> deliver(String orderId, String code) async {
+    delivered.add((orderId, code));
+    return onTheWay.copyWith(status: 'delivered');
   }
 }
 
@@ -516,39 +511,33 @@ void hubLegTests() {
   });
 }
 
-void cashTests() {
-  testWidgets('cash jobs show the amount and need the rider to confirm the cash before delivery', (tester) async {
-    final api = _CashApi();
+void deliveryTests() {
+  testWidgets("a delivery is completed with the customer's code", (tester) async {
+    final api = _DeliveryApi();
     await tester.pumpWidget(ProviderScope(
       overrides: [
         authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'demo-rider-1'))),
         apiProvider.overrideWithValue(api),
       ],
       child: MaterialApp.router(
-        routerConfig: GoRouter(initialLocation: '/deliveries/c1', routes: [
+        routerConfig: GoRouter(initialLocation: '/deliveries/d1', routes: [
           GoRoute(path: '/', builder: (_, _) => const Scaffold(body: Text('HOME'))),
           GoRoute(path: '/deliveries/:id', builder: (_, s) => DeliveryScreen(orderId: s.pathParameters['id']!)),
         ]),
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Collect ₦11,365 in cash'), findsOneWidget);
     expect(find.text('Items: 2× Party Jollof Rice, 1× Chapman'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '4118');
-    await tester.pump();
     final button = find.widgetWithText(FilledButton, 'Complete delivery');
-    await tester.ensureVisible(button);
-    expect(tester.widget<FilledButton>(button).onPressed, isNull); // cash not confirmed yet
-    await tester.ensureVisible(find.byKey(const ValueKey('cash-taken')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('cash-taken')));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull); // no code yet
+    await tester.enterText(find.byType(TextField), '4118');
     await tester.pump();
     expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
-    expect(api.delivered.single, ('4118', true));
+    expect(api.delivered.single, ('d1', '4118'));
     expect(find.text('HOME'), findsOneWidget);
   });
 }

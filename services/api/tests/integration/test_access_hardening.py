@@ -47,7 +47,7 @@ PAGES = {
     "refunds:request": ["refunds"],
     "payments:read": ["payments"],
     "ledger:read": ["ledger", "settlements", "payouts"],
-    "payouts:approve": ["cash", "seller-payouts"],
+    "payouts:approve": ["carriers/balances"],
     "hubs:operate": ["hubs"],
     "analytics:read": ["analytics", "growth", "config/growth", "config/pricing"],
     "promotions:manage": ["vouchers", "vouchers/shops"],

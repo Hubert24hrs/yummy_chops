@@ -67,6 +67,7 @@ from ..security.rbac import Permission, Principal, require
 from .infra import TaskQueue
 from .notices import Notifier
 from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
+from .parcels import refuse_cash_on_delivery
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -174,9 +175,7 @@ class WaybillService:
         audit: AuditLog,
         unpaid_order_ttl_seconds: int = 1800,
         sample_network_bookable: bool = True,
-        rider_cash_limit_kobo: int | None = None,
     ) -> None:
-        self.rider_cash_limit_kobo = rider_cash_limit_kobo
         self.repos = repos
         self.orders = orders
         self.tasks = tasks
@@ -243,7 +242,6 @@ class WaybillService:
                 service_fee_kobo=net.service_fee_kobo,
                 pickup_km=None,
                 delivery_km=None,
-                cod_amount_kobo=None,
                 cfg=cfg,
             )
             destinations.append(
@@ -315,8 +313,6 @@ class WaybillService:
                     f"Door delivery isn't available in {dest.name} yet; the recipient can collect at the hub"
                 )
             self._check_address(req.recipient, cfg, dest.id, dest.name, "delivery")
-        elif req.cod_amount_kobo:
-            raise ValidationFailed("Cash on delivery needs door delivery (the rider collects the cash)")
         dest_hub = (
             net.hub(req.destination_hub_id)
             if req.destination_hub_id
@@ -344,9 +340,7 @@ class WaybillService:
             service_fee_kobo=net.service_fee_kobo,
             pickup_km=pickup_km,
             delivery_km=delivery_km,
-            cod_amount_kobo=req.cod_amount_kobo or None,
             cfg=cfg,
-            rider_cash_limit_kobo=self.rider_cash_limit_kobo,
         )
         eta_from, eta_to = delivery_window(lane, now, first_mile=req.first_mile, last_mile=req.last_mile)
         details = WaybillDetails(
@@ -372,7 +366,6 @@ class WaybillService:
             category=req.category,
             description=req.description.strip(),
             declared_value_kobo=req.declared_value_kobo,
-            cod_amount_kobo=req.cod_amount_kobo or None,
             eta_from=eta_from,
             eta_to=eta_to,
         )
@@ -389,6 +382,7 @@ class WaybillService:
             raise OutOfDeliveryArea(f"The {what} address is outside our {city_name} delivery area")
 
     async def create_quote(self, principal: Principal, req: WaybillQuoteRequest) -> WaybillQuote:
+        refuse_cash_on_delivery(req.cod_amount_kobo)
         now = utcnow()
         result, details, pickup_km, delivery_km, net = await self.price(req, now=now)
         quote = WaybillQuote(
@@ -437,7 +431,6 @@ class WaybillService:
                 category=d.category,
                 description=d.description,
                 declared_value_kobo=d.declared_value_kobo,
-                cod_amount_kobo=d.cod_amount_kobo,
             ),
             now=now,
         )
@@ -918,7 +911,6 @@ class WaybillService:
             "description": w.description,
             "sender": {"name": w.sender.name, "phone": w.sender.phone},
             "recipient": {"name": w.recipient.name, "phone": w.recipient.phone},
-            "cod_amount_kobo": w.cod_amount_kobo,
             "carrier": w.carrier_name,
             "trip_reference": w.trip_reference,
             "eta_text": eta_text(w),
@@ -1070,7 +1062,6 @@ class WaybillService:
                 category=w.category,
                 description=w.description or f"Waybill {w.tracking_code}",
                 city=w.origin_city if first else w.destination_city,
-                cod_amount_kobo=None if first else w.cod_amount_kobo,
             ),
             leg_of=parent.id,
             leg_kind=kind,

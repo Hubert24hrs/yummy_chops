@@ -69,13 +69,11 @@ The exhaustive table — including which actor may perform each transition and i
 ## Guards
 
 - **→ paid** only from the payment service after server-side verification of amount, currency and reference.
-- **pending_payment → submitted_to_restaurant** (system) only for eligible **pay-on-delivery** orders; the cash
-  is recorded when the rider confirms it at the door, before `delivered`.
+- **Nothing reaches a shop unpaid**: there is no step from `pending_payment` to `submitted_to_restaurant`
+  ([ADR-0038](../adr/0038-everything-paid-in-the-app.md)).
 - **Money guard** (`_money_guard`): an order holding customer money can only be refunded (`refund_pending`),
-  never just cancelled; an unpaid pay-on-delivery order can only be cancelled (from any pre-delivery state,
-  by the actors allowed for that state). See [ADR-0013](../adr/0013-wallet-and-cash.md).
-- **→ delivered** requires the customer's 4-digit delivery code; 5 failed attempts lock the code. Orders with cash
-  to collect (pay on delivery, vendor COD) also need the rider's `cash_collected` confirmation.
+  never just cancelled. A waybill's rider jobs hold none, so they are cancelled.
+- **→ delivered** requires the customer's 4-digit delivery code; 5 failed attempts lock the code.
 - **ready_for_pickup → completed** requires `fulfillment == "pickup"` and the pickup code.
 - **Waybills** (`vertical = "waybill"`, [ADR-0015](../adr/0015-interstate-waybill.md)):
   - `paid → in_transit` happens when the origin hub scans the package in.
@@ -89,15 +87,14 @@ The exhaustive table — including which actor may perform each transition and i
   - First-mile jobs are completed by the hub's scan, never by the rider.
   - Customers cannot check them out, cancel them or dispute them; the system can call them off before
     pickup.
-- **Packages and waybills** never go to `submitted_to_restaurant`, so they never take the pay-on-delivery
-  step.
+- **Packages and waybills** never go to `submitted_to_restaurant`: they have no shop.
 - **Group orders** (`group_order_id` set, [ADR-0016](../adr/0016-plus-rewards-group-orders.md)):
   - The host places one ordinary order.
   - In split-bill mode it waits in `pending_payment` until every member's share is paid, then moves to
     `paid` (payment provider `group`) and on to the store as usual.
   - If the unpaid-order expiry or the host cancels it first, it goes `pending_payment → cancelled` and
     every paid share is refunded.
-  - Split-bill orders refuse direct checkout and pay on delivery.
+  - Split-bill orders refuse direct checkout.
 - **rider transitions** require `order.rider_id == actor.uid`.
 - **restaurant transitions** require the actor to hold a restaurant role for `order.restaurant_id`.
 - Every transition is a compare-and-set on the current status (Firestore transaction) and appends an

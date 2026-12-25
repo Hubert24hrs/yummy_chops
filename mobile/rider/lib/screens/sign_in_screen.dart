@@ -69,7 +69,7 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
           const SizedBox(height: 16),
           Text('Yummy Chops Rider', style: Theme.of(context).textTheme.headlineLarge),
           const SizedBox(height: 4),
-          const Text('Sign in with your rider account. New riders sign up first, then complete their KYC here.'),
+          const Text('Sign in with your rider account. New riders sign up first, then send a photo of their ID card here.'),
           const SizedBox(height: 24),
           // Signed out because the session ended elsewhere (the password was changed or the account deleted).
           ValueListenableBuilder<bool>(

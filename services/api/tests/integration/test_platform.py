@@ -37,7 +37,7 @@ async def test_discovery_and_search(client):
     assert any(i["item"]["id"] == "sr-chicken" for i in prefix["items"])
     assert (await client.get("/v1/restaurants/does-not-exist")).status_code == 404
     cfg = (await client.get("/v1/config/public")).json()
-    assert "local_sandbox" in cfg["payment_providers"] and cfg["features"]["pay_on_delivery"] is True
+    assert "local_sandbox" in cfg["payment_providers"] and cfg["features"] == {"pharmacies": True}
 
 
 async def test_the_server_says_when_its_shops_are_invented(client, container, monkeypatch):
@@ -329,20 +329,15 @@ async def test_the_help_pages_get_the_fees_from_the_settings(client, container):
         "plus ₦300 on delivery orders under ₦3,000. VAT (7.5%) applies to these fees. The total you approve is exactly "
         "what you pay."
     )
-    assert config["cash_on_delivery"]["fee_text"] == "1.5% of the amount, at least ₦100"
 
     pricing = await container.repos.get_pricing_config()
-    parcel = pricing.parcel.model_copy(update={"cod_fee_bps": 200, "cod_fee_min_kobo": 0})
     changes = {"service_fee_bps": 450, "service_fee_min_kobo": 0, "small_order_fee_kobo": 0, "vat_bps": 0}
-    await container.repos.save_pricing_config(pricing.model_copy(update={**changes, "parcel": parcel}))
+    await container.repos.save_pricing_config(pricing.model_copy(update=changes))
     config = (await client.get("/v1/config/public")).json()
     assert config["fees_text"] == (
         "Delivery fees depend on distance and are shown before you pay. A 4.5% service fee (max ₦1,500) applies. "
         "The total you approve is exactly what you pay."
     )
-    assert config["cash_on_delivery"]["fee_text"] == "2% of the amount"
-    parcel = parcel.model_copy(update={"cod_fee_bps": 0})
     changes["service_fee_bps"] = 0
-    await container.repos.save_pricing_config(pricing.model_copy(update={**changes, "parcel": parcel}))
-    config = (await client.get("/v1/config/public")).json()
-    assert "service fee" not in config["fees_text"] and config["cash_on_delivery"]["fee_text"] == ""
+    await container.repos.save_pricing_config(pricing.model_copy(update=changes))
+    assert "service fee" not in (await client.get("/v1/config/public")).json()["fees_text"]

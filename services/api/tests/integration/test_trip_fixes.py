@@ -1,5 +1,5 @@
 """Mixed-cart trips (ADR-0030, ADR-0031) when something goes differently: an order called off while the trip offer is
-out, one order handed back, wrong codes at the door, a cart paid in cash, and orders going to different doors."""
+out, one order handed back, wrong codes at the door, and orders going to different doors."""
 
 from __future__ import annotations
 
@@ -160,35 +160,6 @@ async def test_a_right_code_does_not_use_up_the_riders_tries(flow, client, conta
     )
     assert r.status_code != 429, r.text  # the right codes gave their tries back
     assert (await client.get("/v1/rider/trip", headers=auth(rider))).json() == {"trips": []}
-
-
-async def test_a_mixed_cart_paid_on_delivery(flow, client, container):
-    await flow.deliver((await flow.paid_order())["id"])  # pay on delivery unlocks after a first order
-    meal = await flow.order()
-    pills = await flow.order(restaurant_id=PHARMACY, lines=PHARMACY_LINES)
-
-    # One order the shop cannot take in cash: nothing of the cart is placed.
-    container.cash.max_order_kobo = pills["breakdown"]["total_kobo"] - 1
-    r = await pay(client, [meal["id"], pills["id"]], "cash")
-    assert r.status_code == 422, r.text
-    for o in (meal, pills):
-        assert (await flow.get(o["id"]))["status"] in ("draft", "pending_payment")
-    container.cash.max_order_kobo = 2_500_000_000
-
-    # The cart's own orders are one trip to one door, not "another pay-on-delivery order on the way".
-    r = await pay(client, [meal["id"], pills["id"]], "cash")
-    assert r.status_code == 200, r.text
-    for o in (meal, pills):
-        view = await flow.get(o["id"])
-        assert view["status"] == "submitted_to_restaurant" and view["payment"]["provider"] == "cash"
-
-    # A rider is never sent out to collect more cash than they may carry, for the whole trip.
-    container.dispatch.cash_limit = max(meal["breakdown"]["total_kobo"], pills["breakdown"]["total_kobo"])
-    await accept(client, PHARMACY, pills["id"], "ops")
-    await accept(client, "r-jollof-junction", meal["id"], "kitchen")
-    assert not await open_offers(container)
-    container.dispatch.cash_limit = 5_000_000
-    assert await container.dispatch.start(meal["id"]) is not None
 
 
 async def test_orders_for_different_doors_are_not_one_trip(flow, client, container):

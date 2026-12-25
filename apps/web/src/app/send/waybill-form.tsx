@@ -14,11 +14,9 @@ import { Button, Field, Input, Select, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Home, Package, Truck } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
+import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
-import { cashCollectionHint, codAboveLimit, useCashCollection } from "@/lib/cash-on-delivery";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS } from "@/lib/location";
@@ -52,7 +50,6 @@ function Choice({ checked, onClick, icon: Icon, title, note, disabled = false }:
 
 export function WaybillForm() {
   const api = useApi();
-  const router = useRouter();
   const { user } = useAuth();
   const origins = useQuery({ queryKey: ["waybill-origins"], queryFn: () => publicApi.waybills.origins(), staleTime: 300_000 });
   const areas = useQuery({ queryKey: ["areas"], queryFn: () => publicApi.catalog.areas() });
@@ -74,10 +71,7 @@ export function WaybillForm() {
   const [weight, setWeight] = useState("1");
   const [category, setCategory] = useState<ParcelCategory>("clothing");
   const [what, setWhat] = useState("");
-  const [codOn, setCodOn] = useState(false);
-  const [codNaira, setCodNaira] = useState("");
   const [quote, setQuote] = useState<WaybillQuote | null>(null);
-  const [method, setMethod] = useState<PayMethod>("card");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("waybill"));
@@ -93,8 +87,6 @@ export function WaybillForm() {
   const canDoor = dest?.door_delivery ?? true;
   const pickup = firstMile === "pickup" && canPickup;
   const door = lastMile === "door" && canDoor;
-  const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
-  const cash = useCashCollection();
   const interstateOpen = useInterstateOpen();
   const changed = () => setQuote(null);
   const find = (name: string, city: string) => areaList.find((a) => a.name === name && a.city === city);
@@ -116,8 +108,6 @@ export function WaybillForm() {
       if (withAddress && p.line1.trim().length < 3) return `Enter the ${place} street address`;
     }
     if (!(Number(weight) > 0)) return "Enter the weight in kg";
-    if (codOn && door && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
-    if (codOn && door && codAboveLimit(codKobo, cash.maxKobo)) return codAboveLimit(codKobo, cash.maxKobo);
     return null;
   }
 
@@ -134,7 +124,6 @@ export function WaybillForm() {
         destination_hub_id: !door && destHub ? destHub : null,
         sender: party(sender, origin, pickup), recipient: party(recipient, destination, door),
         size, weight_kg: Number(weight), category, description: what.trim(),
-        cod_amount_kobo: codOn && door ? codKobo : null,
       }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn’t get a price. Please try again.");
@@ -148,12 +137,10 @@ export function WaybillForm() {
     setBusy(true);
     setError(null);
     try {
-      // A new price or payment method is a new request with a new key, and so is trying again after a refusal;
-      // only a request the API may not have answered keeps its key. Booking one quote twice gives the same order.
+      // A new price is a new request with a new key, and so is trying again after a refusal; only a request the API
+      // may not have answered keeps its key. Booking one quote twice gives the same order.
       const order = await sendBooking({ quote: quote.id }, (key) => api.waybills.book(quote.id, key));
-      const provider = checkoutProvider(method);
-      const res = await sendCheckout({ order: order.id, provider }, (key) => api.orders.checkout(order.id, key, provider));
-      continueAfterCheckout(res, router.push);
+      goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn’t book the waybill. Please try again.");
       // The price is no longer held: the button goes back to asking for a new one.
@@ -288,21 +275,6 @@ export function WaybillForm() {
             </button>
           ))}
         </div>
-        {door && (
-          <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border p-3">
-            <input type="checkbox" className="mt-1 size-5 accent-[var(--color-primary)]" checked={codOn}
-              onChange={(e) => { setCodOn(e.target.checked); changed(); }} />
-            <span>
-              <span className="block font-bold">Collect cash from my buyer</span>
-              <span className="block text-sm text-muted">The rider collects the price at the door; it shows in your wallet.</span>
-            </span>
-          </label>
-        )}
-        {door && codOn && (
-          <Field label="Amount to collect (₦)" htmlFor="wb-cod" hint={cashCollectionHint(cash)}>
-            <Input id="wb-cod" inputMode="decimal" value={codNaira} onChange={(e) => { setCodNaira(e.target.value); changed(); }} />
-          </Field>
-        )}
       </section>
 
       {quote && b && (
@@ -311,7 +283,6 @@ export function WaybillForm() {
           {(b.pickup_fee_kobo ?? 0) > 0 && <Row label="Rider pickup" value={b.pickup_fee_kobo!} />}
           {b.delivery_fee_kobo > 0 && <Row label="Door delivery" value={b.delivery_fee_kobo} />}
           <Row label="Booking fee" value={b.service_fee_kobo} />
-          {(b.cod_fee_kobo ?? 0) > 0 && <Row label="Cash collection fee" value={b.cod_fee_kobo!} />}
           <Row label="VAT on fees" value={b.vat_kobo} />
           <div className="my-2 border-t border-border" />
           <Row label="Total" value={b.total_kobo} bold />
@@ -323,17 +294,12 @@ export function WaybillForm() {
           </p>
         </div>
       )}
-      {quote && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-extrabold">Pay with</h2>
-          <PaymentMethodPicker totalKobo={quote.breakdown.total_kobo} value={method} onChange={setMethod} cash={{ offered: false }} />
-        </section>
-      )}
+      {quote && <HowToPay className="px-4 text-sm font-semibold" />}
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-border bg-background/95 p-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
         {error && <p role="alert" className="mb-2 text-sm font-semibold text-danger">{error}</p>}
         <Button size="lg" block loading={busy} onClick={quote ? book : getPrice}>
-          {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}${method === "wallet" ? " from wallet" : ""}` : "See price"}
+          {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}` : "See price"}
         </Button>
       </div>
     </div>

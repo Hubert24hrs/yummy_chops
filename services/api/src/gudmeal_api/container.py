@@ -13,8 +13,6 @@ import httpx
 
 from .config import Settings
 from .domain.dispatch import DispatchConfig
-from .domain.money import format_naira
-from .domain.notices import Notice
 from .lan import reachable_base_url
 from .ledger.audit import AuditLog
 from .ledger.db import Database
@@ -34,7 +32,7 @@ from .services import dispatch as dispatch_mod
 from .services import orders as orders_mod
 from .services.admin import AdminService, AnalyticsService
 from .services.business import BusinessService
-from .services.cash import CashService
+from .services.carriers import CarrierService
 from .services.catalog import CatalogService
 from .services.dispatch import DispatchService
 from .services.engagement import (
@@ -69,7 +67,6 @@ from .services.receipts import ReceiptService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
 from .services.switches import Switches
-from .services.wallet import WalletService
 from .services.waybills import WaybillService
 from .services.whatsapp import (
     TASK_WHATSAPP_MESSAGE,
@@ -108,8 +105,7 @@ class Container:
     quotes: QuoteService
     parcels: ParcelService
     payments: PaymentService
-    wallet: WalletService
-    cash: CashService
+    carriers: CarrierService
     waybills: WaybillService
     membership: MembershipService
     rewards: RewardsService
@@ -303,30 +299,6 @@ async def build_container(
         refund_auto_approve_limit_kobo=settings.refund_auto_approve_limit_kobo,
         split_exposure_limit_kobo=settings.split_exposure_limit_kobo,
         failover_provider=settings.payment_failover_provider,
-        wallet_enabled=settings.wallet_enabled,
-    )
-    cash = CashService(
-        repos=repos,
-        db=db,
-        ledger=ledger,
-        audit=audit,
-        switches=switches,
-        enabled=settings.pay_on_delivery_enabled,
-        max_order_kobo=settings.pay_on_delivery_max_kobo,
-        min_completed_orders=settings.pay_on_delivery_min_completed_orders,
-        rider_cash_limit_kobo=settings.rider_cash_limit_kobo,
-    )
-    wallet = WalletService(
-        repos=repos,
-        db=db,
-        ledger=ledger,
-        payments=payments,
-        cash=cash,
-        switches=switches,
-        enabled=settings.wallet_enabled,
-        min_topup_kobo=settings.wallet_min_topup_kobo,
-        max_topup_kobo=settings.wallet_max_topup_kobo,
-        max_balance_kobo=settings.wallet_max_balance_kobo,
     )
     orders = OrderService(
         repos,
@@ -335,7 +307,6 @@ async def build_container(
         notifier=notifier,
         tasks=tasks,
         payments=payments,
-        cash=cash,
         restaurant_accept_timeout_seconds=settings.restaurant_accept_timeout_seconds,
         unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
         code_max_attempts=settings.delivery_code_max_attempts,
@@ -349,7 +320,6 @@ async def build_container(
         offer_timeout_seconds=settings.dispatch_offer_timeout_seconds,
         reoffer_after_seconds=settings.dispatch_reoffer_seconds,
         config=DispatchConfig(max_pickup_radius_km=settings.dispatch_pickup_radius_km),
-        rider_cash_limit_kobo=settings.rider_cash_limit_kobo,
         maps=maps,
     )
     analytics = AnalyticsService(repos)
@@ -394,10 +364,9 @@ async def build_container(
         switches=switches,
         catalog=catalog,
         quotes=quotes,
-        parcels=ParcelService(repos, maps=maps, rider_cash_limit_kobo=settings.rider_cash_limit_kobo),
+        parcels=ParcelService(repos, maps=maps),
         payments=payments,
-        wallet=wallet,
-        cash=cash,
+        carriers=CarrierService(repos=repos, db=db, ledger=ledger),
         waybills=WaybillService(
             repos,
             orders,
@@ -406,11 +375,8 @@ async def build_container(
             audit=audit,
             unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
             sample_network_bookable=settings.environment in ("local", "test"),
-            rider_cash_limit_kobo=settings.rider_cash_limit_kobo,
         ),
-        membership=MembershipService(
-            repos, payments, db=db, ledger=ledger, notifier=notifier, switches=switches
-        ),
+        membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
         rewards=RewardsService(repos, notifier=notifier, audit=audit),
         receipts=ReceiptService(repos),
         whatsapp=WhatsAppService(
@@ -432,7 +398,7 @@ async def build_container(
         ),
         orders=orders,
         dispatch=dispatch,
-        profiles=ProfileService(repos, identity=identity, audit=audit, wallet=wallet, notifier=notifier),
+        profiles=ProfileService(repos, identity=identity, audit=audit, notifier=notifier),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
         kyc=kyc,
@@ -478,26 +444,6 @@ def register_handlers(c: Container) -> None:
             payment_id=payload.get("payment_id") if not payload.get("event_id") else None,
         )
 
-    async def wallet_topped_up(payload: dict[str, Any]) -> None:
-        await c.notifier.notify_user(
-            str(payload["customer_id"]),
-            "Wallet topped up",
-            f"{format_naira(int(payload['amount_kobo']))} was added to your Yummy Chops wallet",
-            kind=Notice.WALLET,
-            once=f"top-up:{payload['payment_id']}",
-        )
-
-    async def refund_in_wallet(payload: dict[str, Any]) -> None:
-        if payload.get("destination") == "wallet" and payload.get("customer_id"):
-            await c.notifier.notify_user(
-                str(payload["customer_id"]),
-                "Refund in your wallet",
-                f"{format_naira(int(payload['amount_kobo']))} is back in your Yummy Chops wallet",
-                {"order_id": str(payload["order_id"])},
-                kind=Notice.WALLET,
-                once=f"refund:{payload['refund_id']}",
-            )
-
     async def dispatch_start(payload: dict[str, Any]) -> None:
         if payload.get("fulfillment") == "delivery":
             await c.dispatch.start(str(payload["order_id"]))
@@ -512,8 +458,6 @@ def register_handlers(c: Container) -> None:
     h.on("payment.orphaned", refund_from_event)
     h.on("order.refund_pending", refund_from_event)
     h.on("refund.succeeded", c.orders.on_refund_succeeded)
-    h.on("refund.succeeded", refund_in_wallet)
-    h.on("wallet.topped_up", wallet_topped_up)
     h.on("plus.paid", c.membership.on_paid)
     h.on("order.completed", c.rewards.on_order_completed)
     h.on("order.refunded", c.rewards.on_order_refunded)
@@ -522,7 +466,6 @@ def register_handlers(c: Container) -> None:
     h.on("group_share.paid", c.groups.on_share_paid)
     h.on("order.cancelled", c.groups.on_order_called_off)
     h.on("order.refund_pending", c.groups.on_refund_pending)
-    h.on("order.cancelled", c.payments.on_order_cancelled)
     h.on("order.cancelled", c.dispatch.on_order_called_off)
     h.on("order.refund_pending", c.dispatch.on_order_called_off)
     h.on("order.disputed", c.dispatch.on_order_called_off)  # staff stopped a delivery on the way

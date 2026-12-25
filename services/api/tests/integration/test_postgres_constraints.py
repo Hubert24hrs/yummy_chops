@@ -60,39 +60,46 @@ async def test_negative_amounts_rejected(container):
             )
 
 
-async def test_concurrent_wallet_payments_cannot_overspend(flow, client, container, monkeypatch):
-    """Two orders paid from one wallet at the same moment: the account row lock lets only one through."""
+async def test_two_withdrawals_at_once_cannot_take_out_more_than_a_rider_is_owed(
+    client, container, monkeypatch
+):
+    """Two requests at the same moment: the row lock on the rider's account lets only one through."""
     import asyncio
 
-    from conftest import PRINCIPALS, auth, idem
+    from conftest import auth, idem
+    from gudmeal_api.ledger import ledger
     from gudmeal_api.ledger.ledger import LedgerService
 
+    account = ledger.rider_account("demo-rider-1")
+    async with container.db.transaction() as s:
+        await container.ledger.post(
+            s,
+            kind="order_settled",
+            idempotency_key="race-earned",
+            postings=[
+                ledger.Posting("cash:bank", "debit", 1_000_000),
+                ledger.Posting(account, "credit", 1_000_000),
+            ],
+            created_by="test",
+        )
     original_balance = LedgerService.balance
 
-    async def slow_balance(self, session, code):  # widen the gap between reading the balance and debiting it
+    async def slow_balance(self, session, code):  # widen the gap between reading the balance and using it
         value = await original_balance(self, session, code)
-        if code.startswith("liability:wallet:"):
+        if code == account:
             await asyncio.sleep(0.2)
         return value
 
     monkeypatch.setattr(LedgerService, "balance", slow_balance)
-
-    first, second = await flow.order(), await flow.order()
-    total = first["breakdown"]["total_kobo"]
-    assert second["breakdown"]["total_kobo"] == total
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": total}, headers={**auth("customer"), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-    for o in (first, second):
-        await container.orders.transition(
-            o["id"], "pending_payment", actor_type="customer", actor_id="cust-1"
+    bank = {"bank_code": "058", "account_number": "0123456789"}
+    r = await client.put("/v1/rider/bank", json=bank, headers=auth("rider1"))
+    assert r.status_code == 200, r.text
+    answers = await asyncio.gather(
+        *(
+            client.post(
+                "/v1/rider/payouts", json={"amount_kobo": 700_000}, headers={**auth("rider1"), **idem()}
+            )
+            for _ in range(2)
         )
-    orders = [await container.orders.get(o["id"]) for o in (first, second)]
-    results = await asyncio.gather(
-        *(container.payments.pay_with_wallet(o, PRINCIPALS["customer"], f"race-{o.id}") for o in orders),
-        return_exceptions=True,
     )
-    assert sum(1 for x in results if not isinstance(x, BaseException)) == 1
-    assert sum(1 for x in results if isinstance(x, BaseException) and "too low" in str(x)) == 1
-    assert await container.wallet.balance("cust-1") == 0
+    assert sorted(r.status_code for r in answers) == [201, 422], [r.text for r in answers]

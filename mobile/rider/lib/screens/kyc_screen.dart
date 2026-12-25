@@ -1,35 +1,51 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../providers.dart';
+import 'delivery_screen.dart' show ProblemNote;
 
-/// The rider's KYC (docs/adr/0027-rider-kyc.md): what a new rider completes before the team verifies them.
-final riderKycProvider = FutureProvider<Map<String, dynamic>>((ref) => ref.watch(apiProvider).riderKyc());
+/// The rider's KYC (docs/adr/0039-riders-one-id-card.md): one valid ID card, which the team checks before the rider may
+/// go online.
+final riderKycProvider = AsyncNotifierProvider<RiderKyc, Map<String, dynamic>>(RiderKyc.new);
 
-/// The printable guarantor form on the website.
-final guarantorFormUri = Uri.parse('https://yummy247.com/ride/guarantor-form');
+class RiderKyc extends AsyncNotifier<Map<String, dynamic>> {
+  @override
+  Future<Map<String, dynamic>> build() => ref.watch(apiProvider).riderKyc();
+
+  /// Carries out one step. The server answers with the KYC as it then is, so the dashboard shows it as well, also when
+  /// the rider has left the KYC screen by then.
+  Future<void> send(Future<Map<String, dynamic>> Function(GudMealApi api) step) async {
+    final kyc = await step(ref.read(apiProvider));
+    if (!ref.mounted) return; // signed out meanwhile
+    final refreshing = state.isLoading;
+    state = AsyncData(kyc);
+    if (refreshing) ref.invalidateSelf(); // that refresh may not know of this step yet: a new one takes its place
+  }
+}
+
+/// The photo the team has. A new photo has a new time of upload, so it is loaded in place of the old one.
+final _idPhotoProvider = FutureProvider.autoDispose
+    .family<Uint8List, String?>((ref, uploadedAt) => ref.watch(apiProvider).idCardPhoto());
 
 enum PhotoFrom { camera, gallery }
 
 /// Takes or picks a photo for the KYC, already made smaller for the upload. A fake in tests.
 abstract class KycPhotoSource {
-  Future<Uint8List?> pick(PhotoFrom from, {bool selfie = false});
+  Future<Uint8List?> pick(PhotoFrom from);
 }
 
 class ImagePickerSource implements KycPhotoSource {
   final _picker = ImagePicker();
 
   @override
-  Future<Uint8List?> pick(PhotoFrom from, {bool selfie = false}) async {
+  Future<Uint8List?> pick(PhotoFrom from) async {
     final file = await _picker.pickImage(
       source: from == PhotoFrom.camera ? ImageSource.camera : ImageSource.gallery,
-      preferredCameraDevice: selfie ? CameraDevice.front : CameraDevice.rear,
       maxWidth: 1600,
       maxHeight: 1600,
       imageQuality: 75,
@@ -40,31 +56,20 @@ class ImagePickerSource implements KycPhotoSource {
 
 final kycPhotoSourceProvider = Provider<KycPhotoSource>((ref) => ImagePickerSource());
 
-/// The vehicle papers and photos, in the order the API lists them.
-const vehicleDocuments = ['plate_number', 'hackney_permit', 'riders_card', 'bike'];
-const guarantorFields = {
-  'name': 'Full name',
-  'phone': 'Phone number',
-  'email': 'Email',
-  'address': 'Address',
-  'occupation': 'Occupation',
-};
-
 /// What the KYC's status means for the rider: a title and a line under it.
 (String, String) kycStatusText(Map<String, dynamic> kyc) {
-  final missing = (kyc['missing'] as List?)?.length ?? 0;
+  final missing = (kyc['missing'] as List?) ?? const [];
+  final todo = '${missing.length == 1 ? '1 thing' : '${missing.length} things'} still to do: ${missing.join(', ')}.';
   final note = (kyc['review_note'] as String?)?.trim() ?? '';
   return switch (kyc['status']) {
     'verified' => ('Verified', 'You can go online and take deliveries.'),
-    'submitted' => ('With the team for review', 'We check everything and let you know. No changes meanwhile.'),
-    'needs_changes' => ('Please fix your KYC', note.isEmpty ? 'The team asked for changes: see the items marked below.' : note),
-    'rejected' => ('Not approved', note.isEmpty ? 'Your sign-up was not approved.' : note),
-    _ => (
-        'Complete your KYC',
-        missing == 0
-            ? 'All done: submit it for checking.'
-            : '${missing == 1 ? '1 thing' : '$missing things'} still to do. Your answers are saved as you go.',
+    'submitted' => ('With the team for review', 'We check your ID and let you know. No changes meanwhile.'),
+    'needs_changes' => (
+        'Please fix your KYC',
+        [note.isEmpty ? 'The team asked for a new photo of your ID.' : note, if (missing.isNotEmpty) todo].join('\n'),
       ),
+    'rejected' => ('Not approved', note.isEmpty ? 'Your sign-up was not approved.' : note),
+    _ => ('Complete your KYC', missing.isEmpty ? 'All done: submit it for checking.' : todo),
   };
 }
 
@@ -76,107 +81,45 @@ class KycScreen extends ConsumerStatefulWidget {
 }
 
 class _KycScreenState extends ConsumerState<KycScreen> {
-  final _address = TextEditingController();
-  final _nin = TextEditingController();
-  final _guarantors = [
-    for (var i = 0; i < 2; i++) {for (final field in guarantorFields.keys) field: TextEditingController()},
-  ];
-  bool _filled = false;
-  bool _saving = false;
-  String? _uploading;
-  String? _message;
-  bool _messageIsError = false;
+  bool _busy = false;
+  String? _choosing; // the kind of ID being saved: shown as chosen at once
+  bool _uploading = false;
+  Uint8List? _sent; // the photo sent from this screen: shown without loading it from the server
+  String? _problem;
 
-  @override
-  void dispose() {
-    _address.dispose();
-    _nin.dispose();
-    for (final g in _guarantors) {
-      for (final c in g.values) {
-        c.dispose();
-      }
-    }
-    super.dispose();
-  }
-
-  /// The typed fields start from what was saved (once: the rider's typing is never overwritten).
-  void _fill(Map<String, dynamic> kyc) {
-    if (_filled) return;
-    _filled = true;
-    _address.text = (kyc['permanent_address'] as String?) ?? '';
-    final saved = (kyc['guarantors'] as List?) ?? const [];
-    for (var i = 0; i < _guarantors.length && i < saved.length; i++) {
-      final g = Map<String, dynamic>.from(saved[i] as Map);
-      for (final field in guarantorFields.keys) {
-        _guarantors[i][field]!.text = (g[field] as String?) ?? '';
-      }
-    }
-  }
-
-  Map<String, dynamic> _details() => {
-        'permanent_address': _address.text.trim(),
-        if (_nin.text.trim().isNotEmpty) 'nin': _nin.text.trim(),
-        'guarantors': [
-          for (final g in _guarantors) {for (final e in g.entries) e.key: e.value.text.trim()},
-        ],
-      };
-
-  void _say(String message, {bool error = false}) {
-    if (!mounted) return; // the rider left the screen while a request ran
+  /// One step at a time: the kind of ID, its photo, Submit. A refused step leaves everything as it was saved.
+  Future<void> _send(
+    Future<Map<String, dynamic>> Function(GudMealApi api) step, {
+    String? kind,
+    Uint8List? photo,
+  }) async {
     setState(() {
-      _message = message;
-      _messageIsError = error;
+      _busy = true;
+      _choosing = kind;
+      _uploading = photo != null;
+      _problem = null;
     });
-  }
-
-  Future<bool> _save({bool quiet = false}) async {
-    setState(() => _saving = true);
     try {
-      await ref.read(apiProvider).updateRiderKyc(_details());
+      await ref.read(riderKycProvider.notifier).send(step);
+      _sent = photo ?? _sent;
+    } on ApiException catch (e) {
+      _problem = e.message;
+    } finally {
+      // The rider may have left the screen while the request ran.
       if (mounted) {
-        _nin.clear(); // saved: from now on only its last four digits are shown
-        ref.invalidate(riderKycProvider);
+        setState(() {
+          _busy = false;
+          _choosing = null;
+          _uploading = false;
+        });
       }
-      if (!quiet) _say('Saved.');
-      return true;
-    } on ApiException catch (e) {
-      _say(e.message, error: true);
-      return false;
-    } finally {
-      if (mounted) setState(() => _saving = false);
     }
   }
 
-  Future<void> _upload(String kind, PhotoFrom from) async {
-    final bytes = await ref.read(kycPhotoSourceProvider).pick(from, selfie: kind == 'face');
-    if (bytes == null || !mounted) return;
-    setState(() => _uploading = kind);
-    try {
-      await ref.read(apiProvider).uploadKycDocument(kind, base64Encode(bytes));
-      if (mounted) ref.invalidate(riderKycProvider);
-      _say('Uploaded.');
-    } on ApiException catch (e) {
-      _say(e.message, error: true);
-    } finally {
-      if (mounted) setState(() => _uploading = null);
-    }
-  }
-
-  Future<void> _submit() async {
-    if (!await _save(quiet: true) || !mounted) return;
-    setState(() => _saving = true);
-    try {
-      await ref.read(apiProvider).submitRiderKyc();
-      if (mounted) {
-        ref.invalidate(riderKycProvider);
-        ref.invalidate(riderProfileProvider);
-      }
-      _say('Submitted. We check everything and let you know.');
-    } on ApiException catch (e) {
-      _say(e.message, error: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  Future<void> _sendPhoto(PhotoFrom from) async {
+    final photo = await ref.read(kycPhotoSourceProvider).pick(from);
+    if (photo == null || !mounted) return;
+    await _send((api) => api.uploadIdCard(base64Encode(photo)), photo: photo);
   }
 
   @override
@@ -185,119 +128,102 @@ class _KycScreenState extends ConsumerState<KycScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Your KYC')),
       body: kyc.when(
+        skipError: true, // asking again failed: what we know stays on the screen
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('$e'))),
-        data: (k) {
-          _fill(k);
-          final editable = k['editable'] == true;
-          final documents = Map<String, dynamic>.from((k['documents'] as Map?) ?? const {});
-          Map<String, dynamic> doc(String kind) => Map<String, dynamic>.from((documents[kind] as Map?) ?? {'label': kind});
-          final savedNin = (k['nin'] as String?) ?? '';
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            children: [
-              KycStatusCard(kyc: k),
-              if (_message != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _message!,
-                    key: const ValueKey('kyc-message'),
-                    style: TextStyle(color: _messageIsError ? Theme.of(context).colorScheme.error : null),
-                  ),
-                ),
-              const _Heading('Your details'),
-              _ReadOnly('Name', k['full_name']),
-              _ReadOnly('WhatsApp number', k['whatsapp_phone']),
-              _ReadOnly('Residential address', k['residential_address']),
-              TextField(
-                key: const ValueKey('permanent-address'),
-                controller: _address,
-                enabled: editable,
-                decoration: const InputDecoration(labelText: 'Permanent address'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('nin'),
-                controller: _nin,
-                enabled: editable,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(11)],
-                decoration: InputDecoration(
-                  labelText: 'NIN (National Identification Number)',
-                  helperText: savedNin.isEmpty ? '11 digits' : 'Saved: $savedNin. Type it again only to change it.',
-                ),
-              ),
-              const _Heading('Your vehicle papers'),
-              for (final kind in vehicleDocuments)
-                KycDocumentTile(
-                  kind: kind,
-                  doc: doc(kind),
-                  editable: editable,
-                  busy: _uploading == kind,
-                  onPick: (from) => _upload(kind, from),
-                ),
-              const _Heading('Your two guarantors'),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => launchUrl(guarantorFormUri, mode: LaunchMode.externalApplication),
-                  icon: const Icon(Icons.print_rounded),
-                  label: const Text('Print the guarantor form'),
-                ),
-              ),
-              const Text('Each guarantor fills in and signs a printed form. Upload a clear photo of each signed form.'),
-              for (var i = 0; i < 2; i++) ...[
-                const SizedBox(height: 12),
-                Text('Guarantor ${i + 1}', style: Theme.of(context).textTheme.titleMedium),
-                for (final field in guarantorFields.entries)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: TextField(
-                      key: ValueKey('guarantor-${i + 1}-${field.key}'),
-                      controller: _guarantors[i][field.key],
-                      enabled: editable,
-                      keyboardType: switch (field.key) {
-                        'phone' => TextInputType.phone,
-                        'email' => TextInputType.emailAddress,
-                        _ => TextInputType.text,
-                      },
-                      decoration: InputDecoration(labelText: field.key == 'email' ? 'Email (if they have one)' : field.value),
-                    ),
-                  ),
-                KycDocumentTile(
-                  kind: 'guarantor_${i + 1}_form',
-                  doc: doc('guarantor_${i + 1}_form'),
-                  editable: editable,
-                  busy: _uploading == 'guarantor_${i + 1}_form',
-                  onPick: (from) => _upload('guarantor_${i + 1}_form', from),
-                ),
-              ],
-              const _Heading('Face verification'),
-              const Text('Take a selfie in good light, looking straight at the camera, with nothing covering your face.'),
-              KycDocumentTile(
-                kind: 'face',
-                doc: doc('face'),
-                editable: editable,
-                busy: _uploading == 'face',
-                selfie: true,
-                onPick: (from) => _upload('face', from),
-              ),
-              if (editable) ...[
-                const SizedBox(height: 20),
-                OutlinedButton(onPressed: _saving ? null : _save, child: const Text('Save details')),
-                const SizedBox(height: 8),
-                FilledButton(
-                  key: const ValueKey('submit-kyc'),
-                  onPressed: _saving || _uploading != null ? null : _submit,
-                  child: const Text('Submit for checking'),
-                ),
-              ],
-            ],
-          );
-        },
+        data: (k) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [KycStatusCard(kyc: k), ...k['editable'] == true ? _form(k) : _idCard(k)],
+          ),
+        ),
       ),
     );
+  }
+
+  /// The kind of ID and one photo of it, then Submit.
+  List<Widget> _form(Map<String, dynamic> kyc) {
+    final name = (kyc['full_name'] as String?)?.trim() ?? '';
+    final photo = _photo(kyc);
+    final uploaded = photo != null;
+    final missing = (kyc['missing'] as List?) ?? const [];
+    return [
+      const _Heading('Your ID card'),
+      Text.rich(TextSpan(children: [
+        const TextSpan(text: 'One valid ID is enough. The name on it must be the name you signed up with'),
+        if (name.isNotEmpty) ...[
+          const TextSpan(text: ': '),
+          TextSpan(text: name, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
+        const TextSpan(text: '.'),
+      ])),
+      const SizedBox(height: 8),
+      RadioGroup<String>(
+        groupValue: _choosing ?? kyc['id_type'] as String?,
+        onChanged: (kind) {
+          if (kind != null) _send((api) => api.updateRiderKyc(kind), kind: kind);
+        },
+        child: Column(children: [
+          for (final (key, label) in _kinds(kyc))
+            RadioListTile(value: key, enabled: !_busy, contentPadding: EdgeInsets.zero, title: Text(label)),
+        ]),
+      ),
+      ListTile(
+        contentPadding: const EdgeInsets.only(left: 8), // in line with the radio buttons above
+        horizontalTitleGap: 24,
+        leading: uploaded
+            ? const Icon(Icons.check_circle_rounded, color: GmLight.success)
+            : const Icon(Icons.add_a_photo_rounded),
+        title: const Text('A photo of your ID'),
+        subtitle: Text(_uploading
+            ? 'Uploading…'
+            : uploaded
+                ? 'Uploaded'
+                : 'In good light, with every word easy to read'),
+        trailing: _uploading ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+      ),
+      if (photo != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: photo),
+      OutlinedButton.icon(
+        onPressed: _busy ? null : () => _sendPhoto(PhotoFrom.camera),
+        icon: const Icon(Icons.photo_camera_rounded),
+        label: Text(uploaded ? 'Take a new photo' : 'Take a photo'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _busy ? null : () => _sendPhoto(PhotoFrom.gallery),
+        icon: const Icon(Icons.photo_library_rounded),
+        label: Text(uploaded ? 'Choose another photo' : 'Choose a photo'),
+      ),
+      const SizedBox(height: 20),
+      FilledButton(
+        key: const ValueKey('submit-kyc'),
+        onPressed: _busy || missing.isNotEmpty ? null : () => _send((api) => api.submitRiderKyc()),
+        child: const Text('Submit for checking'),
+      ),
+      if (_problem != null) ProblemNote(_problem!),
+    ];
+  }
+
+  /// The ID the team has, while nothing can be changed.
+  List<Widget> _idCard(Map<String, dynamic> kyc) {
+    final photo = _photo(kyc);
+    if (photo == null) return const [];
+    return [
+      const _Heading('Your ID card'),
+      for (final (key, label) in _kinds(kyc))
+        if (key == kyc['id_type']) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(label)),
+      photo,
+    ];
+  }
+
+  /// The kinds of ID the team takes, as the server lists them: each one's key and label.
+  List<(String, String)> _kinds(Map<String, dynamic> kyc) =>
+      [for (final Map t in (kyc['id_types'] as List?) ?? const []) ('${t['key']}', '${t['label']}')];
+
+  Widget? _photo(Map<String, dynamic> kyc) {
+    final Map? card = (kyc['documents'] as Map?)?['id_card'];
+    return card?['uploaded'] == true ? _IdPhoto(sent: _sent, uploadedAt: card?['uploaded_at'] as String?) : null;
   }
 }
 
@@ -329,58 +255,34 @@ class KycStatusCard extends StatelessWidget {
   }
 }
 
-/// One document or photo: its state, and buttons to take or choose it while the KYC can be changed.
-class KycDocumentTile extends StatelessWidget {
-  const KycDocumentTile({
-    super.key,
-    required this.kind,
-    required this.doc,
-    required this.editable,
-    required this.onPick,
-    this.busy = false,
-    this.selfie = false,
-  });
-  final String kind;
-  final Map<String, dynamic> doc;
-  final bool editable;
-  final bool busy;
-  final bool selfie;
-  final ValueChanged<PhotoFrom> onPick;
+/// The photo of the ID that the team has: the one sent from this screen, or the server's copy.
+class _IdPhoto extends ConsumerWidget {
+  const _IdPhoto({required this.sent, required this.uploadedAt});
+  final Uint8List? sent;
+  final String? uploadedAt;
 
   @override
-  Widget build(BuildContext context) {
-    final label = (doc['label'] as String?) ?? kind;
-    final uploaded = doc['uploaded'] == true;
-    final redo = doc['needs_change'] == true;
-    return ListTile(
-      key: ValueKey('kyc-doc-$kind'),
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(
-        redo ? Icons.error_rounded : (uploaded ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded),
-        color: redo ? GmLight.warning : (uploaded ? GmLight.success : null),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final photo = sent == null ? ref.watch(_idPhotoProvider(uploadedAt)) : AsyncData(sent!);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(GmRadius.md),
+      child: Container(
+        height: 220,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        alignment: Alignment.center,
+        child: photo.when(
+          loading: () => const CircularProgressIndicator(),
+          error: (_, _) => TextButton(
+            onPressed: () => ref.invalidate(_idPhotoProvider(uploadedAt)),
+            child: const Text("We couldn't load your photo. Try again"),
+          ),
+          data: (bytes) => Image.memory(
+            bytes,
+            semanticLabel: 'The photo of your ID',
+            errorBuilder: (_, _, _) => const Text("We couldn't show your photo"),
+          ),
+        ),
       ),
-      title: Text(label),
-      subtitle: Text(redo ? 'Please upload this again' : (uploaded ? 'Uploaded' : 'To do')),
-      trailing: !editable
-          ? null
-          : busy
-              ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: selfie ? 'Take a selfie' : 'Take a photo: $label',
-                      icon: Icon(selfie ? Icons.face_retouching_natural_rounded : Icons.photo_camera_rounded),
-                      onPressed: () => onPick(PhotoFrom.camera),
-                    ),
-                    if (!selfie)
-                      IconButton(
-                        tooltip: 'Choose a photo: $label',
-                        icon: const Icon(Icons.photo_library_rounded),
-                        onPressed: () => onPick(PhotoFrom.gallery),
-                      ),
-                  ],
-                ),
     );
   }
 }
@@ -394,23 +296,4 @@ class _Heading extends StatelessWidget {
         padding: const EdgeInsets.only(top: 24, bottom: 8),
         child: Text(text, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
       );
-}
-
-class _ReadOnly extends StatelessWidget {
-  const _ReadOnly(this.label, this.value);
-  final String label;
-  final Object? value;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = (value as String?)?.trim() ?? '';
-    if (text.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Text.rich(TextSpan(children: [
-        TextSpan(text: '$label: ', style: const TextStyle(fontWeight: FontWeight.w700)),
-        TextSpan(text: text),
-      ])),
-    );
-  }
 }

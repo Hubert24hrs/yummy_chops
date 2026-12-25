@@ -9,7 +9,6 @@ import pytest
 from test_dispatch_recovery import PICKUP, offered_to, only_online, paid_parcel
 
 from conftest import PRINCIPALS, auth
-from gudmeal_api.services import dispatch as dispatch_mod
 from gudmeal_api.services.dispatch import ASLEEP_FOR
 from gudmeal_api.services.notices import TASK_SEND_NOTICE, PushOutcome, PushResult, utcnow
 
@@ -254,16 +253,3 @@ async def test_an_answered_offer_is_not_announced(client, container, google):
     ).status_code == 200
     await container.tasks.run_all(TASK_SEND_NOTICE)
     assert [m for _, m in google.sent if m.data["kind"] == "job_offer"] == []
-
-
-async def test_cash_limits_hold_for_sleeping_riders_too(client, container, google, monkeypatch):
-    async def full_pockets(rider, cash_due):
-        return False
-
-    monkeypatch.setattr(container.dispatch, "_can_carry", full_pockets)
-    monkeypatch.setattr(dispatch_mod.Order, "cash_to_collect_kobo", property(lambda self: 100), raising=False)
-    await only_online(container, RIDER1)
-    await has_phone(client, "rider1")
-    await last_heard(container, RIDER1, timedelta(minutes=20))
-    await paid_parcel(client)
-    assert await offered_to(client, "rider1") == []

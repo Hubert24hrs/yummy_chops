@@ -34,11 +34,7 @@ class _Api extends GudMealApi {
   @override
   Future<List<PlaceArea>> areas({String? city}) async => const [];
   @override
-  Future<CashCollection> cashCollection() async => (maxKobo: 5000000, feeText: '2% of the amount');
-  @override
   Future<bool?> waybillsBookable() async => false;
-  @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 0);
 
   @override
   Future<List<PlaceSuggestion>> placeSuggestions(String query, {required String session, GeoPoint? near, String? city}) async => [
@@ -70,7 +66,6 @@ class _Api extends GudMealApi {
     required String category,
     String description = '',
     DateTime? scheduledFor,
-    int? codAmountKobo,
   }) async {
     priced.add((pickup, dropoff));
     return ParcelQuote(

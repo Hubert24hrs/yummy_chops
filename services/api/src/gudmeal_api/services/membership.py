@@ -1,8 +1,9 @@
-"""Yummy Chops Plus (ADR-0016): join by card or wallet, wallet auto-renewal, cancellation, member savings.
+"""Yummy Chops Plus (ADR-0016): paying for a period, the reminder before it ends, member savings.
 
 Benefits are applied by the pricing engine when a member's quote is priced (`QuoteService`); this service only
 manages who is a member and until when. A membership period is created per verified payment (idempotent), so a
-replayed webhook or event never extends a membership twice.
+replayed webhook or event never extends a membership twice. Nothing is charged by itself: a membership ends unless the
+member pays for another period (ADR-0038).
 """
 
 from __future__ import annotations
@@ -16,17 +17,15 @@ from ..domain.models import MERCHANT_VERTICALS, OrderStatus
 from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.pricing import vat_inclusive_split
-from ..errors import NotFound, ValidationFailed
+from ..errors import ValidationFailed
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .notices import Notifier
 from .payments import PaymentService
-from .switches import WALLET_TOPUPS, Switches
 
 logger = logging.getLogger(__name__)
-LAPSE_GRACE = timedelta(days=1)  # after this, a lapsed membership is not charged again automatically
 RENEW_EARLY = timedelta(days=7)  # members can pay for the next period in the last week of the current one
 
 
@@ -84,11 +83,9 @@ class MembershipService:
         db: Database,
         ledger: LedgerService,
         notifier: Notifier,
-        switches: Switches,
     ) -> None:
         self.repos = repos
         self.payments = payments
-        self.switches = switches
         self.db = db
         self.ledger = ledger
         self.notifier = notifier
@@ -128,8 +125,8 @@ class MembershipService:
                 "paid_through": m.paid_through,
                 "paid_through_text": lagos_day(m.paid_through),
                 "days_left": max(0, (m.paid_through - now).days) if active else 0,
-                "auto_renew": m.auto_renew,
                 "can_renew": not active or m.paid_through <= now + RENEW_EARLY,
+                "auto_renew": False,  # nothing renews by itself; apps from before ADR-0038 say it does without this
                 "periods": m.periods,
                 "savings_kobo": await self._savings(principal.uid, m.member_since),
             }
@@ -144,11 +141,10 @@ class MembershipService:
 
     # ------------------------------------------------------------------------------------------- joining
     async def subscribe(
-        self, principal: Principal, provider: str | None, idempotency_key: str, *, auto_renew: bool = True
+        self, principal: Principal, provider: str | None, idempotency_key: str
     ) -> dict[str, Any]:
-        """Pay for a membership period. Wallet payments start it at once; card payments when verified."""
-        cfg = await self.repos.get_pricing_config()
-        plan = cfg.plus
+        """Pay for a membership period. It starts when the payment is verified."""
+        plan = (await self.repos.get_pricing_config()).plus
         if not plan.enabled:
             raise ValidationFailed("Yummy Chops Plus is not available right now")
         now = utcnow()
@@ -157,33 +153,10 @@ class MembershipService:
             raise ValidationFailed(
                 f"You're already a Yummy Chops Plus member until {lagos_day(m.paid_through)}"
             )
-        await self._remember_choice(principal.uid, auto_renew, now)
-        if provider == "wallet":
-            _, vat = vat_inclusive_split(plan.price_kobo, cfg.vat_bps)
-            payment = await self.payments.pay_plus_with_wallet(
-                principal.uid, plan.price_kobo, vat, idempotency_key
-            )
-        else:
-            payment = await self.payments.start_plus_checkout(
-                principal, plan.price_kobo, provider, idempotency_key
-            )
+        payment = await self.payments.start_plus_checkout(
+            principal, plan.price_kobo, provider, idempotency_key
+        )
         return {"payment": payment, **(await self.overview(principal))}
-
-    async def _remember_choice(self, uid: str, auto_renew: bool, now: datetime) -> None:
-        """Record the customer's auto-renew choice before payment (the membership starts when paid)."""
-
-        async def fn(tx: Transaction) -> None:
-            path = self.repos.memberships.path(uid)
-            doc = await tx.get(path)
-            if doc is None:
-                fresh = Membership(
-                    uid=uid, member_since=now, paid_through=now, auto_renew=auto_renew, updated_at=now
-                )
-                tx.create(path, to_doc(fresh))
-            else:
-                tx.update(path, {"auto_renew": auto_renew, "cancelled_at": None, "updated_at": now})
-
-        await self.repos.store.run_transaction(fn)
 
     async def on_paid(self, payload: dict[str, Any]) -> None:
         await self.activate(
@@ -191,11 +164,10 @@ class MembershipService:
             payment_id=str(payload["payment_id"]),
             reference=str(payload.get("reference") or ""),
             amount_kobo=int(payload["amount_kobo"]),
-            renewal=bool(payload.get("renewal")),
         )
 
     async def activate(
-        self, *, uid: str, payment_id: str, reference: str, amount_kobo: int, renewal: bool = False
+        self, *, uid: str, payment_id: str, reference: str, amount_kobo: int
     ) -> Membership | None:
         """Add one period per verified payment, from now or from the end of the current period."""
         cfg = await self.repos.get_pricing_config()
@@ -220,7 +192,6 @@ class MembershipService:
                     "payment_id": payment_id,
                     "reference": reference,
                     "amount_kobo": amount_kobo,
-                    "renewal": renewal,
                     "at": now,
                 },
             )
@@ -229,11 +200,9 @@ class MembershipService:
                 member_since=m.member_since if m is not None and m.periods > 0 else now,
                 paid_through=end,
                 periods=n,
-                auto_renew=m.auto_renew if m is not None else True,
                 last_payment_reference=reference,
                 last_price_kobo=amount_kobo,
                 reminder_for=None,
-                cancelled_at=m.cancelled_at if m is not None else None,
                 updated_at=now,
             )
             tx.set(self.repos.memberships.path(uid), to_doc(updated))
@@ -257,60 +226,33 @@ class MembershipService:
                 )
         return updated
 
-    async def set_auto_renew(self, principal: Principal, auto_renew: bool) -> dict[str, Any]:
-        """Turning auto-renew off is how a member cancels: benefits last until the paid period ends."""
-        m = await self.get(principal.uid)
-        if m is None or m.periods == 0:
-            raise NotFound("You're not a Yummy Chops Plus member")
-        now = utcnow()
-        await self.repos.memberships.update(
-            principal.uid,
-            {"auto_renew": auto_renew, "cancelled_at": None if auto_renew else now, "updated_at": now},
-        )
-        return await self.overview(principal)
-
-    # ------------------------------------------------------------------------------------------- renewals
-    async def renew_due(self, now: datetime | None = None) -> dict[str, int]:
-        """Daily job: renew memberships ending soon from the wallet; remind members who can't be charged."""
-        cfg = await self.repos.get_pricing_config()
-        plan = cfg.plus
+    # ------------------------------------------------------------------------------------------- the end
+    async def remind_ending(self, now: datetime | None = None) -> int:
+        """Daily job: tell members, once, that their membership ends soon. Returns how many were told."""
+        plan = (await self.repos.get_pricing_config()).plus
         if not plan.enabled:
-            return {"renewed": 0, "reminded": 0}
+            return 0
         now = now or utcnow()
-        horizon = now + timedelta(hours=plan.renew_window_hours)
-        due = await self.repos.memberships.find(
-            where=[("auto_renew", "==", True), ("paid_through", "<=", horizon)], limit=500
+        ending = await self.repos.memberships.find(
+            where=[
+                ("paid_through", ">", now),
+                ("paid_through", "<=", now + timedelta(hours=plan.reminder_hours)),
+            ],
+            limit=500,
         )
-        _, vat = vat_inclusive_split(plan.price_kobo, cfg.vat_bps)
-        renewed = reminded = 0
-        for m in due:
-            if m.periods == 0 or m.paid_through < now - LAPSE_GRACE:
-                continue  # never paid, or lapsed: the member re-joins themselves
-            try:
-                await self.payments.pay_plus_with_wallet(
-                    m.uid, plan.price_kobo, vat, f"renew:{m.periods + 1}", renewal=True
-                )
-                renewed += 1
-            except ValidationFailed as exc:
-                if m.reminder_for == m.paid_through:
-                    continue
-                await self.repos.memberships.update(
-                    m.uid, {"reminder_for": m.paid_through, "updated_at": now}
-                )
-                short = int((exc.details or {}).get("short_by_kobo", plan.price_kobo))
-                keep = (
-                    f"Top up {format_naira(short)} in your wallet to renew automatically."
-                    if await self.switches.on(WALLET_TOPUPS)
-                    else "Renew it in the app to keep it."
-                )
-                await self.notifier.notify_user(
-                    m.uid,
-                    "Keep Yummy Chops Plus",
-                    f"{keep} Your benefits end on {lagos_day(m.paid_through)}.",
-                    kind=Notice.PLUS,
-                )
-                reminded += 1
-        return {"renewed": renewed, "reminded": reminded}
+        reminded = 0
+        for m in ending:
+            if m.reminder_for == m.paid_through:
+                continue
+            await self.repos.memberships.update(m.uid, {"reminder_for": m.paid_through, "updated_at": now})
+            await self.notifier.notify_user(
+                m.uid,
+                "Keep Yummy Chops Plus",
+                f"Renew it in the app to keep it. Your benefits end on {lagos_day(m.paid_through)}.",
+                kind=Notice.PLUS,
+            )
+            reminded += 1
+        return reminded
 
     # ------------------------------------------------------------------------------------------- staff
     async def admin_stats(self, principal: Principal) -> dict[str, Any]:
@@ -322,7 +264,6 @@ class MembershipService:
             revenue = await self.ledger.balance(s, "revenue:plus")
         return {
             "active_members": len(active),
-            "auto_renew_on": sum(1 for m in active if m.auto_renew),
             "ending_in_7_days": sum(1 for m in active if m.paid_through <= now + timedelta(days=7)),
             "revenue_kobo": revenue,
             "plan": await self.plan_view(),

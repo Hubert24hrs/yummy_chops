@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import ADDRESS, PRINCIPALS, auth, idem
+from conftest import ADDRESS, PRINCIPALS, auth, idem, join_plus
 from gudmeal_api.seed.autopilot import run_demo_shops
 from gudmeal_api.services import dispatch as dispatch_mod
 from gudmeal_api.services.membership import services_text
@@ -304,14 +304,7 @@ async def test_plus_members_get_their_benefits_at_the_new_shops(client, containe
     lines = [{"item_id": "fb-rice-5kg", "quantity": 1}]
     before = (await quote(client, "g-freshbasket", lines)).json()["breakdown"]
     assert before["delivery_fee_kobo"] > 0 and before["plus_savings_kobo"] == 0
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": 500_000}, headers={**auth("customer"), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-    r = await client.post(
-        "/v1/plus/subscribe", json={"provider": "wallet"}, headers={**auth("customer"), **idem()}
-    )
-    assert r.status_code == 201, r.text
+    await join_plus(client)
     for shop, member_lines in (
         ("g-freshbasket", lines),
         ("p-carefirst", [{"item_id": "cf-multivitamin-30", "quantity": 1}]),

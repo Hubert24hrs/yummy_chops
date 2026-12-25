@@ -34,7 +34,7 @@ def test_a_newer_notice_about_the_same_order_takes_the_older_ones_place():
     assert tag_for(Notice.ORDER, {"order_id": "o1", "status": "paid"}) == "order-o1"
     assert tag_for(Notice.JOB, {"order_id": "o1"}) == "job-o1"  # a rider can be the customer of another order
     assert tag_for(Notice.JOB_OFFER, {"assignment_id": "a1"}) == "offer"
-    assert tag_for(Notice.WALLET, {"order_id": "o1"}) is None
+    assert tag_for(Notice.PLUS, {"order_id": "o1"}) is None
     assert tag_for(Notice.ORDER, {}) is None
 
 
@@ -46,7 +46,7 @@ def test_a_phones_record_is_named_after_a_fingerprint():
 INSTALLATION_ID = "fExampleInstallation-1"
 #: What Google's library can answer with on a phone whose Google Play services are from before March 2026.
 OLD_TOKEN = f"{INSTALLATION_ID}:APA91b{'x' * 134}"
-QUIET_NEWS = PushMessage("Paid", "₦2,000", {"kind": "wallet"}, "account_v1", False, timedelta(days=1))
+QUIET_NEWS = PushMessage("Paid", "₦2,000", {"kind": "plus"}, "account_v1", False, timedelta(days=1))
 
 
 def sent_to_google(message: PushMessage, address: str = INSTALLATION_ID) -> dict:

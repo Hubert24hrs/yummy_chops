@@ -1,23 +1,23 @@
-"""Payment orchestration: gateway checkout (with failover), Yummy Chops wallet, pay on delivery, server-side
-verification, webhooks, refunds (to the card or into the wallet) and settlement postings."""
+"""Payment orchestration: gateway checkout (with failover), server-side verification, webhooks, refunds and
+settlement postings. Everything is paid on a gateway's page: by card, bank transfer or USSD (ADR-0038)."""
 
 from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
+from pydantic import StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ..domain.models import Order
-from ..domain.money import allocate, format_naira
-from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
+from ..domain.money import allocate
 from ..domain.pricing import vat_inclusive_split
 from ..errors import NotFound, PaymentProviderError, Unauthenticated, ValidationFailed
 from ..ledger import ledger as postings
@@ -26,7 +26,6 @@ from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..ledger.outbox import OutboxRelay, add_outbox_event
 from ..ledger.tables import (
-    INTERNAL_PROVIDERS,
     CommissionRecord,
     PaymentEvent,
     PaymentRecord,
@@ -47,10 +46,20 @@ ASK_AGAIN_AFTER = timedelta(hours=1)
 # Refunds that stopped on the way: one that was approved but never sent, and one the provider has not settled.
 RESUME_REFUNDS_AFTER = timedelta(minutes=5)
 ASK_ABOUT_REFUNDS_AFTER = timedelta(hours=1)
+# Refunds that are with the provider: being made, or waiting for the customer's bank details.
+SENT_REFUNDS = ("processing", "needs_attention")
 # Refunds that are still owed or on their way: they hold their amount, so it cannot be refunded twice.
-OPEN_REFUNDS = ("requested", "approved", "processing")
-# A pay-on-delivery order counts as on the way from the moment it is being placed.
-CASH_ON_THE_WAY = ACTIVE_FULFILMENT | {OrderStatus.PENDING_PAYMENT}
+OPEN_REFUNDS = ("requested", "approved", *SENT_REFUNDS)
+# What finance reads on a refund the provider stopped at.
+REFUND_STOPPED = {
+    "failed": "the payment provider could not refund it",
+    "needs_attention": "the payment provider needs the customer's bank details to send this refund",
+}
+# What a payment is for. Money that arrives for anything else is flagged for finance, never guessed at.
+Purpose = Literal["order", "basket", "plus", "group_share"]
+# The gateway a request asks for. Any word is let in, so that one we do not have gets an answer in plain words
+# (`PaymentService.gateways`): apps from before ADR-0038 may still say "wallet" or "cash".
+GatewayName = Annotated[str, StringConstraints(max_length=40)]
 # Run inside the transaction that records a new checkout, before the record is written (it may refuse).
 CheckoutGuard = Callable[[AsyncSession], Awaitable[None]]
 # Top-level domains reserved for testing and examples (RFC 2606, RFC 6761): no mailbox exists there.
@@ -89,7 +98,6 @@ def refund_view(rec: RefundRecord) -> dict[str, Any]:
         "reason": rec.reason,
         "liability": rec.liability,
         "stage": rec.stage,
-        "destination": rec.destination,
         "status": rec.status,
         "requested_by": rec.requested_by,
         "decided_by": rec.decided_by,
@@ -135,7 +143,6 @@ class PaymentService:
         email_fallback_domain: str,
         refund_auto_approve_limit_kobo: int = 0,
         failover_provider: str | None = None,
-        wallet_enabled: bool = True,
         split_exposure_limit_kobo: int = 20_000_000,
     ) -> None:
         self.db = db
@@ -149,7 +156,6 @@ class PaymentService:
         self.callback_url = callback_url
         self.email_fallback_domain = email_fallback_domain
         self.refund_auto_approve_limit = refund_auto_approve_limit_kobo
-        self.wallet_enabled = wallet_enabled
         self.split_exposure_limit = split_exposure_limit_kobo
         self.health = ProviderHealth()
 
@@ -182,7 +188,11 @@ class PaymentService:
     def gateways(self, explicit: str | None = None) -> list[str]:
         """Gateways to try, in order: the one asked for, else the default then the backup (healthy first)."""
         if explicit:
-            self.provider(explicit)
+            if explicit not in self.providers:
+                raise ValidationFailed(
+                    "Orders are paid by card, bank transfer or USSD now. Please update the app.",
+                    details={"available": sorted(self.providers)},
+                )
             return [explicit]
         names = [self.default_provider]
         backup = self.failover_provider
@@ -264,63 +274,6 @@ class PaymentService:
             return None
         return SplitInstruction(subaccount=business.paystack_subaccount_code, platform_kobo=total - share)
 
-    async def start_wallet_topup(
-        self,
-        principal: Principal,
-        amount_kobo: int,
-        provider_name: str | None,
-        idempotency_key: str,
-        *,
-        max_balance_kobo: int | None = None,
-    ) -> dict[str, Any]:
-        """Hosted checkout that credits the customer's wallet once the gateway confirms the payment. With
-        `max_balance_kobo`, the wallet's limit is checked under the wallet's account lock as the top-up is
-        recorded, counting top-ups already on their way, so several started at once cannot pass it together."""
-        if not self.wallet_enabled:
-            raise ValidationFailed("The Yummy Chops wallet is not available right now")
-
-        async def room_in_wallet(s: AsyncSession) -> None:
-            if max_balance_kobo is None:
-                return
-            account = postings.wallet_account(principal.uid)
-            await self.ledger.lock_account(s, account)
-            balance = await self.ledger.balance(s, account)
-            on_the_way = await s.scalar(
-                select(func.coalesce(func.sum(PaymentRecord.amount_kobo), 0)).where(
-                    PaymentRecord.customer_id == principal.uid,
-                    PaymentRecord.purpose == "wallet_topup",
-                    PaymentRecord.status.in_(("initialized", "pending")),
-                )
-            )
-            on_the_way = int(on_the_way or 0)
-            room = max_balance_kobo - balance - on_the_way
-            if amount_kobo > room:
-                fits_alone = amount_kobo <= max_balance_kobo - balance
-                raise ValidationFailed(
-                    "You already have a top-up on the way. Finish it, or try again in a little while."
-                    if fits_alone
-                    else f"Your wallet can hold up to {format_naira(max_balance_kobo)}",
-                    details={
-                        "balance_kobo": balance,
-                        "topups_on_the_way_kobo": on_the_way,
-                        "max_topup_now_kobo": max(0, room),
-                    },
-                )
-
-        return await self._hosted_checkout(
-            self.gateways(provider_name),
-            purpose="wallet_topup",
-            order_id=None,
-            customer_id=principal.uid,
-            amount_kobo=amount_kobo,
-            reference_stem="YC-TOPUP",
-            idempotency_key=f"topup:{principal.uid}:{idempotency_key}",
-            principal=principal,
-            callback_url=self._return_to("purpose=wallet_topup"),
-            metadata={"purpose": "wallet_topup", "customer_id": principal.uid},
-            guard=room_in_wallet,
-        )
-
     async def start_plus_checkout(
         self, principal: Principal, amount_kobo: int, provider_name: str | None, idempotency_key: str
     ) -> dict[str, Any]:
@@ -336,26 +289,6 @@ class PaymentService:
             principal=principal,
             callback_url=self._return_to("purpose=plus"),
             metadata={"purpose": "plus", "customer_id": principal.uid},
-        )
-
-    async def pay_plus_with_wallet(
-        self, uid: str, amount_kobo: int, vat_kobo: int, idempotency_key: str, *, renewal: bool = False
-    ) -> dict[str, Any]:
-        """Pay for Yummy Chops Plus from the wallet (joining, or an automatic renewal)."""
-        reference = f"YC-PLUS-W{secrets.token_hex(4).upper()}"
-        return await self._wallet_debit(
-            uid=uid,
-            amount_kobo=amount_kobo,
-            purpose="plus",
-            order_id=None,
-            reference=reference,
-            idempotency_key=f"plus:{uid}:{idempotency_key}",
-            ledger_kind="plus_payment",
-            entries=postings.plus_paid(postings.wallet_account(uid), amount_kobo, vat_kobo),
-            description="Yummy Chops Plus renewal" if renewal else "Yummy Chops Plus",
-            event_type="plus.paid",
-            event_payload={"customer_id": uid, "renewal": renewal},
-            what="Yummy Chops Plus",
         )
 
     async def start_share_checkout(
@@ -385,25 +318,6 @@ class PaymentService:
             },
         )
 
-    async def pay_share_with_wallet(
-        self, uid: str, order: Order, amount_kobo: int, idempotency_key: str
-    ) -> dict[str, Any]:
-        """Pay a group-order share from the member's own wallet (instant)."""
-        return await self._wallet_debit(
-            uid=uid,
-            amount_kobo=amount_kobo,
-            purpose="group_share",
-            order_id=order.id,
-            reference=f"YC-{order.short_code}-GW{secrets.token_hex(3).upper()}",
-            idempotency_key=f"share:{order.id}:{uid}:{idempotency_key}",
-            ledger_kind="wallet_payment",
-            entries=postings.wallet_payment(uid, amount_kobo),
-            description=f"Share of group order {order.short_code}",
-            event_type="group_share.paid",
-            event_payload={"order_id": order.id, "customer_id": uid},
-            what="your share",
-        )
-
     async def group_share_payments(self, order_id: str) -> list[dict[str, Any]]:
         async with self.db.session() as s:
             rows = list(
@@ -431,94 +345,11 @@ class PaymentService:
             for r in rows
         ]
 
-    async def _wallet_debit(
-        self,
-        *,
-        uid: str,
-        amount_kobo: int,
-        purpose: Literal["plus", "group_share"],
-        order_id: str | None,
-        reference: str,
-        idempotency_key: str,
-        ledger_kind: str,
-        entries: list[postings.Posting],
-        description: str,
-        event_type: str,
-        event_payload: dict[str, Any],
-        what: str,
-    ) -> dict[str, Any]:
-        """Charge a customer's wallet under its account lock: balance check, succeeded payment record, ledger
-        posting and outbox event in one database transaction (the same request twice charges once)."""
-        if not self.wallet_enabled:
-            raise ValidationFailed("The Yummy Chops wallet is not available right now")
-        now = utcnow()
-        account = postings.wallet_account(uid)
-        async with self.db.transaction() as s:
-            prior = await s.scalar(
-                select(PaymentRecord).where(PaymentRecord.idempotency_key == idempotency_key)
-            )
-            if prior is not None:
-                return self._init_view(prior)
-            await self.ledger.lock_account(s, account)
-            balance = await self.ledger.balance(s, account)
-            if balance < amount_kobo:
-                raise ValidationFailed(
-                    f"Your Yummy Chops wallet balance is too low for {what}",
-                    details={
-                        "balance_kobo": balance,
-                        "needed_kobo": amount_kobo,
-                        "short_by_kobo": amount_kobo - balance,
-                    },
-                )
-            rec = PaymentRecord(
-                id=new_id(),
-                order_id=order_id,
-                customer_id=uid,
-                purpose=purpose,
-                provider="wallet",
-                reference=reference,
-                amount_kobo=amount_kobo,
-                currency="NGN",
-                status="succeeded",
-                channel="wallet",
-                paid_at=now,
-                idempotency_key=idempotency_key,
-                created_at=now,
-                updated_at=now,
-            )
-            s.add(rec)
-            await s.flush()
-            await self.ledger.post(
-                s,
-                kind=ledger_kind,
-                idempotency_key=f"payment:{rec.id}:captured",
-                postings=entries,
-                created_by="payments:wallet",
-                reference=reference,
-                order_id=order_id,
-                description=description,
-            )
-            add_outbox_event(
-                s,
-                event_type,
-                {
-                    **event_payload,
-                    "payment_id": rec.id,
-                    "provider": "wallet",
-                    "reference": reference,
-                    "amount_kobo": amount_kobo,
-                    "paid_at": now.isoformat(),
-                },
-            )
-            view = self._init_view(rec)
-        await self.relay.relay_pending()
-        return view
-
     async def _hosted_checkout(
         self,
         names: list[str],
         *,
-        purpose: Literal["order", "wallet_topup", "plus", "group_share", "basket"],
+        purpose: Purpose,
         order_id: str | None,
         customer_id: str,
         amount_kobo: int,
@@ -669,60 +500,11 @@ class PaymentService:
             covers=covers,
         )
 
-    async def pay_basket_with_wallet(
-        self, orders: list[Order], principal: Principal, idempotency_key: str
-    ) -> dict[str, Any]:
-        """Pay several orders from the wallet at once: the balance must cover them all (one account lock)."""
-        if not self.wallet_enabled:
-            raise ValidationFailed("The Yummy Chops wallet is not available right now")
-        now = utcnow()
-        uid = principal.uid
-        key = f"basket:{uid}:{idempotency_key}"
-        account = postings.wallet_account(uid)
-        covers = self._covers(orders)
-        total = sum(c["amount_kobo"] for c in covers)
-        async with self.db.transaction() as s:
-            prior = await s.scalar(select(PaymentRecord).where(PaymentRecord.idempotency_key == key))
-            if prior is not None:
-                return self._init_view(prior)
-            await self.ledger.lock_account(s, account)
-            await self._refuse_if_paid(s, [o.id for o in orders])
-            balance = await self.ledger.balance(s, account)
-            if balance < total:
-                raise ValidationFailed(
-                    "Your Yummy Chops wallet balance is too low for these orders",
-                    details={"balance_kobo": balance, "needed_kobo": total, "short_by_kobo": total - balance},
-                )
-            basket = PaymentRecord(
-                id=new_id(),
-                order_id=None,
-                customer_id=uid,
-                purpose="basket",
-                provider="wallet",
-                reference=f"YC-{orders[0].short_code}-BW{secrets.token_hex(3).upper()}",
-                amount_kobo=total,
-                currency="NGN",
-                status="succeeded",
-                channel="wallet",
-                paid_at=now,
-                idempotency_key=key,
-                covers=covers,
-                created_at=now,
-                updated_at=now,
-            )
-            s.add(basket)
-            await s.flush()
-            await self._pay_basket_shares(s, basket, source="wallet")
-            view = self._init_view(basket)
-        await self.relay.relay_pending()
-        return view
-
     async def _pay_basket_shares(self, s: AsyncSession, basket: PaymentRecord, *, source: str) -> None:
         """A basket payment succeeded: each order it covers gets its own succeeded payment (its share), with the
         money recorded against that order, and is told it is paid, exactly as if it had been paid on its own.
         Refunds, settlement and the receipt then work per order; the shares add up to the basket."""
         paid_at = basket.paid_at or utcnow()
-        from_wallet = basket.provider == "wallet"
         for n, cover in enumerate(basket.covers or [], start=1):
             amount = int(cover["amount_kobo"])
             share = PaymentRecord(
@@ -748,11 +530,9 @@ class PaymentService:
             short = cover.get("short_code") or share.order_id
             await self.ledger.post(
                 s,
-                kind="wallet_payment" if from_wallet else "payment_captured",
+                kind="payment_captured",
                 idempotency_key=f"payment:{share.id}:captured",
-                postings=postings.wallet_payment(basket.customer_id, amount)
-                if from_wallet
-                else postings.payment_captured(basket.provider, amount),
+                postings=postings.payment_captured(basket.provider, amount),
                 created_by=f"payments:{source}",
                 reference=share.reference,
                 order_id=share.order_id,
@@ -772,224 +552,6 @@ class PaymentService:
                 },
             )
 
-    # ============================================================================ wallet & cash
-    async def wallet_balance(self, uid: str) -> int:
-        async with self.db.session() as s:
-            return await self.ledger.balance(s, postings.wallet_account(uid))
-
-    async def pay_with_wallet(
-        self, order: Order, principal: Principal, idempotency_key: str
-    ) -> dict[str, Any]:
-        """Pay the whole order from the wallet: balance check and debit happen under one account lock."""
-        if not self.wallet_enabled:
-            raise ValidationFailed("The Yummy Chops wallet is not available right now")
-        now = utcnow()
-        key = f"{order.id}:{idempotency_key}"
-        account = postings.wallet_account(order.customer_id)
-        total = order.breakdown.total_kobo
-        async with self.db.transaction() as s:
-            prior = await s.scalar(select(PaymentRecord).where(PaymentRecord.idempotency_key == key))
-            if prior is not None:
-                return self._init_view(prior)
-            await self.ledger.lock_account(s, account)
-            paid = await s.scalar(
-                select(func.count())
-                .select_from(PaymentRecord)
-                .where(PaymentRecord.order_id == order.id, PaymentRecord.status == "succeeded")
-            )
-            if paid:
-                raise ValidationFailed("This order is already paid")
-            balance = await self.ledger.balance(s, account)
-            if balance < total:
-                raise ValidationFailed(
-                    "Your Yummy Chops wallet balance is too low for this order",
-                    details={"balance_kobo": balance, "needed_kobo": total, "short_by_kobo": total - balance},
-                )
-            rec = PaymentRecord(
-                id=new_id(),
-                order_id=order.id,
-                customer_id=order.customer_id,
-                purpose="order",
-                provider="wallet",
-                reference=f"YC-{order.short_code}-W{secrets.token_hex(3).upper()}",
-                amount_kobo=total,
-                currency="NGN",
-                status="succeeded",
-                channel="wallet",
-                provider_transaction_id=None,
-                paid_at=now,
-                idempotency_key=key,
-                created_at=now,
-                updated_at=now,
-            )
-            s.add(rec)
-            await s.flush()
-            await self.ledger.post(
-                s,
-                kind="wallet_payment",
-                idempotency_key=f"payment:{rec.id}:captured",
-                postings=postings.wallet_payment(order.customer_id, total),
-                created_by="payments:wallet",
-                reference=rec.reference,
-                order_id=order.id,
-                description=f"Paid for order {order.short_code}",
-            )
-            add_outbox_event(
-                s,
-                "payment.succeeded",
-                {
-                    "order_id": order.id,
-                    "payment_id": rec.id,
-                    "provider": "wallet",
-                    "reference": rec.reference,
-                    "amount_kobo": total,
-                    "paid_at": now.isoformat(),
-                },
-            )
-            view = self._init_view(rec)
-        await self.relay.relay_pending()
-        return view
-
-    async def start_cash_payment(
-        self, order: Order, idempotency_key: str, *, together: Collection[str] = ()
-    ) -> dict[str, Any]:
-        """Pay on delivery: record the cash due (status pending) without touching the ledger yet.
-
-        One pay-on-delivery order at a time (with the rest of its cart, `together`): the rule is checked again
-        here, one checkout of a customer after the other, so two placed at the same moment cannot both pass."""
-        now = utcnow()
-        key = f"{order.id}:{idempotency_key}"
-        async with self.db.transaction() as s:
-            await self.ledger.lock_account(s, postings.wallet_account(order.customer_id))
-            prior = await s.scalar(
-                select(PaymentRecord).where(
-                    (PaymentRecord.idempotency_key == key)
-                    | (
-                        (PaymentRecord.order_id == order.id)
-                        & (PaymentRecord.provider == "cash")
-                        & (PaymentRecord.status == "pending")
-                    )
-                )
-            )
-            if prior is not None:
-                return self._init_view(prior)
-            others = (
-                await s.execute(
-                    select(PaymentRecord.order_id).where(
-                        PaymentRecord.customer_id == order.customer_id,
-                        PaymentRecord.provider == "cash",
-                        PaymentRecord.status == "pending",
-                        PaymentRecord.order_id.not_in([order.id, *together]),
-                    )
-                )
-            ).scalars()
-            on_the_way = await self.repos.orders.get_many([str(oid) for oid in others])
-            if any(o.status in CASH_ON_THE_WAY for o in on_the_way.values()):
-                raise ValidationFailed(
-                    "You already have a pay-on-delivery order on the way", details={"method": "cash"}
-                )
-            rec = PaymentRecord(
-                id=new_id(),
-                order_id=order.id,
-                customer_id=order.customer_id,
-                purpose="order",
-                provider="cash",
-                reference=f"YC-{order.short_code}-C{secrets.token_hex(3).upper()}",
-                amount_kobo=order.breakdown.total_kobo,
-                currency="NGN",
-                status="pending",
-                channel="cash",
-                idempotency_key=key,
-                created_at=now,
-                updated_at=now,
-            )
-            s.add(rec)
-            return self._init_view(rec)
-
-    async def record_cash_collection(
-        self, order: Order, rider_id: str, *, recorded_by: str | None = None
-    ) -> int:
-        """The rider confirmed the cash at the door. Posts it once (idempotent); returns the rider's cash held.
-
-        Amounts come from the server's records (the order's cash payment and the parcel's COD amount), never
-        from the rider's request. `recorded_by` is the staff member who marked the order delivered for the rider.
-        """
-        now = utcnow()
-        async with self.db.transaction() as s:
-            pod_kobo = 0
-            if order.awaiting_cash_payment:
-                rec = await s.scalar(
-                    select(PaymentRecord)
-                    .where(
-                        PaymentRecord.order_id == order.id,
-                        PaymentRecord.provider == "cash",
-                        PaymentRecord.status.in_(("pending", "succeeded")),
-                    )
-                    .order_by(PaymentRecord.created_at.desc())
-                    .limit(1)
-                    .with_for_update()
-                )
-                if rec is None:
-                    raise ValidationFailed("This order has no cash payment to collect")
-                if rec.status != "succeeded":
-                    rec.status = "succeeded"
-                    rec.paid_at = now
-                    rec.provider_transaction_id = f"rider:{rider_id}"
-                    rec.updated_at = now
-                pod_kobo = rec.amount_kobo
-                await self.ledger.post(
-                    s,
-                    kind="cash_collected",
-                    idempotency_key=f"order:{order.id}:cash_collected",
-                    postings=postings.cash_collected(rider_id, rec.amount_kobo),
-                    created_by=f"rider:{rider_id}",
-                    reference=rec.reference,
-                    order_id=order.id,
-                    description=f"Cash collected for order {order.short_code}",
-                )
-            cod_kobo = (order.parcel.cod_amount_kobo or 0) if order.parcel else 0
-            if cod_kobo:
-                await self.ledger.post(
-                    s,
-                    kind="cod_collected",
-                    idempotency_key=f"order:{order.id}:cod_collected",
-                    postings=postings.cod_collected(rider_id, order.customer_id, cod_kobo),
-                    created_by=f"rider:{rider_id}",
-                    reference=order.short_code,
-                    order_id=order.id,
-                    description=f"Cash on delivery collected for package {order.short_code}",
-                )
-            AuditLog.add(
-                s,
-                actor_id=recorded_by or rider_id,
-                actor_roles=["staff"] if recorded_by else ["rider"],
-                action="cash.collected",
-                resource_type="order",
-                resource_id=order.id,
-                details={"pay_on_delivery_kobo": pod_kobo, "cod_kobo": cod_kobo, "rider_id": rider_id},
-            )
-            return await self.ledger.balance(s, postings.rider_cash_account(rider_id))
-
-    async def void_cash_payment(self, order_id: str, reason: str = "Order cancelled before delivery") -> None:
-        """A pay-on-delivery order was called off before the rider collected anything."""
-        async with self.db.transaction() as s:
-            rows = (
-                await s.execute(
-                    select(PaymentRecord).where(
-                        PaymentRecord.order_id == order_id,
-                        PaymentRecord.provider == "cash",
-                        PaymentRecord.status == "pending",
-                    )
-                )
-            ).scalars()
-            for row in rows:
-                row.status = "abandoned"
-                row.failure_reason = reason[:500]
-                row.updated_at = utcnow()
-
-    async def on_order_cancelled(self, payload: dict[str, Any]) -> None:
-        await self.void_cash_payment(str(payload["order_id"]))
-
     # ============================================================================ verification
     async def get_payment(self, reference: str) -> PaymentRecord:
         async with self.db.session() as s:
@@ -1008,10 +570,8 @@ class PaymentService:
         self, reference: str, *, source: Literal["webhook", "client", "reconcile"]
     ) -> dict[str, Any]:
         rec = await self.get_payment(reference)
-        if rec.status == "succeeded" or rec.provider in INTERNAL_PROVIDERS:
-            return payment_view(
-                rec
-            )  # wallet and cash payments are settled inside Yummy Chops, not by a gateway
+        if rec.status == "succeeded":
+            return payment_view(rec)
         provider = self.provider(rec.provider)
         result = await provider.verify(reference)
         now = utcnow()
@@ -1040,6 +600,8 @@ class PaymentService:
                     problems.append("amount_mismatch")
                 if result.currency != row.currency:
                     problems.append("currency_mismatch")
+                if row.purpose not in get_args(Purpose):
+                    problems.append("unknown_purpose")
                 if problems:
                     row.status = "flagged"
                     row.failure_reason = ",".join(problems)
@@ -1062,27 +624,7 @@ class PaymentService:
                     row.provider_transaction_id = result.provider_transaction_id
                     row.channel = result.channel
                     row.updated_at = now
-                    if row.purpose == "wallet_topup":
-                        await self.ledger.post(
-                            s,
-                            kind="wallet_topup",
-                            idempotency_key=f"payment:{row.id}:captured",
-                            postings=postings.wallet_topup(row.provider, row.customer_id, row.amount_kobo),
-                            created_by=f"payments:{source}",
-                            reference=row.reference,
-                            description="Wallet top-up",
-                        )
-                        add_outbox_event(
-                            s,
-                            "wallet.topped_up",
-                            {
-                                "customer_id": row.customer_id,
-                                "payment_id": row.id,
-                                "reference": row.reference,
-                                "amount_kobo": row.amount_kobo,
-                            },
-                        )
-                    elif row.purpose == "group_share":
+                    if row.purpose == "group_share":
                         await self.ledger.post(
                             s,
                             kind="payment_captured",
@@ -1115,7 +657,7 @@ class PaymentService:
                             s,
                             kind="plus_payment",
                             idempotency_key=f"payment:{row.id}:captured",
-                            postings=postings.plus_paid(f"cash:{row.provider}", row.amount_kobo, vat),
+                            postings=postings.plus_paid(row.provider, row.amount_kobo, vat),
                             created_by=f"payments:{source}",
                             reference=row.reference,
                             description="Yummy Chops Plus",
@@ -1130,7 +672,6 @@ class PaymentService:
                                 "reference": row.reference,
                                 "amount_kobo": row.amount_kobo,
                                 "paid_at": (row.paid_at or now).isoformat(),
-                                "renewal": False,
                             },
                         )
                     else:
@@ -1185,7 +726,7 @@ class PaymentService:
         self, provider_name: str, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None
     ) -> dict[str, str]:
         provider = self.providers.get(provider_name)
-        if provider is None or provider_name in INTERNAL_PROVIDERS:
+        if provider is None:
             raise NotFound("Unknown payment provider")
         if not provider.verify_webhook(raw_body, headers, client_ip):
             log_event(
@@ -1207,7 +748,7 @@ class PaymentService:
                 await self.verify_reference(event.reference, source="webhook")
             except NotFound:
                 log_event(logger, "webhook for unknown reference", logging.WARNING, reference=event.reference)
-        elif event.event_type in ("refund.processed", "refund.failed", "refund.pending"):
+        elif event.event_type.startswith("refund."):
             await self._apply_refund_webhook(event.event_type, event.data)
 
         try:
@@ -1237,7 +778,6 @@ class PaymentService:
                     await s.execute(
                         columns.where(
                             PaymentRecord.status.in_(("initialized", "pending")),
-                            PaymentRecord.provider.not_in(INTERNAL_PROVIDERS),  # cash waits for the rider
                             PaymentRecord.created_at < cutoff,
                         )
                         .order_by(PaymentRecord.created_at)
@@ -1250,7 +790,6 @@ class PaymentService:
                     await s.execute(
                         columns.where(
                             PaymentRecord.status == "abandoned",
-                            PaymentRecord.provider.not_in(INTERNAL_PROVIDERS),
                             PaymentRecord.created_at > now - GIVE_UP_AFTER,
                             PaymentRecord.updated_at < now - ASK_AGAIN_AFTER,
                         )
@@ -1374,10 +913,7 @@ class PaymentService:
             open_rows = (
                 await s.execute(
                     select(RefundRecord.payment_id, func.coalesce(func.sum(RefundRecord.amount_kobo), 0))
-                    .where(
-                        RefundRecord.order_id == order_id,
-                        RefundRecord.status.in_(("requested", "approved", "processing")),
-                    )
+                    .where(RefundRecord.order_id == order_id, RefundRecord.status.in_(OPEN_REFUNDS))
                     .group_by(RefundRecord.payment_id)
                 )
             ).all()
@@ -1430,8 +966,7 @@ class PaymentService:
                 payment = next((p for p in captured if p.reference == ref), payment)
             open_total = await s.scalar(
                 select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
-                    RefundRecord.payment_id == payment.id,
-                    RefundRecord.status.in_(("requested", "approved", "processing")),
+                    RefundRecord.payment_id == payment.id, RefundRecord.status.in_(OPEN_REFUNDS)
                 )
             )
             refundable = payment.amount_kobo - payment.refunded_kobo - int(open_total or 0)
@@ -1439,7 +974,6 @@ class PaymentService:
                 raise ValidationFailed(
                     "Refund exceeds the refundable amount", details={"refundable_kobo": refundable}
                 )
-            destination = await self._refund_destination(payment)
             refund = RefundRecord(
                 id=new_id(),
                 payment_id=payment.id,
@@ -1448,7 +982,6 @@ class PaymentService:
                 reason=reason[:1000],
                 liability=liability,
                 stage=stage,
-                destination=destination,
                 status="approved" if approved else "requested",
                 requested_by=requested_by,
                 decided_by="system" if approved else None,
@@ -1463,21 +996,11 @@ class PaymentService:
                 action="refund.requested",
                 resource_type="order",
                 resource_id=order_id,
-                details={"amount_kobo": amount_kobo, "auto_approved": approved, "destination": destination},
+                details={"amount_kobo": amount_kobo, "auto_approved": approved},
             )
         if approved and process:
             return await self.process_refund(refund.id)
         return refund_view(refund)
-
-    async def _refund_destination(self, payment: PaymentRecord) -> Literal["original", "wallet"]:
-        """Wallet and cash payments are refunded into the wallet; card payments go back to the card unless the
-        customer chose instant refunds to their wallet."""
-        if payment.provider in INTERNAL_PROVIDERS:
-            return "wallet"
-        if not self.wallet_enabled:
-            return "original"
-        profile = await self.repos.customers.get(payment.customer_id)
-        return "wallet" if profile is not None and profile.refund_to_wallet else "original"
 
     async def decide_refund(
         self, principal: Principal, refund_id: str, *, approve: bool, note: str | None
@@ -1521,7 +1044,7 @@ class PaymentService:
 
     async def retry_refund(self, principal: Principal, refund_id: str) -> dict[str, Any]:
         """Finance sends a failed refund again (the provider refused it, or could not be reached). A refund that is
-        still `processing` is not sent twice: the provider may already have made it."""
+        still with the provider is not sent twice: the provider may already have made it."""
         require(principal, Permission.REFUNDS_APPROVE)
         async with self.db.transaction() as s:
             rec = await s.get(RefundRecord, refund_id, with_for_update=True)
@@ -1543,6 +1066,7 @@ class PaymentService:
                     details={"refundable_kobo": refundable},
                 )
             rec.status = "approved"
+            rec.provider_refund_id = None  # the number of the attempt that failed: this one gets its own
             AuditLog.add(
                 s,
                 actor_id=principal.uid,
@@ -1567,7 +1091,7 @@ class PaymentService:
             rec = await s.get(RefundRecord, refund_id, with_for_update=True)
             if rec is None:
                 raise NotFound("Refund not found")
-            if rec.status != "processing":
+            if rec.status not in SENT_REFUNDS:
                 raise ValidationFailed(f"This refund is not waiting for the provider; it is {rec.status}")
             if not made:
                 rec.status = "failed"
@@ -1608,7 +1132,7 @@ class PaymentService:
                     select(RefundRecord.id, RefundRecord.provider_refund_id, PaymentRecord.provider)
                     .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
                     .where(
-                        RefundRecord.status == "processing",
+                        RefundRecord.status.in_(SENT_REFUNDS),
                         RefundRecord.provider_refund_id.is_not(None),
                         RefundRecord.decided_at < now - ASK_ABOUT_REFUNDS_AFTER,
                     )
@@ -1629,19 +1153,21 @@ class PaymentService:
                 if result.status == "processed":
                     await self.complete_refund(refund_id)
                     moved += 1
-                elif result.status == "failed":
-                    moved += await self._refund_failed(refund_id, "the payment provider could not refund it")
+                elif result.status in REFUND_STOPPED:
+                    moved += await self._refund_stopped(refund_id, result.status)
             except Exception:
                 logger.exception("refund not checked", extra={"extra_fields": {"refund_id": refund_id}})
         return moved
 
-    async def _refund_failed(self, refund_id: str, note: str) -> int:
+    async def _refund_stopped(self, refund_id: str, status: str) -> int:
+        """The provider could not make a refund (`failed`), or cannot go on without the customer's bank details
+        (`needs_attention`: a bank transfer does not always tell it which account the money came from)."""
         async with self.db.transaction() as s:
             rec = await s.get(RefundRecord, refund_id, with_for_update=True)
-            if rec is None or rec.status != "processing":
+            if rec is None or rec.status not in SENT_REFUNDS or rec.status == status:
                 return 0
-            rec.status = "failed"
-            rec.decision_note = note
+            rec.status = status
+            rec.decision_note = REFUND_STOPPED[status]
             return 1
 
     async def process_refund(self, refund_id: str) -> dict[str, Any]:
@@ -1651,11 +1177,9 @@ class PaymentService:
                 raise NotFound("Refund not found")
             if rec.status != "approved":
                 return refund_view(rec)
-            to_wallet = rec.destination == "wallet"
             payment = await s.get(PaymentRecord, rec.payment_id)
             assert payment is not None
-            if not to_wallet:
-                rec.status = "processing"
+            rec.status = "processing"
             ref, txid, provider_name, amount = (
                 payment.reference,
                 payment.provider_transaction_id,
@@ -1666,8 +1190,6 @@ class PaymentService:
                 basket = await s.get(PaymentRecord, payment.parent_id)
                 if basket is not None:
                     ref, txid = basket.reference, basket.provider_transaction_id or txid
-        if to_wallet:
-            return await self.complete_refund(refund_id)  # instant: no gateway involved
         try:
             result = await self.provider(provider_name).refund(
                 reference=ref, provider_transaction_id=txid, amount_kobo=amount
@@ -1681,7 +1203,7 @@ class PaymentService:
                 assert rec is not None
                 rec.decision_note = f"no answer from the payment provider: {exc.message}"[:1000]
                 return refund_view(rec)
-        except PaymentProviderError as exc:
+        except (PaymentProviderError, ValidationFailed) as exc:  # refused, or paid in a way we no longer have
             async with self.db.transaction() as s:
                 rec = await s.get(RefundRecord, refund_id)
                 assert rec is not None
@@ -1694,16 +1216,12 @@ class PaymentService:
             rec.provider_refund_id = result.provider_refund_id
         if result.status == "processed":
             return await self.complete_refund(refund_id)
-        if result.status == "failed":
-            async with self.db.transaction() as s:
-                rec = await s.get(RefundRecord, refund_id)
-                assert rec is not None
-                rec.status = "failed"
-                return refund_view(rec)
+        if result.status in REFUND_STOPPED:
+            await self._refund_stopped(refund_id, result.status)
         async with self.db.session() as s:
             rec = await s.get(RefundRecord, refund_id)
             assert rec is not None
-            return refund_view(rec)  # processing: completed by the refund.processed webhook
+            return refund_view(rec)  # still with the provider: completed by the refund.processed webhook
 
     async def complete_refund(self, refund_id: str) -> dict[str, Any]:
         async with self.db.transaction() as s:
@@ -1715,7 +1233,6 @@ class PaymentService:
             payment = await s.get(PaymentRecord, rec.payment_id, with_for_update=True)
             assert payment is not None
             order = await self.repos.orders.get(rec.order_id)
-            to_wallet = rec.destination == "wallet"
             rec.status = "succeeded"
             rec.completed_at = utcnow()
             payment.refunded_kobo += rec.amount_kobo
@@ -1731,7 +1248,6 @@ class PaymentService:
                     stage=rec.stage,  # type: ignore[arg-type]
                     liability=rec.liability,  # type: ignore[arg-type]
                     restaurant_id=order.restaurant_id if order else "unknown",
-                    to_wallet_of=payment.customer_id if to_wallet else None,
                 ),
                 created_by="payments",
                 reference=payment.reference,
@@ -1746,7 +1262,6 @@ class PaymentService:
                     "refund_id": rec.id,
                     "customer_id": payment.customer_id,
                     "amount_kobo": rec.amount_kobo,
-                    "destination": rec.destination,
                     "payment_reference": payment.reference,
                     "payment_purpose": payment.purpose,
                     **(await self._refund_totals(s, rec, payment, order)),
@@ -1785,7 +1300,7 @@ class PaymentService:
             .where(
                 RefundRecord.order_id == rec.order_id,
                 RefundRecord.id != rec.id,
-                RefundRecord.status.in_(("requested", "approved", "processing")),
+                RefundRecord.status.in_(OPEN_REFUNDS),
             )
         )
         return {
@@ -1808,19 +1323,20 @@ class PaymentService:
         if event_type == "refund.processed":
             await self.complete_refund(rec.id)
             return
-        async with self.db.transaction() as s:
+        status = event_type.removeprefix("refund.")
+        if status in REFUND_STOPPED:
+            await self._refund_stopped(rec.id, status)
+            return
+        async with self.db.transaction() as s:  # refund.pending: the provider is working on it
             row = await s.get(RefundRecord, rec.id)
-            if row is None or row.status != "processing":
-                return
-            if event_type == "refund.failed":
-                row.status = "failed"
-            else:  # refund.pending: the provider has the refund and is working on it
+            if row is not None and row.status in SENT_REFUNDS:
+                row.status = "processing"
                 row.decision_note = "the payment provider is processing the refund"
 
     async def _refund_for_event(self, data: dict[str, Any]) -> RefundRecord | None:
         """The refund a provider's refund event is about. Paystack's events name the payment
         (`transaction_reference`) and the amount, not the refund: they match the oldest refund of that payment
-        and amount that is still `processing`. An `id` (other providers, older payloads) is matched first,
+        and amount that is still with the provider. An `id` (other providers, older payloads) is matched first,
         against the id the provider gave when the refund was made."""
         async with self.db.session() as s:
             if data.get("id") is not None:
@@ -1843,7 +1359,7 @@ class PaymentService:
                 .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
                 .where(
                     or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
-                    RefundRecord.status == "processing",
+                    RefundRecord.status.in_(SENT_REFUNDS),
                     RefundRecord.amount_kobo == int(amount),
                 )
                 .order_by(RefundRecord.created_at)

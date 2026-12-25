@@ -2,7 +2,7 @@
 
 import { Logo, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, Bike, Bot, ClipboardCheck, Gauge, Gift, Landmark, LifeBuoy, ListOrdered, ReceiptText, ScrollText, Settings2, ShieldCheck, Store, Undo2, Warehouse } from "lucide-react";
+import { Bike, Bot, ClipboardCheck, Gauge, Gift, Landmark, LifeBuoy, ListOrdered, ReceiptText, ScrollText, Settings2, ShieldCheck, Store, Truck, Undo2, Warehouse } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
@@ -14,10 +14,10 @@ import { useAuth } from "@/lib/auth";
 /** Each page with the permission it needs (`ROLE_PERMISSIONS` in the API's security/rbac.py): staff see only their own. */
 const NAV = [
   ["/", "Overview", Gauge, "orders:read_all"], ["/orders", "Orders", ListOrdered, "orders:read_all"],
-  ["/applications", "Verification", ClipboardCheck, "applications:review"], ["/rider-kyc", "Rider KYC", ShieldCheck, "riders:manage"],
+  ["/applications", "Verification", ClipboardCheck, "applications:review"], ["/rider-kyc", "Rider KYC", ShieldCheck, "applications:review"],
   ["/restaurants", "Restaurants", Store, "restaurants:manage"], ["/riders", "Riders", Bike, "riders:manage"],
   ["/refunds", "Refunds", Undo2, "refunds:request"], ["/payments", "Payments", ReceiptText, "payments:read"],
-  ["/finance", "Finance", Landmark, "ledger:read"], ["/cash", "Cash & wallets", Banknote, "payouts:approve"],
+  ["/finance", "Finance", Landmark, "ledger:read"], ["/carriers", "Carrier payouts", Truck, "payouts:approve"],
   ["/hubs", "Hubs", Warehouse, "hubs:operate"], ["/growth", "Growth", Gift, "analytics:read"],
   ["/support", "Support", LifeBuoy, "support:manage"], ["/ai", "AI agents", Bot, "ai:monitor"],
   ["/config", "Configuration", Settings2, "config:read"], ["/audit", "Audit log", ScrollText, "audit:read"],

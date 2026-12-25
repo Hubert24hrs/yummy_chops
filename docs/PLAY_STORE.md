@@ -22,17 +22,17 @@ banners (`assets/store`).
 | # | What | Who |
 |---|---|---|
 | 1 | Company name, RC number, address, customer care phone. The terms, refund and delivery pages stay hidden until these, the nine rules in `apps/web/src/lib/legal.ts` and the approval date are there | You, with a lawyer |
-| 2 | Licences: ask about the courier licence (NIPOST), delivery bikes in Lagos and Enugu, and data protection (NDPC). Pharmacies (PCN licence) and wallet top-ups (Central Bank) stay closed until there is a clear yes | You, with a lawyer |
+| 2 | Licences: ask about the courier licence (NIPOST), delivery bikes in Lagos and Enugu, and data protection (NDPC). Pharmacies (PCN licence) stay closed until there is a clear yes. Whether riders' permits must be checked, now that one ID card is enough ([ADR-0039](adr/0039-riders-one-id-card.md)) | You, with a lawyer |
 | 3 | Paystack business activated (it checks the policy pages of the website) | You |
 | 4 | A first group of 3 to 5 shops and about 5 riders in one area, with real menus and photos | You |
-| 5 | Prices, limits and opening hours confirmed, and two promises the pages make: applications answered within 2 business days, sellers' withdrawals paid within 1–2 working days; who works in the Command Centre | You |
+| 5 | Prices, limits and opening hours confirmed, and one promise the pages make: applications answered within 2 business days; who works in the Command Centre | You |
 
 ### The software
 
 | # | What | Who |
 |---|---|---|
 | 6 | **App Check in both apps** (Play Integrity). The production server refuses apps that don't prove they are genuine, and the apps don't do it yet | Code |
-| 7 | **Notifications in both apps**: built on 25 December ([ADR-0037](adr/0037-phone-notices.md)). New jobs ring; order news, refunds and answers from customer care come to the phone. Left: put it online, then see and hear it on a real phone, also with the app closed | Code, then you |
+| 7 | **Notifications in both apps**: built on 25 December ([ADR-0037](adr/0037-phone-notices.md)). New jobs ring; order news, refunds and answers from customer care come to the phone. Online since 25 December. Left: see and hear it on a real phone, also with the app closed | You |
 | 8 | **A production server** with an empty database, backups and alerts ([DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production"). Paid: about $430 to $820 a month at 300 orders a day, less at the start ([COST_ESTIMATE.md](COST_ESTIMATE.md)) | You approve the cost, then code |
 | 9 | Vercel Pro for the websites ($20 a month): the free plan is for non-commercial use only | You |
 | 10 | One online test payment, then one small real payment with a refund ([PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments") | You |
@@ -49,8 +49,8 @@ banners (`assets/store`).
 | 16 | One customer and one active rider account for Google's testers on the production server | Code |
 
 **Can wait until after opening:** iPhone apps (Apple account, $99 a year), Yummy on WhatsApp (Meta account), interstate
-waybills (real hubs and transport companies), pharmacies, wallet top-ups, a load test and an outside security test
-(before big advertising).
+waybills (real hubs and transport companies), pharmacies, a load test and an outside security test (before big
+advertising).
 
 ## 2. The store page
 
@@ -69,7 +69,7 @@ until the licence is there. No pictures of the invented demo shops.
 
 ## 3. App content: answers for the forms
 
-Every answer must be true on the day it is sent. The table is right for opening with pharmacies and wallet top-ups closed.
+Every answer must be true on the day it is sent. The table is right for opening with pharmacies closed.
 
 | Form | Customer app | Rider app |
 |---|---|---|
@@ -79,7 +79,7 @@ Every answer must be true on the day it is sent. The table is right for opening 
 | Target age | 18 and over. The privacy page now says "not for children under 13": bring both in line with the age limit in the Terms | 18 and over |
 | Content rating | Not a game. No violence, sex or gambling. Users cannot message each other. Customers rate a shop and may add a comment; other customers see only the stars. Friends in one group order see each other's names and dishes. The rider's position is shown to the customer during a delivery. Say yes to alcohol only if a shop may sell it | Not a game. Shares the user's position with the customer during a delivery |
 | Answers written by AI | Yummy writes answers with AI. Under each answer is **Report** (offensive, wrong, something else): it reaches customer care without leaving the app, which Google asks of apps like this | No AI |
-| Financial features | "Mobile payments and digital wallets" (refunds can go to the Yummy Chops wallet) and "Rewards, points, frequent flier miles, and other incentives" | "My app doesn't provide any financial features" |
+| Financial features | "Rewards, points, frequent flier miles, and other incentives" (Yummy points). Not "digital wallets": the app keeps no balance ([ADR-0038](adr/0038-everything-paid-in-the-app.md)) | "My app doesn't provide any financial features" |
 | Health | "Nutrition and Weight Management", because customers can save allergies and a diet that Yummy respects. When pharmacies open, add "Medication and Treatment Management" | "My app doesn't provide any health features" |
 | Location while the app is not in front (foreground service) | Not used | Used: type "location". Reason: the customer follows the delivery and the nearest rider gets the job. Only while online or on a delivery, with a notification that stays visible. Needs a short video: go online, lock the phone, show the notification, finish, go offline. The app never asks for the "allow all the time" permission |
 | Advertising ID | Not used (no such permission in the app) | Not used |
@@ -110,15 +110,15 @@ shop and the rider of an order.
 | Data (Google's names) | Customer app | Rider app |
 |---|---|---|
 | Name, Email address, Phone number, User IDs | Collected: account, orders | Collected: account, jobs |
-| Address | Collected: delivery addresses | Collected: home address for the checks |
-| Other info | Not collected | Collected: NIN, two guarantors, vehicle |
+| Address | Collected: delivery addresses | Collected: the home address given when signing up |
+| Other info | Not collected | Collected: which ID card it is, vehicle |
 | Approximate and precise location | Collected only when the customer taps "Use my location"; optional | Collected while online or on a delivery; needed for the job |
 | User payment info | Not collected: cards are typed on Paystack's page, which the app only shows | Collected: the bank account for withdrawals |
 | Purchase history | Collected: orders | Not collected |
-| Other financial info | Collected: wallet and points | Collected: earnings, cash handed in |
+| Other financial info | Collected: points | Collected: earnings |
 | Health info | Collected: allergies and diet; optional | Not collected |
 | Other in-app messages | Collected: chats with Yummy, support messages | Collected: support messages, emergency alerts |
-| Photos, Files and docs | Not collected | Collected: papers, bike, plate, a selfie, signed forms |
+| Photos, Files and docs | Not collected | Collected: a photo of one ID card |
 | Other user-generated content | Collected: reviews; optional | Not collected |
 | Voice or sound recordings | Not collected: the phone turns speech into text | Not collected |
 | Diagnostics | Collected: the error when a phone cannot register for notifications | the same |

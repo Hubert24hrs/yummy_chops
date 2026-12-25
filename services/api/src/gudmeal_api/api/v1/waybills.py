@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from ...domain.logistics import WaybillNetwork
 from ...domain.models import WaybillQuoteRequest
 from ...security.rate_limit import LIMITS
-from ...services.cash import CarrierPayoutInput
+from ...services.carriers import CarrierPayoutInput
 from ...services.waybills import CollectInput, DepartInput, HubScanInput, waybill_quote_view
 from ..deps import Ctr, CurrentPrincipal, client_ip, limit, run_idempotent
 from ..serializers import order_view
@@ -67,7 +67,7 @@ async def get_waybill_quote(quote_id: str, c: Ctr, principal: CurrentPrincipal) 
 async def create_waybill(
     data: CreateWaybillInput, c: Ctr, principal: CurrentPrincipal, idempotency_key: IdemKey = None
 ) -> JSONResponse:
-    """Book the waybill from a quote; pay with `POST /v1/orders/{id}/checkout` (card or wallet)."""
+    """Book the waybill from a quote; pay with `POST /v1/orders/{id}/checkout`."""
 
     async def run() -> dict[str, Any]:
         order = await c.waybills.create_order(principal, data.quote_id, channel=data.channel)
@@ -126,6 +126,12 @@ async def put_logistics(data: WaybillNetwork, c: Ctr, principal: CurrentPrincipa
     return await c.waybills.save_config(principal, data)
 
 
+@admin.get("/carriers/balances")
+async def carrier_balances(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
+    """What we owe the transport companies between the cities."""
+    return await c.carriers.balances(principal)
+
+
 @admin.post("/carriers/{carrier_id}/payouts", status_code=201)
 async def carrier_payout(
     carrier_id: str,
@@ -135,7 +141,7 @@ async def carrier_payout(
     idempotency_key: IdemKey = None,
 ) -> JSONResponse:
     async def run() -> Any:
-        return await c.cash.record_carrier_payout(principal, carrier_id, data, str(idempotency_key))
+        return await c.carriers.record_payout(principal, carrier_id, data, str(idempotency_key))
 
     return await run_idempotent(
         c,

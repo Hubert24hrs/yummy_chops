@@ -118,7 +118,7 @@ describe("idempotentCalls", () => {
   });
 
   it("uses a new key when the request body changes, even after a network error", async () => {
-    const send = idempotentCalls("topup");
+    const send = idempotentCalls("payout");
     const first = await keyOf(send, { kobo: 100_000 }, new ApiError(0, "network_error", "offline"));
     const second = await keyOf(send, { kobo: 200_000 }, new ApiError(0, "network_error", "offline"));
     expect(second).not.toBe(first);
@@ -138,18 +138,60 @@ describe("idempotentCalls", () => {
   });
 });
 
+describe("payment calls", () => {
+  it("starts one payment for an order or for a whole cart, without naming a way to pay", async () => {
+    const seen: Request[] = [];
+    const api = createApi({ baseUrl: "http://api.test", getToken: async () => "tok", fetchImpl: mockFetch(200, {}, seen) });
+    await api.orders.checkout("o1", "pay-key-00001");
+    await api.orders.checkoutMany(["o1", "o2"], "pay-key-00002");
+    const [one, several] = seen;
+    expect([one!.url, one!.headers.get("idempotency-key"), await one!.json()]).toEqual(["http://api.test/v1/orders/o1/checkout", "pay-key-00001", {}]);
+    expect([several!.url, several!.headers.get("idempotency-key"), await several!.json()])
+      .toEqual(["http://api.test/v1/checkouts", "pay-key-00002", { order_ids: ["o1", "o2"] }]);
+  });
+
+  it("reads what transport companies are owed and records a payout with its key", async () => {
+    const seen: Request[] = [];
+    const api = createApi({ baseUrl: "http://api.test", getToken: async () => "tok", fetchImpl: mockFetch(200, {}, seen) });
+    await api.admin.carrierBalances();
+    await api.admin.carrierPayout("car1", 500_000, "TRF-0001", "carrier-key-01");
+    const [balances, payout] = seen;
+    expect([balances!.method, balances!.url]).toEqual(["GET", "http://api.test/v1/admin/carriers/balances"]);
+    expect([payout!.url, payout!.headers.get("idempotency-key"), await payout!.json()])
+      .toEqual(["http://api.test/v1/admin/carriers/car1/payouts", "carrier-key-01", { amount_kobo: 500_000, bank_reference: "TRF-0001" }]);
+  });
+});
+
+describe("rider KYC calls", () => {
+  it("sends the kind of ID, one photo of it and the team's decision", async () => {
+    const seen: Request[] = [];
+    const api = createApi({ baseUrl: "http://api.test", getToken: async () => "tok", fetchImpl: mockFetch(200, {}, seen) });
+    await api.riderKyc.update({ id_type: "national_id" });
+    await api.riderKyc.upload("data:image/jpeg;base64,AAAA");
+    await api.riderKyc.submit();
+    await api.admin.decideRiderKyc("rider-1", { approve: false, note: "The photo is blurred" });
+    expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
+      "PUT http://api.test/v1/rider/kyc", "POST http://api.test/v1/rider/kyc/documents/id_card",
+      "POST http://api.test/v1/rider/kyc/submit", "POST http://api.test/v1/admin/rider-kyc/rider-1/decision",
+    ]);
+    expect(await seen[0]!.json()).toEqual({ id_type: "national_id" });
+    expect(await seen[1]!.json()).toEqual({ data: "data:image/jpeg;base64,AAAA" });
+    expect(await seen[3]!.json()).toEqual({ approve: false, note: "The photo is blurred" });
+  });
+});
+
 describe("growth calls", () => {
   it("sends Plus, rewards and group-order requests with idempotency keys where money moves", async () => {
     const seen: Request[] = [];
     const api = createApi({ baseUrl: "http://api.test", getToken: async () => "tok", fetchImpl: mockFetch(200, {}, seen) });
-    await api.plus.subscribe("plus-key-0001", "wallet");
+    await api.plus.subscribe("plus-key-0001");
     await api.rewards.redeem(500, "redeem-key-01");
     await api.groups.join("ab3k7p");
     await api.groups.pay("g1", "pay-key-00001", { cover_rest: true });
     await api.groups.removeMember("g1", "cust-2");
     const [plus, redeem, join, pay, remove] = seen;
     expect(plus!.headers.get("idempotency-key")).toBe("plus-key-0001");
-    expect(await plus!.json()).toEqual({ provider: "wallet", auto_renew: true });
+    expect(await plus!.json()).toEqual({});
     expect([redeem!.url, await redeem!.json()]).toEqual(["http://api.test/v1/rewards/redeem", { points: 500 }]);
     expect(join!.url).toBe("http://api.test/v1/group-orders/join");
     expect(await pay!.json()).toEqual({ cover_rest: true });

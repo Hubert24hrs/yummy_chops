@@ -44,6 +44,17 @@ void main() {
     expect(await openFrom({'support': {}}), isTrue); // a server from before the switch
   });
 
+  test('how the fees work comes from the settings, not from the app', () async {
+    Future<String?> feesFrom(Object body) {
+      final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = _Adapter(body);
+      return GudMealApi(baseUrl: 'http://api.test', token: () async => null, dio: dio).feesText();
+    }
+
+    expect(await feesFrom({'fees_text': 'A 4% service fee applies.'}), 'A 4% service fee applies.');
+    expect(await feesFrom({'fees_text': ''}), isNull);
+    expect(await feesFrom({'support': {}}), isNull);
+  });
+
   test('whether interstate waybills can be booked is read from what the server publishes', () async {
     expect(await bookableFrom({'waybills': {'bookable': false}}), isFalse);
     expect(await bookableFrom({'waybills': {'bookable': true}}), isTrue);

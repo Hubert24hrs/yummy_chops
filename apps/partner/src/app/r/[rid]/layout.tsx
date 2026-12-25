@@ -2,7 +2,7 @@
 
 import { Logo, Toggle, cn } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Building2, ClipboardList, Settings, UtensilsCrossed, Wallet } from "lucide-react";
+import { BarChart3, Building2, ClipboardList, Landmark, Settings, UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { use, type ReactNode } from "react";
@@ -13,7 +13,7 @@ import { branchLine } from "@/lib/branch";
 
 const NAV = [
   ["orders", "Orders", ClipboardList], ["menu", "Menu", UtensilsCrossed], ["insights", "Insights", BarChart3],
-  ["payouts", "Payouts", Wallet], ["settings", "Settings", Settings],
+  ["payouts", "Payouts", Landmark], ["settings", "Settings", Settings],
 ] as const;
 /** Owners also manage the business: its ID, branches and bank account (ADR-0028). */
 const OWNER_NAV = [["business", "Business", Building2]] as const;

@@ -9,7 +9,7 @@ import { RequireAuth } from "./require-auth";
 
 /**
  * Continue with Google (and Apple, once it is set up): links Google/Apple to the guest, so the account keeps its
- * orders, wallet and addresses. If that account already exists we sign in to it instead (ADR-0032).
+ * orders and addresses. If that account already exists we sign in to it instead (ADR-0032).
  */
 export function SaveAccountButtons({ next = "/account" }: { next?: string }) {
   const { signInWithGoogle, signInWithApple } = useAuth();

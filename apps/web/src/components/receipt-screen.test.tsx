@@ -91,12 +91,12 @@ describe("receipt printer", () => {
     render(<ReceiptPrinter receipt={receipt({
       seller: "Yummy Chops", seller_address: "Package Delivery", service_name: "Package Delivery", lines: [],
       summary: ["From Lekki Phase 1 to Victoria Island", "Small package: documents"], charges: [{ label: "Delivery fee", amount_kobo: 150_000 }],
-      total_kobo: 150_000, paid_with: "Yummy Chops wallet", payment_reference: null, refunded_kobo: 150_000, savings_kobo: 20_000,
+      total_kobo: 150_000, paid_with: "Card, bank transfer or USSD", payment_reference: null, refunded_kobo: 150_000, savings_kobo: 20_000,
     })} />);
     fireEvent.click(screen.getByRole("button", { name: "Print receipt" }));
     const paper = await screen.findByRole("button", { name: /Pull it/ });
     expect(within(paper).getByText("From Lekki Phase 1 to Victoria Island")).toBeTruthy();
-    expect(within(paper).getByText("Yummy Chops wallet")).toBeTruthy();
+    expect(within(paper).getByText("Card, bank transfer or USSD")).toBeTruthy();
     expect(within(paper).getByText("Refunded")).toBeTruthy();
     expect(within(paper).getByText("Saved with Yummy Chops Plus")).toBeTruthy();
     expect(within(paper).queryByText(/^Ref /)).toBeNull();

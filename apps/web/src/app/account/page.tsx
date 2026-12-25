@@ -1,6 +1,6 @@
 "use client";
 
-import { formatNaira, type GeoPoint, type SavedAddress } from "@gudmeal/api-client";
+import type { GeoPoint, SavedAddress } from "@gudmeal/api-client";
 import { Button, Card, Field, Input, MapView, Skeleton, Toggle } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -26,7 +26,6 @@ function Account() {
   const qc = useQueryClient();
   const { user, isGuest, signOut } = useAuth();
   const profile = useQuery({ queryKey: ["profile"], queryFn: () => api.me.profile() });
-  const wallet = useQuery({ queryKey: ["wallet"], queryFn: () => api.wallet.get() });
   const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses() });
   const [allergens, setAllergens] = useState("");
   const [dietary, setDietary] = useState("");
@@ -72,7 +71,7 @@ function Account() {
           <Card className="space-y-3 p-5">
             <h2 className="text-xl font-black">Save your account</h2>
             <p className="text-sm text-muted">
-              Keep your orders, wallet and addresses, and sign in on any device. Nothing changes in your cart.
+              Keep your orders and addresses, and sign in on any device. Nothing changes in your cart.
             </p>
             <SaveAccountButtons />
           </Card>
@@ -86,14 +85,8 @@ function Account() {
           <Link href="/receipts" className="flex items-center justify-between p-4 hover:bg-surface-muted">
             <span className="font-medium">My receipts</span><span aria-hidden="true">›</span>
           </Link>
-          <Link href="/wallet" className="flex items-center justify-between p-4 hover:bg-surface-muted">
-            <span className="font-medium">Yummy Chops wallet</span>
-            <span className="rounded-full bg-secondary-soft px-3 py-1 text-sm font-bold text-secondary">
-              {wallet.data ? formatNaira(wallet.data.balance_kobo) : "Open"}
-            </span>
-          </Link>
           <Link href="/food?category=promotions" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Promo codes and deals</span><span aria-hidden="true">›</span></Link>
-          <button type="button" onClick={soon("Pay with card, bank transfer or USSD on a secure payment page (Yummy Chops never stores your card), from your Yummy Chops wallet, or in cash on delivery once you have completed your first order.")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Payment methods</span><span aria-hidden="true">›</span></button>
+          <button type="button" onClick={soon("Pay by card, bank transfer or USSD on a secure payment page. Yummy Chops never stores your card.")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Payment methods</span><span aria-hidden="true">›</span></button>
           <Link href="/plus" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy Chops Plus</span><span className="rounded-full bg-primary-soft px-3 py-1 text-sm font-bold text-primary-strong">Free delivery</span></Link>
           <Link href="/rewards" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy points and invite friends</span><span aria-hidden="true">›</span></Link>
           <Link href="/group" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Group orders</span><span aria-hidden="true">›</span></Link>

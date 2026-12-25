@@ -11,7 +11,7 @@ import 'account_section.dart';
 Future<void> openPrivacyPolicy() => launchUrl(privacyPolicyUrl, mode: LaunchMode.inAppBrowserView);
 
 /// Profile → "Delete my account" (docs/adr/0035-account-deletion-and-privacy-policy.md): the customer reads what
-/// goes and what stays and confirms; the API may refuse with a reason (an unfinished order, money in the wallet),
+/// goes and what stays and confirms; the API may refuse with a reason (an unfinished order, an open group order),
 /// shown as is. On success the app signs out.
 Future<void> deleteMyAccount(BuildContext context, WidgetRef ref) async {
   final confirmed = await showDialog<bool>(
@@ -25,7 +25,7 @@ Future<void> deleteMyAccount(BuildContext context, WidgetRef ref) async {
           'and your chats with Yummy.\n\n'
           'We keep the record of past orders and payments, without your name, phone or address, because the law '
           'requires it for accounts and tax.\n\n'
-          'Orders still on the way, or money in your wallet, must be settled first.',
+          'Orders still on the way must be finished first.',
         ),
       ),
       actions: [

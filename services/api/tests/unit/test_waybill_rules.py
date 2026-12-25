@@ -48,7 +48,6 @@ def _price(**kw):
         "service_fee_kobo": NET.service_fee_kobo,
         "pickup_km": None,
         "delivery_km": None,
-        "cod_amount_kobo": None,
         "cfg": PricingConfig(),
     }
     return compute_waybill_price(**{**args, **kw})
@@ -62,20 +61,17 @@ def test_linehaul_fee_charges_whole_extra_kilos_above_the_included_weight():
     assert waybill_linehaul_fee(LANE, ParcelSize.LARGE, 10.0) == 950_000
 
 
-def test_waybill_price_adds_rider_legs_cod_fee_and_vat_on_everything():
+def test_waybill_price_adds_rider_legs_and_vat_on_everything():
     cfg = PricingConfig()
     plain = _price().breakdown
     assert (plain.linehaul_fee_kobo, plain.pickup_fee_kobo, plain.delivery_fee_kobo) == (450_000, 0, 0)
     assert plain.total_kobo == 450_000 + 20_000 + apply_bps(470_000, cfg.vat_bps)
 
-    full = _price(weight_kg=3.2, pickup_km=6.0, delivery_km=4.0, cod_amount_kobo=2_500_000)
+    full = _price(weight_kg=3.2, pickup_km=6.0, delivery_km=4.0)
     b, s = full.breakdown, full.settlement
     assert b.pickup_fee_kobo == parcel_fee(6.0, ParcelSize.SMALL, cfg)
     assert b.delivery_fee_kobo == parcel_fee(4.0, ParcelSize.SMALL, cfg)
-    assert b.cod_fee_kobo == 38_000
-    taxable = (
-        b.linehaul_fee_kobo + b.pickup_fee_kobo + b.delivery_fee_kobo + b.service_fee_kobo + b.cod_fee_kobo
-    )
+    taxable = b.linehaul_fee_kobo + b.pickup_fee_kobo + b.delivery_fee_kobo + b.service_fee_kobo
     assert b.vat_kobo == apply_bps(taxable, cfg.vat_bps) and b.total_kobo == taxable + b.vat_kobo
     assert s.carrier_cost_kobo == apply_bps(b.linehaul_fee_kobo, LANE.carrier_share_bps)
     assert s.commission_kobo == 0 and s.restaurant_earning_kobo == 0 and s.rider_pay_kobo > 0
@@ -151,7 +147,7 @@ def _details(stage: WaybillStage | None = None) -> WaybillDetails:
 def _order(
     *, status=S.PAID, vertical=Vertical.WAYBILL, leg_of=None, provider="local_sandbox", pay="paid"
 ) -> Order:
-    priced = _price(cod_amount_kobo=None)
+    priced = _price()
     now = datetime(2026, 11, 16, tzinfo=UTC)
     return Order(
         id="w1",
@@ -189,16 +185,13 @@ def test_waybill_settlement_postings_balance(seed):
         weight_kg=rng.uniform(0.1, 5.0),
         pickup_km=rng.choice([None, rng.uniform(0.5, 30)]),
         delivery_km=rng.choice([None, rng.uniform(0.5, 30)]),
-        cod_amount_kobo=rng.choice([None, rng.randint(100, 10_000_000)]),
     )
     order = _order().model_copy(update={"breakdown": priced.breakdown, "settlement": priced.settlement})
     postings = waybill_completed(order)
     validate_postings(postings)
     by = {(p.account, p.direction): p.amount_kobo for p in postings}
     assert by[("liability:carrier:sample-east", "credit")] == priced.settlement.carrier_cost_kobo
-    assert by[("revenue:waybill", "credit")] == (
-        priced.breakdown.total_kobo - priced.breakdown.vat_kobo - priced.breakdown.cod_fee_kobo
-    )
+    assert by[("revenue:waybill", "credit")] == priced.breakdown.total_kobo - priced.breakdown.vat_kobo
     validate_postings(leg_rider_pay("demo-rider-1", rng.randint(1, 500_000)))
     assert _owner("liability:carrier:sample-east") == ("carrier", "sample-east")
 
@@ -226,11 +219,10 @@ def test_waybill_state_rules_and_flow_guard():
     )
     with pytest.raises(InvalidTransition, match="marked delivered by the system"):
         move(food.model_copy(update={"status": S.IN_TRANSIT}), S.DELIVERED)
-    # Pay on delivery's "send to the merchant unpaid" step never applies to packages.
+    # The step that hands a paid order to a shop never applies to packages.
     for vertical in (Vertical.WAYBILL, Vertical.PARCEL):
-        unpaid = _order(status=S.PENDING_PAYMENT, vertical=vertical, provider="cash", pay="pending")
         with pytest.raises(InvalidTransition, match="not sent to a merchant"):
-            move(unpaid, S.SUBMITTED_TO_RESTAURANT)
+            move(_order(vertical=vertical), S.SUBMITTED_TO_RESTAURANT)
 
     # Rider jobs hold no money: they can be called off, never "refunded".
     leg = _order(

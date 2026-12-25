@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 
-from .agents import RouteDecision
+from .agents import HAS_PAID, HOW_TO_PAY, RouteDecision
 
 Lang = Literal["en", "pcm", "ig", "yo", "ha"]
 
@@ -31,7 +31,8 @@ _LANG_MARKERS: dict[Lang, re.Pattern[str]] = {
     ),
     "ha": re.compile(r"\b(sannu|don allah|nagode|ina kwana|abinci|ina so|ina son|yaya|wallahi)\b"),
     "pcm": re.compile(
-        r"\b(abeg|wetin|dey|una|wahala|oya|sef|abi|how far|make i|i wan|wan|no be|don|chop|wey|dem|sabi)\b"
+        r"\b(abeg|wetin|dey|una|wahala|oya|sef|abi|how far|make i|i wan|wan|no be|don|chop|wey|dem|sabi|"
+        r"how i (?:go|fit)|i fit pay|e reach)\b"
     ),
 }
 
@@ -170,36 +171,32 @@ T: dict[str, dict[str, str]] = {
         "pcm": "The time and delivery fee na estimate; checkout go show the correct price.",
     },
     "button": {"en": "Tap the button below.", "pcm": "Tap the button wey dey below."},
-    "wallet": {
-        "en": "Your Yummy Chops wallet balance is {balance}.",
-        "pcm": "Money wey dey your Yummy Chops wallet na {balance}.",
+    "pay": {
+        "en": "Orders are paid by card, bank transfer or USSD on a secure payment page. Yummy Chops starts your order as "
+        "soon as the payment is verified.",
+        "pcm": "You go pay for your order with card, bank transfer or USSD for one secure payment page. Once the payment "
+        "land, we go start your order.",
     },
-    "wallet_cod": {
-        "en": "Cash-on-delivery money collected for you: {amount}.",
-        "pcm": "Cash-on-delivery money wey we collect for you: {amount}.",
+    "buyer_pays": {
+        "en": "Ask your buyer to pay you directly: the rider only carries the package. You pay for the delivery by card, "
+        "bank transfer or USSD on a secure payment page.",
+        "pcm": "Make your buyer pay you directly: na only the package rider dey carry. You go pay for the delivery with "
+        "card, bank transfer or USSD for one secure payment page.",
     },
-    "wallet_topup": {
-        "en": "To top up, open your wallet (Profile → Yummy Chops wallet). I can't move money myself.",
-        "pcm": "To top up, open your wallet (Profile → Yummy Chops wallet). I no fit move money by myself.",
+    "payment_in": {
+        "en": "Your payment is confirmed. You don't need to pay again.",
+        "pcm": "Your payment don enter. No need to pay again.",
     },
-    "wallet_topup_closed": {
-        "en": "Adding money to the wallet isn't open yet. Refunds paid into it can pay for your orders.",
-        "pcm": "To add money to the wallet never open yet. Refund wey enter there fit pay for your orders.",
+    "payment_waits": {
+        "en": "Your payment is not confirmed yet. If your bank took the money, don't pay again: we are checking it, and our "
+        "team in the Support tab can help.",
+        "pcm": "Your payment never confirm. If your bank don take the money, no pay again: we dey check am, and our team for "
+        "the Support tab fit help you.",
     },
-    "pod": {
-        "en": "Yes: pay on delivery lets you pay the rider in cash for restaurant and shop orders once you've completed "
-        "your first order (limits apply). Choose 'Pay on delivery' at checkout and Yummy Chops checks if your order "
-        "qualifies.",
-        "pcm": "Yes o: you fit pay the rider cash for restaurant and shop orders once you don complete your first order "
-        "(limit dey). Choose 'Pay on delivery' for checkout, Yummy Chops go check if your order qualify.",
+    "refund": {
+        "en": "Refunds go back the way you paid. How fast depends on your bank: it can take up to 10 working days.",
+        "pcm": "Refund dey go back the way you take pay. E depend on your bank: e fit take up to 10 working days.",
     },
-    "cod": {
-        "en": "Selling online? When you send a package, tick 'Collect cash from my buyer'. The rider collects the price "
-        "at drop-off and it shows in your wallet: move it to your wallet instantly or withdraw it to your bank.",
-        "pcm": "You dey sell online? When you dey send package, tick 'Collect cash from my buyer'. Rider go collect the "
-        "money for drop-off, e go show for your wallet: move am enter wallet sharp sharp or withdraw am go your bank.",
-    },
-    "pay_options": {"en": "How you can pay order total {total}:", "pcm": "How you fit pay for {total}:"},
     "waybill_routes": {
         "en": "From {origin} we send packages to:",
         "pcm": "From {origin} we dey send package go:",
@@ -219,14 +216,14 @@ T: dict[str, dict[str, str]] = {
     "waybill_collect": {"en": "Collect it at {place}.", "pcm": "Make dem collect am for {place}."},
     "waybill_none": {"en": "You don't have any waybills yet.", "pcm": "You never send any waybill yet."},
     "plus_member": {
-        "en": "You're a Yummy Chops Plus member until {until}. Auto-renew from your wallet is {renew}. You've saved "
-        "{saved} so far.",
-        "pcm": "You be Yummy Chops Plus member till {until}. Auto-renew from your wallet dey {renew}. You don save "
-        "{saved} so far.",
+        "en": "You're a Yummy Chops Plus member until {until}. We remind you once before it ends. To renew, you pay "
+        "again by card, bank transfer or USSD. You've saved {saved} so far.",
+        "pcm": "You be Yummy Chops Plus member till {until}. We go remind you once before e end. To renew, you go pay "
+        "again with card, bank transfer or USSD. You don save {saved} so far.",
     },
     "plus_join": {
-        "en": "Yummy Chops Plus costs {price}:",
-        "pcm": "Yummy Chops Plus na {price}:",
+        "en": "Yummy Chops Plus costs {price}. You pay by card, bank transfer or USSD, and get:",
+        "pcm": "Yummy Chops Plus na {price}. You go pay with card, bank transfer or USSD, then you go get:",
     },
     "plus_tap": {"en": "Tap the button to join.", "pcm": "Tap the button make you join."},
     "plus_off": {
@@ -300,18 +297,24 @@ _SERVICES = re.compile(
 _TRACK = re.compile(r"\b(where is my|where my|track|tracking|status|rider|eta|don reach|dey come|my order)\b")
 _PARCEL = re.compile(
     r"\b(package|parcel|courier|dispatch rider|waybill|send (a|my|this|some|am)\b|deliver (a|my|this) "
-    r"(package|item|parcel|box))"
+    r"(package|item|parcel|box)|i (dey )?sell online)"
 )
 _SUPPORT = re.compile(
-    r"\b(human|agent|customer care|support|complain|complaint|problem|issue|wahala|refund|talk to (someone|a "
+    r"\b(human|agent|customer care|support|complain|complaint|problem|issue|wahala|refund|(money|cash|payment) back|collect my (money|cash|payment)|talk to (someone|a "
     r"person)|help me with my order)\b"
 )
 _OPEN = re.compile(
     r"\b(open|go to|take me to|show me)\s+(the\s+|my\s+)?(food|groceries|grocery|pharmacy|market|beauty|packages?|"
     r"parcel|orders?|support|profile|"
-    r"discover|home|wallet|rewards|plus)\b"
+    r"discover|home|rewards|plus)\b"
 )
-_WALLET = re.compile(r"\b(wallet|my balance|top ?up|fund my account)\b")
+_HOW_TO_PAY = re.compile(HOW_TO_PAY)
+_HAS_PAID = re.compile(HAS_PAID)
+# Somebody who sends packages to buyers: how those buyers pay is another question than how an order is paid.
+_SELLER = re.compile(
+    r"\b(my|the) (buyer|customer|client|receiver|recipient)s?\b|\b(vendor|seller)s?\b|\bi (dey )?sell\b|"
+    r"\b(rider|driver|you|una)( \w+){0,2} collect my (cash|money|payment)\b(?! back)|\b(cash|money|payment) for me\b"
+)
 _PLUS = re.compile(
     r"\b(yummy ?chops? plus|plus member(ship)?|membership|subscription|subscribe|free delivery)\b"
 )
@@ -329,14 +332,6 @@ _WAYBILL = re.compile(
 )
 _WAYBILL_CITY = re.compile(r"\b(?:to|for|go)\s+(lagos|enugu|abuja|port harcourt|portharcourt|ph)\b")
 _MY_WAYBILL = re.compile(r"\b(where is|track|status of|wetin happen to) (my )?(waybill|interstate)")
-_SELLER_COD = re.compile(
-    r"\b(collect (the )?(cash|money|payment) from (my )?(buyer|customer)s?|cash on delivery for (vendors?|sellers?)|"
-    r"(vendor|seller) cod|i (sell|dey sell) online)\b"
-)
-_PAY_ON_DELIVERY = re.compile(
-    r"\b(pay on delivery|pay(ing)? (with |in )?cash|cash on delivery|pay when (it|e|the food|my order) "
-    r"(arrives?|reach(es)?|comes?)|pay for door|payment on delivery|how (can|do) i pay|payment (methods?|options?))\b"
-)
 _GREET = re.compile(
     r"^(hi|hello|hey|good (morning|afternoon|evening)|how far|ndewo|kedu|bawo|e kaaro|ekaaro|sannu|ina kwana|"
     r"hiya|howdy)\b"
@@ -489,7 +484,6 @@ _SCREEN_WORDS = {
     "profile": "profile",
     "discover": "discover",
     "home": "home",
-    "wallet": "wallet",
     "rewards": "rewards",
     "plus": "plus",
 }
@@ -627,6 +621,10 @@ class _OfflineAgent:
     def _first_step(self, history: list[AnyMessage], text: str, lang: Lang, name: str) -> AIMessage:
         p = plain(text).strip()
 
+        # First of all: "ok, can I pay cash?" and "plan 1, how do I pay?" are questions, not a yes to what is still open.
+        if _HOW_TO_PAY.search(p):
+            return self._about_paying(p, lang)
+
         # Follow-ups to the latest thing Yummy offered that is still open (a plan, a draft or a parcel quote).
         offer, prev = _latest_offer(history)
         data = prev.get("data") or {}
@@ -638,8 +636,7 @@ class _OfflineAgent:
                 return _call("create_order_draft", {"plan_ref": f"plan-{n}"})
         if offer and _NO.match(p):  # first: "don't order it" and "no, order it later" name the order too
             return AIMessage(content=ACK[lang] + say("declined", lang))
-        # "Can I pay on delivery?" and "ok, how can I pay?" are questions, not a yes.
-        if offer and not _PAY_ON_DELIVERY.search(p) and (_YES.match(p) or _ORDER_NOW.search(p)):
+        if offer and (_YES.match(p) or _ORDER_NOW.search(p)):
             if offer == "plan_meal_within_budget" and data.get("plans") and self._can("create_order_draft"):
                 return _call("create_order_draft", {"plan_ref": data["plans"][0]["plan_ref"]})
             if offer == "create_order_draft" and data.get("order_id") and self._can("confirm_order"):
@@ -672,25 +669,12 @@ class _OfflineAgent:
             and self._can("get_waybill_options")
         ):
             return _call("get_waybill_options", {"destination": city.group(1)})
-        if _SELLER_COD.search(p):
-            if self._can("open_screen"):
-                return _call("open_screen", {"screen": "parcel"})
-            return AIMessage(content=say("cod", lang))
         if _GROUP.search(p) and self._can("get_group_orders"):
             return _call("get_group_orders", {})
         if _PLUS.search(p) and self._can("get_plus_membership"):
             return _call("get_plus_membership", {})
         if _REWARDS.search(p) and self._can("get_rewards"):
             return _call("get_rewards", {})
-        if _WALLET.search(p) and self._can("get_wallet"):
-            return _call("get_wallet", {})
-        if _PAY_ON_DELIVERY.search(p):
-            last_order = (
-                _latest(history, {"create_order_draft", "reorder", "confirm_order"})[1].get("data") or {}
-            )
-            if last_order.get("order_id") and self._can("get_payment_options"):
-                return _call("get_payment_options", {"order_id": last_order["order_id"]})
-            return AIMessage(content=ACK[lang] + say("pod", lang))
         if _TOTALS.search(p) and self._can("get_order_totals"):
             return _call("get_order_totals", {})
         if _SERVICES.search(p) and self._can("list_services"):
@@ -709,6 +693,8 @@ class _OfflineAgent:
             return _call("plan_meal_within_budget", args)
         if _PARCEL.search(p) and self._can("open_screen"):
             return _call("open_screen", {"screen": "parcel"})
+        if _TRACK.search(p) and _HAS_PAID.search(p) and self._can("get_payment_status"):
+            return _call("get_order_status", {"says_paid": True})
         if _TRACK.search(p):
             if self._can("get_delivery_tracking") and re.search(r"\b(rider|track|tracking|eta|where)\b", p):
                 return _call("get_delivery_tracking", {})
@@ -735,6 +721,23 @@ class _OfflineAgent:
             return _call("open_screen", {"screen": "food"})
         return AIMessage(content=say("unknown", lang))
 
+    def _about_paying(self, p: str, lang: Lang) -> AIMessage:
+        """One answer for everybody who asks how to pay. A seller asks about the buyer's money, somebody who has paid
+        about the order, and Plus, rewards and refunds have an answer of their own."""
+        if _SELLER.search(p):
+            if self._can("open_screen"):
+                return _call("open_screen", {"screen": "parcel"})
+            return AIMessage(content=ACK[lang] + say("buyer_pays", lang))
+        if _PLUS.search(p) and self._can("get_plus_membership"):
+            return _call("get_plus_membership", {})
+        if _REWARDS.search(p) and self._can("get_rewards"):
+            return _call("get_rewards", {})
+        if "refund" in p or re.search(r"\b(money|payment) back\b", p):
+            return AIMessage(content=ACK[lang] + say("refund", lang))
+        if _HAS_PAID.search(p) and self._can("get_order_status"):
+            return _call("get_order_status", {"says_paid": True})
+        return AIMessage(content=ACK[lang] + say("pay", lang))
+
     # -------------------------------------------------------------------------- after tools ran
     def _after_tools(self, results: list[ToolMessage], text: str, lang: Lang) -> AIMessage:
         last = results[-1]
@@ -758,10 +761,14 @@ class _OfflineAgent:
             if _ORDER_NOW.search(p) or _PLAN_PICK.search(p) or _YES.match(p.strip()):
                 return _call("confirm_order", {"order_id": data["order_id"]})
 
+        # Somebody who says they paid: ask the provider about the order that still waits for its payment.
+        if tool == "get_order_status" and data.get("status") == "pending_payment" and _HAS_PAID.search(p):
+            if self._can("get_payment_status"):
+                return _call("get_payment_status", {"order_id": data["order_id"]})
+
         return AIMessage(content=ACK[lang] + render(tool, data, lang, p))
 
 
-_WALLET_TOPUP = re.compile(r"\b(top ?up|fund|add money|load)\b")
 _COMING_SOON = {"interstate": "interstate waybills", "pharmacy": "pharmacies"}
 
 
@@ -874,10 +881,13 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         eta = data.get("estimated_arrival") or data.get("eta")
         if eta:
             out += " " + say("eta", lang, time=eta)
+        if "refund" in text:
+            out += " " + say("refund", lang)
         return out
     if tool == "open_screen":
         if data.get("shown_button") == "Send a package":
-            return say("cod", lang) if _SELLER_COD.search(text) else say("parcel", lang)
+            about_the_buyer = _HOW_TO_PAY.search(text) and _SELLER.search(text)
+            return say("buyer_pays" if about_the_buyer else "parcel", lang)
         return say("button", lang)
     if tool == "get_plus_membership":
         if data.get("member"):
@@ -885,7 +895,6 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
                 "plus_member",
                 lang,
                 until=data.get("member_until"),
-                renew="on" if data.get("auto_renew_from_wallet") else "off",
                 saved=data.get("saved_so_far"),
             )
         if data.get("available") is False:
@@ -942,15 +951,6 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
             share = f", your share {g['your_share']}" if g.get("your_share") else ""
             lines.append(f"• {g['store']}: {g['status']}{extra}{share}")
         return "\n".join(lines)
-    if tool == "get_wallet":
-        lines = [say("wallet", lang, balance=data.get("balance"))]
-        for t in (data.get("recent") or [])[:3]:
-            lines.append(f"• {t['what']}: {t['amount']}")
-        if data.get("cash_on_delivery_balance"):
-            lines.append(say("wallet_cod", lang, amount=data["cash_on_delivery_balance"]))
-        if _WALLET_TOPUP.search(text):
-            lines.append(say("wallet_topup" if data.get("top_up_limits") else "wallet_topup_closed", lang))
-        return "\n".join(lines)
     if tool == "get_waybill_options":
         if data.get("same_city") or data.get("available") is False:
             return data.get("message", "")
@@ -978,13 +978,6 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         if data.get("collection_point"):
             out += " " + say("waybill_collect", lang, place=data["collection_point"])
         return out
-    if tool == "get_payment_options":
-        lines = [say("pay_options", lang, total=data.get("order_total"))]
-        for m in data.get("methods") or []:
-            mark = "✓" if m.get("available") else "✗"
-            why = f" ({m['why_not']})" if m.get("why_not") else ""
-            lines.append(f"{mark} {m['method']}{why}")
-        return "\n".join(lines)
     if tool == "get_support_contacts":
         ways = [say(f"support_{k}", lang, v=data[k]) for k in ("whatsapp", "phone", "email") if data.get(k)]
         if not ways:
@@ -994,6 +987,8 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         if data.get("note"):
             out += " " + say("support_placeholder", lang)
         return out
+    if tool == "get_payment_status":
+        return say("payment_in" if data.get("status") == "succeeded" else "payment_waits", lang)
     if tool == "create_support_ticket":
         return say("ticket", lang, id=data.get("ticket_id"))
     return say("button", lang) if data.get("shown_button") else "Done."

@@ -237,7 +237,9 @@ class AdminService:
                 select(func.count()).select_from(RefundRecord).where(RefundRecord.status == "requested")
             )
             failed_refunds = await s.scalar(
-                select(func.count()).select_from(RefundRecord).where(RefundRecord.status == "failed")
+                select(func.count())
+                .select_from(RefundRecord)
+                .where(RefundRecord.status.in_(("failed", "needs_attention")))
             )
             flagged = await s.scalar(
                 select(func.count()).select_from(PaymentRecord).where(PaymentRecord.status == "flagged")
@@ -353,8 +355,15 @@ class AdminService:
         self, principal: Principal, uid: str, status: RiderStatus, reason: str
     ) -> None:
         require(principal, Permission.RIDERS_MANAGE)
-        if await self.repos.riders.get(uid) is None:
+        rider = await self.repos.riders.get(uid)
+        if rider is None:
             raise NotFound("Rider not found")
+        if status == RiderStatus.ACTIVE:
+            kyc = await self.repos.rider_kyc.get(uid)
+            if rider.status == RiderStatus.PENDING or (kyc is not None and kyc.status == "rejected"):
+                raise Conflict(
+                    "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online."
+                )
         changes: dict[str, Any] = {"status": status.value}
         if status != RiderStatus.ACTIVE:
             changes["is_online"] = False
@@ -709,7 +718,6 @@ class AdminService:
         account = f"liability:rider:{principal.uid}"
         async with self.db.session() as s:
             balance = await self.ledger.balance(s, account)
-            cash_held = await self.ledger.balance(s, postings.rider_cash_account(principal.uid))
             pending = await s.scalar(
                 select(func.coalesce(func.sum(RiderPayout.amount_kobo), 0)).where(
                     RiderPayout.rider_id == principal.uid, RiderPayout.status.in_(("requested", "approved"))
@@ -733,9 +741,7 @@ class AdminService:
         return {
             "balance_kobo": balance,
             "pending_payouts_kobo": int(pending or 0),
-            # Cash collected at the door is ours: it is netted off before a rider can withdraw earnings.
-            "cash_held_kobo": cash_held,
-            "available_kobo": max(0, balance - int(pending or 0) - cash_held),
+            "available_kobo": max(0, balance - int(pending or 0)),
             "deliveries_completed": profile.completed_deliveries if profile else 0,
             "earned_last_7_days_kobo": last_week,
             "bank": _bank_view(bank),
@@ -812,13 +818,12 @@ class AdminService:
             # Checked under the account lock: two requests sent at once cannot both count the same balance.
             await self.ledger.lock_account(s, account)
             balance = await self.ledger.balance(s, account)
-            cash_held = await self.ledger.balance(s, postings.rider_cash_account(principal.uid))
             pending = await s.scalar(
                 select(func.coalesce(func.sum(RiderPayout.amount_kobo), 0)).where(
                     RiderPayout.rider_id == principal.uid, RiderPayout.status.in_(("requested", "approved"))
                 )
             )
-            available = max(0, balance - int(pending or 0) - cash_held)
+            available = max(0, balance - int(pending or 0))
             if amount_kobo > available:
                 raise ValidationFailed(
                     "Amount exceeds your available balance", details={"available_kobo": available}
@@ -880,11 +885,9 @@ class AdminService:
                     raise ValidationFailed("A bank transfer reference is required to mark the payout as paid")
                 await self.ledger.lock_account(s, postings.rider_account(row.rider_id))
                 balance = await self.ledger.balance(s, f"liability:rider:{row.rider_id}")
-                cash_held = await self.ledger.balance(s, postings.rider_cash_account(row.rider_id))
-                if row.amount_kobo > balance - cash_held:
+                if row.amount_kobo > balance:
                     raise ValidationFailed(
-                        "Rider balance is insufficient once the cash they hold is deducted",
-                        details={"balance_kobo": balance, "cash_held_kobo": cash_held},
+                        "The rider is owed less than this withdrawal", details={"balance_kobo": balance}
                     )
                 await self.ledger.post(
                     s,

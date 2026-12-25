@@ -43,7 +43,6 @@ WEB_ROUTES = {
     "orders": "/orders",
     "support": "/support",
     "profile": "/account",
-    "wallet": "/wallet",
     "waybill": "/send?mode=interstate",
     "plus": "/plus",
     "rewards": "/rewards",

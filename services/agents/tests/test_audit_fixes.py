@@ -249,7 +249,7 @@ async def test_my_orders_are_listed_with_the_lagos_time(stack):
 async def test_my_order_is_the_one_on_its_way_not_an_old_one_of_this_chat(stack):
     api = stack["api"]
     item = await a_dish(stack)
-    [old] = await use(stack, draft(item), address={**LEKKI_ADDRESS})
+    await use(stack, draft(item), address={**LEKKI_ADDRESS})
     thread = use.thread
 
     # Later the customer orders and pays in the app.
@@ -264,16 +264,8 @@ async def test_my_order_is_the_one_on_its_way_not_an_old_one_of_this_chat(stack)
     paid = (await api.post(f"/v1/orders/{order['id']}/checkout", json={}, headers=keys[1])).json()
     await api.post(f"/v1/dev/sandbox-checkout/{paid['reference']}/complete?outcome=success")
 
-    status, where, pay = await use(
-        stack,
-        ("get_order_status", {}),
-        ("get_delivery_tracking", {}),
-        ("get_payment_options", {}),
-        thread=thread,
-    )
+    status, where = await use(stack, ("get_order_status", {}), ("get_delivery_tracking", {}), thread=thread)
     assert status["data"]["order_id"] == where["data"]["order_id"] == order["id"]
-    assert "methods" in pay["data"]  # what is still to be paid is the draft of this chat
-    assert old["data"]["total"] == pay["data"]["order_total"]
 
 
 # --- E7: yes, no and how to pay, in the rule-based mode ---------------------------------------------------------------
@@ -283,8 +275,14 @@ async def test_my_order_is_the_one_on_its_way_not_an_old_one_of_this_chat(stack)
         ("yes", True),
         ("oya, order it", True),
         ("pay now", True),
+        ("yes, I'll pay with my card", True),
         ("can I pay on delivery?", False),
         ("ok, how can I pay?", False),
+        ("ok, can I pay cash?", False),
+        ("yes, cash on delivery", False),
+        ("oya, I wan pay from my wallet", False),
+        ("plan 1, can I pay the rider?", False),
+        ("ok, can the rider collect money from my buyer?", False),
         ("biko cancel it", False),
         ("don't order it", False),
         ("no, order it later", False),
@@ -296,6 +294,15 @@ async def test_only_a_yes_goes_on_to_pay(offline_stack, answer, asks):
     body = await say(offline_stack, answer, thread=plans["thread_id"])
     ordered = body["status"] == "approval_required" or any(c["type"] == "order_draft" for c in body["cards"])
     assert ordered is asks, body
+
+
+async def test_after_the_answer_on_paying_a_yes_goes_on_with_the_order(offline_stack):
+    await offline_stack["api"].post("/v1/me/addresses", json=LEKKI_ADDRESS, headers=bearer("customer"))
+    thread = (await say(offline_stack, "I have 15k, plan lunch for 3"))["thread_id"]
+    asked = await say(offline_stack, "Can I pay cash when it arrives?", thread=thread)
+    assert asked["status"] == "completed" and "card, bank transfer or USSD" in asked["reply"]
+    body = await say(offline_stack, "ok, order it", thread=thread)
+    assert body["status"] == "approval_required" and body["approval"]["tool"] == "confirm_order"
 
 
 def test_plus_that_is_switched_off_is_not_offered():
@@ -310,32 +317,22 @@ def test_plus_that_is_switched_off_is_not_offered():
 
 
 # --- E8: where a refund goes ----------------------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    ("provider", "to_wallet", "said"),
-    [
-        ("paystack", False, "the way you paid"),
-        ("paystack", True, "wallet"),
-        ("wallet", False, "wallet"),
-        ("cash", False, "wallet"),
-    ],
-)
-async def test_the_refund_request_says_where_the_money_goes(stack, provider, to_wallet, said):
-    api, repos = stack["api"], stack["container"].repos
+async def test_the_refund_request_says_where_the_money_goes(stack):
+    api = stack["api"]
     item = await a_dish(stack)
     [made] = await use(stack, draft(item), address={**LEKKI_ADDRESS})
-    order = await repos.orders.get(made["data"]["order_id"])
-    await repos.orders.save(
-        order.model_copy(
-            update={"payment": order.payment.model_copy(update={"provider": provider, "status": "paid"})}
-        )
-    )
-    await api.put("/v1/wallet/settings", json={"refund_to_wallet": to_wallet}, headers=bearer("customer"))
-    args = {"order_id": order.id, "reason": "The rice was missing"}
+    order_id = made["data"]["order_id"]
+    key = {**bearer("customer"), "Idempotency-Key": "audit-e8-1"}
+    paid = (await api.post(f"/v1/orders/{order_id}/checkout", json={}, headers=key)).json()
+    await api.post(f"/v1/dev/sandbox-checkout/{paid['reference']}/complete?outcome=success")
+    args = {"order_id": order_id, "reason": "The rice was missing"}
     stack["models"].routes = [RouteDecision(agent="support", intent="refund", confidence=1)]
     stack["models"].steps = [tool_call("request_refund_review", args, "call-refund")]
     body = await say(stack, "I want a refund, my rice was missing", thread=None)
     assert body["status"] == "approval_required", body
-    assert said in body["approval"]["preview"]["message"]
+    assert body["approval"]["preview"]["message"] == (
+        "Our team will review it. If it is approved, the money goes back the way you paid."
+    )
 
 
 # --- E10: a PIN however it is written -------------------------------------------------------------------------------
@@ -378,24 +375,17 @@ async def test_services_mention_interstate_only_while_it_can_be_booked(stack):
 
 
 async def test_yummy_knows_what_is_switched_off(stack):
-    """Until the licence and a lawyer's answer, pharmacies and wallet top-ups wait (Command Centre → Config)."""
-    switches = stack["container"].switches
-    [services, wallet] = await use(stack, ("list_services", {}), ("get_wallet", {}))
+    """Until the licence is there, pharmacies wait (Command Centre → Config)."""
+    [services] = await use(stack, ("list_services", {}))
     [pharmacy] = [s for s in services["data"]["services"] if s["service"] == "pharmacy"]
     assert pharmacy["available"] and "coming_soon" not in pharmacy
-    assert "per top-up" in wallet["data"]["top_up_limits"]
 
-    await switches.set("pharmacies", False, "test")
-    await switches.set("wallet_topups", False, "test")
-    [services, wallet] = await use(stack, ("list_services", {}), ("get_wallet", {}))
+    await stack["container"].switches.set("pharmacies", False, "test")
+    [services] = await use(stack, ("list_services", {}))
     [pharmacy] = [s for s in services["data"]["services"] if s["service"] == "pharmacy"]
     assert pharmacy["available"] is False and pharmacy["coming_soon"] == ["pharmacy"]
     said = render("list_services", services["data"], "en")
     assert "• Pharmacy" not in said and "Coming soon: pharmacies." in said
-    assert "top_up_limits" not in wallet["data"] and "add money" in wallet["data"]["note"]
-    for lang, words in (("en", "isn't open yet"), ("pcm", "never open")):
-        said = render("get_wallet", wallet["data"], lang, "how do I top up my wallet")
-        assert words in said and "To top up" not in said
 
 
 async def test_the_help_article_on_fees_says_what_the_settings_charge(stack):

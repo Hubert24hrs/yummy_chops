@@ -3,6 +3,7 @@
 import { formatDateTime } from "@gudmeal/api-client";
 import { Badge, Button, DataTable, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useApi } from "@/lib/api";
 import { LiveRidersMap } from "./live-map";
 
@@ -36,7 +37,9 @@ export default function RidersPage() {
           { key: "status", header: "Status", render: (r) => <Badge tone={r.status === "active" ? "success" : r.status === "suspended" ? "danger" : "warning"}>{r.status}</Badge> },
           { key: "actions", header: "", render: (r) => r.status === "active"
             ? <Button size="sm" variant="outline" onClick={() => setStatus.mutate({ uid: r.uid, status: "suspended" })}>Suspend</Button>
-            : <Button size="sm" onClick={() => setStatus.mutate({ uid: r.uid, status: "active" })}>Activate</Button> },
+            : r.status === "pending"
+              ? <Link href="/rider-kyc" className="text-sm font-semibold text-primary underline">Check the ID card</Link>
+              : <Button size="sm" onClick={() => setStatus.mutate({ uid: r.uid, status: "active" })}>Activate</Button> },
         ]} />
       )}
     </div>

@@ -117,8 +117,6 @@ export interface PricedLine {
 export interface PriceBreakdown {
   subtotal_kobo: Kobo; delivery_fee_kobo: Kobo; service_fee_kobo: Kobo; small_order_fee_kobo: Kobo; vat_kobo: Kobo;
   discount_kobo: Kobo; total_kobo: Kobo; discount_funded_by: "platform" | "restaurant" | null; voucher_code: string | null;
-  /** Cash-on-delivery collection fee (packages). */
-  cod_fee_kobo?: Kobo;
   /** Waybill: carrying the package between cities, and the rider pickup from the sender. */
   linehaul_fee_kobo?: Kobo; pickup_fee_kobo?: Kobo;
   /** Yummy Chops Plus: fees and VAT the member did not pay on this order (informational). */
@@ -150,8 +148,6 @@ export interface Order {
   refund_total_kobo: Kobo; reviewed: boolean; channel: string; created_at: string; updated_at: string;
   /** Placed by the host of a group order (split bill). */
   group_order_id?: string | null;
-  /** Set when the rider took cash at the door (pay on delivery and/or a package's COD amount). */
-  cash_collected_at?: string | null;
   /** Waybill orders: steps are the waybill's own (Booked, At the hub, On the way, Arrived, Delivered). */
   progress: { step: number; total_steps: number; label: string; steps?: string[] };
   audience: "customer" | "restaurant" | "rider" | "staff";
@@ -161,8 +157,7 @@ export interface Order {
   /** The rider on the way to the shop or with the order: their number, and about how many minutes away they are
    * while coming to collect it (null when unknown). */
   rider?: { name: string; phone: string | null; eta_minutes: number | null; verified: boolean } | null;
-  // rider view: what to collect at the door, and waybill legs (first mile ends with hub staff)
-  payment_method?: "cash" | "prepaid"; collect_cash_kobo?: Kobo;
+  // rider view: waybill legs (first mile ends with hub staff)
   leg_kind?: "first_mile" | "last_mile" | null; hub_handover?: boolean;
   // staff view
   settlement?: { commission_bps: number; commission_kobo: Kobo; rider_pay_kobo: Kobo; restaurant_earning_kobo: Kobo };
@@ -185,75 +180,33 @@ export interface Tracking {
   pickup_location?: GeoPoint | null; dropoff_location?: GeoPoint | null;
 }
 
-export interface CheckoutResult {
-  order_id: string; status: string; provider: string; reference: string;
-  /** Null for wallet and pay-on-delivery checkouts (nothing to open). */
-  authorization_url: string | null;
-  amount_kobo: Kobo; payment_status?: string;
+/** A payment that was started: the customer pays on the secure page at `authorization_url`. */
+export interface StartedPayment {
+  provider: string; reference: string; authorization_url: string; amount_kobo: Kobo; payment_status?: string;
   /** Set when the default gateway was down and the backup gateway took the payment. */
   failover_from?: string;
 }
+export interface CheckoutResult extends StartedPayment { order_id: string; status: string }
 /** `POST /v1/checkouts`: one payment covering several of the customer's orders (one per shop). */
-export interface MultiCheckoutResult {
-  order_ids: string[]; provider: string;
-  /** The one payment covering all the orders; null for pay on delivery. */
-  reference: string | null;
-  /** Open this for card payments; null for wallet and pay on delivery. */
-  authorization_url: string | null;
-  amount_kobo: Kobo; currency: string;
-  /** "succeeded" for wallet, "pending" for card and cash. */
-  payment_status: string;
-  orders: { order_id: string; status: string; amount_kobo: Kobo }[];
-  failover_from?: string;
+export interface MultiCheckoutResult extends StartedPayment {
+  order_ids: string[]; currency: string; orders: { order_id: string; status: string; amount_kobo: Kobo }[];
 }
 export interface PaymentView {
   id: string; order_id: string | null; /** "basket": one payment for several orders (one per shop); `order_id` is null. */
-  purpose?: "order" | "basket" | "wallet_topup" | "plus" | "group_share"; provider: string; reference: string;
+  purpose?: "order" | "basket" | "plus" | "group_share"; provider: string; reference: string;
   amount_kobo: Kobo; status: string; paid_at: string | null; refunded_kobo: Kobo; created_at: string;
   failure_reason: string | null; channel: string | null;
 }
 
-export type PaymentMethodId = "card" | "wallet" | "cash";
-export interface PaymentMethodOption {
-  id: PaymentMethodId; label: string; available: boolean; reason: string | null;
-  provider?: string; balance_kobo?: Kobo; short_by_kobo?: Kobo;
-}
-export interface PaymentOptions { order_id: string; total_kobo: Kobo; methods: PaymentMethodOption[] }
-
-export interface WalletTransaction {
-  id: string; kind: string; reference: string | null; order_id: string | null; description: string;
-  created_at: string; direction: "in" | "out"; amount_kobo: Kobo;
-}
-export interface SellerSummary {
-  cod_balance_kobo: Kobo; pending_payouts_kobo: Kobo; available_kobo: Kobo; min_payout_kobo: Kobo;
-}
-export interface WalletOverview {
-  balance_kobo: Kobo; currency: "NGN"; enabled: boolean;
-  /** Whether customers can add money; missing on older servers, where they can. */
-  topups?: boolean;
-  limits: { min_topup_kobo: Kobo; max_topup_kobo: Kobo; max_balance_kobo: Kobo };
-  refund_to_wallet: boolean; transactions: WalletTransaction[]; seller: SellerSummary | null;
-}
-export interface TopUpResult {
-  provider: string; reference: string; authorization_url: string | null; amount_kobo: Kobo; failover_from?: string;
-}
 /** A rider's withdrawal, as finance sees it. The bank fields are null on requests made before riders gave an account. */
 export interface RiderPayout {
   id: string; rider_id: string; rider_name: string | null; rider_phone: string | null; amount_kobo: Kobo; status: string;
   bank_name: string | null; account_number: string | null; account_name: string | null; requested_at: string;
   decided_by: string | null; reference: string | null;
 }
-export interface SellerPayout {
-  id: string; vendor_id: string; amount_kobo: Kobo; bank_name: string; account_number: string; account_name: string;
-  status: "requested" | "paid" | "rejected"; reference: string | null; decision_note: string | null;
-  requested_at: string; decided_at: string | null; paid_at: string | null;
-}
-export interface SellerOverview extends SellerSummary { transactions: WalletTransaction[]; payouts: SellerPayout[] }
-export interface CashOverview {
-  riders: { rider_id: string; name: string; phone: string | null; cash_held_kobo: Kobo; earnings_kobo: Kobo; over_limit: boolean }[];
-  rider_cash_limit_kobo: Kobo;
-  carriers?: { carrier_id: string; name: string; owed_kobo: Kobo }[];
-  totals: { cash_with_riders_kobo: Kobo; wallet_balances_kobo: Kobo; seller_balances_kobo: Kobo; carrier_balances_kobo?: Kobo };
+/** What the transport companies that carry waybills between cities are owed. */
+export interface CarrierBalances {
+  carriers: { carrier_id: string; name: string; owed_kobo: Kobo }[]; total_owed_kobo: Kobo;
 }
 
 // ---------------------------------------------------------------- interstate waybill
@@ -271,7 +224,7 @@ export interface WaybillDetails {
   destination_hub_address: string; destination_hub_hours: string;
   first_mile: "pickup" | "dropoff"; last_mile: "door" | "collect"; sender: WaybillParty; recipient: WaybillParty;
   size: ParcelSize; weight_kg: number; category: ParcelCategory; description: string;
-  declared_value_kobo: Kobo | null; cod_amount_kobo: Kobo | null; eta_from: string; eta_to: string;
+  declared_value_kobo: Kobo | null; eta_from: string; eta_to: string;
   stage: WaybillStage | null; milestones: WaybillMilestone[];
   first_mile_order_id: string | null; last_mile_order_id: string | null; trip_reference: string | null;
 }
@@ -279,7 +232,7 @@ export interface WaybillQuoteRequest {
   origin_city: string; destination_city: string; first_mile: "pickup" | "dropoff"; last_mile: "door" | "collect";
   origin_hub_id?: string | null; destination_hub_id?: string | null; sender: WaybillParty; recipient: WaybillParty;
   size: ParcelSize; weight_kg: number; category?: ParcelCategory; description?: string;
-  declared_value_kobo?: Kobo | null; cod_amount_kobo?: Kobo | null;
+  declared_value_kobo?: Kobo | null;
 }
 export interface WaybillQuote {
   id: string; details: WaybillDetails; breakdown: PriceBreakdown; pickup_km: number | null; delivery_km: number | null;
@@ -309,7 +262,7 @@ export interface HubItem {
   origin: string; destination: string; first_mile: "pickup" | "dropoff"; last_mile: "door" | "collect";
   size: ParcelSize; weight_kg: number; category: string; description: string;
   sender: { name: string; phone: string }; recipient: { name: string; phone: string };
-  cod_amount_kobo: Kobo | null; carrier: string; trip_reference: string | null; eta_text: string; updated_at: string;
+  carrier: string; trip_reference: string | null; eta_text: string; updated_at: string;
 }
 export interface HubBoard {
   hub: WaybillHub; expected: HubItem[]; at_hub: HubItem[]; incoming: HubItem[]; out_for_delivery: HubItem[];
@@ -323,7 +276,6 @@ export interface Me {
 export interface CustomerProfile {
   uid: string; display_name: string | null; dietary: string[]; allergens: string[]; favourite_cuisines: string[];
   favourite_restaurant_ids: string[]; personalisation_consent: boolean; marketing_consent: boolean; loyalty_points: number;
-  refund_to_wallet?: boolean; pay_on_delivery_blocked?: boolean;
 }
 
 export interface MealPlan {
@@ -349,8 +301,9 @@ export interface Overview {
   platform_revenue_today_kobo: Kobo; active_orders: number;
   stuck_orders: { id: string; short_code: string; status: OrderStatus; minutes_since_update: number }[];
   riders_online: number; riders_busy: number; pending_applications: number; open_tickets: number;
-  pending_refunds: number; /** The provider refused them, or could not be reached: finance tries again. */ failed_refunds?: number;
-  flagged_payments: number;
+  pending_refunds: number; flagged_payments: number;
+  /** Refunds that did not go through: the provider refused them, could not be reached, or needs the customer's bank details. */
+  failed_refunds?: number;
 }
 
 export interface Application {
@@ -359,29 +312,35 @@ export interface Application {
   decision_reason: string | null; created_entity_id: string | null;
 }
 
-/** A rider's KYC (docs/adr/0027-rider-kyc.md). `nin` is masked except for the reviewing team. */
+/** A rider's KYC (ADR-0039): one valid ID card, checked by hand by the team. */
 export type RiderKycStatus = "draft" | "submitted" | "needs_changes" | "verified" | "rejected";
-export interface RiderKycDocumentState {
-  label: string; uploaded: boolean; content_type: string | null; uploaded_at: string | null; needs_change: boolean;
-}
-export interface RiderKycGuarantor { name: string; phone: string; email: string; address: string; occupation: string }
+export type RiderIdType = "national_id" | "drivers_licence" | "voters_card" | "passport";
 export interface RiderKyc {
-  uid: string; status: RiderKycStatus; full_name: string; whatsapp_phone: string; email: string; residential_address: string;
-  permanent_address: string; nin: string; documents: Record<string, RiderKycDocumentState>; guarantors: RiderKycGuarantor[];
-  submitted_at: string | null; reviewed_at: string | null; reviewed_by: string | null; review_note: string | null;
-  changes_needed: string[]; missing: string[]; editable: boolean;
+  uid: string; status: RiderKycStatus; editable: boolean; full_name: string; whatsapp_phone: string; email: string;
+  residential_address: string;
+  /** The kind of ID the rider chose, and the kinds there are, with their names. */
+  id_type: RiderIdType | null; id_types: { key: RiderIdType; label: string }[];
+  documents: { id_card: { label: string; uploaded: boolean; content_type: string | null; uploaded_at: string | null } };
+  /** What is still to do before it can be submitted, in plain words. */
+  missing: string[];
+  review_note: string | null; submitted_at: string | null; reviewed_at: string | null; reviewed_by: string | null;
+  updated_at: string | null;
+}
+/** The team's view: the kind of ID in words, and files the rider sent with the longer form before (usually none). */
+export interface RiderKycReview extends RiderKyc {
+  id_label: string | null;
+  earlier_documents: { kind: string; label: string; content_type: string; uploaded_at: string | null }[];
 }
 export interface RiderKycSummary {
   uid: string; full_name: string; whatsapp_phone: string; status: RiderKycStatus; submitted_at: string | null;
-  nin: string; documents: number; missing: number;
+  id_label: string | null; missing: number;
 }
 
 export interface Refund {
   id: string; order_id: string; payment_id: string; amount_kobo: Kobo; reason: string; liability: string; stage: string;
+  /** "needs_attention": Paystack needs the customer's bank details to send it. */
   status: string; requested_by: string; decided_by: string | null; decision_note: string | null; created_at: string;
   decided_at?: string | null; completed_at?: string | null;
-  /** "wallet" = refunded instantly into the customer's Yummy Chops wallet. */
-  destination?: "original" | "wallet";
 }
 
 export interface SupportTicket {
@@ -431,10 +390,10 @@ export interface PricingConfig {
   small_order_threshold_kobo: Kobo; small_order_fee_kobo: Kobo; vat_bps: number; default_commission_bps: number;
   delivery: { base_kobo: Kobo; per_km_kobo: Kobo; min_kobo: Kobo; max_kobo: Kobo; road_factor: string };
   rider_pay: { base_kobo: Kobo; per_km_kobo: Kobo; min_kobo: Kobo };
-  /** Package Delivery: the start price depends on the size; `cod_*` is collecting cash for the sender. */
+  /** Package Delivery: the start price depends on the size. */
   parcel: {
     base_by_size_kobo: Record<ParcelSize, Kobo>; per_km_kobo: Kobo; min_kobo: Kobo; max_kobo: Kobo; service_fee_kobo: Kobo;
-    rider_bonus_by_size_kobo: Record<ParcelSize, Kobo>; cod_fee_bps: number; cod_fee_min_kobo: Kobo; cod_max_kobo: Kobo;
+    rider_bonus_by_size_kobo: Record<ParcelSize, Kobo>;
   };
   avg_speed_kmh: string; dispatch_buffer_minutes: number;
   zones: { id: string; name: string; center: GeoPoint; radius_km: number; is_active: boolean; surge_bps: number }[];
@@ -466,12 +425,10 @@ export interface ParcelStop {
 }
 export interface ParcelDetails {
   pickup: ParcelStop; dropoff: ParcelStop; size: ParcelSize; category: ParcelCategory; description: string; city: string;
-  /** Cash the rider collects from the recipient for the sender (vendor cash-on-delivery). */
-  cod_amount_kobo?: Kobo | null;
 }
 export interface ParcelQuoteRequest {
   pickup: ParcelStop; dropoff: ParcelStop; size: ParcelSize; category: ParcelCategory; description?: string;
-  scheduled_for?: string | null; cod_amount_kobo?: Kobo | null;
+  scheduled_for?: string | null;
 }
 export interface ParcelQuote {
   id: string; details: ParcelDetails; breakdown: PriceBreakdown; distance_km: number; eta_minutes: number;
@@ -536,7 +493,9 @@ export interface MapsStatus {
 // ------------------------------------------------------------------------------------- growth (phase 4)
 export interface PlusPlanConfig {
   enabled: boolean; price_kobo: Kobo; period_days: number; free_delivery_min_subtotal_kobo: Kobo;
-  service_fee_discount_bps: number; verticals: string[]; points_multiplier: number; renew_window_hours: number;
+  service_fee_discount_bps: number; verticals: string[]; points_multiplier: number;
+  /** How many hours before the period ends members are reminded to renew. */
+  reminder_hours: number;
 }
 export interface PlusPlan {
   enabled: boolean; price_kobo: Kobo; vat_kobo: Kobo; period_days: number; free_delivery_min_subtotal_kobo: Kobo;
@@ -546,10 +505,10 @@ export interface PlusPlan {
 }
 export interface PlusMembership {
   status: "active" | "expired"; member_since: string; paid_through: string; paid_through_text: string;
-  days_left: number; auto_renew: boolean; can_renew: boolean; periods: number; savings_kobo: Kobo;
+  days_left: number; can_renew: boolean; periods: number; savings_kobo: Kobo;
 }
 export interface PlusOverview { plan: PlusPlan; member: boolean; membership: PlusMembership | null }
-export interface PlusSubscribeResult extends PlusOverview { payment: TopUpResult & { payment_status?: string } }
+export interface PlusSubscribeResult extends PlusOverview { payment: StartedPayment }
 
 export interface RewardVoucher {
   code: string; description: string; value_kobo: Kobo; min_subtotal_kobo: Kobo; ends_at: string | null;
@@ -609,7 +568,7 @@ export interface GroupOrder {
 export interface GroupCreateRequest {
   restaurant_id: string; fulfillment: Fulfillment; delivery_address?: DeliveryAddress | null; split_mode: SplitMode;
 }
-export interface GroupPayResult { payment: TopUpResult & { payment_status?: string }; group: GroupOrder }
+export interface GroupPayResult { payment: StartedPayment; group: GroupOrder }
 
 export interface GrowthConfig {
   version: number;
@@ -620,7 +579,7 @@ export interface GrowthConfig {
   group_orders_enabled: boolean; group_max_members: number; group_open_hours: number;
 }
 export interface GrowthStats {
-  plus: { active_members: number; auto_renew_on: number; ending_in_7_days: number; revenue_kobo: Kobo; plan: PlusPlan };
+  plus: { active_members: number; ending_in_7_days: number; revenue_kobo: Kobo; plan: PlusPlan };
   rewards: {
     points_outstanding: number; points_outstanding_value_kobo: Kobo; customers_with_points: number;
     referred_customers: number; referrals_rewarded: number;

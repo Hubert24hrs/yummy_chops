@@ -23,7 +23,6 @@ enum PhoneApp { customer, rider }
 enum NoticeKind {
   order('order'),
   groupOrder('group_order'),
-  wallet('wallet'),
   plus('plus'),
   rewards('rewards'),
   support('support'),
@@ -66,7 +65,7 @@ const jobsChannel = NoticeChannel('jobs_v1', 'New jobs', 'Rings when a delivery 
 const deliveriesChannel =
     NoticeChannel('deliveries_v1', 'Your deliveries', 'Changes to the deliveries you have', popsUp: true);
 const customerAccountChannel =
-    NoticeChannel('account_v1', 'Your account', 'Refunds, wallet, points, Plus and answers from customer care');
+    NoticeChannel('account_v1', 'Your account', 'Points, Plus and answers from customer care');
 const riderAccountChannel =
     NoticeChannel('account_v1', 'Your account', 'Payouts, your KYC and answers from customer care');
 

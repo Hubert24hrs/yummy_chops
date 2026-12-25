@@ -306,7 +306,6 @@ _PriceBreakdown _$PriceBreakdownFromJson(Map<String, dynamic> json) =>
       smallOrderFeeKobo: (json['small_order_fee_kobo'] as num?)?.toInt() ?? 0,
       vatKobo: (json['vat_kobo'] as num?)?.toInt() ?? 0,
       discountKobo: (json['discount_kobo'] as num?)?.toInt() ?? 0,
-      codFeeKobo: (json['cod_fee_kobo'] as num?)?.toInt() ?? 0,
       linehaulFeeKobo: (json['linehaul_fee_kobo'] as num?)?.toInt() ?? 0,
       pickupFeeKobo: (json['pickup_fee_kobo'] as num?)?.toInt() ?? 0,
       plusSavingsKobo: (json['plus_savings_kobo'] as num?)?.toInt() ?? 0,
@@ -322,7 +321,6 @@ Map<String, dynamic> _$PriceBreakdownToJson(_PriceBreakdown instance) =>
       'small_order_fee_kobo': instance.smallOrderFeeKobo,
       'vat_kobo': instance.vatKobo,
       'discount_kobo': instance.discountKobo,
-      'cod_fee_kobo': instance.codFeeKobo,
       'linehaul_fee_kobo': instance.linehaulFeeKobo,
       'pickup_fee_kobo': instance.pickupFeeKobo,
       'plus_savings_kobo': instance.plusSavingsKobo,
@@ -448,11 +446,6 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   payment: json['payment'] == null
       ? const OrderPayment()
       : OrderPayment.fromJson(json['payment'] as Map<String, dynamic>),
-  cashCollectedAt: json['cash_collected_at'] == null
-      ? null
-      : DateTime.parse(json['cash_collected_at'] as String),
-  paymentMethod: json['payment_method'] as String?,
-  collectCashKobo: (json['collect_cash_kobo'] as num?)?.toInt() ?? 0,
   waybill: json['waybill'] == null
       ? null
       : WaybillDetails.fromJson(json['waybill'] as Map<String, dynamic>),
@@ -488,9 +481,6 @@ Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'parcel': ?instance.parcel?.toJson(),
   'refund_total_kobo': instance.refundTotalKobo,
   'payment': instance.payment.toJson(),
-  'cash_collected_at': ?instance.cashCollectedAt?.toIso8601String(),
-  'payment_method': ?instance.paymentMethod,
-  'collect_cash_kobo': instance.collectCashKobo,
   'waybill': ?instance.waybill?.toJson(),
   'leg_kind': ?instance.legKind,
   'hub_handover': instance.hubHandover,
@@ -522,7 +512,7 @@ _CheckoutResult _$CheckoutResultFromJson(Map<String, dynamic> json) =>
       orderId: json['order_id'] as String,
       status: json['status'] as String? ?? '',
       reference: json['reference'] as String,
-      authorizationUrl: json['authorization_url'] as String?,
+      authorizationUrl: json['authorization_url'] as String,
       amountKobo: (json['amount_kobo'] as num).toInt(),
       provider: json['provider'] as String,
       failoverFrom: json['failover_from'] as String?,
@@ -533,7 +523,7 @@ Map<String, dynamic> _$CheckoutResultToJson(_CheckoutResult instance) =>
       'order_id': instance.orderId,
       'status': instance.status,
       'reference': instance.reference,
-      'authorization_url': ?instance.authorizationUrl,
+      'authorization_url': instance.authorizationUrl,
       'amount_kobo': instance.amountKobo,
       'provider': instance.provider,
       'failover_from': ?instance.failoverFrom,
@@ -545,8 +535,8 @@ _MultiCheckoutResult _$MultiCheckoutResultFromJson(Map<String, dynamic> json) =>
           .map((e) => e as String)
           .toList(),
       provider: json['provider'] as String,
-      reference: json['reference'] as String?,
-      authorizationUrl: json['authorization_url'] as String?,
+      reference: json['reference'] as String,
+      authorizationUrl: json['authorization_url'] as String,
       amountKobo: (json['amount_kobo'] as num).toInt(),
       paymentStatus: json['payment_status'] as String? ?? '',
       orders:
@@ -563,8 +553,8 @@ Map<String, dynamic> _$MultiCheckoutResultToJson(
 ) => <String, dynamic>{
   'order_ids': instance.orderIds,
   'provider': instance.provider,
-  'reference': ?instance.reference,
-  'authorization_url': ?instance.authorizationUrl,
+  'reference': instance.reference,
+  'authorization_url': instance.authorizationUrl,
   'amount_kobo': instance.amountKobo,
   'payment_status': instance.paymentStatus,
   'orders': instance.orders.map((e) => e.toJson()).toList(),
@@ -582,133 +572,6 @@ Map<String, dynamic> _$MultiCheckoutOrderToJson(_MultiCheckoutOrder instance) =>
       'order_id': instance.orderId,
       'status': instance.status,
       'amount_kobo': instance.amountKobo,
-    };
-
-_PaymentMethodOption _$PaymentMethodOptionFromJson(Map<String, dynamic> json) =>
-    _PaymentMethodOption(
-      id: json['id'] as String,
-      label: json['label'] as String,
-      available: json['available'] as bool? ?? false,
-      reason: json['reason'] as String?,
-      balanceKobo: (json['balance_kobo'] as num?)?.toInt(),
-      shortByKobo: (json['short_by_kobo'] as num?)?.toInt(),
-    );
-
-Map<String, dynamic> _$PaymentMethodOptionToJson(
-  _PaymentMethodOption instance,
-) => <String, dynamic>{
-  'id': instance.id,
-  'label': instance.label,
-  'available': instance.available,
-  'reason': ?instance.reason,
-  'balance_kobo': ?instance.balanceKobo,
-  'short_by_kobo': ?instance.shortByKobo,
-};
-
-_PaymentOptions _$PaymentOptionsFromJson(Map<String, dynamic> json) =>
-    _PaymentOptions(
-      orderId: json['order_id'] as String,
-      totalKobo: (json['total_kobo'] as num).toInt(),
-      methods:
-          (json['methods'] as List<dynamic>?)
-              ?.map(
-                (e) => PaymentMethodOption.fromJson(e as Map<String, dynamic>),
-              )
-              .toList() ??
-          const <PaymentMethodOption>[],
-    );
-
-Map<String, dynamic> _$PaymentOptionsToJson(_PaymentOptions instance) =>
-    <String, dynamic>{
-      'order_id': instance.orderId,
-      'total_kobo': instance.totalKobo,
-      'methods': instance.methods.map((e) => e.toJson()).toList(),
-    };
-
-_WalletTransaction _$WalletTransactionFromJson(Map<String, dynamic> json) =>
-    _WalletTransaction(
-      id: json['id'] as String,
-      kind: json['kind'] as String,
-      description: json['description'] as String? ?? '',
-      reference: json['reference'] as String?,
-      orderId: json['order_id'] as String?,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      direction: json['direction'] as String? ?? 'in',
-      amountKobo: (json['amount_kobo'] as num).toInt(),
-    );
-
-Map<String, dynamic> _$WalletTransactionToJson(_WalletTransaction instance) =>
-    <String, dynamic>{
-      'id': instance.id,
-      'kind': instance.kind,
-      'description': instance.description,
-      'reference': ?instance.reference,
-      'order_id': ?instance.orderId,
-      'created_at': instance.createdAt.toIso8601String(),
-      'direction': instance.direction,
-      'amount_kobo': instance.amountKobo,
-    };
-
-_WalletLimits _$WalletLimitsFromJson(Map<String, dynamic> json) =>
-    _WalletLimits(
-      minTopupKobo: (json['min_topup_kobo'] as num?)?.toInt() ?? 50000,
-      maxTopupKobo: (json['max_topup_kobo'] as num?)?.toInt() ?? 10000000,
-      maxBalanceKobo: (json['max_balance_kobo'] as num?)?.toInt() ?? 30000000,
-    );
-
-Map<String, dynamic> _$WalletLimitsToJson(_WalletLimits instance) =>
-    <String, dynamic>{
-      'min_topup_kobo': instance.minTopupKobo,
-      'max_topup_kobo': instance.maxTopupKobo,
-      'max_balance_kobo': instance.maxBalanceKobo,
-    };
-
-_SellerSummary _$SellerSummaryFromJson(Map<String, dynamic> json) =>
-    _SellerSummary(
-      codBalanceKobo: (json['cod_balance_kobo'] as num?)?.toInt() ?? 0,
-      pendingPayoutsKobo: (json['pending_payouts_kobo'] as num?)?.toInt() ?? 0,
-      availableKobo: (json['available_kobo'] as num?)?.toInt() ?? 0,
-      minPayoutKobo: (json['min_payout_kobo'] as num?)?.toInt() ?? 100000,
-    );
-
-Map<String, dynamic> _$SellerSummaryToJson(_SellerSummary instance) =>
-    <String, dynamic>{
-      'cod_balance_kobo': instance.codBalanceKobo,
-      'pending_payouts_kobo': instance.pendingPayoutsKobo,
-      'available_kobo': instance.availableKobo,
-      'min_payout_kobo': instance.minPayoutKobo,
-    };
-
-_WalletOverview _$WalletOverviewFromJson(Map<String, dynamic> json) =>
-    _WalletOverview(
-      balanceKobo: (json['balance_kobo'] as num?)?.toInt() ?? 0,
-      enabled: json['enabled'] as bool? ?? true,
-      topups: json['topups'] as bool? ?? true,
-      limits: json['limits'] == null
-          ? const WalletLimits()
-          : WalletLimits.fromJson(json['limits'] as Map<String, dynamic>),
-      refundToWallet: json['refund_to_wallet'] as bool? ?? false,
-      transactions:
-          (json['transactions'] as List<dynamic>?)
-              ?.map(
-                (e) => WalletTransaction.fromJson(e as Map<String, dynamic>),
-              )
-              .toList() ??
-          const <WalletTransaction>[],
-      seller: json['seller'] == null
-          ? null
-          : SellerSummary.fromJson(json['seller'] as Map<String, dynamic>),
-    );
-
-Map<String, dynamic> _$WalletOverviewToJson(_WalletOverview instance) =>
-    <String, dynamic>{
-      'balance_kobo': instance.balanceKobo,
-      'enabled': instance.enabled,
-      'topups': instance.topups,
-      'limits': instance.limits.toJson(),
-      'refund_to_wallet': instance.refundToWallet,
-      'transactions': instance.transactions.map((e) => e.toJson()).toList(),
-      'seller': ?instance.seller?.toJson(),
     };
 
 _WaybillParty _$WaybillPartyFromJson(Map<String, dynamic> json) =>
@@ -756,7 +619,6 @@ _WaybillDetails _$WaybillDetailsFromJson(Map<String, dynamic> json) =>
       weightKg: (json['weight_kg'] as num?)?.toDouble() ?? 1,
       category: json['category'] as String? ?? 'other',
       description: json['description'] as String? ?? '',
-      codAmountKobo: (json['cod_amount_kobo'] as num?)?.toInt(),
       carrierName: json['carrier_name'] as String? ?? '',
       stage: json['stage'] as String?,
       etaFrom: json['eta_from'] as String?,
@@ -784,7 +646,6 @@ Map<String, dynamic> _$WaybillDetailsToJson(_WaybillDetails instance) =>
       'weight_kg': instance.weightKg,
       'category': instance.category,
       'description': instance.description,
-      'cod_amount_kobo': ?instance.codAmountKobo,
       'carrier_name': instance.carrierName,
       'stage': ?instance.stage,
       'eta_from': ?instance.etaFrom,
@@ -985,7 +846,6 @@ _PlusMembership _$PlusMembershipFromJson(Map<String, dynamic> json) =>
       paidThrough: DateTime.parse(json['paid_through'] as String),
       paidThroughText: json['paid_through_text'] as String? ?? '',
       daysLeft: (json['days_left'] as num?)?.toInt() ?? 0,
-      autoRenew: json['auto_renew'] as bool? ?? true,
       canRenew: json['can_renew'] as bool? ?? false,
       periods: (json['periods'] as num?)?.toInt() ?? 0,
       savingsKobo: (json['savings_kobo'] as num?)?.toInt() ?? 0,
@@ -997,7 +857,6 @@ Map<String, dynamic> _$PlusMembershipToJson(_PlusMembership instance) =>
       'paid_through': instance.paidThrough.toIso8601String(),
       'paid_through_text': instance.paidThroughText,
       'days_left': instance.daysLeft,
-      'auto_renew': instance.autoRenew,
       'can_renew': instance.canRenew,
       'periods': instance.periods,
       'savings_kobo': instance.savingsKobo,
@@ -1392,18 +1251,19 @@ Map<String, dynamic> _$WhatsAppLinkCodeToJson(_WhatsAppLinkCode instance) =>
       'wa_link': instance.waLink,
     };
 
-_TopUpResult _$TopUpResultFromJson(Map<String, dynamic> json) => _TopUpResult(
-  reference: json['reference'] as String,
-  provider: json['provider'] as String,
-  authorizationUrl: json['authorization_url'] as String?,
-  amountKobo: (json['amount_kobo'] as num).toInt(),
-);
+_StartedPayment _$StartedPaymentFromJson(Map<String, dynamic> json) =>
+    _StartedPayment(
+      reference: json['reference'] as String,
+      provider: json['provider'] as String,
+      authorizationUrl: json['authorization_url'] as String,
+      amountKobo: (json['amount_kobo'] as num).toInt(),
+    );
 
-Map<String, dynamic> _$TopUpResultToJson(_TopUpResult instance) =>
+Map<String, dynamic> _$StartedPaymentToJson(_StartedPayment instance) =>
     <String, dynamic>{
       'reference': instance.reference,
       'provider': instance.provider,
-      'authorization_url': ?instance.authorizationUrl,
+      'authorization_url': instance.authorizationUrl,
       'amount_kobo': instance.amountKobo,
     };
 
@@ -1526,7 +1386,6 @@ _TripStop _$TripStopFromJson(Map<String, dynamic> json) => _TripStop(
   ready: json['ready'] as bool? ?? false,
   done: json['done'] as bool? ?? false,
   instructions: json['instructions'] as String?,
-  cashToCollectKobo: (json['cash_to_collect_kobo'] as num?)?.toInt() ?? 0,
   legKm: (json['leg_km'] as num?)?.toDouble(),
   legMinutes: (json['leg_minutes'] as num?)?.toInt(),
 );
@@ -1546,7 +1405,6 @@ Map<String, dynamic> _$TripStopToJson(_TripStop instance) => <String, dynamic>{
   'ready': instance.ready,
   'done': instance.done,
   'instructions': ?instance.instructions,
-  'cash_to_collect_kobo': instance.cashToCollectKobo,
   'leg_km': ?instance.legKm,
   'leg_minutes': ?instance.legMinutes,
 };
@@ -1616,7 +1474,6 @@ _Earnings _$EarningsFromJson(Map<String, dynamic> json) => _Earnings(
   availableKobo: (json['available_kobo'] as num).toInt(),
   deliveriesCompleted: (json['deliveries_completed'] as num).toInt(),
   earnedLast7DaysKobo: (json['earned_last_7_days_kobo'] as num).toInt(),
-  cashHeldKobo: (json['cash_held_kobo'] as num?)?.toInt() ?? 0,
   bank: json['bank'] == null
       ? null
       : RiderBank.fromJson(json['bank'] as Map<String, dynamic>),
@@ -1633,7 +1490,6 @@ Map<String, dynamic> _$EarningsToJson(_Earnings instance) => <String, dynamic>{
   'available_kobo': instance.availableKobo,
   'deliveries_completed': instance.deliveriesCompleted,
   'earned_last_7_days_kobo': instance.earnedLast7DaysKobo,
-  'cash_held_kobo': instance.cashHeldKobo,
   'bank': ?instance.bank?.toJson(),
   'payouts': instance.payouts.map((e) => e.toJson()).toList(),
 };
@@ -1820,7 +1676,6 @@ _ParcelDetails _$ParcelDetailsFromJson(Map<String, dynamic> json) =>
       category: json['category'] as String? ?? 'other',
       description: json['description'] as String? ?? '',
       city: json['city'] as String? ?? 'lagos',
-      codAmountKobo: (json['cod_amount_kobo'] as num?)?.toInt(),
     );
 
 Map<String, dynamic> _$ParcelDetailsToJson(_ParcelDetails instance) =>
@@ -1831,7 +1686,6 @@ Map<String, dynamic> _$ParcelDetailsToJson(_ParcelDetails instance) =>
       'category': instance.category,
       'description': instance.description,
       'city': instance.city,
-      'cod_amount_kobo': ?instance.codAmountKobo,
     };
 
 _ParcelQuote _$ParcelQuoteFromJson(Map<String, dynamic> json) => _ParcelQuote(

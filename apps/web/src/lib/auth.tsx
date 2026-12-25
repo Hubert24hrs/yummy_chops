@@ -24,7 +24,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { firebaseAuth } from "./firebase";
 
 /**
- * How saving the account with Google/Apple went: "linked" kept the guest account (its orders, wallet and addresses)
+ * How saving the account with Google/Apple went: "linked" kept the guest account (its orders and addresses)
  * and added the provider to it; "switched" means that Google/Apple account already existed, so we signed in to it
  * instead (the cart stays in this browser; the guest's orders stay with the guest); "signed-in" is a plain sign-in.
  */

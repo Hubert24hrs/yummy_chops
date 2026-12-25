@@ -507,7 +507,6 @@ class CatalogService:
                 "options": [
                     "instant",
                     "scheduled",
-                    "cash_on_delivery",
                     *(["interstate"] if interstate else []),
                 ],
                 "coming_soon": [] if interstate else ["interstate"],

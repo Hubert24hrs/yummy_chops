@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -286,14 +287,6 @@ class GudMealApi {
   Future<LiveTracking> liveTracking(String orderId) =>
       _call(() => _dio.get('/v1/orders/$orderId/tracking'), (d) => LiveTracking.fromJson(_map(d)));
 
-  /// What a rider may collect for a sender (cash on delivery) and what that costs, as the server publishes it.
-  Future<CashCollection> cashCollection() => _call(() => _dio.get('/v1/config/public'), (d) {
-        final cod = _map(d)['cash_on_delivery'];
-        final max = cod is Map ? cod['max_kobo'] : null;
-        final fee = cod is Map ? cod['fee_text'] : null;
-        return (maxKobo: max is num && max > 0 ? max.toInt() : null, feeText: fee is String ? fee : null);
-      });
-
   /// How the fees work, with the rates the settings charge now. Null when the server does not say.
   Future<String?> feesText() => _call(() => _dio.get('/v1/config/public'), (d) {
         final text = _map(d)['fees_text'];
@@ -341,49 +334,18 @@ class GudMealApi {
           options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => Order.fromJson(_map(d)));
 
-  /// [provider]: null = card/transfer/USSD (the server picks the gateway, with failover), 'wallet' or 'cash'.
-  Future<CheckoutResult> checkout(String orderId, String idempotencyKey, {String? provider}) => _call(
+  /// Starts the payment of an order. The customer pays by card, bank transfer or USSD on the page the answer gives
+  /// (the server picks the gateway, with failover).
+  Future<CheckoutResult> checkout(String orderId, String idempotencyKey) => _call(
       () => _dio.post('/v1/orders/$orderId/checkout',
-          data: {'provider': ?provider}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
+          data: const <String, dynamic>{}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => CheckoutResult.fromJson(_map(d)));
 
-  /// One payment for several orders (a mixed cart: one order per shop). Same [provider] values as [checkout].
-  Future<MultiCheckoutResult> checkoutMany(List<String> orderIds, String idempotencyKey, {String? provider}) => _call(
+  /// One payment for several orders (a mixed cart: one order per shop).
+  Future<MultiCheckoutResult> checkoutMany(List<String> orderIds, String idempotencyKey) => _call(
       () => _dio.post('/v1/checkouts',
-          data: {'order_ids': orderIds, 'provider': ?provider}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
+          data: {'order_ids': orderIds}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => MultiCheckoutResult.fromJson(_map(d)));
-
-  Future<PaymentOptions> paymentOptions(String orderId) =>
-      _call(() => _dio.get('/v1/orders/$orderId/payment-options'), (d) => PaymentOptions.fromJson(_map(d)));
-
-  // ------------------------------------------------------------------- wallet & seller cash on delivery
-  Future<WalletOverview> wallet() => _call(() => _dio.get('/v1/wallet'), (d) => WalletOverview.fromJson(_map(d)));
-
-  Future<TopUpResult> topUpWallet(int amountKobo, String idempotencyKey) => _call(
-      () => _dio.post('/v1/wallet/topups',
-          data: {'amount_kobo': amountKobo}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
-      (d) => TopUpResult.fromJson(_map(d)));
-
-  Future<void> setRefundToWallet(bool on) =>
-      _call(() => _dio.put('/v1/wallet/settings', data: {'refund_to_wallet': on}), (_) {});
-
-  Future<int> moveCodToWallet(int amountKobo, String idempotencyKey) => _call(
-      () => _dio.post('/v1/seller/move-to-wallet',
-          data: {'amount_kobo': amountKobo}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
-      (d) => (_map(d)['wallet_balance_kobo'] as num).toInt());
-
-  Future<void> requestSellerPayout({
-    required int amountKobo,
-    required String bankName,
-    required String accountNumber,
-    required String accountName,
-    required String idempotencyKey,
-  }) =>
-      _call(
-          () => _dio.post('/v1/seller/payouts',
-              data: {'amount_kobo': amountKobo, 'bank_name': bankName, 'account_number': accountNumber, 'account_name': accountName},
-              options: Options(headers: {'Idempotency-Key': idempotencyKey})),
-          (_) {});
 
   Future<String> verifyPayment(String reference) =>
       _call(() => _dio.post('/v1/payments/verify', data: {'reference': reference}), (d) => '${_map(d)['status']}');
@@ -396,7 +358,6 @@ class GudMealApi {
     required String category,
     String description = '',
     DateTime? scheduledFor,
-    int? codAmountKobo,
   }) =>
       _call(
           () => _dio.post('/v1/parcels/quotes', data: {
@@ -406,7 +367,6 @@ class GudMealApi {
                 'category': category,
                 'description': description,
                 if (scheduledFor != null) 'scheduled_for': scheduledFor.toUtc().toIso8601String(),
-                'cod_amount_kobo': ?codAmountKobo,
               }),
           (d) => ParcelQuote.fromJson(_map(d)));
 
@@ -485,7 +445,6 @@ class GudMealApi {
     required double weightKg,
     required String category,
     String description = '',
-    int? codAmountKobo,
   }) =>
       _call(
           () => _dio.post('/v1/waybills/quotes', data: {
@@ -501,7 +460,6 @@ class GudMealApi {
                 'weight_kg': weightKg,
                 'category': category,
                 'description': description,
-                'cod_amount_kobo': ?codAmountKobo,
               }),
           (d) => WaybillQuote.fromJson(_map(d)));
 
@@ -520,16 +478,11 @@ class GudMealApi {
   // ------------------------------------------------------------------- Yummy Chops Plus
   Future<PlusOverview> plus() => _call(() => _dio.get('/v1/plus'), (d) => PlusOverview.fromJson(_map(d)));
 
-  /// Card payments return an authorization URL to open; wallet payments start the membership at once.
-  Future<({TopUpResult payment, PlusOverview plus})> subscribePlus(String idempotencyKey, {String? provider, bool autoRenew = true}) =>
-      _call(
-          () => _dio.post('/v1/plus/subscribe',
-              data: {'provider': ?provider, 'auto_renew': autoRenew},
-              options: Options(headers: {'Idempotency-Key': idempotencyKey})),
-          (d) => (payment: TopUpResult.fromJson(Map<String, dynamic>.from(_map(d)['payment'] as Map)), plus: PlusOverview.fromJson(_map(d))));
-
-  Future<PlusOverview> setPlusAutoRenew(bool on) =>
-      _call(() => _dio.put('/v1/plus/auto-renew', data: {'auto_renew': on}), (d) => PlusOverview.fromJson(_map(d)));
+  /// Starts the payment for one period; the membership starts, or runs on, once that payment is confirmed.
+  Future<({StartedPayment payment, PlusOverview plus})> subscribePlus(String idempotencyKey) => _call(
+      () => _dio.post('/v1/plus/subscribe',
+          data: const <String, dynamic>{}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
+      (d) => (payment: StartedPayment.fromJson(Map<String, dynamic>.from(_map(d)['payment'] as Map)), plus: PlusOverview.fromJson(_map(d))));
 
   // ------------------------------------------------------------------- rewards
   Future<RewardsOverview> rewards() => _call(() => _dio.get('/v1/rewards'), (d) => RewardsOverview.fromJson(_map(d)));
@@ -571,12 +524,12 @@ class GudMealApi {
       () => _dio.post('/v1/group-orders/$id/checkout',
           data: {'voucher_code': ?voucher, 'channel': 'app'}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => GroupOrder.fromJson(_map(d)));
-  Future<({TopUpResult payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {String? provider, bool coverRest = false}) =>
+  Future<({StartedPayment payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {bool coverRest = false}) =>
       _call(
           () => _dio.post('/v1/group-orders/$id/pay',
-              data: {'provider': ?provider, 'cover_rest': coverRest}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
+              data: {'cover_rest': coverRest}, options: Options(headers: {'Idempotency-Key': idempotencyKey})),
           (d) => (
-                payment: TopUpResult.fromJson(Map<String, dynamic>.from(_map(d)['payment'] as Map)),
+                payment: StartedPayment.fromJson(Map<String, dynamic>.from(_map(d)['payment'] as Map)),
                 group: GroupOrder.fromJson(Map<String, dynamic>.from(_map(d)['group'] as Map)),
               ));
   Future<GroupOrder> cancelGroup(String id) => _call(() => _dio.post('/v1/group-orders/$id/cancel'), (d) => GroupOrder.fromJson(_map(d)));
@@ -603,7 +556,7 @@ class GudMealApi {
   Future<void> requestAccountClosure() => _call(() => _dio.post('/v1/me/closure-request'), (_) {});
 
   /// Deletes the signed-in customer's account (docs/adr/0035-account-deletion-and-privacy-policy.md). Refused with
-  /// a 409 [ApiException] whose message says why in plain English (an unfinished order, money in the wallet...).
+  /// a 409 [ApiException] whose message says why in plain English (an unfinished order, an open group order...).
   Future<void> deleteAccount() => _call(() => _dio.delete('/v1/me'), (_) {});
 
   /// Applications to sell on Yummy Chops or to ride with it; the Yummy Chops team reviews them.
@@ -647,10 +600,8 @@ class GudMealApi {
       () => _dio.get('/v1/rider/trip'), (d) => _list(_map(d)['trips'] ?? const []).map(RiderTrip.fromJson).toList());
   Future<Order> pickup(String orderId) => _call(() => _dio.post('/v1/rider/deliveries/$orderId/pickup'), (d) => Order.fromJson(_map(d)));
   Future<Order> inTransit(String orderId) => _call(() => _dio.post('/v1/rider/deliveries/$orderId/in-transit'), (d) => Order.fromJson(_map(d)));
-  /// [cashCollected] must be true when the order has cash to collect; the amount always comes from the server.
-  Future<Order> deliver(String orderId, String code, {bool cashCollected = false}) => _call(
-      () => _dio.post('/v1/rider/deliveries/$orderId/deliver', data: {'code': code, 'cash_collected': cashCollected}),
-      (d) => Order.fromJson(_map(d)));
+  Future<Order> deliver(String orderId, String code) =>
+      _call(() => _dio.post('/v1/rider/deliveries/$orderId/deliver', data: {'code': code}), (d) => Order.fromJson(_map(d)));
   Future<Earnings> earnings() => _call(() => _dio.get('/v1/rider/earnings'), (d) => Earnings.fromJson(_map(d)));
   Future<List<BankOption>> riderBanks() => _call(() => _dio.get('/v1/rider/banks'), (d) => _list(d).map(BankOption.fromJson).toList());
 
@@ -660,15 +611,20 @@ class GudMealApi {
       (d) => RiderBank.fromJson(_map(d)));
   Future<void> requestPayout(int amountKobo, String key) => _call(
       () => _dio.post('/v1/rider/payouts', data: {'amount_kobo': amountKobo}, options: Options(headers: {'Idempotency-Key': key})), (_) {});
-  // ------------------------------------------------------------------- rider KYC (docs/adr/0027-rider-kyc.md)
-  /// The rider's KYC: status, sign-up details, what is still missing, each document's state and the team's note.
+  // ------------------------------------------------------------------- rider KYC (docs/adr/0039-riders-one-id-card.md)
+  /// The rider's KYC: status, the kinds of ID to choose from, the one chosen, whether its photo is there, what is still
+  /// missing and the team's note. Every change answers with the same.
   Future<Map<String, dynamic>> riderKyc() => _call(() => _dio.get('/v1/rider/kyc'), (d) => _map(d));
-  /// Saves the typed details as the rider goes: permanent address, NIN and the two guarantors.
-  Future<Map<String, dynamic>> updateRiderKyc(Map<String, dynamic> details) =>
-      _call(() => _dio.put('/v1/rider/kyc', data: details), (d) => _map(d));
-  /// A photo or scan, base64-encoded (at most 5 MB once decoded); the API checks what it really is.
-  Future<Map<String, dynamic>> uploadKycDocument(String kind, String base64Data) =>
-      _call(() => _dio.post('/v1/rider/kyc/documents/$kind', data: {'data': base64Data}), (d) => _map(d));
+  /// Saves which ID it is: the key of one of the `id_types`.
+  Future<Map<String, dynamic>> updateRiderKyc(String idType) =>
+      _call(() => _dio.put('/v1/rider/kyc', data: {'id_type': idType}), (d) => _map(d));
+  /// The photo of the ID card, base64-encoded (at most 5 MB once decoded); the API checks what it really is.
+  Future<Map<String, dynamic>> uploadIdCard(String base64Data) =>
+      _call(() => _dio.post('/v1/rider/kyc/documents/id_card', data: {'data': base64Data}), (d) => _map(d));
+  /// The photo of the ID card the rider sent.
+  Future<Uint8List> idCardPhoto() => _call(
+      () => _dio.get('/v1/rider/kyc/documents/id_card', options: Options(responseType: ResponseType.bytes)),
+      (d) => d as Uint8List);
   Future<Map<String, dynamic>> submitRiderKyc() => _call(() => _dio.post('/v1/rider/kyc/submit'), (d) => _map(d));
 
   /// Alerts the team at once, with the position the phone has and how old it is; returns the alert's id.

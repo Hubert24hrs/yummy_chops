@@ -5,7 +5,7 @@ and add their
 own items; the host checks out ONE normal quote and order (host's address, voucher and Plus benefits). Then:
 
 - split_mode "host": the host pays the order as usual; shares only show who owes the host what.
-- split_mode "each": every member pays their own share (card or wallet; the host can pay the rest). The order
+- split_mode "each": every member pays their own share (the host can pay the rest). The order
   moves to `paid` only when the shares add up to its total; if the unpaid-order expiry cancels it first, every
   paid share is refunded automatically. Shares come from `pricing.split_bill` and always add up to the total.
 
@@ -58,7 +58,7 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal
 from .notices import Notifier
 from .orders import OrderService
-from .payments import PaymentService
+from .payments import GatewayName, PaymentService
 from .quotes import QuoteService
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ class GroupCheckoutInput(BaseModel):
 
 
 class GroupPayInput(BaseModel):
-    provider: Literal["wallet", "paystack", "flutterwave", "local_sandbox"] | None = None
+    provider: GatewayName | None = None
     cover_rest: bool = False  # host only: pay every share that is still unpaid
 
 
@@ -561,7 +561,7 @@ class GroupOrderService:
     async def pay(
         self, principal: Principal, group_id: str, data: GroupPayInput, idempotency_key: str
     ) -> dict[str, Any]:
-        """Pay my share (or, for the host, everything still unpaid) by card or from the wallet."""
+        """Pay my share (or, for the host, everything still unpaid)."""
         g = await self._for_member(principal, group_id)
         if g.split_mode != "each":
             raise InvalidTransition(f"{g.host_name} is paying for this group order")
@@ -583,10 +583,7 @@ class GroupOrderService:
             amount, key = share.amount_kobo, f"own:{idempotency_key}"
         if amount <= 0:
             raise ValidationFailed("Everything is already paid")
-        if data.provider == "wallet":
-            payment = await self.payments.pay_share_with_wallet(principal.uid, order, amount, key)
-        else:
-            payment = await self.payments.start_share_checkout(principal, order, amount, data.provider, key)
+        payment = await self.payments.start_share_checkout(principal, order, amount, data.provider, key)
         return {"payment": payment, "group": await self.view(await self._get(g.id), principal.uid)}
 
     async def cancel(self, principal: Principal, group_id: str) -> dict[str, Any]:

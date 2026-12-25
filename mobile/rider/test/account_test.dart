@@ -118,6 +118,9 @@ void main() {
     expect(opened.single, Uri.parse('https://yummy247.com/privacy'));
 
     await _choose(tester, 'Close my account');
+    expect(find.textContaining('contact you and pay you what you have earned.'), findsOneWidget);
+    expect(find.textContaining('your name, phone, address, bank account and what you sent us to check who you are.'),
+        findsOneWidget);
     await tester.tap(find.text('Keep my account'));
     await tester.pumpAndSettle();
     expect(api.closing, 0);

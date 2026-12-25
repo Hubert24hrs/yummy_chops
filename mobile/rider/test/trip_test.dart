@@ -56,7 +56,7 @@ class _TripApi extends GudMealApi {
   List<RiderTrip> trips;
   List<Order> orders;
   final calls = <String>[];
-  final delivered = <(String, String, bool)>[];
+  final delivered = <(String, String)>[];
   ApiException? pickupError;
   ApiException? inTransitError;
   ApiException? tripsError;
@@ -94,10 +94,10 @@ class _TripApi extends GudMealApi {
   }
 
   @override
-  Future<Order> deliver(String orderId, String code, {bool cashCollected = false}) async {
+  Future<Order> deliver(String orderId, String code) async {
     calls.add('deliver $orderId');
     if (failDeliveryOnce.remove(orderId)) throw ApiException(503, 'unavailable', 'No connection. Try again.');
-    delivered.add((orderId, code, cashCollected));
+    delivered.add((orderId, code));
     return orders.firstWhere((o) => o.id == orderId).copyWith(status: 'delivered');
   }
 
@@ -204,7 +204,8 @@ void main() {
     expect(_inStop(2, find.text('Ada Obi')), findsOneWidget);
     expect(_inStop(2, find.text('Note: Gate 2')), findsOneWidget);
     expect(_inStop(2, find.text('+2348033333333')), findsOneWidget);
-    expect(_inStop(2, find.text('Paid online: nothing to collect')), findsOneWidget);
+    // Nothing about money the customer would have to pay.
+    expect(find.textContaining(RegExp('cash|nothing to collect|on delivery', caseSensitive: false)), findsNothing);
     expect(find.byTooltip('WhatsApp Ada Obi'), findsOneWidget);
     // In the planned order, top to bottom.
     final y = [for (var i = 0; i < 3; i++) tester.getTopLeft(find.byKey(ValueKey('stop-$i'))).dy];
@@ -410,29 +411,6 @@ void main() {
     await _pumpTrip(tester, api);
     expect(find.textContaining('Trips are unavailable'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('the cash confirmation is asked again when the amount to collect changes', (tester) async {
-    final code = TextEditingController(text: '4118');
-    addTearDown(code.dispose);
-    var cash = 500000;
-    late StateSetter setOuter;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: StatefulBuilder(builder: (context, set) {
-          setOuter = set;
-          return DeliveryCodeForm(controller: code, cashToCollectKobo: cash, onSubmit: (_) {});
-        }),
-      ),
-    ));
-    await tester.tap(find.byKey(const ValueKey('cash-taken')));
-    await tester.pump();
-    expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('cash-taken'))).value, isTrue);
-    setOuter(() => cash = 800000); // another cash order joined the trip
-    await tester.pump();
-    expect(find.text('I collected ₦8,000 in cash'), findsOneWidget);
-    expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('cash-taken'))).value, isFalse);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Complete delivery')).onPressed, isNull);
   });
 
   testWidgets('accepting still opens the trip when the offer card leaves the list during the request', (tester) async {

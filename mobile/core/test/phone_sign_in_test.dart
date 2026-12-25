@@ -2,8 +2,8 @@ import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
-/// Signing in by phone while using the app as a guest: the number is added to the guest, whose orders, wallet money
-/// and points stay theirs. (It used to sign in to a new, empty account and leave them all behind.)
+/// Signing in by phone while using the app as a guest: the number is added to the guest, whose orders and points stay
+/// theirs. (It used to sign in to a new, empty account and leave them all behind.)
 
 class _Credential extends Fake implements fb.UserCredential {}
 

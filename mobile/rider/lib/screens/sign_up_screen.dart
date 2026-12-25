@@ -10,8 +10,8 @@ import 'kyc_screen.dart';
 /// Where Yummy Chops delivers.
 const _cities = ['Lagos', 'Enugu'];
 
-/// "Become our rider" (docs/adr/0027-rider-kyc.md): full name, WhatsApp number, email and residential address, plus
-/// a password when there is no account yet. Then straight on to the KYC.
+/// "Become our rider" (docs/adr/0039-riders-one-id-card.md): full name, WhatsApp number, email and residential address,
+/// plus a password when there is no account yet. Then straight on to the KYC.
 class RiderSignUpScreen extends ConsumerStatefulWidget {
   const RiderSignUpScreen({super.key});
 
@@ -117,11 +117,12 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
         body: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            const Text('Sign up, then complete your KYC in this app. When the team has checked it you get the Verified '
-                'badge and can start delivering.'),
+            const Text('Sign up, then send a photo of one valid ID card: your National ID card or NIN slip, '
+                "driver's licence, voter's card or international passport. When the team has checked it you get the "
+                'Verified badge and can start delivering.'),
             const SizedBox(height: 16),
             TextField(key: const ValueKey('name'), controller: _name, textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Full name')),
+                decoration: const InputDecoration(labelText: 'Full name', helperText: 'As it stands on your ID card')),
             const SizedBox(height: 12),
             TextField(key: const ValueKey('phone'), controller: _phone, keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'WhatsApp phone number', hintText: '+234 803 000 0000')),

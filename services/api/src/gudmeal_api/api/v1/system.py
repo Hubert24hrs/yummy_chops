@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import uuid
 from datetime import timedelta
 from typing import Annotated, Any
@@ -20,6 +21,7 @@ from ...services.infra import decode_pubsub_push
 from ...services.whatsapp import SandboxSender
 from ..deps import Ctr, InternalCaller, client_ip
 
+logger = logging.getLogger(__name__)
 webhooks = APIRouter(prefix="/v1/webhooks", tags=["webhooks"])
 internal = APIRouter(prefix="/internal", tags=["internal"], include_in_schema=False)
 dev = APIRouter(prefix="/v1/dev", tags=["dev"], include_in_schema=False)
@@ -79,8 +81,8 @@ async def reconcile_payments(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 
 @internal.post("/jobs/renew-plus")
 async def renew_plus(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    """Daily (Cloud Scheduler): renew Yummy Chops Plus from wallets; remind members who can't be charged."""
-    return await c.membership.renew_due()
+    """Daily (Cloud Scheduler): remind Yummy Chops Plus members whose membership ends soon."""
+    return {"reminded": await c.membership.remind_ending()}
 
 
 @internal.post("/jobs/seed-demo")
@@ -119,8 +121,11 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Repairs work whose triggering event may have been lost (idempotent)."""
     settled = 0
     for order in await c.orders.unsettled_completed(timedelta(minutes=5)):
-        if await c.payments.settle_completed_order(order):
-            settled += 1
+        try:
+            if await c.payments.settle_completed_order(order):
+                settled += 1
+        except Exception:  # one order that cannot be settled must not stop the repairs of all the others
+            logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
     purged = await c.idempotency.purge_expired()
     repaired = await c.orders.repair_lost_events()
     resumed = await c.payments.resume_refunds()

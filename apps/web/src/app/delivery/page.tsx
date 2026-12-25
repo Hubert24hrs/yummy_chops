@@ -1,17 +1,12 @@
 import Link from "next/link";
 import { ContactSection, Decision, PolicyPage, PolicySection, policyMetadata } from "@/components/legal";
-import { currentRules } from "@/lib/rules";
-
-/** The amounts come from the settings, which change rarely. */
-export const revalidate = 3600;
 
 export const metadata = policyMetadata("/delivery", "Delivery policy",
   "Where Yummy Chops delivers in Lagos and Enugu, how long it takes, what it costs, how handover works and what happens when a delivery goes wrong.");
 
 const link = "font-semibold text-primary";
 
-export default async function DeliveryPage() {
-  const now = await currentRules();
+export default function DeliveryPage() {
   return (
     <PolicyPage
       href="/delivery"
@@ -82,10 +77,6 @@ export default async function DeliveryPage() {
             us if that happens.
           </li>
           <li>
-            <strong className="text-text">Pay on delivery:</strong> pay the rider the amount shown on your order, in cash,
-            before you give the code. Have the exact amount ready if you can.
-          </li>
-          <li>
             Check your order when it arrives. If something is missing, wrong or damaged, tell us within 48 hours (see our{" "}
             <Link href="/refunds#problems" className={link}>Refund and cancellation policy</Link>).
           </li>
@@ -99,7 +90,6 @@ export default async function DeliveryPage() {
             If we or the shop cannot complete a delivery (for example, if no rider is available), our team cancels the
             order and you get back everything you paid.
           </li>
-          <li>If you refuse to pay cash at the door, the order is cancelled and we may turn pay on delivery off for your account.</li>
           <li>
             <Decision name="failedDelivery" />
           </li>
@@ -110,8 +100,7 @@ export default async function DeliveryPage() {
         <ul className="list-disc space-y-1 pl-5">
           <li>
             At checkout you can choose <strong className="text-text">Pickup</strong> and collect the order at the shop:
-            there is no delivery fee or small-order fee. Show the shop your pickup code to collect it. Pay on delivery is
-            not offered for pickup orders.
+            there is no delivery fee or small-order fee. Show the shop your pickup code to collect it.
           </li>
           <li>
             <Decision name="uncollectedPickup" />
@@ -133,10 +122,6 @@ export default async function DeliveryPage() {
           <li>
             Every interstate waybill has a tracking number that anyone can follow on our{" "}
             <Link href="/track" className={link}>Track a package</Link> page, without signing in.
-          </li>
-          <li>
-            If you sell things, the rider can collect the price from the recipient in cash for
-            you{now.cashCollectionMax ? ` (currently up to ${now.cashCollectionMax} per package)` : ""}; the money is credited to you when the package is delivered.
           </li>
         </ul>
       </PolicySection>

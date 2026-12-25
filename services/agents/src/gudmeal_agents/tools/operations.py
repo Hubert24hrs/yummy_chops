@@ -35,15 +35,13 @@ HELP_ARTICLES: list[dict[str, str]] = [
         "title": "Refunds and missing items",
         "body": "If a restaurant rejects or doesn't respond to a paid order, you're refunded in full automatically. "
         "For missing or wrong items, report the issue within 48 hours; our team reviews it. Approved refunds go back "
-        "the way you paid (a card refund usually takes 1–5 business days), or to your Yummy Chops wallet if you paid "
-        "from it, paid in cash or chose refunds to your wallet.",
+        "the way you paid. How fast depends on your bank: it can take up to 10 working days.",
     },
     {
         "id": "payment",
         "title": "Paying for an order",
-        "body": "Payments are processed securely by our payment partners (card, bank transfer or USSD where available). "
-        "Yummy Chops never asks for your card PIN or OTP in chat. Your order is confirmed once the payment is "
-        "verified.",
+        "body": "You pay by card, bank transfer or USSD on a secure payment page of our payment partners. Yummy Chops "
+        "never asks for your card PIN or OTP in chat. Your order is confirmed once the payment is verified.",
     },
     {
         "id": "delivery-code",
@@ -61,8 +59,8 @@ HELP_ARTICLES: list[dict[str, str]] = [
         "id": "schedule",
         "title": "Scheduled and pickup orders",
         "body": "You can schedule orders from 30 minutes to 7 days ahead, for a time the shop is open. They arrive around "
-        "the time you choose and are paid online. You can also choose pickup and collect with your pickup "
-        "code at the counter (no delivery fee).",
+        "the time you choose. You can also choose pickup and collect with your pickup code at the counter (no "
+        "delivery fee).",
     },
 ]
 
@@ -160,24 +158,11 @@ async def create_support_ticket(args: TicketArgs, ctx: ToolContext) -> ToolOutpu
     )
 
 
-async def _refund_goes_to(order: dict[str, Any], ctx: ToolContext) -> str:
-    """The API's own rule: wallet and cash orders are refunded to the wallet, and card payments too when the customer
-    chose that; otherwise the money goes back to the card."""
-    to_wallet = (order.get("payment") or {}).get("provider") in ("wallet", "cash")
-    if not to_wallet:
-        try:
-            wallet = await ctx.api.get("/v1/wallet")
-            to_wallet = bool(wallet.get("enabled") and wallet.get("refund_to_wallet"))
-        except ApiError:
-            return "back the way you paid, or to your Yummy Chops wallet if you chose that"
-    return "to your Yummy Chops wallet" if to_wallet else "back the way you paid"
-
-
 async def preview_refund(args: RefundReviewArgs, ctx: ToolContext) -> dict[str, Any]:
     order = await ctx.api.get(f"/v1/orders/{args.order_id}")
     return {
         "title": f"Send a refund request for order {order['short_code']}?",
-        "message": f"Our team will review it. If it is approved, the money goes {await _refund_goes_to(order, ctx)}.",
+        "message": "Our team will review it. If it is approved, the money goes back the way you paid.",
         "order": order_summary(order),
         "reason": args.reason,
     }

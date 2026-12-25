@@ -41,10 +41,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/', builder: (_, _) => const RiderHomeScreen()),
+      GoRoute(path: '/', builder: (_, _) => const RiderHomeScreen(), routes: [
+        // Part of the dashboard: whoever arrives here (after signing up, from a notice) can go back to it.
+        GoRoute(path: 'kyc', builder: (_, _) => const KycScreen()),
+      ]),
       GoRoute(path: '/sign-in', builder: (_, _) => const RiderSignInScreen()),
       GoRoute(path: '/sign-up', builder: (_, _) => const RiderSignUpScreen()),
-      GoRoute(path: '/kyc', builder: (_, _) => const KycScreen()),
       // An order opens the trip it belongs to (packages and interstate legs keep the delivery screen).
       GoRoute(path: '/deliveries/:id', builder: (_, s) => TripScreen(orderId: s.pathParameters['id']!)),
       GoRoute(path: '/trips/:id', builder: (_, s) => TripScreen(tripId: s.pathParameters['id']!)),

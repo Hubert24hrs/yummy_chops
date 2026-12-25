@@ -92,7 +92,7 @@ void main() {
             {
               'kind': 'dropoff', 'order_ids': ['o1', 'o2'], 'name': 'Ada Obi', 'address': '5 Bisola, Lekki Phase 1',
               'location': {'lat': 6.45, 'lng': 3.48}, 'phone': '+2348022222222', 'instructions': 'Gate 2',
-              'cash_to_collect_kobo': 0, 'done': false, 'leg_km': 5.1, 'leg_minutes': 17,
+              'done': false, 'leg_km': 5.1, 'leg_minutes': 17,
             },
           ],
           'next_stop': 0,

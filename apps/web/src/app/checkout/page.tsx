@@ -11,10 +11,9 @@ import {
   Smartphone, Store, TicketPercent, TriangleAlert, WheatOff,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { cartSummary } from "@/components/cart-parts";
-import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
+import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { RequireAuth } from "@/components/require-auth";
 import { Sheet } from "@/components/sheet";
 import { useApi } from "@/lib/api";
@@ -106,13 +105,11 @@ function Checkout() {
   const [voucher, setVoucher] = useState("");
   const [appliedVoucher, setAppliedVoucher] = useState<string | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
-  const [method, setMethod] = useState<PayMethod>("card");
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState("");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const here = useCurrentPlace();
-  const router = useRouter();
   // One sender per quote: each shop's order is its own request with its own key (see `idempotentCalls`).
   const [orderSenders] = useState(() => new Map<string, ReturnType<typeof idempotentCalls>>());
   const sendOrder = (quoteId: string) => {
@@ -232,18 +229,17 @@ function Checkout() {
           await api.me.addAddress(toSave).then(() => { savedNew.address = text; }, () => undefined);
         }
       }
-      // Each request keeps its key only until the API answers it: a new quote, phone number or payment method is a
-      // new request, and so is trying again after a refusal. Asking twice for one quote gives the same order.
+      // Each request keeps its key only until the API answers it: a new quote or phone number is a new request, and
+      // so is trying again after a refusal. Asking twice for one quote gives the same order.
       const ids: string[] = [];
       for (const q of qs) {
         const order = await sendOrder(q.id)({ quote: q.id, contact }, (key) => api.orders.create(q.id, key, "web", contact));
         ordered.add(q.id);
         ids.push(order.id);
       }
-      const provider = checkoutProvider(method);
       // Several shops: one payment for all their orders. One shop: that order's own checkout (the same answer).
-      return sendCheckout({ orders: ids, provider }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
-        ids.length === 1 ? api.orders.checkout(ids[0]!, key, provider) : api.orders.checkoutMany(ids, key, provider));
+      return sendCheckout({ orders: ids }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
+        ids.length === 1 ? api.orders.checkout(ids[0]!, key) : api.orders.checkoutMany(ids, key));
     },
     onSuccess: (res) => {
       clear();
@@ -251,7 +247,7 @@ function Checkout() {
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["order-summary"] });
       if (contactPhone) keepPhone(contactPhone);
-      continueAfterCheckout(res, router.push);
+      goToPaymentPage(res);
     },
     onError: (e) => {
       // The price is no longer valid: get new ones, so the next press of the button can go through.
@@ -293,9 +289,7 @@ function Checkout() {
     ? (eta != null ? `Ready in about ${eta} min` : "As soon as it's ready")
     : (eta != null ? `${eta}–${eta + 10} min` : "As soon as possible");
   const canPay = Boolean(allQuotes) && !typing && !tooManyShops && !missingPhone && !placeOrder.isPending;
-  const payLabel = method === "cash"
-    ? `Place ${several ? "orders" : "order"}${totalKobo != null ? ` · ${formatNaira(totalKobo)}` : ""}`
-    : `Pay to order${totalKobo != null ? ` · ${formatNaira(totalKobo)}` : ""}`;
+  const payLabel = `Pay to order${totalKobo != null ? ` · ${formatNaira(totalKobo)}` : ""}`;
   const pay = () => { if (allQuotes) placeOrder.mutate(allQuotes); };
   const showPlusBanner = Boolean(plus.data && !plus.data.member && plus.data.plan?.enabled);
   const addressTitle = savedAddress ? (savedAddress.label || savedAddress.line1) : address?.line1;
@@ -398,8 +392,8 @@ function Checkout() {
           </div>
         </section>
 
-        <section aria-label="Payment method" className="mt-8">
-          <h2 className="font-display text-2xl">Payment method</h2>
+        <section aria-label="Payment" className="mt-8">
+          <h2 className="font-display text-2xl">Payment</h2>
           {showPlusBanner && (
             <div className="mt-4 flex items-center gap-4 rounded-2xl bg-primary-soft p-4">
               <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-surface text-primary">
@@ -411,10 +405,7 @@ function Checkout() {
               </span>
             </div>
           )}
-          <div className="mt-2">
-            <PaymentMethodPicker variant="rows" totalKobo={totalKobo} value={method} onChange={setMethod}
-              cash={{ offered: true, reason: fulfillment === "pickup" ? "Only for delivery orders" : when === "later" ? "Scheduled orders are paid online" : null }} />
-          </div>
+          <HowToPay className="mt-2 py-4 font-semibold" />
 
           <button type="button" aria-expanded={promoOpen} onClick={() => setPromoOpen((o) => !o)}
             className="flex w-full items-center gap-4 border-t border-border py-4 text-left">
@@ -513,9 +504,7 @@ function Checkout() {
           )}
           <p className="flex items-start gap-2 text-xs text-muted">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-            {method === "card" && `You'll pay on a secure payment page. Your ${several ? "orders are" : "order is"} sent once we verify the payment.`}
-            {method === "wallet" && `Paid instantly from your Yummy Chops wallet. If ${several ? "an" : "the"} order is cancelled, the money goes straight back.`}
-            {method === "cash" && `Your ${several ? "orders go to their shops" : "order goes to the kitchen"} now. Pay the rider in cash when it arrives, then share your delivery code.`}
+            Your {several ? "orders are" : "order is"} sent once we verify the payment.
           </p>
         </section>
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:mt-4 lg:border-0 lg:bg-transparent lg:p-0">
@@ -678,7 +667,6 @@ function Breakdown({ quotes, compact }: { quotes: Quote[]; compact?: boolean }) 
   );
 }
 
-/** "You're saving ₦X on this order": vouchers and Yummy Chops Plus together. */
 /** Dishes in the cart that have, or may have, something the customer's profile says they are allergic to. */
 function AllergyWarning({ quotes }: { quotes: Quote[] }) {
   const found = quotes.flatMap((q) => q.allergy_warnings ?? []);
@@ -696,6 +684,7 @@ function AllergyWarning({ quotes }: { quotes: Quote[] }) {
   );
 }
 
+/** "You're saving ₦X on this order": vouchers and Yummy Chops Plus together. */
 function Savings({ quotes }: { quotes: Quote[] }) {
   const plus = quotes.reduce((s, q) => s + (q.breakdown.plus_savings_kobo ?? 0), 0);
   const saved = quotes.reduce((s, q) => s + q.breakdown.discount_kobo, 0) + plus;

@@ -58,17 +58,15 @@ async def quote(client, who: str = "customer", expect: int = 201, **body) -> dic
     return r.json()
 
 
-async def book_and_pay(client, q: dict, provider: str | None = None, who: str = "customer") -> dict:
+async def book_and_pay(client, q: dict, who: str = "customer") -> dict:
     r = await client.post(
         "/v1/waybills", json={"quote_id": q["id"], "channel": "web"}, headers={**auth(who), **idem()}
     )
     assert r.status_code == 201, r.text
     order = r.json()
-    body = {"provider": provider} if provider else {}
-    r = await client.post(f"/v1/orders/{order['id']}/checkout", json=body, headers={**auth(who), **idem()})
+    r = await client.post(f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth(who), **idem()})
     assert r.status_code == 200, r.text
-    if r.json().get("authorization_url"):
-        await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
+    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
     return (await client.get(f"/v1/orders/{order['id']}", headers=auth(who))).json()
 
 
@@ -110,9 +108,6 @@ async def test_quote_validation(client):
     assert "same city" in await rejected(422, destination_city="lagos")
     assert "route" in await rejected(409, origin_city="abuja", destination_city="lagos")
     assert "Door delivery isn't available in Abuja" in await rejected(422, destination_city="abuja")
-    assert "needs door delivery" in await rejected(
-        422, destination_city="abuja", last_mile="collect", recipient=ABUJA_RECIPIENT, cod_amount_kobo=500_000
-    )
     assert "up to 5 kg" in await rejected(422, weight_kg=7)
     assert "pickup address" in await rejected(422, sender={"name": "Ada Obi", "phone": "+2348022222222"})
     far = {**SENDER, "location": {"lat": 7.40, "lng": 3.90}}  # Ibadan: outside our Lagos zones
@@ -126,19 +121,17 @@ async def test_quote_validation(client):
     )
 
 
-# --------------------------------------------------------------------------------- door to door + COD
-async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, container):
-    q = await quote(client, cod_amount_kobo=2_500_000)
+# --------------------------------------------------------------------------------------- door to door
+async def test_door_to_door_waybill_with_riders_hubs_and_ledger(client, container):
+    q = await quote(client)
     b = q["breakdown"]
     assert "settlement" not in q and q["details"]["origin_hub_id"] == "lagos-lekki"
     assert b["linehaul_fee_kobo"] == 510_000 and b["pickup_fee_kobo"] > 0 and b["delivery_fee_kobo"] > 0
-    assert b["cod_fee_kobo"] == 38_000
     assert b["total_kobo"] == (
         b["linehaul_fee_kobo"]
         + b["pickup_fee_kobo"]
         + b["delivery_fee_kobo"]
         + b["service_fee_kobo"]
-        + b["cod_fee_kobo"]
         + b["vat_kobo"]
     )
     assert q["eta_text"]
@@ -211,11 +204,11 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     parent = await container.orders.get(order["id"])
     last_id = parent.waybill.last_mile_order_id
     last = await container.repos.orders.get(last_id)
-    assert last.leg_kind == "last_mile" and last.parcel.cod_amount_kobo == 2_500_000
+    assert last.leg_kind == "last_mile" and last.payment.provider == "internal"
     enugu_rider = await accept_leg(client, container, last_id)
     assert enugu_rider in ("rider5", "rider6")
     view = (await client.get(f"/v1/orders/{last_id}", headers=auth(enugu_rider))).json()
-    assert view["collect_cash_kobo"] == 2_500_000 and view["hub_handover"] is False
+    assert view["hub_handover"] is False and view["parcel"]["dropoff"]["name"] == "Chika Eze"
     assert (
         await client.post(f"/v1/rider/deliveries/{last_id}/pickup", headers=auth(enugu_rider))
     ).status_code == 200
@@ -226,7 +219,7 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     codes = (await client.get(f"/v1/orders/{order['id']}/codes", headers=auth("customer"))).json()
     r = await client.post(
         f"/v1/rider/deliveries/{last_id}/deliver",
-        json={"code": codes["delivery_code"], "cash_collected": True},
+        json={"code": codes["delivery_code"]},
         headers=auth(enugu_rider),
     )
     assert r.status_code == 200, r.text
@@ -246,10 +239,8 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     enugu_uid = next(uid for uid, name in RIDERS.items() if name == enugu_rider)
     books = await ledger(client)
     assert books["liability:customer_funds"] == 0
-    assert books["revenue:waybill"] == b["total_kobo"] - b["vat_kobo"] - b["cod_fee_kobo"]
+    assert books["revenue:waybill"] == b["total_kobo"] - b["vat_kobo"]
     assert books["liability:carrier:sample-east"] == s.carrier_cost_kobo == books["expense:linehaul"]
-    assert books["liability:vendor:cust-1"] == 2_500_000
-    assert books[f"receivable:rider_cash:{enugu_uid}"] == 2_500_000
     assert books[f"liability:rider:{enugu_uid}"] == last.settlement.rider_pay_kobo
 
     tracked = (await client.get(f"/v1/track/{code}")).json()
@@ -260,10 +251,14 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     assert "Chika" not in text and "+234" not in text and "Nike Lake" not in text
     assert (await client.get("/v1/track/GMW22222222")).status_code == 404
 
-    cash = (await client.get("/v1/admin/cash", headers=auth("finance"))).json()
-    assert cash["carriers"] == [
-        {"carrier_id": "sample-east", "name": "Sample Carrier East", "owed_kobo": s.carrier_cost_kobo}
-    ]
+    balances = "/v1/admin/carriers/balances"
+    assert (await client.get(balances, headers=auth("finance"))).json() == {
+        "carriers": [
+            {"carrier_id": "sample-east", "name": "Sample Carrier East", "owed_kobo": s.carrier_cost_kobo}
+        ],
+        "total_owed_kobo": s.carrier_cost_kobo,
+    }
+    assert (await client.get(balances, headers=auth("hub"))).status_code == 403
     url = "/v1/admin/carriers/sample-east/payouts"
     too_much = {"amount_kobo": s.carrier_cost_kobo + 1, "bank_reference": "NIP-1"}
     assert (await client.post(url, json=too_much, headers={**auth("finance"), **idem()})).status_code == 422
@@ -273,6 +268,7 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
         headers={**auth("finance"), **idem()},
     )
     assert paid.status_code == 201 and paid.json()["owed_kobo"] == 0
+    assert (await client.get(balances, headers=auth("finance"))).json()["total_owed_kobo"] == 0
     assert (
         await client.post(
             url, json={"amount_kobo": 1, "bank_reference": "NIP-1"}, headers={**auth("hub"), **idem()}
@@ -281,7 +277,7 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
 
 
 # ------------------------------------------------------------------------------- drop-off + collection
-async def test_dropoff_and_hub_collection_paid_from_the_wallet(client, container):
+async def test_dropoff_and_hub_collection(client, container):
     q = await quote(
         client,
         origin_city="enugu",
@@ -303,12 +299,7 @@ async def test_dropoff_and_hub_collection_paid_from_the_wallet(client, container
         q["details"]["destination_hub_id"] == "abuja-utako"
         and q["details"]["origin_hub_id"] == "enugu-independence"
     )
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": b["total_kobo"]}, headers={**auth("customer"), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-
-    order = await book_and_pay(client, q, provider="wallet")
+    order = await book_and_pay(client, q)
     w = order["waybill"]
     code = w["tracking_code"]
     assert order["status"] == "paid" and w["stage"] == "awaiting_dropoff" and w["first_mile_order_id"] is None
@@ -377,31 +368,11 @@ async def test_dropoff_waybill_cannot_be_cancelled_once_at_the_hub(client, conta
 
 
 # ---------------------------------------------------------------------------------- permissions & config
-async def test_waybills_are_paid_at_booking_and_rider_jobs_are_not_payable(client, container):
-    container.cash.min_completed_orders = 0  # pay on delivery would otherwise be open to this customer
-    q = await quote(client)  # door to door, under the pay-on-delivery limit
-    r = await client.post(
-        "/v1/waybills", json={"quote_id": q["id"], "channel": "web"}, headers={**auth("customer"), **idem()}
-    )
-    waybill = r.json()
-    options = await client.get(f"/v1/orders/{waybill['id']}/payment-options", headers=auth("customer"))
-    cash = next(m for m in options.json()["methods"] if m["id"] == "cash")
-    assert cash == {**cash, "available": False, "reason": "Package deliveries are paid when you book"}
-    r = await client.post(
-        f"/v1/orders/{waybill['id']}/checkout",
-        json={"provider": "cash"},
-        headers={**auth("customer"), **idem()},
-    )
-    assert r.status_code == 422 and "paid when you book" in r.json()["error"]["message"]
-
-    paid = await book_and_pay(client, q)
+async def test_rider_jobs_of_a_waybill_are_not_payable(client):
+    paid = await book_and_pay(client, await quote(client))
     leg_id = paid["waybill"]["first_mile_order_id"]
-    for provider in (None, "wallet", "cash"):
-        body = {"provider": provider} if provider else {}
-        r = await client.post(
-            f"/v1/orders/{leg_id}/checkout", json=body, headers={**auth("customer"), **idem()}
-        )
-        assert r.status_code == 409 and "part of a waybill" in r.json()["error"]["message"], r.text
+    r = await client.post(f"/v1/orders/{leg_id}/checkout", json={}, headers={**auth("customer"), **idem()})
+    assert r.status_code == 409 and "part of a waybill" in r.json()["error"]["message"], r.text
 
 
 async def test_hub_permissions_and_network_configuration(client, container):

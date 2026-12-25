@@ -8,7 +8,7 @@ import '../../providers.dart';
 import '../../ui/brand.dart';
 
 /// Guest mode: nobody ever has to sign in to order. When no one is signed in (first launch, or after signing out),
-/// the app quietly signs in a guest (Firebase anonymous sign-in) once. Orders, checkout, Yummy, the wallet... all use
+/// the app quietly signs in a guest (Firebase anonymous sign-in) once. Orders, checkout, Yummy, points... all use
 /// that guest account; Profile offers to save it with Google or Apple.
 ///
 /// The state is the last attempt: data when nothing is needed or it worked, loading while signing in, an error when

@@ -1,8 +1,8 @@
 """The switches in the Command Centre → Config: they open or close a part of Yummy Chops at once, without a deploy.
 
-The list is fixed: a switch is here only when the code below it obeys it. Two parts wait on a real server (staging and
-production) until the team opens them, because the law may ask for something first. This computer, the tests and the
-online test server sell nothing real, so there they are open.
+The list is fixed: a switch is here only when the code below it obeys it. A part that `waits` is closed on a real server
+(staging and production) until the team opens it, because the law asks for something first. This computer, the tests and
+the online test server sell nothing real, so there it is open.
 """
 
 from __future__ import annotations
@@ -13,8 +13,6 @@ from typing import Any
 from ..errors import NotFound
 from ..repositories import Repositories
 
-PAY_ON_DELIVERY = "pay_on_delivery"
-WALLET_TOPUPS = "wallet_topups"
 PHARMACIES = "pharmacies"
 
 
@@ -26,15 +24,6 @@ class Switch:
 
 
 SWITCHES: dict[str, Switch] = {
-    PAY_ON_DELIVERY: Switch(
-        "Pay on delivery", "Customers can pay the rider in cash when their order arrives."
-    ),
-    WALLET_TOPUPS: Switch(
-        "Wallet top-ups",
-        "Customers can add money to their Yummy Chops wallet. Open it once a lawyer has checked the Central Bank's "
-        "rules on keeping customers' money. While it is closed, refunds kept in the wallet can still be spent.",
-        waits=True,
-    ),
     PHARMACIES: Switch(
         "Pharmacies",
         "Customers can see pharmacies and order from them. Open it once Yummy Chops has its licence from the Pharmacy "

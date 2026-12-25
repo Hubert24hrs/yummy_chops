@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@gudmeal/api-client";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** What `/v1/config/public` answers in each test. */
 let config: Record<string, unknown> = {};
@@ -12,10 +12,16 @@ let origins = [LAGOS];
 const destinations = vi.fn(async (origin: string) => ({
   origin: { id: origin, name: origin, home_pickup: true }, dropoff_hubs: [], destinations: [], max_kg_by_size: {},
 }));
+/** Where the browser is sent to pay. */
+const goTo = vi.fn();
 const api = {
   request: vi.fn(async () => ({})),
-  orders: { summary: vi.fn(async () => ({ completed_count: 0 })), checkout: vi.fn() },
-  wallet: { get: vi.fn(async () => ({ enabled: false, balance_kobo: 0 })) },
+  orders: {
+    checkout: vi.fn(async (id: string, _key: string) => ({
+      order_id: id, status: "pending_payment", provider: "paystack", reference: "ref-1", authorization_url: `https://checkout.test/${id}`,
+      amount_kobo: 559_000, payment_status: "pending",
+    })),
+  },
   parcels: { quote: vi.fn(), book: vi.fn() },
   waybills: { quote: vi.fn(), book: vi.fn() },
 };
@@ -32,7 +38,6 @@ vi.mock("@/lib/api", () => ({
 // The same user object on every render, as the real sign-in context gives (the form fills the sender in when it changes).
 const user = { uid: "u1", isAnonymous: false, displayName: "Ada" };
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user, isGuest: false, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/send" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: string; children: ReactNode; className?: string }) =>
     <a href={href} className={className}>{children}</a>,
@@ -47,7 +52,11 @@ function show(ui: ReactElement) {
   return render(<QueryClientProvider client={qc}><LocationProvider>{ui}</LocationProvider></QueryClientProvider>);
 }
 
-afterEach(cleanup);
+beforeEach(() => vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/send?mode=interstate"), { assign: goTo })));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("interstate waybills while no route can be booked (every hub and carrier is still sample data)", () => {
   it("the package form says interstate is coming soon instead of linking to a form that cannot work", async () => {
@@ -116,5 +125,12 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     expect(await screen.findByRole("button", { name: "See price" })).toBeTruthy(); // not the same refused price again
     fireEvent.click(screen.getByRole("button", { name: "See price" }));
     expect((await screen.findByText(/Carried by GUO Logistics/)).textContent).not.toContain("sample");
+
+    // Booked at the new price: on to the payment page.
+    expect(screen.getByText("Card, bank transfer or USSD on a secure payment page")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/wallet|cash/i);
+    api.waybills.book.mockResolvedValueOnce({ id: "o7" });
+    fireEvent.click(screen.getByRole("button", { name: "Book & pay ₦5,590" }));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o7"));
   });
 });

@@ -3,7 +3,7 @@
 import { formatTime, formatWhen, type Order, type OrderStatus } from "@gudmeal/api-client";
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Price, Skeleton, StatusBadge, Textarea } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, BellRing, Bike, CalendarClock, ChefHat, CircleCheck, PackageCheck, Phone, Store, X } from "lucide-react";
+import { BellRing, Bike, CalendarClock, ChefHat, CircleCheck, PackageCheck, Phone, Store, X } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 import { useApi } from "@/lib/api";
 
@@ -17,9 +17,6 @@ const COLUMNS: { title: string; statuses: OrderStatus[]; icon: typeof BellRing }
   // The rider has it: shown until it is delivered (docs/adr/0028-business-branches-and-split-payments.md).
   { title: "Picked up", statuses: ["picked_up", "in_transit"], icon: PackageCheck },
 ];
-
-/** Paid before it reached the kitchen (card, transfer, wallet), as opposed to cash on delivery. */
-const prepaid = (o: Order) => o.payment.provider !== "cash";
 
 export default function OrdersBoard({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);
@@ -64,10 +61,10 @@ export default function OrdersBoard({ params }: { params: Promise<{ rid: string 
         {arrived && (
           <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-secondary-soft p-3 text-sm">
             <p>
-              <strong>{prepaid(arrived) ? "Payment received" : "New order"}</strong> for #{arrived.short_code}
-              {prepaid(arrived) && arrived.payment.split_to_business_kobo
+              <strong>Payment received</strong> for #{arrived.short_code}
+              {arrived.payment.split_to_business_kobo
                 ? <>: <Price kobo={arrived.payment.split_to_business_kobo} className="font-semibold" /> is on its way to your bank account (Paystack)</>
-                : !prepaid(arrived) ? " (the customer pays cash on delivery)" : ""}
+                : ""}
               . Confirm the order to start.
             </p>
             <button onClick={() => setArrived(null)} aria-label="Dismiss" className="rounded p-1 text-muted hover:text-text">
@@ -133,9 +130,7 @@ function OrderCard({ order, rid }: { order: Order; rid: string }) {
         ))}
       </ul>
       <div className="space-y-1 text-xs">
-        {prepaid(order)
-          ? <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
-          : <Badge tone="warning"><Banknote className="size-3" aria-hidden="true" /> Cash on delivery</Badge>}
+        <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
         <p className="text-muted">Your earning: <Price kobo={order.restaurant_earning_kobo} className="font-semibold text-text" />
           {split > 0 ? " · sent to your bank account by Paystack" : " · in your weekly payout"}</p>
       </div>

@@ -259,7 +259,6 @@ class GroupScreen extends ConsumerStatefulWidget {
 
 class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingObserver, PaymentReturn<GroupScreen> {
   Timer? _poll;
-  PayMethod _method = PayMethod.card;
   final _voucher = TextEditingController();
   final _checkoutKey = IdempotencyKey('group');
   final _shareKey = IdempotencyKey('share');
@@ -282,10 +281,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   }
 
   @override
-  void paymentChecked() {
-    ref.invalidate(groupProvider(widget.id));
-    ref.invalidate(walletProvider);
-  }
+  void paymentChecked() => ref.invalidate(groupProvider(widget.id));
 
   List<CartLine> _myLines(GroupOrder g, {String? except}) {
     final me = g.members.where((m) => m.me).firstOrNull;
@@ -311,16 +307,10 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   }
 
   Future<void> _pay({required bool rest}) => _act((api) async {
-        final provider = _method.provider;
-        final res = await (rest ? _restKey : _shareKey)
-            .send(provider, (key) => api.payGroupShare(widget.id, key, provider: provider, coverRest: rest));
-        final url = res.payment.authorizationUrl;
-        if (url != null) {
-          // Checked when the customer comes back to the app: there is nothing to check before they have paid.
-          paymentPageOpened(res.payment.reference);
-          await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
-        }
-        ref.invalidate(walletProvider);
+        final res = await (rest ? _restKey : _shareKey).send(widget.id, (key) => api.payGroupShare(widget.id, key, coverRest: rest));
+        // Checked when the customer comes back to the app: there is nothing to check before they have paid.
+        paymentPageOpened(res.payment.reference);
+        await launchUrl(Uri.parse(res.payment.authorizationUrl), mode: LaunchMode.inAppBrowserView);
       });
 
   void _addItems(GroupOrder g) {
@@ -499,12 +489,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
               GroupBillCard(group: g),
               if (g.canPay || g.canCoverRest) ...[
                 const SizedBox(height: 8),
-                PaymentMethodPicker(
-                  totalKobo: g.canPay && g.myShare != null ? g.myShare!.amountKobo : g.remainingKobo,
-                  value: _method,
-                  onChanged: (m) => setState(() => _method = m),
-                  offerCash: false,
-                ),
+                const HowToPay(),
                 if (g.canPay && g.myShare != null)
                   FilledButton(
                     key: const ValueKey('pay-share'),

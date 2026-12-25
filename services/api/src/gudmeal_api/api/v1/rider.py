@@ -14,7 +14,7 @@ from ...domain.order_state import OrderStatus
 from ...errors import IncorrectCode
 from ...security.rbac import require_rider
 from ...services.business import BankInput
-from ...services.rider_kyc import KycDetailsInput, KycUploadInput
+from ...services.rider_kyc import KycInput, KycUploadInput
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 from ..serializers import offer_view, rider_view
 
@@ -38,9 +38,6 @@ class ReasonInput(BaseModel):
 
 class DeliverInput(BaseModel):
     code: str = Field(pattern=r"^\d{4}$")
-    # Required (true) when the order has cash to collect: pay on delivery and/or a package's COD amount.
-    # The amount itself always comes from the server.
-    cash_collected: bool = False
 
 
 class PayoutInput(BaseModel):
@@ -134,9 +131,7 @@ async def deliver(order_id: str, data: DeliverInput, c: Ctr, principal: CurrentP
     key = f"code:{principal.uid}"
     c.rate_limiter.check(key, capacity=5, refill_per_second=0.02)
     try:
-        order = await c.orders.rider_deliver(
-            principal, order_id, data.code, cash_collected=data.cash_collected
-        )
+        order = await c.orders.rider_deliver(principal, order_id, data.code)
     except IncorrectCode:
         raise  # only wrong codes use up the rider's tries
     except Exception:
@@ -154,14 +149,14 @@ async def unassign(order_id: str, data: ReasonInput, c: Ctr, principal: CurrentP
     return {"order_id": order.id, "status": order.status.value}
 
 
-# ---- KYC (docs/adr/0027-rider-kyc.md): what a new rider completes before the team verifies them ----------------
+# ---- one valid ID card (docs/adr/0039-riders-one-id-card.md), which the team checks before the rider may go online
 @router.get("/kyc")
 async def kyc(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.kyc.mine(principal)
 
 
 @router.put("/kyc")
-async def update_kyc(data: KycDetailsInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+async def update_kyc(data: KycInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.kyc.update(principal, data)
 
 

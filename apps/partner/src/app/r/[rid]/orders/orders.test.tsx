@@ -74,6 +74,23 @@ describe("the order board (ADR-0028)", () => {
     await waitFor(() => expect(api.partner.accept).toHaveBeenCalledWith("r-main", "o-K7Q2", 20));
   });
 
+  it("says that the payment is in, and where the money goes, when an order arrives", async () => {
+    board = [];
+    show();
+    await screen.findByText("No active orders");
+    board = [order({
+      status: "submitted_to_restaurant", short_code: "K7Q2",
+      payment: { provider: "paystack", reference: "ref", status: "paid", paid_at: "2026-11-24T10:00:00Z", split_to_business_kobo: 595_000 },
+    })];
+    await qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
+    await waitFor(() => expect(screen.getByRole("status").textContent)
+      .toBe("Payment received for #K7Q2: ₦5,950 is on its way to your bank account (Paystack). Confirm the order to start."));
+
+    board = [...board, order({ status: "submitted_to_restaurant", short_code: "W3KL" })];
+    await qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Payment received for #W3KL. Confirm the order to start."));
+  });
+
   it("says when a scheduled order is wanted", async () => {
     board = [order({ status: "submitted_to_restaurant", scheduled_for: "2099-12-25T12:00:00Z" })]; // never today
     show();
@@ -81,13 +98,14 @@ describe("the order board (ADR-0028)", () => {
     expect(card.getByText(/^For 25 Dec,? 1:00 pm$/i)).toBeTruthy();
   });
 
-  it("marks cash orders and orders paid out weekly", async () => {
-    board = [order({ status: "submitted_to_restaurant", payment: { provider: "cash", reference: null, status: "unpaid", paid_at: null } })];
+  it("marks a paid order whose share comes in the weekly payout", async () => {
+    board = [order({ status: "submitted_to_restaurant" })];
     show();
     const card = within(await screen.findByRole("region", { name: "New" }));
-    expect(card.getByText("Cash on delivery")).toBeTruthy();
+    expect(card.getByText("Payment received")).toBeTruthy();
     expect(card.getByText(/in your weekly payout/)).toBeTruthy();
-    expect(card.queryByText("Payment received")).toBeNull();
+    expect(card.queryByText(/sent to your bank account/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/wallet|pay on delivery|cash on delivery/i);
   });
 
   it("shows the rider coming with their number and minutes away, then who picked the order up", async () => {

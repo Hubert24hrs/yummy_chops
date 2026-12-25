@@ -175,7 +175,6 @@ abstract class PriceBreakdown with _$PriceBreakdown {
     @Default(0) int smallOrderFeeKobo,
     @Default(0) int vatKobo,
     @Default(0) int discountKobo,
-    @Default(0) int codFeeKobo,
     @Default(0) int linehaulFeeKobo,
     @Default(0) int pickupFeeKobo,
     /// Yummy Chops Plus: fees and VAT the member did not pay (informational).
@@ -202,10 +201,6 @@ abstract class Quote with _$Quote {
   }) = _Quote;
   factory Quote.fromJson(Map<String, dynamic> json) => _$QuoteFromJson(json);
 }
-
-/// What a rider may collect for a sender: the most per package (null until known) and what it costs ("1.5% of the
-/// amount, at least ₦100"; empty when it is free, null until known).
-typedef CashCollection = ({int? maxKobo, String? feeText});
 
 /// One item of a quote and the customer's own words for what it may contain.
 @freezed
@@ -255,10 +250,6 @@ abstract class Order with _$Order {
     ParcelDetails? parcel,
     @Default(0) int refundTotalKobo,
     @Default(OrderPayment()) OrderPayment payment,
-    DateTime? cashCollectedAt,
-    // Rider view: cash to take at the door ('cash' = pay on delivery) and the amount (0 when prepaid).
-    String? paymentMethod,
-    @Default(0) int collectCashKobo,
     /// Interstate waybill details (vertical 'waybill').
     WaybillDetails? waybill,
     /// Rider view of a waybill's rider job: 'first_mile' ends with hub staff, 'last_mile' at the door.
@@ -274,7 +265,7 @@ abstract class Order with _$Order {
   factory Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 }
 
-/// How an order is paid: a gateway (paystack, flutterwave…), the wallet, or cash on delivery.
+/// The payment of an order: the gateway behind the payment page (paystack, flutterwave…) and where it stands.
 @freezed
 abstract class OrderPayment with _$OrderPayment {
   const factory OrderPayment({String? provider, String? reference, @Default('unpaid') String status, DateTime? paidAt}) =
@@ -288,8 +279,8 @@ abstract class CheckoutResult with _$CheckoutResult {
     required String orderId,
     @Default('') String status,
     required String reference,
-    /// Null for wallet and pay-on-delivery checkouts: the order is already placed.
-    String? authorizationUrl,
+    /// The secure payment page (card, bank transfer or USSD).
+    required String authorizationUrl,
     required int amountKobo,
     required String provider,
     String? failoverFrom,
@@ -297,15 +288,14 @@ abstract class CheckoutResult with _$CheckoutResult {
   factory CheckoutResult.fromJson(Map<String, dynamic> json) => _$CheckoutResultFromJson(json);
 }
 
-/// One payment covering several orders (`POST /v1/checkouts`). [reference] is null for cash,
-/// [authorizationUrl] is null for wallet and cash.
+/// One payment covering several orders (`POST /v1/checkouts`), made on the payment page at [authorizationUrl].
 @freezed
 abstract class MultiCheckoutResult with _$MultiCheckoutResult {
   const factory MultiCheckoutResult({
     required List<String> orderIds,
     required String provider,
-    String? reference,
-    String? authorizationUrl,
+    required String reference,
+    required String authorizationUrl,
     required int amountKobo,
     @Default('') String paymentStatus,
     @Default([]) List<MultiCheckoutOrder> orders,
@@ -321,82 +311,6 @@ abstract class MultiCheckoutOrder with _$MultiCheckoutOrder {
     @Default(0) int amountKobo,
   }) = _MultiCheckoutOrder;
   factory MultiCheckoutOrder.fromJson(Map<String, dynamic> json) => _$MultiCheckoutOrderFromJson(json);
-}
-
-@freezed
-abstract class PaymentMethodOption with _$PaymentMethodOption {
-  const factory PaymentMethodOption({
-    required String id,
-    required String label,
-    @Default(false) bool available,
-    String? reason,
-    int? balanceKobo,
-    int? shortByKobo,
-  }) = _PaymentMethodOption;
-  factory PaymentMethodOption.fromJson(Map<String, dynamic> json) => _$PaymentMethodOptionFromJson(json);
-}
-
-@freezed
-abstract class PaymentOptions with _$PaymentOptions {
-  const factory PaymentOptions({
-    required String orderId,
-    required int totalKobo,
-    @Default(<PaymentMethodOption>[]) List<PaymentMethodOption> methods,
-  }) = _PaymentOptions;
-  factory PaymentOptions.fromJson(Map<String, dynamic> json) => _$PaymentOptionsFromJson(json);
-}
-
-@freezed
-abstract class WalletTransaction with _$WalletTransaction {
-  const factory WalletTransaction({
-    required String id,
-    required String kind,
-    @Default('') String description,
-    String? reference,
-    String? orderId,
-    required DateTime createdAt,
-    @Default('in') String direction,
-    required int amountKobo,
-  }) = _WalletTransaction;
-  factory WalletTransaction.fromJson(Map<String, dynamic> json) => _$WalletTransactionFromJson(json);
-}
-
-@freezed
-abstract class WalletLimits with _$WalletLimits {
-  const factory WalletLimits({
-    @Default(50000) int minTopupKobo,
-    @Default(10000000) int maxTopupKobo,
-    @Default(30000000) int maxBalanceKobo,
-  }) = _WalletLimits;
-  factory WalletLimits.fromJson(Map<String, dynamic> json) => _$WalletLimitsFromJson(json);
-}
-
-/// Cash-on-delivery money collected for a seller (vendor COD on packages).
-@freezed
-abstract class SellerSummary with _$SellerSummary {
-  const factory SellerSummary({
-    @Default(0) int codBalanceKobo,
-    @Default(0) int pendingPayoutsKobo,
-    @Default(0) int availableKobo,
-    @Default(100000) int minPayoutKobo,
-  }) = _SellerSummary;
-  factory SellerSummary.fromJson(Map<String, dynamic> json) => _$SellerSummaryFromJson(json);
-}
-
-@freezed
-abstract class WalletOverview with _$WalletOverview {
-  const factory WalletOverview({
-    @Default(0) int balanceKobo,
-    @Default(true) bool enabled,
-
-    /// Whether customers can add money (the team opens it); a server that does not say has it open.
-    @Default(true) bool topups,
-    @Default(WalletLimits()) WalletLimits limits,
-    @Default(false) bool refundToWallet,
-    @Default(<WalletTransaction>[]) List<WalletTransaction> transactions,
-    SellerSummary? seller,
-  }) = _WalletOverview;
-  factory WalletOverview.fromJson(Map<String, dynamic> json) => _$WalletOverviewFromJson(json);
 }
 
 // ------------------------------------------------------------------------------------------ waybill
@@ -436,7 +350,6 @@ abstract class WaybillDetails with _$WaybillDetails {
     @Default(1) double weightKg,
     @Default('other') String category,
     @Default('') String description,
-    int? codAmountKobo,
     @Default('') String carrierName,
     String? stage,
     String? etaFrom,
@@ -552,7 +465,6 @@ abstract class PlusMembership with _$PlusMembership {
     required DateTime paidThrough,
     @Default('') String paidThroughText,
     @Default(0) int daysLeft,
-    @Default(true) bool autoRenew,
     @Default(false) bool canRenew,
     @Default(0) int periods,
     @Default(0) int savingsKobo,
@@ -787,15 +699,16 @@ abstract class WhatsAppLinkCode with _$WhatsAppLinkCode {
   factory WhatsAppLinkCode.fromJson(Map<String, dynamic> json) => _$WhatsAppLinkCodeFromJson(json);
 }
 
+/// A payment for Yummy Chops Plus or a share of a group order, made on the payment page at [authorizationUrl].
 @freezed
-abstract class TopUpResult with _$TopUpResult {
-  const factory TopUpResult({
+abstract class StartedPayment with _$StartedPayment {
+  const factory StartedPayment({
     required String reference,
     required String provider,
-    String? authorizationUrl,
+    required String authorizationUrl,
     required int amountKobo,
-  }) = _TopUpResult;
-  factory TopUpResult.fromJson(Map<String, dynamic> json) => _$TopUpResultFromJson(json);
+  }) = _StartedPayment;
+  factory StartedPayment.fromJson(Map<String, dynamic> json) => _$StartedPaymentFromJson(json);
 }
 
 @freezed
@@ -878,7 +791,6 @@ abstract class TripStop with _$TripStop {
     @Default(false) bool ready,
     @Default(false) bool done,
     String? instructions,
-    @Default(0) int cashToCollectKobo,
     double? legKm,
     int? legMinutes,
   }) = _TripStop;
@@ -928,8 +840,6 @@ abstract class Earnings with _$Earnings {
     required int deliveriesCompleted,
     // The generated name would be `earned_last7_days_kobo`; the API sends `earned_last_7_days_kobo`.
     @JsonKey(name: 'earned_last_7_days_kobo') required int earnedLast7DaysKobo,
-    /// Cash collected at the door that the rider still has to hand in (netted off before withdrawals).
-    @Default(0) int cashHeldKobo,
     /// The account withdrawals are paid into; null until the rider has given one.
     RiderBank? bank,
     /// The latest withdrawals, newest first.
@@ -1057,8 +967,6 @@ abstract class ParcelDetails with _$ParcelDetails {
     @Default('other') String category,
     @Default('') String description,
     @Default('lagos') String city,
-    /// Cash the rider collects from the recipient for the sender (vendor cash on delivery).
-    int? codAmountKobo,
   }) = _ParcelDetails;
   factory ParcelDetails.fromJson(Map<String, dynamic> json) => _$ParcelDetailsFromJson(json);
 }

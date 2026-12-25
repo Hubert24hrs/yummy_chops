@@ -9,7 +9,6 @@ void main() {
     final earnings = Earnings.fromJson({
       'balance_kobo': 261190,
       'pending_payouts_kobo': 0,
-      'cash_held_kobo': 0,
       'available_kobo': 261190,
       'deliveries_completed': 1,
       'earned_last_7_days_kobo': 60990,
@@ -27,7 +26,6 @@ void main() {
     final earnings = Earnings.fromJson({
       'balance_kobo': 1000000,
       'pending_payouts_kobo': 200000,
-      'cash_held_kobo': 0,
       'available_kobo': 800000,
       'deliveries_completed': 640,
       'earned_last_7_days_kobo': 350000,

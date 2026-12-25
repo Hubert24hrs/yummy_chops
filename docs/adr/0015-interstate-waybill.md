@@ -1,6 +1,7 @@
 # ADR-0015: Interstate waybill through hubs, rider legs and partner line haul
 
-- **Status:** Accepted (product); the network is **sample data** until real carriers and hubs are signed
+- **Status:** Accepted (product); the network is **sample data** until real carriers and hubs are signed. Paying from the
+  wallet and collecting cash for the sender ended with [ADR-0038](0038-everything-paid-in-the-app.md)
 - **Date:** 2026-11-15
 - **Context owner:** owner's product decisions of 2026-11-15 (see [ROADMAP](../ROADMAP.md)), phase 3
 

@@ -101,7 +101,7 @@ Future<void> _pump(WidgetTester tester, Widget home, {List overrides = const [],
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   final router = GoRouter(routes: [
     GoRoute(path: '/', builder: (_, _) => home),
-    for (final p in ['/discover', '/assistant', '/support', '/partner-with-us', '/ride', '/help', '/track', '/receipts', '/orders', '/wallet', '/plus', '/rewards', '/group', '/sign-in'])
+    for (final p in ['/discover', '/assistant', '/support', '/partner-with-us', '/ride', '/help', '/track', '/receipts', '/orders', '/plus', '/rewards', '/group', '/sign-in'])
       GoRoute(path: p, builder: (_, _) => Scaffold(body: Text('PAGE $p'))),
     GoRoute(path: '/restaurants/:id', builder: (_, s) => Scaffold(body: Text('STORE ${s.pathParameters['id']}'))),
   ]);
@@ -118,6 +118,8 @@ Future<void> _pump(WidgetTester tester, Widget home, {List overrides = const [],
 }
 
 Finder get page => find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+
+final _notAWayToPay = RegExp('wallet|pay on delivery|cash', caseSensitive: false);
 
 void main() {
   test('the nearest delivery area to a GPS position, or none when Yummy Chops is not there', () {
@@ -231,9 +233,7 @@ void main() {
 
   testWidgets('the profile has what the website account page has', (tester) async {
     final api = _Api();
-    await _pump(tester, const ProfileScreen(), api: api, tall: true, overrides: [
-      walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000)),
-    ]);
+    await _pump(tester, const ProfileScreen(), api: api, tall: true);
     for (final tile in ['My receipts', 'Food preferences', 'Track a package', 'Register your business', 'Ride with Yummy Chops', 'FAQ and terms', 'Privacy policy', 'Download my data']) {
       await tester.scrollUntilVisible(find.text(tile), 200, scrollable: page);
       expect(find.text(tile), findsOneWidget, reason: tile);
@@ -256,6 +256,15 @@ void main() {
     await tester.tapAt(const Offset(20, 20));
     await tester.pumpAndSettle();
 
+    // Payments: the one way to pay, and where refunds go.
+    await tester.tap(find.text('Payments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Card, bank transfer or USSD'), findsOneWidget);
+    expect(find.text('They go back the way you paid.'), findsOneWidget);
+    expect(find.textContaining(_notAWayToPay), findsNothing);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+
     // Download my data: everything held, to read and copy.
     await tester.scrollUntilVisible(find.text('Download my data'), 200, scrollable: page);
     await tester.tap(find.text('Download my data'));
@@ -274,6 +283,10 @@ void main() {
     await tester.tap(find.text('How are fees calculated?'));
     await tester.pumpAndSettle();
     expect(find.text('A 4% service fee applies.'), findsOneWidget); // the settings' rates, not rates typed into the app
+    final answers = {for (final (question, answer) in helpFaqs) question: answer};
+    expect(answers['How do I pay?'], startsWith('By card, bank transfer or USSD on a secure payment page.'));
+    expect(answers['Something was missing or wrong'], endsWith('Approved refunds go back the way you paid.'));
+    expect(answers.values.where((a) => a.contains(_notAWayToPay)), isEmpty);
     await tester.scrollUntilVisible(find.text('Terms'), 200, scrollable: page);
     expect(find.text('Privacy'), findsOneWidget);
     expect(find.textContaining('Nigeria Data Protection Act 2023'), findsOneWidget);
@@ -347,9 +360,10 @@ void main() {
     expect(find.text('Application received'), findsOneWidget);
   });
 
-  testWidgets('a rider signs up with the same details as on the website (docs/adr/0027-rider-kyc.md)', (tester) async {
+  testWidgets('a rider signs up with the same details as on the website, then sends one ID card (ADR-0039)', (tester) async {
     final api = _Api();
     await _pump(tester, const RiderApplyScreen(), api: api);
+    expect(find.textContaining('then send a photo of one valid ID card'), findsOneWidget);
     final signUp = find.text('Sign up as a rider');
     await tester.ensureVisible(signUp);
     await tester.tap(signUp);
@@ -377,6 +391,10 @@ void main() {
     });
     expect(find.text("You're signed up"), findsOneWidget);
     expect(find.textContaining('Yummy Chops Rider app'), findsOneWidget);
+    for (final id in ['National ID card or NIN slip', "driver's licence", "voter's card", 'international passport']) {
+      expect(find.textContaining(id), findsOneWidget, reason: id);
+    }
+    expect(find.textContaining(RegExp('guarantor|plate|permit', caseSensitive: false)), findsNothing);
   });
 
   testWidgets('a package is tracked by its number without signing in', (tester) async {

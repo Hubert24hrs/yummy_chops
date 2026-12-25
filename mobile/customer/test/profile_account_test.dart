@@ -110,7 +110,7 @@ Future<void> _pumpProfile(
   _phone(tester);
   final router = GoRouter(routes: [
     GoRoute(path: '/', builder: (_, _) => const ProfileScreen()),
-    for (final p in ['/sign-in', '/orders', '/support', '/wallet', '/receipts', '/plus', '/rewards', '/group', '/track', '/partner-with-us', '/ride', '/help'])
+    for (final p in ['/sign-in', '/orders', '/support', '/receipts', '/plus', '/rewards', '/group', '/track', '/partner-with-us', '/ride', '/help'])
       GoRoute(path: p, builder: (_, _) => Scaffold(body: Text('PAGE $p'))),
   ]);
   await tester.pumpWidget(ProviderScope(
@@ -123,7 +123,6 @@ Future<void> _pumpProfile(
       biometricAuthProvider.overrideWithValue(biometrics ?? FakeBiometrics(available: false)),
       if (location != null) customerLocationProvider.overrideWithValue(location),
       if (lockStore != null) appLockStoreProvider.overrideWithValue(lockStore),
-      walletProvider.overrideWith((ref) async => throw ApiException(500, 'offline', 'offline')),
     ],
     child: MaterialApp.router(theme: buildGudMealTheme(Brightness.light), routerConfig: router),
   ));
@@ -235,6 +234,7 @@ void main() {
       await openDelete(tester);
       expect(find.text('Delete your account?'), findsOneWidget);
       expect(find.textContaining('We keep the record of past orders and payments'), findsOneWidget);
+      expect(find.textContaining('Orders still on the way must be finished first.'), findsOneWidget);
 
       await tester.tap(find.text('Keep my account')); // called off: nothing happens
       await tester.pumpAndSettle();
@@ -285,14 +285,18 @@ void main() {
     testWidgets("shows the API's reason when it refuses, and stays signed in", (tester) async {
       final auth = FakeAuthRepository(_ada);
       final api = _DeletingApi()
-        ..refuse = ApiException(409, 'conflict', 'Your Yummy Chops wallet still has money in it. Please spend it first.');
+        ..refuse = ApiException(
+          409,
+          'conflict',
+          'You have an order that is not finished yet (order GM12AB). Please wait until it is delivered, completed or cancelled, then delete your account.',
+        );
       final agents = _Agents();
       await _pumpProfile(tester, auth, api: api, agents: agents);
       await openDelete(tester);
       await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
       await tester.pumpAndSettle();
       expect(find.text("We couldn't delete your account"), findsOneWidget);
-      expect(find.textContaining('wallet still has money'), findsOneWidget);
+      expect(find.textContaining('an order that is not finished yet (order GM12AB)'), findsOneWidget);
       expect(auth.currentUser?.uid, 'u-ada');
       expect(agents.deletes, 0, reason: 'they keep the account, so they keep their chats with Yummy');
     });

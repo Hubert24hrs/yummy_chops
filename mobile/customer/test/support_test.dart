@@ -27,7 +27,7 @@ class _TicketsApi extends GudMealApi {
           category: 'missing_item',
           description: 'The plantain was missing',
           status: 'resolved',
-          resolution: 'Sorry! We have refunded ₦800 to your wallet.',
+          resolution: 'Sorry! We have refunded ₦800 to your card.',
           createdAt: DateTime.utc(2026, 12, 24, 10),
         ),
         MyTicket(id: 't2', category: 'rider', description: 'Nobody came', status: 'open', createdAt: DateTime.utc(2026, 12, 23, 9)),
@@ -51,7 +51,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Your tickets'), findsOneWidget);
     expect(find.text('The plantain was missing'), findsOneWidget);
-    expect(find.text('Sorry! We have refunded ₦800 to your wallet.'), findsOneWidget);
+    expect(find.text('Sorry! We have refunded ₦800 to your card.'), findsOneWidget);
     expect(find.text('Resolved'), findsOneWidget);
     expect(find.text('Waiting for our team'), findsOneWidget);
   });
@@ -67,6 +67,15 @@ void main() {
     expect(email.enabled, isTrue);
     final whatsapp = tester.widget<ListTile>(find.ancestor(of: find.text('WhatsApp'), matching: find.byType(ListTile)));
     expect(whatsapp.enabled, isFalse);
+  });
+
+  testWidgets('answers how to pay: on the secure payment page', (tester) async {
+    await showSupport(tester, const SupportContacts(email: 'customercare@yummy247.com'));
+    await tester.scrollUntilVisible(find.text('How do I pay?'), 200);
+    await tester.tap(find.text('How do I pay?'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('By card, bank transfer or USSD on a secure payment page. Yummy Chops never sees your card details.'), findsOneWidget);
   });
 
   testWidgets('shows every contact once all three exist', (tester) async {

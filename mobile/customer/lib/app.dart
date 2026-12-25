@@ -29,7 +29,6 @@ import 'features/restaurant/restaurant_screen.dart';
 import 'features/rewards/rewards_screen.dart';
 import 'features/support/support_screen.dart';
 import 'features/vertical/vertical_screen.dart';
-import 'features/wallet/wallet_screen.dart';
 import 'providers.dart';
 import 'shell.dart';
 
@@ -86,7 +85,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                   builder: (_, s) => _gated(OrderScreen(
                     id: s.pathParameters['id']!,
                     paymentReference: s.uri.queryParameters['ref'],
-                    justPaid: s.uri.queryParameters['paid'] == '1',
                     paidTogether: s.uri.queryParameters['many'] == '1',
                   )),
                   routes: [
@@ -125,7 +123,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       // The cart needs no one signed in; checkout uses the guest account when the customer has not saved one.
       GoRoute(path: '/cart', builder: (_, _) => const CartScreen()),
       GoRoute(path: '/checkout', builder: (_, _) => _gated(const CheckoutScreen())),
-      GoRoute(path: '/wallet', builder: (_, _) => _gated(const WalletScreen())),
       GoRoute(path: '/receipts', builder: (_, _) => _gated(const ReceiptsScreen())),
       // Pages the website has too: help centre, package tracking by number, and the two sign-ups.
       GoRoute(path: '/help', builder: (_, _) => const HelpScreen()),

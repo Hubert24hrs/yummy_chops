@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from conftest import LEKKI_ADDRESS, bearer, last_tool_data, tool_call
-from gudmeal_agents.offline import detect_language, parse_budget, parse_deadline, parse_party
+from gudmeal_agents.agents import AGENTS, keyword_route
+from gudmeal_agents.identity import Caller
+from gudmeal_agents.offline import OfflineModels, detect_language, parse_budget, parse_deadline, parse_party
 
 LAGOS = ZoneInfo("Africa/Lagos")
 
@@ -252,39 +256,187 @@ async def test_parcel_quote_and_booking_via_tools(stack):
     assert order["parcel"]["dropoff"]["name"] == "Ngozi" and order["parcel"]["size"] == "medium"
 
 
-async def test_offline_gudy_reads_the_wallet_and_explains_cash_payments(offline_stack):
-    client, api = offline_stack["client"], offline_stack["api"]
-    r = await api.post(
-        "/v1/wallet/topups",
-        json={"amount_kobo": 250_000},
-        headers={**bearer("customer"), "Idempotency-Key": "test-topup-key-1"},
-    )
-    assert r.status_code == 201, r.text
-    await api.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
+# ------------------------------------------------------------------------------------------- how to pay
+HOW_ORDERS_ARE_PAID = {
+    "en": "Orders are paid by card, bank transfer or USSD on a secure payment page. Yummy Chops starts your order as soon "
+    "as the payment is verified.",
+    "pcm": "You go pay for your order with card, bank transfer or USSD for one secure payment page. Once the payment "
+    "land, we go start your order.",
+}
+THE_BUYER_PAYS = {
+    "en": "Ask your buyer to pay you directly: the rider only carries the package. You pay for the delivery by card, bank "
+    "transfer or USSD on a secure payment page.",
+    "pcm": "Make your buyer pay you directly: na only the package rider dey carry. You go pay for the delivery with card, "
+    "bank transfer or USSD for one secure payment page.",
+}
 
-    wallet = await chat(client, "How much is in my wallet?")
-    assert "₦2,500" in wallet["reply"] and "Wallet top-up: +₦2,500" in wallet["reply"]
-    card = next(c for c in wallet["cards"] if c["type"] == "wallet")
-    assert card["balance"] == "₦2,500"
-    topup = await chat(client, "abeg I wan top up my wallet")
-    assert "can't move money" not in topup["reply"] and "no fit move money" in topup["reply"]
 
-    pod = await chat(client, "Can I pay on delivery?")
-    assert "first order" in pod["reply"] and "Pay on delivery" in pod["reply"]
+async def first_step(message: str, agent: str = "customer") -> AIMessage:
+    """What the rule-based mode does with a message: its answer, or the tool it calls first."""
+    model = OfflineModels().for_tools([{"function": {"name": name}} for name in AGENTS[agent].tools])
+    return await model.ainvoke([HumanMessage(content=message)])
 
-    seller = await chat(client, "I sell online. Can the rider collect cash from my buyer?")
-    nav = next(c for c in seller["cards"] if c["type"] == "navigate")
-    assert nav["screen"] == "parcel" and "Collect cash from my buyer" in seller["reply"]
 
-    opened = await chat(client, "open my wallet")
-    assert next(c for c in opened["cards"] if c["type"] == "navigate")["screen"] == "wallet"
+@pytest.mark.parametrize(
+    ("message", "lang"),
+    [
+        ("How can I pay?", "en"),
+        ("What are the payment methods?", "en"),
+        ("Do you take bank transfer?", "en"),
+        ("Send me your account number", "en"),
+        ("Can I pay on delivery?", "en"),
+        ("Do you accept cash?", "en"),
+        ("Can I pay the rider when he gets here?", "en"),
+        ("How much is in my wallet?", "en"),
+        ("open my wallet", "en"),
+        ("How do I top up with 5k?", "en"),
+        ("I haven't paid yet, how do I pay?", "en"),
+        ("Good morning, can I pay with cash?", "en"),
+        ("Can I pay on delivery for a waybill to Abuja?", "en"),
+        ("Abeg I wan top up my wallet", "pcm"),
+        ("Una dey do pay on delivery?", "pcm"),
+        ("How far, una dey collect cash?", "pcm"),
+        ("I fit pay when e reach?", "pcm"),
+        ("How I go pay?", "pcm"),
+        ("Una get POS?", "pcm"),
+        ("Abeg na payment before delivery?", "pcm"),
+    ],
+)
+async def test_offline_gudy_says_how_orders_are_paid(message, lang):
+    for agent in ("customer", "support", "payment", "delivery", "growth"):
+        said = await first_step(message, agent)
+        assert said.content == HOW_ORDERS_ARE_PAID[lang] and not said.tool_calls, agent
+
+
+@pytest.mark.parametrize(
+    ("message", "answer"),
+    [
+        (
+            "Will my refund go to my wallet?",
+            "Refunds go back the way you paid. How fast depends on your bank: it can take up to 10 working days.",
+        ),
+        (
+            "Abeg I fit collect my refund for cash?",
+            "Refund dey go back the way you take pay. E depend on your bank: e fit take up to 10 working days.",
+        ),
+    ],
+)
+async def test_offline_gudy_says_where_a_refund_goes(message, answer):
+    said = await first_step(message)
+    assert said.content == answer and not said.tool_calls
+
+
+@pytest.mark.parametrize(
+    ("message", "tool", "args"),
+    [
+        ("Can the rider collect cash from my buyer?", "open_screen", {"screen": "parcel"}),
+        ("Can the rider collect my money for me?", "open_screen", {"screen": "parcel"}),
+        ("How much do I pay to send a package to Yaba?", "open_screen", {"screen": "parcel"}),
+        ("My customer wants to pay on delivery", "open_screen", {"screen": "parcel"}),
+        ("Send this to Abuja and collect the money from my buyer", "open_screen", {"screen": "parcel"}),
+        ("I sell online, can you deliver for me?", "open_screen", {"screen": "parcel"}),
+        ("Can I pay with my points?", "get_rewards", {}),
+        ("How do I pay for Plus membership?", "get_plus_membership", {}),
+        (
+            "I have 5k cash, find me food for two",
+            "plan_meal_within_budget",
+            {"budget_naira": 5_000, "party_size": 2},
+        ),
+    ],
+)
+async def test_offline_gudy_knows_a_seller_points_plus_and_a_budget_from_how_to_pay(message, tool, args):
+    said = await first_step(message)
+    assert [(c["name"], c["args"]) for c in said.tool_calls] == [(tool, args)]
+
+
+@pytest.mark.parametrize(
+    ("message", "tool"),
+    [
+        ("I paid but my order is not confirmed, can I pay again?", "get_order_status"),
+        ("I was charged twice, can I pay with another card?", "get_order_status"),
+        ("I don pay but una never confirm am, how I go pay again?", "get_order_status"),
+        ("I wan collect my money back", "get_support_contacts"),
+        ("How do I collect my money back? I want a refund", "get_support_contacts"),
+        ("The food never came, I want to collect my money", "get_support_contacts"),
+        ("I want to collect my payment back, the food never came", "get_support_contacts"),
+        ("Where do I enter my account number for the refund?", "get_support_contacts"),
+        ("Which account number do you need for my refund?", "get_support_contacts"),
+    ],
+)
+async def test_offline_gudy_does_not_ask_for_a_second_payment(message, tool):
+    """Paying is not the answer for somebody who has paid already, or who waits for a refund."""
+    agent = keyword_route(message, Caller(uid="c", roles=frozenset({"customer"}))).agent
+    said = await first_step(message, agent)
+    assert [c["name"] for c in said.tool_calls] == [tool]
+
+
+async def test_offline_gudy_answers_questions_about_paying_in_the_chat(offline_stack):
+    client = offline_stack["client"]
+    asked = await chat(client, "Can I pay on delivery?")
+    assert asked["status"] == "completed" and asked["cards"] == []
+    assert asked["reply"] == HOW_ORDERS_ARE_PAID["en"]
+
+    # The money for what is in a package is between the seller and the buyer; the button opens Package Delivery.
+    for message, lang in (
+        ("I sell online. Can the rider collect cash from my buyer?", "en"),
+        ("Abeg make rider collect payment from my customer", "pcm"),
+    ):
+        seller = await chat(client, message)
+        nav = next(c for c in seller["cards"] if c["type"] == "navigate")
+        assert nav["screen"] == "parcel" and seller["reply"] == THE_BUYER_PAYS[lang]
 
     invocations = await offline_stack["store"].recent_invocations()
-    assert "get_wallet" in {i["tool"] for i in invocations}
-    # Yummy has no tool that can move money in or out of a wallet.
-    from gudmeal_agents.tools.registry import FORBIDDEN_ARG_NAMES
+    assert {i["tool"] for i in invocations} == {"open_screen"}
 
-    assert {"amount", "amount_kobo"} <= set(FORBIDDEN_ARG_NAMES)
+
+async def at_the_payment_page(api, key: str) -> tuple[dict, str]:
+    """An order whose customer has opened the payment page, and the number of that payment."""
+    lines = [{"item_id": "sh-spf50", "quantity": 1}]
+    asked = {"restaurant_id": "b-shea-harbour", "lines": lines, "delivery_address": LEKKI_ADDRESS}
+    quote = (await api.post("/v1/quotes", json=asked, headers=bearer("customer"))).json()
+    once = {**bearer("customer"), "Idempotency-Key": f"test-order-{key}"}
+    order = (await api.post("/v1/orders", json={"quote_id": quote["id"]}, headers=once)).json()
+    once = {**bearer("customer"), "Idempotency-Key": f"test-checkout-{key}"}
+    r = await api.post(f"/v1/orders/{order['id']}/checkout", json={}, headers=once)
+    assert r.status_code == 200, r.text
+    return order, r.json()["reference"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I was debited but my order is not confirmed, can I pay again?",
+        "I don pay but una never confirm am, how I go pay again?",
+    ],
+)
+async def test_offline_gudy_checks_the_payment_of_the_new_order_not_an_old_one(offline_stack, message):
+    """They heard "Refunded" about an earlier order, and would have paid once more."""
+    client, api = offline_stack["client"], offline_stack["api"]
+    old, reference = await at_the_payment_page(api, "old-order-1")
+    await api.post(f"/v1/dev/sandbox-checkout/{reference}/complete?outcome=success")
+    await api.post(f"/v1/orders/{old['id']}/cancel", json={}, headers=bearer("customer"))
+    new, reference = await at_the_payment_page(api, "new-order-1")
+
+    waiting = (await chat(client, message))["reply"]
+    assert ("pay again" in waiting) and ("never confirm" in waiting or "not confirmed yet" in waiting)
+    assert old["short_code"] not in waiting
+    # The bank's money has reached the provider, whose message to us got lost: asking Yummy is enough.
+    offline_stack["container"].sandbox.charges[reference].status = "success"
+    confirmed = (await chat(client, message))["reply"]
+    assert "Your payment is confirmed" in confirmed or "Your payment don enter" in confirmed
+    now = (await api.get(f"/v1/orders/{new['id']}", headers=bearer("customer"))).json()
+    assert now["status"] == "submitted_to_restaurant"
+
+
+async def test_offline_gudy_gives_no_hour_for_a_refund(offline_stack):
+    """The hour the food was expected read as the hour the money comes."""
+    client, api = offline_stack["client"], offline_stack["api"]
+    order, reference = await at_the_payment_page(api, "refund-1")
+    await api.post(f"/v1/dev/sandbox-checkout/{reference}/complete?outcome=success")
+    await api.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=bearer("customer"))
+    said = (await chat(client, "Where is my refund?"))["reply"]
+    assert order["short_code"] in said and "up to 10 working days" in said
+    assert "Expected around" not in said
 
 
 async def test_offline_gudy_quotes_waybill_routes_and_tracks_a_waybill(offline_stack):
@@ -397,27 +549,41 @@ async def test_yummy_says_interstate_waybills_are_coming_soon_while_every_route_
         assert [d["to"] for d in open_.data["destinations"]] == ["Abuja"]
 
 
+async def join_plus(api) -> None:
+    r = await api.post(
+        "/v1/plus/subscribe", json={}, headers={**bearer("customer"), "Idempotency-Key": "gudy-plus-1"}
+    )
+    assert r.status_code == 201, r.text
+    reference = r.json()["payment"]["reference"]
+    await api.post(f"/v1/dev/sandbox-checkout/{reference}/complete?outcome=success")
+
+
+async def test_the_model_is_told_that_plus_is_renewed_by_paying_again(stack):
+    await join_plus(stack["api"])
+    stack["models"].steps = [
+        tool_call("get_plus_membership", {}, "call_plus"),
+        lambda msgs: AIMessage(content=json.dumps(last_tool_data(msgs)["data"])),
+    ]
+    told = json.loads((await chat(stack["client"], "will my Plus renew?"))["reply"])
+    assert told["member"] is True and told["price"] == "₦1,500 for 30 days (VAT included)"
+    assert told["can_renew_now"] is False  # the Plus screen takes it in the last week
+    assert "Nothing is charged by itself" in told["note"] and "renew by paying again" in told["note"]
+
+
 async def test_offline_gudy_explains_plus_points_referrals_and_group_orders(offline_stack):
     client, api = offline_stack["client"], offline_stack["api"]
     pitch = await chat(client, "Is Yummy Chops Plus worth it? Am I a member?")
-    assert "Yummy Chops Plus costs ₦1,500 every 30 days (VAT included):" in pitch["reply"]
+    assert "Yummy Chops Plus costs ₦1,500 for 30 days (VAT included)." in pitch["reply"]
+    assert "You pay by card, bank transfer or USSD" in pitch["reply"]
     assert "Free delivery on restaurant and shop orders of ₦3,000 or more" in pitch["reply"]
     assert next(c for c in pitch["cards"] if c["type"] == "plus")["member"] is False
 
-    r = await api.post(
-        "/v1/wallet/topups",
-        json={"amount_kobo": 150_000},
-        headers={**bearer("customer"), "Idempotency-Key": "gudy-plus-1"},
-    )
-    await api.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-    r = await api.post(
-        "/v1/plus/subscribe",
-        json={"provider": "wallet"},
-        headers={**bearer("customer"), "Idempotency-Key": "gudy-plus-2"},
-    )
-    assert r.status_code == 201, r.text
+    await join_plus(api)
     member = await chat(client, "my plus membership")
-    assert "You're a Yummy Chops Plus member until" in member["reply"] and "is on" in member["reply"]
+    assert "You're a Yummy Chops Plus member until" in member["reply"]
+    assert "To renew, you pay again by card, bank transfer or USSD." in member["reply"]
+    pidgin = await chat(client, "abeg I fit renew my plus membership from my wallet?")
+    assert "To renew, you go pay again with card, bank transfer or USSD." in pidgin["reply"]
 
     points = await chat(client, "How many points do I have?")
     assert "You have 0 Yummy points (worth ₦0)" in points["reply"]

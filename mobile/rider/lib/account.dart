@@ -8,7 +8,7 @@ import 'providers.dart';
 /// for the account to be closed, and saying why the location is needed before the phone asks for it.
 Future<void> openPrivacyPolicy(WidgetRef ref) => ref.read(urlOpenerProvider)(privacyPolicyUrl);
 
-/// "Close my account": customer care closes a rider's account by hand, because earnings, cash and the KYC files have to
+/// "Close my account": customer care closes a rider's account by hand, because the earnings and the KYC files have to
 /// be settled first (docs/adr/0035-account-deletion-and-privacy-policy.md). This sends them the request.
 Future<void> closeMyAccount(BuildContext context, WidgetRef ref) async {
   final api = ref.read(apiProvider);
@@ -18,8 +18,9 @@ Future<void> closeMyAccount(BuildContext context, WidgetRef ref) async {
       title: const Text('Close your account?'),
       content: const SingleChildScrollView(
         child: Text(
-          'Customer care will contact you, pay you what you have earned and collect any cash you still hold.\n\n'
-          'Then we erase your details: your name, phone, address, NIN, bank account, photos and guarantors.\n\n'
+          'Customer care will contact you and pay you what you have earned.\n\n'
+          'Then we erase your details: your name, phone, address, bank account and what you sent us to check who you '
+          'are.\n\n'
           'The record of past deliveries and payments stays, because the law requires it.',
         ),
       ),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -42,9 +42,6 @@ from .infra import IdentityAdmin
 from .notices import Notifier
 from .orders import OrderService, refund_meta
 from .rider_kyc import RiderKycService
-
-if TYPE_CHECKING:
-    from .wallet import WalletService
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +124,11 @@ class ProfileService:
         *,
         identity: IdentityAdmin | None = None,
         audit: AuditLog | None = None,
-        wallet: WalletService | None = None,
         notifier: Notifier | None = None,
     ) -> None:
         self.repos = repos
         self.identity = identity
         self.audit = audit
-        self.wallet = wallet
         self.notifier = notifier or Notifier(repos)
 
     async def get(self, principal: Principal) -> CustomerProfile:
@@ -273,11 +268,6 @@ class ProfileService:
             raise Conflict(
                 "You are in a group order that is still open. Leave it or let it finish, then delete your account."
             )
-        if self.wallet is not None and await self.wallet.balance(uid) > 0:
-            raise Conflict(
-                "Your Yummy Chops wallet still has money in it. Please spend it first, or contact "
-                f"{CARE_EMAIL} so we can pay it back to you, then delete your account."
-            )
         pending = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
         if any(a.status in ("submitted", "in_review") for a in pending):
             raise Conflict(
@@ -395,7 +385,7 @@ class RestaurantApplicationInput(BaseModel):
 
 
 class RiderApplicationInput(BaseModel):
-    """Rider sign-up (docs/adr/0027-rider-kyc.md): the KYC follows in the rider app."""
+    """Rider sign-up: the ID card follows in the rider app (docs/adr/0039-riders-one-id-card.md)."""
 
     full_name: str = Field(min_length=2, max_length=80)
     phone: str = Field(min_length=7, max_length=20)  # the rider's WhatsApp number
@@ -445,7 +435,7 @@ class ApplicationService:
             submitted_at=utcnow(),
         )
         if kind == "rider" and self.kyc is not None and isinstance(data, RiderApplicationInput):
-            # The new rider gets the rider app straight away, to do their KYC there (they cannot go online yet).
+            # The new rider gets the rider app straight away, to send their ID card there (they cannot go online yet).
             # Before the application is saved: when this fails they can simply sign up again (it is safe to repeat),
             # instead of being told that they already have an application, with no rider app to use.
             await self.kyc.start(
@@ -484,7 +474,7 @@ class ApplicationService:
             raise InvalidTransition(f"Application already {app.status}")
         entity_id: str | None = None
         if app.type == "rider" and self.kyc is not None:
-            # Riders are verified on their KYC: approving needs it submitted; turning down stops them going online.
+            # Riders are verified on their ID card: approving needs it sent; turning down stops them going online.
             if approve:
                 entity_id = await self.kyc.verify(app.applicant_uid, reviewer_uid=principal.uid, note=reason)
             else:
@@ -780,7 +770,7 @@ class SupportService:
 
     async def request_closure(self, principal: Principal) -> dict[str, Any]:
         """A rider, a shop or someone on the team asks for their account to be closed. They cannot delete it themselves:
-        earnings, cash, payouts and KYC files have to be settled first (ADR-0035). Asking twice makes one ticket."""
+        earnings, payouts and KYC files have to be settled first (ADR-0035). Asking twice makes one ticket."""
         uid = principal.uid
         mine = await self.repos.tickets.find(
             where=[("opened_by", "==", uid), ("category", "==", "account")], limit=50

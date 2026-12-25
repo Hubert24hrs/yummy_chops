@@ -20,7 +20,6 @@ from ..domain.models import (
     RiderStatus,
     Vertical,
 )
-from ..domain.money import format_naira
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.trips import navigation_url, quickest_order
@@ -98,7 +97,6 @@ class DispatchService:
         offer_timeout_seconds: int = 45,
         reoffer_after_seconds: int | None = None,
         config: DispatchConfig | None = None,
-        rider_cash_limit_kobo: int = 5_000_000,
         maps: MapsService | None = None,
     ) -> None:
         self.repos = repos
@@ -111,7 +109,6 @@ class DispatchService:
             REOFFER_AFTER if reoffer_after_seconds is None else timedelta(seconds=reoffer_after_seconds)
         )
         self.cfg = config or DispatchConfig()
-        self.cash_limit = rider_cash_limit_kobo
         self.maps = maps or MapsService(None)
         self._route_refresh = timedelta(seconds=self.maps.live_refresh_seconds)
 
@@ -133,7 +130,7 @@ class DispatchService:
     async def set_availability(self, principal: Principal, online: bool) -> RiderProfile:
         profile = await self.rider_profile(principal)
         if online and profile.status != RiderStatus.ACTIVE:
-            raise PermissionDenied("You can go online once the team has verified your KYC")
+            raise PermissionDenied("You can go online once the team has checked your ID card")
         changes: dict[str, Any] = {"is_online": online}
         if not online and not await self._active_deliveries(profile):
             changes.update(NO_LOCATION)  # with a delivery in progress it goes when that delivery ends
@@ -320,21 +317,16 @@ class DispatchService:
         jobs = [order] + [
             o for o in trip if o.id != order.id and o.rider_id is None and o.status in TRIP_JOINABLE
         ]
-        cash_due = sum(o.cash_to_collect_kobo for o in jobs)
         # Nobody close enough last round (a small fleet, or a pickup far from every rider): look further each time.
         # Found on a phone test: a package picked up in Ajah never reached the only rider, 11.5 km away in Ikate.
         base = self.cfg.max_pickup_radius_km
         farthest = max(base, MAX_PICKUP_RADIUS_KM)
         radius = min(base + RADIUS_STEP_KM * order.dispatch_attempts, farthest)
         cfg = replace(self.cfg, max_pickup_radius_km=radius)
-        best = await self._best_rider(order, riders, cfg=cfg, exclude=excluded, cash_due=cash_due)
+        best = await self._best_rider(order, riders, cfg=cfg, exclude=excluded)
         # Someone with the app running further away goes first: the next rounds look that far.
         asleep = best is None and not await self._best_rider(
-            order,
-            riders,
-            cfg=replace(cfg, max_pickup_radius_km=farthest),
-            exclude=excluded,
-            cash_due=cash_due,
+            order, riders, cfg=replace(cfg, max_pickup_radius_km=farthest), exclude=excluded
         )
         if asleep:
             # Nobody with the app running can take it: ask someone whose phone can still be told.
@@ -343,7 +335,6 @@ class DispatchService:
                 [r for r in riders if self._asleep(r, now)],
                 cfg=replace(cfg, max_location_age_seconds=int(ASLEEP_FOR.total_seconds())),
                 exclude=excluded,
-                cash_due=cash_due,
                 by_notice=True,
             )
         attempt = len(previous) + 1
@@ -384,7 +375,6 @@ class DispatchService:
             distance_to_restaurant_km=best.distance_to_restaurant_km,
             restaurant_name=place,
             job=job,
-            cash_to_collect_kobo=cash_due,
             pickup=near,
             dropoff_area=order.delivery_address.area if order.delivery_address else None,
             payout_kobo=sum(o.settlement.rider_pay_kobo for o in jobs),
@@ -415,8 +405,6 @@ class DispatchService:
         if len(jobs) == 1:
             away = "from where you last were" if asleep else "away"
             words.append(f"{best.distance_to_restaurant_km} km {away}")
-        if cash_due:
-            words.append(f"{format_naira(cash_due)} cash to collect")
         await self.notifier.notify_user(
             best.rider_id,
             "New delivery offer",
@@ -442,12 +430,9 @@ class DispatchService:
         *,
         cfg: DispatchConfig,
         exclude: set[str],
-        cash_due: int,
         by_notice: bool = False,
     ) -> RankedRider | None:
-        """The best of these riders for the job, leaving out those who would carry more cash than they may (the whole
-        trip's) and, with `by_notice`, those whose phone cannot be told."""
-        by_uid = {r.uid: r for r in riders}
+        """The best of these riders for the job, with `by_notice` only those whose phone can be told."""
         for candidate in rank_riders(
             riders,
             restaurant_location=order.restaurant_location,
@@ -456,8 +441,6 @@ class DispatchService:
             cfg=cfg,
             exclude=exclude,
         ):
-            if cash_due and not await self._can_carry(by_uid[candidate.rider_id], cash_due):
-                continue
             if by_notice and not await self.notifier.can_reach(candidate.rider_id, PhoneApp.RIDER):
                 continue
             return candidate
@@ -495,41 +478,12 @@ class DispatchService:
 
         await self.repos.store.run_transaction(fn)
 
-    async def _cash_jobs(self, rider: RiderProfile, *, offers: bool) -> dict[str, Order]:
-        """The orders this rider is going to collect cash for: the deliveries they have (with the rest of a trip they
-        took, which joins as its shops accept) and, with `offers`, those of an offer still open to them."""
-        jobs = {o.id: o for o in await self._active_deliveries(rider)}
-        for in_hand in {o.trip_id: o for o in jobs.values() if o.trip_id}.values():
-            for o in await self.orders.trip_orders(in_hand):
-                if o.rider_id is None and o.status in TRIP_JOINABLE:
-                    jobs[o.id] = o
-        if offers:
-            now = utcnow()
-            open_offers = await self.repos.assignments.find(
-                where=[("rider_id", "==", rider.uid), ("status", "==", AssignmentStatus.OFFERED.value)]
-            )
-            ids = [i for a in open_offers if a.expires_at > now for i in (a.trip_order_ids or [a.order_id])]
-            jobs |= await self.repos.orders.get_many([i for i in ids if i not in jobs])
-        return {i: o for i, o in jobs.items() if o.cash_to_collect_kobo}
-
-    async def _can_carry(self, rider: RiderProfile, cash_due: int) -> bool:
-        """Whether a job with this much cash keeps the rider within what they may carry, counting the cash they hold
-        and the cash they are already going to collect (not only the first: a rider just below the limit could
-        otherwise take any number of cash jobs)."""
-        room = self.cash_limit - rider.cash_held_kobo - cash_due
-        if room < 0:
-            return False
-        jobs = await self._cash_jobs(rider, offers=True)
-        return sum(o.cash_to_collect_kobo for o in jobs.values()) <= room
-
     async def accept_offer(self, principal: Principal, assignment_id: str) -> Order:
         require_rider(principal)
         if not valid_doc_id(assignment_id):
             raise NotFound("Offer not found")
         now = utcnow()
         captured: dict[str, Any] = {}
-        profile = await self.repos.riders.get(principal.uid)
-        cash_jobs = await self._cash_jobs(profile, offers=False) if profile else {}
 
         async def fn(tx: Transaction) -> Order:
             adoc = await tx.get(f"delivery_assignments/{assignment_id}")
@@ -545,7 +499,7 @@ class DispatchService:
             order = Order.model_validate(odoc)
             rider = RiderProfile.model_validate(rdoc)
             if rider.status != RiderStatus.ACTIVE:
-                # Suspended (or KYC turned down) after the offer went out: the same test going online uses.
+                # Suspended (or turned down) after the offer went out: the same test going online uses.
                 raise PermissionDenied(
                     "Your rider account is not active, so you cannot take deliveries. Please contact support."
                 )
@@ -556,28 +510,6 @@ class DispatchService:
             others = [o for o in rider.active_order_ids if o not in assignment.trip_order_ids]
             if len(others) >= self.cfg.max_active_deliveries:
                 raise InvalidTransition("You have reached the maximum number of active deliveries")
-            # The cash limit again: another cash job may have been taken, or cash collected, since this offer.
-            job_ids = {order.id, *assignment.trip_order_ids}
-            job = [order]
-            for i in sorted(job_ids - {order.id}):
-                if (doc := await tx.get(f"orders/{i}")) is not None and not doc.get("rider_id"):
-                    job.append(Order.model_validate(doc))
-            cash_due = sum(o.cash_to_collect_kobo for o in job if o is order or o.status in TRIP_JOINABLE)
-            if cash_due:
-                in_hand = {i: o.cash_to_collect_kobo for i, o in cash_jobs.items() if i not in job_ids}
-                for i in rider.active_order_ids:  # a job taken a moment ago, on another phone or tap
-                    if (
-                        i not in in_hand
-                        and i not in job_ids
-                        and (doc := await tx.get(f"orders/{i}"))
-                        and (o := Order.model_validate(doc)).status in ACTIVE_DELIVERY
-                    ):
-                        in_hand[i] = o.cash_to_collect_kobo
-                if rider.cash_held_kobo + sum(in_hand.values()) + cash_due > self.cash_limit:
-                    raise InvalidTransition(
-                        f"With this delivery you would carry more than {format_naira(self.cash_limit)} in cash. "
-                        "Finish or hand in what you have first."
-                    )
             updates, event = OrderService.build_transition(
                 order,
                 S.RIDER_ASSIGNED,
@@ -786,7 +718,6 @@ class DispatchService:
                     "location": to_doc(dropoff),
                     "phone": (address.contact_phone if address else None) or first.customer_phone,
                     "instructions": address.instructions if address else None,
-                    "cash_to_collect_kobo": sum(o.cash_to_collect_kobo for o in orders),
                     "done": False,
                 }
             )
@@ -933,7 +864,7 @@ class DispatchService:
             else 0.0,
             restaurant_name=order.restaurant_name,
             pickup=order.restaurant_location,
-            dropoff=order.delivery_address.location if order.delivery_address else None,
+            dropoff_area=order.delivery_address.area if order.delivery_address else None,
             payout_kobo=order.settlement.rider_pay_kobo,
             offered_at=now,
             expires_at=now,

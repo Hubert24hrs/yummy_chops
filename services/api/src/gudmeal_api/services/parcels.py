@@ -25,6 +25,14 @@ MAX_SCHEDULE_AHEAD = timedelta(days=7)
 PICKUP_HOURS = (7, 21)  # scheduled pickups between 07:00 and 21:00 Lagos time
 
 
+def refuse_cash_on_delivery(amount_kobo: int | None) -> None:
+    """Riders never handle money (ADR-0038). An app from before that may still ask for it."""
+    if amount_kobo:
+        raise ValidationFailed(
+            "Riders do not collect money from your buyer. Ask your buyer to pay you directly."
+        )
+
+
 def _street(stop: ParcelStop) -> str:
     """The street address without its spacing, punctuation and capitals."""
     return "".join(c for c in stop.line1.casefold() if c.isalnum())
@@ -32,17 +40,9 @@ def _street(stop: ParcelStop) -> str:
 
 class ParcelService:
     def __init__(
-        self,
-        repos: Repositories,
-        *,
-        ttl_seconds: int = 900,
-        maps: MapsService | None = None,
-        rider_cash_limit_kobo: int | None = None,
+        self, repos: Repositories, *, ttl_seconds: int = 900, maps: MapsService | None = None
     ) -> None:
         self.repos = repos
-        self.rider_cash_limit_kobo = (
-            rider_cash_limit_kobo  # cash a rider collects stays within what they may carry
-        )
         self.ttl = timedelta(seconds=ttl_seconds)
         self.maps = maps or MapsService(None)
 
@@ -95,9 +95,7 @@ class ParcelService:
             size=req.size,
             cfg=cfg,
             surge_bps=surge,
-            cod_amount_kobo=req.cod_amount_kobo or None,
             measured_road_km=route.distance_km if route.source == "google" else None,
-            rider_cash_limit_kobo=self.rider_cash_limit_kobo,
         )
         details = ParcelDetails(
             pickup=req.pickup,
@@ -107,11 +105,11 @@ class ParcelService:
             description=req.description.strip(),
             declared_value_kobo=req.declared_value_kobo,
             city=city,
-            cod_amount_kobo=req.cod_amount_kobo or None,
         )
         return result, details, distance, sched, cfg, route
 
     async def create_quote(self, principal: Principal, req: ParcelQuoteRequest) -> ParcelQuote:
+        refuse_cash_on_delivery(req.cod_amount_kobo)
         now = datetime.now(UTC)
         result, details, distance, sched, cfg, route = await self.price(req, now=now)
         measured = route.source == "google"

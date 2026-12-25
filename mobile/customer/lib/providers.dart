@@ -23,7 +23,7 @@ final signedInUidProvider = Provider<String?>((ref) {
 
 final apiProvider = Provider<GudMealApi>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  // A new client for each user: everything read through it (orders, addresses, wallet...) is fetched again for
+  // A new client for each user: everything read through it (orders, addresses, points...) is fetched again for
   // them. When a user leaves, `PerUserScope` in main() also throws away what was kept in memory, the cart included.
   ref.watch(signedInUidProvider);
   // A refused session is checked with Firebase; when it is over, the customer is signed out and told why (AppShell).
@@ -256,25 +256,8 @@ final myTicketsProvider = FutureProvider<List<MyTicket>>(
 );
 final supportContactsProvider = FutureProvider<SupportContacts>((ref) => ref.watch(apiProvider).supportContacts());
 
-/// What a rider may collect for a sender and what that costs, as the server publishes it.
-final cashCollectionProvider = FutureProvider<CashCollection>((ref) => ref.watch(apiProvider).cashCollection());
-
 /// How the fees work, with the rates of now (null: the server did not say).
 final feesTextProvider = FutureProvider<String?>((ref) => ref.watch(apiProvider).feesText());
-
-/// Under the amount field: "Up to ₦50,000. A collection fee (1.5% of the amount, at least ₦100) is added to your booking."
-/// No limit and no rate that is not known yet.
-String cashCollectionHint(CashCollection? cash) {
-  final max = cash?.maxKobo ?? 0, fee = cash?.feeText;
-  final limit = max > 0 ? 'Up to ${formatNaira(max)}. ' : '';
-  if (fee == '') return limit.trim();
-  return '${limit}A collection fee${fee == null ? '' : ' ($fee)'} is added to your booking.';
-}
-
-/// The form's message when the amount is above the limit, otherwise null.
-String? codAboveLimit(int codKobo, int? maxKobo) =>
-    maxKobo != null && maxKobo > 0 && codKobo > maxKobo ? 'A rider can collect at most ${formatNaira(maxKobo)} per package' : null;
-final walletProvider = FutureProvider<WalletOverview>((ref) => ref.watch(apiProvider).wallet());
 
 // ------------------------------------------------------------------------------------------ growth (phase 4)
 final plusProvider = FutureProvider<PlusOverview>((ref) => ref.watch(apiProvider).plus());

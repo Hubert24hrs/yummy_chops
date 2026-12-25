@@ -44,7 +44,7 @@ All money fields are integers in **kobo** and end with `_kobo`.
 | `applications/{id}` | auto | API | owner, staff | restaurant / rider onboarding |
 | `waybill_quotes/{id}` | auto | API | owner (via API) | interstate waybill quote (price, route, expected dates) |
 | `waybill_tracking/{code}` | tracking number | API | API only | maps a public tracking number to its order |
-| `memberships/{uid}` (+ `periods/{payment_id}`) | uid | API | owner (via API) | Yummy Chops Plus: paid-through date, auto-renew, one period per payment |
+| `memberships/{uid}` (+ `periods/{payment_id}`) | uid | API | owner (via API) | Yummy Chops Plus: paid-through date, one period per payment |
 | `loyalty_accounts/{uid}` (+ `entries/{id}`) | uid | API | owner (via API) | Yummy points balance, referral state; append-only entries |
 | `referral_codes/{code}` | code | API | API only | referral code → customer |
 | `group_orders/{id}` · `group_codes/{code}` | auto · code | API | members (via API) | shared cart, members, items, shares; join code → group |

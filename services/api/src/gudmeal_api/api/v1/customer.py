@@ -21,6 +21,7 @@ from ...services.engagement import (
     RiderApplicationInput,
     TicketInput,
 )
+from ...services.payments import GatewayName
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 from ..serializers import order_view, quote_view
 
@@ -46,9 +47,7 @@ def parcel_quote_view(quote: ParcelQuote) -> dict[str, Any]:
 
 
 class CheckoutInput(BaseModel):
-    # None = card/transfer/USSD through the default gateway (with failover); "wallet" pays from the Yummy Chops
-    # wallet; "cash" = pay on delivery (eligibility is checked by the server).
-    provider: Literal["paystack", "flutterwave", "local_sandbox", "wallet", "cash"] | None = None
+    provider: GatewayName | None = None  # None: the default gateway, or the backup when it is down
 
 
 class MultiCheckoutInput(CheckoutInput):
@@ -171,7 +170,7 @@ async def deletion_check(c: Ctr, principal: CurrentPrincipal) -> None:
 @router.delete("/me", dependencies=[Depends(limit("account_delete"))])
 async def delete_account(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
     """Delete the signed-in customer's account (Google Play's account deletion rule; ADR-0035). 409 with a
-    plain-English reason when it cannot be done yet (an unfinished order, money in the wallet, a work role)."""
+    plain-English reason when it cannot be done yet (an unfinished order, a work role)."""
     return await c.profiles.delete_account(principal)
 
 

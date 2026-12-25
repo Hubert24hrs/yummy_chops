@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header
 from fastapi.responses import JSONResponse
@@ -18,6 +18,7 @@ from ...services.group_orders import (
     GroupReadyInput,
     GroupSettingsInput,
 )
+from ...services.payments import GatewayName
 from ...services.rewards import RedeemInput, ReferralInput, voucher_view
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 
@@ -28,12 +29,7 @@ IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 
 # ------------------------------------------------------------------------------------------- Plus
 class SubscribeInput(BaseModel):
-    provider: Literal["wallet", "paystack", "flutterwave", "local_sandbox"] | None = None
-    auto_renew: bool = True  # renew from the Yummy Chops wallet at the end of each period
-
-
-class AutoRenewInput(BaseModel):
-    auto_renew: bool
+    provider: GatewayName | None = None
 
 
 @router.get("/plus")
@@ -46,9 +42,7 @@ async def plus_subscribe(
     data: SubscribeInput, c: Ctr, principal: CurrentPrincipal, idempotency_key: IdemKey = None
 ) -> JSONResponse:
     async def run() -> dict[str, Any]:
-        return await c.membership.subscribe(
-            principal, data.provider, str(idempotency_key), auto_renew=data.auto_renew
-        )
+        return await c.membership.subscribe(principal, data.provider, str(idempotency_key))
 
     return await run_idempotent(
         c,
@@ -58,11 +52,6 @@ async def plus_subscribe(
         fn=run,
         success_status=201,
     )
-
-
-@router.put("/plus/auto-renew")
-async def plus_auto_renew(data: AutoRenewInput, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
-    return await c.membership.set_auto_renew(principal, data.auto_renew)
 
 
 # ------------------------------------------------------------------------------------------- rewards

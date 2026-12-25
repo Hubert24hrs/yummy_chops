@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira } from "@gudmeal/api-client";
+import { formatDateTime } from "@gudmeal/api-client";
 import { Button, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Printer } from "lucide-react";
@@ -62,11 +62,6 @@ function WaybillLabel({ id }: { id: string }) {
         <p className="border-t border-black pt-3 text-sm">
           {size} · {w.weight_kg} kg · {w.category}{w.description ? ` · ${w.description}` : ""}
         </p>
-        {w.cod_amount_kobo ? (
-          <p className="rounded border-2 border-dashed border-black p-2 text-center text-xl font-black">
-            COLLECT {formatNaira(w.cod_amount_kobo)} CASH ON DELIVERY
-          </p>
-        ) : null}
         <p className="text-xs">
           Carrier: {w.carrier_name} · Booked {formatDateTime(o.created_at)} · Order #{o.short_code}
         </p>

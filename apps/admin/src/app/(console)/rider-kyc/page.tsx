@@ -1,12 +1,12 @@
 "use client";
 
-import { formatDateTime, type RiderKyc } from "@gudmeal/api-client";
+import { formatDateTime, type RiderKycReview } from "@gudmeal/api-client";
 import { Badge, Button, Card, EmptyState, ErrorState, Select, Skeleton, Textarea } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useApi } from "@/lib/api";
 
-/** Riders' KYC, checked by hand by the team (docs/adr/0027-rider-kyc.md): verify the rider (the Verified badge; they
+/** Riders' KYC, checked by hand by the team (ADR-0039): one valid ID card. Verify the rider (the Verified badge; they
  * can then go online) or say what they must change. */
 const STATUS_TONE: Record<string, "info" | "success" | "danger" | "progress"> = {
   submitted: "info", verified: "success", needs_changes: "progress", rejected: "danger", draft: "progress",
@@ -32,8 +32,9 @@ export default function RiderKycPage() {
           <option value="">All</option>
         </Select>
       </div>
+      <p className="text-sm text-muted">Each rider sends a photo of one valid ID card. Once you have verified them they can go online.</p>
       {list.isLoading ? <Skeleton className="h-48" /> : list.error ? <ErrorState message={(list.error as Error).message} /> : !list.data?.length ? (
-        <EmptyState title="Nothing to review" body="Riders' KYC appears here when they submit it from the rider app." />
+        <EmptyState title="Nothing to review" body="A rider's ID card appears here when they submit it." />
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">
           {list.data.map((k) => (
@@ -43,7 +44,9 @@ export default function RiderKycPage() {
                 <Badge tone={STATUS_TONE[k.status] ?? "info"}>{STATUS_LABEL[k.status] ?? k.status}</Badge>
               </div>
               <p className="text-sm text-muted">
-                WhatsApp {k.whatsapp_phone || "—"} · NIN {k.nin || "—"} · {k.documents} of 7 photos
+                WhatsApp {k.whatsapp_phone || "—"}
+                {k.id_label ? ` · ${k.id_label}` : ""}
+                {(k.status === "draft" || k.status === "needs_changes") && k.missing > 0 ? ` · ${k.missing} still to do` : ""}
                 {k.submitted_at ? ` · submitted ${formatDateTime(k.submitted_at)}` : ""}
               </p>
               <Button variant="outline" onClick={() => setOpen(open === k.uid ? null : k.uid)}>{open === k.uid ? "Close" : "Review"}</Button>
@@ -61,9 +64,8 @@ function KycReview({ uid, onDone }: { uid: string; onDone: () => void }) {
   const qc = useQueryClient();
   const detail = useQuery({ queryKey: ["rider-kyc", "detail", uid], queryFn: () => api.admin.riderKycDetail(uid) });
   const [note, setNote] = useState("");
-  const [redo, setRedo] = useState<string[]>([]);
   const decide = useMutation({
-    mutationFn: (approve: boolean) => api.admin.decideRiderKyc(uid, { approve, note: note || undefined, changes_needed: approve ? [] : redo }),
+    mutationFn: (approve: boolean) => api.admin.decideRiderKyc(uid, { approve, note: note.trim() || undefined }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["rider-kyc"] });
       onDone();
@@ -71,52 +73,50 @@ function KycReview({ uid, onDone }: { uid: string; onDone: () => void }) {
   });
   if (detail.isLoading) return <Skeleton className="h-64" />;
   if (detail.error || !detail.data) return <ErrorState message={(detail.error as Error)?.message ?? "Not found"} />;
-  const k: RiderKyc = detail.data;
-  const toggle = (item: string) => setRedo((r) => (r.includes(item) ? r.filter((x) => x !== item) : [...r, item]));
+  const k: RiderKycReview = detail.data;
+  const card = k.documents.id_card;
   return (
     <div className="space-y-4 border-t border-border pt-3">
-      <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt className="text-muted">Name</dt><dd className="font-semibold">{k.full_name || "—"}</dd>
         <dt className="text-muted">Email</dt><dd>{k.email || "—"}</dd>
-        <dt className="text-muted">Residential</dt><dd>{k.residential_address || "—"}</dd>
-        <dt className="text-muted">Permanent</dt><dd>{k.permanent_address || "—"}</dd>
-        <dt className="text-muted">NIN</dt><dd className="font-mono">{k.nin || "—"}</dd>
+        <dt className="text-muted">Address</dt><dd>{k.residential_address || "—"}</dd>
+        <dt className="text-muted">ID</dt><dd>{k.id_label ?? "—"}</dd>
       </dl>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={redo.includes("details")} onChange={() => toggle("details")} disabled={k.status !== "submitted"} />
-        Ask to correct the details or NIN
-      </label>
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Guarantors</h3>
-        <ul className="space-y-1 text-sm">
-          {k.guarantors.map((g, i) => (
-            <li key={i}>{i + 1}. <strong>{g.name || "—"}</strong> · {g.phone || "—"} · {g.email || "no email"} · {g.occupation || "—"} · {g.address || "—"}</li>
-          ))}
-        </ul>
-        <label className="mt-1 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={redo.includes("guarantors")} onChange={() => toggle("guarantors")} disabled={k.status !== "submitted"} />
-          Ask to correct the guarantors
-        </label>
+      <div className="space-y-1">
+        <h3 className="text-sm font-semibold">{card.label}</h3>
+        {card.uploaded ? <KycFile uid={uid} kind="id_card" uploadedAt={card.uploaded_at} label={card.label} /> : <p className="text-sm text-muted">Not uploaded</p>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {Object.entries(k.documents).map(([kind, doc]) => (
-          <figure key={kind} className="space-y-1">
-            <figcaption className="text-sm font-semibold">{doc.label}</figcaption>
-            {doc.uploaded ? <KycFile uid={uid} kind={kind} pdf={doc.content_type === "application/pdf"} label={doc.label} /> : <p className="text-sm text-muted">Not uploaded</p>}
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={redo.includes(kind)} onChange={() => toggle(kind)} disabled={k.status !== "submitted"} />
-              Ask to upload again
-            </label>
-          </figure>
-        ))}
-      </div>
+      {k.earlier_documents.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Sent before</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {k.earlier_documents.map((d) => (
+              <figure key={d.kind} className="space-y-1">
+                <figcaption className="text-sm">{d.label}</figcaption>
+                <KycFile uid={uid} kind={d.kind} uploadedAt={d.uploaded_at} label={d.label} pdf={d.content_type === "application/pdf"} />
+              </figure>
+            ))}
+          </div>
+        </div>
+      )}
       {k.review_note && <p className="text-sm text-muted">Last note: {k.review_note}</p>}
       {k.status === "submitted" ? (
         <>
-          <Textarea placeholder="Note to the rider (shown in the rider app when you ask for changes)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="text-sm">
+            <h3 className="font-semibold">Before you verify</h3>
+            <ul className="list-disc pl-5">
+              <li>The photo is clear.</li>
+              <li>The name on the ID is the name above.</li>
+              <li>The ID has not expired.</li>
+            </ul>
+          </div>
+          <Textarea aria-label="Note to the rider" value={note} onChange={(e) => setNote(e.target.value)}
+            placeholder="What must the rider change? For example: the photo is blurred. They see this note." />
           {decide.error && <ErrorState message={(decide.error as Error).message} />}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => decide.mutate(true)} loading={decide.isPending} disabled={redo.length > 0}>Verify rider</Button>
-            <Button variant="outline" onClick={() => decide.mutate(false)} disabled={!note && redo.length === 0}>Ask for changes</Button>
+            <Button onClick={() => decide.mutate(true)} loading={decide.isPending} disabled={!card.uploaded}>Verify rider</Button>
+            <Button variant="outline" onClick={() => decide.mutate(false)} disabled={!note.trim() || decide.isPending}>Ask for a new photo</Button>
           </div>
         </>
       ) : (
@@ -126,10 +126,13 @@ function KycReview({ uid, onDone }: { uid: string; onDone: () => void }) {
   );
 }
 
-/** A KYC photo (or scanned PDF), fetched with the reviewer's sign-in: the files are private. */
-function KycFile({ uid, kind, pdf, label }: { uid: string; kind: string; pdf: boolean; label: string }) {
+/** A KYC photo (or scanned PDF), fetched with the reviewer's sign-in: the files are private. A new photo has a new
+ * upload time, so the one from before is never shown in its place. */
+function KycFile({ uid, kind, uploadedAt, label, pdf = false }: { uid: string; kind: string; uploadedAt: string | null; label: string; pdf?: boolean }) {
   const api = useApi();
-  const blob = useQuery({ queryKey: ["rider-kyc", "file", uid, kind], queryFn: () => api.admin.riderKycDocument(uid, kind), staleTime: Infinity });
+  const blob = useQuery({
+    queryKey: ["rider-kyc", "file", uid, kind, uploadedAt], queryFn: () => api.admin.riderKycDocument(uid, kind), staleTime: Infinity,
+  });
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!blob.data) return;

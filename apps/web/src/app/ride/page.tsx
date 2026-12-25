@@ -4,7 +4,7 @@ import { ApiError } from "@gudmeal/api-client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, Card, Field, Input, Select } from "@gudmeal/ui";
 import { useMutation } from "@tanstack/react-query";
-import { CheckCircle2, FileText } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -12,7 +12,7 @@ import { RequireSavedAccount } from "@/components/save-account";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
-// Rider sign-up (docs/adr/0027-rider-kyc.md). The KYC follows in the Yummy Chops Rider app.
+// Rider sign-up. The KYC follows, on the website or in the Yummy Chops Rider app: one valid ID card (ADR-0039).
 const schema = z.object({
   full_name: z.string().trim().min(2, "Enter your full name").max(80),
   phone: z.string().trim().min(7, "Enter your WhatsApp number").max(20),
@@ -23,8 +23,6 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
-const GUARANTOR_FORM = "/ride/guarantor-form";
-
 export default function RidePage() {
   return (
     <div className="container-page grid gap-10 py-10 lg:grid-cols-2">
@@ -34,18 +32,15 @@ export default function RidePage() {
         <ol className="space-y-3 text-sm">
           <li><strong>1. Sign up</strong> here.</li>
           <li>
-            <strong>2. Complete your KYC</strong> in the Yummy Chops Rider app or <Link href="/ride/kyc" className="font-semibold text-primary hover:underline">here on the website</Link>, signed in with the same account: your
-            permanent address and NIN; photos of your plate number, Hackney permit, rider&apos;s card or licence and
-            your bike; two guarantors, each with a signed guarantor form; and a selfie for the face check.
+            <strong>2. Complete your KYC</strong> in the Yummy Chops Rider app or <Link href="/ride/kyc" className="font-semibold text-primary hover:underline">here on the website</Link>, signed in with the same account: a
+            photo of one valid ID card. That can be your National ID card or NIN slip, driver&apos;s licence,
+            voter&apos;s card or international passport.
           </li>
           <li>
-            <strong>3. We check everything</strong> and you get the <strong>Verified</strong> badge. Then go online and
+            <strong>3. We check your ID</strong> and you get the <strong>Verified</strong> badge. Then go online and
             start delivering.
           </li>
         </ol>
-        <Link href={GUARANTOR_FORM} className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
-          <FileText className="size-4" /> Print the guarantor form
-        </Link>
       </div>
       <RequireSavedAccount note="Your account becomes your Yummy Chops Rider login, so save it with Google or email before you sign up.">
         <RiderForm />
@@ -79,13 +74,10 @@ function RiderForm() {
         <h2 className="font-display text-2xl">You&apos;re signed up</h2>
         <p className="text-sm text-muted">
           Next, your KYC: complete it here, or in the <strong>Yummy Chops Rider</strong> app signed in with this account.
-          It asks for each document and photo in turn; then submit it and we check it.
+          Send a photo of one valid ID card, and we check it.
         </p>
         <Link href="/ride/kyc" className="inline-flex items-center justify-center rounded-xl bg-primary px-5 py-3 font-semibold text-on-primary shadow-sm hover:bg-primary-strong">
           Complete your KYC
-        </Link>
-        <Link href={GUARANTOR_FORM} className="flex items-center justify-center gap-2 text-sm font-semibold text-primary hover:underline">
-          <FileText className="size-4" /> Print the guarantor form
         </Link>
       </Card>
     );
@@ -94,7 +86,7 @@ function RiderForm() {
   return (
     <Card className="p-6">
       <form onSubmit={handleSubmit((v) => submit.mutate(v))} className="grid gap-4" noValidate>
-        <Field label="Full name" htmlFor="fn" error={e.full_name?.message}>
+        <Field label="Full name" htmlFor="fn" hint="As it stands on your ID card" error={e.full_name?.message}>
           <Input id="fn" autoComplete="name" {...register("full_name")} />
         </Field>
         <Field label="WhatsApp phone number" htmlFor="ph" error={e.phone?.message}>

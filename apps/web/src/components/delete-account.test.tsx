@@ -36,9 +36,9 @@ describe("deleting an account", () => {
   });
 
   it("keeps the chats with Yummy when the account cannot be deleted yet, and says why", async () => {
-    api.me.checkAccountDeletion.mockRejectedValueOnce(new ApiError(409, "conflict", "Your Yummy Chops wallet still has money in it."));
+    api.me.checkAccountDeletion.mockRejectedValueOnce(new ApiError(409, "conflict", "You have an order that is not finished yet (order K7Q2M9)."));
     confirm();
-    expect((await screen.findByRole("alert")).textContent).toContain("wallet still has money");
+    expect((await screen.findByRole("alert")).textContent).toContain("an order that is not finished yet");
     expect(calls).toEqual([]);
     expect(agents.deleteAllThreads).not.toHaveBeenCalled();
     expect(signOut).not.toHaveBeenCalled();

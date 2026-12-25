@@ -55,27 +55,12 @@ def account_type(code: str) -> str:
 OWNED_ACCOUNTS = {
     ("liability", "restaurant"),  # owed to a merchant
     ("liability", "rider"),  # owed to a rider (delivery pay)
-    ("liability", "wallet"),  # a customer's Yummy Chops wallet (closed-loop stored value)
-    ("liability", "vendor"),  # cash-on-delivery money collected for a seller
-    ("receivable", "rider_cash"),  # cash a rider collected at the door and still has to hand in
     ("liability", "carrier"),  # owed to a line-haul carrier for interstate waybills
 }
 
 
-def wallet_account(uid: str) -> str:
-    return f"liability:wallet:{uid}"
-
-
-def vendor_account(uid: str) -> str:
-    return f"liability:vendor:{uid}"
-
-
 def rider_account(uid: str) -> str:
     return f"liability:rider:{uid}"
-
-
-def rider_cash_account(uid: str) -> str:
-    return f"receivable:rider_cash:{uid}"
 
 
 def carrier_account(carrier_id: str) -> str:
@@ -152,7 +137,6 @@ def order_completed(order: Order) -> list[Posting]:
         Posting("liability:vat", "credit", b.vat_kobo),
         Posting("revenue:commission", "credit", s.commission_kobo),
         Posting("revenue:service_fee", "credit", b.service_fee_kobo + b.small_order_fee_kobo),
-        Posting("revenue:cod_fee", "credit", b.cod_fee_kobo),
     ]
     if order.rider_id and s.rider_pay_kobo:
         postings.append(Posting(f"liability:rider:{order.rider_id}", "credit", s.rider_pay_kobo))
@@ -174,21 +158,22 @@ def refund_issued(
     stage: Literal["before_completion", "after_completion"],
     liability: Literal["restaurant", "platform"],
     restaurant_id: str,
-    to_wallet_of: str | None = None,
 ) -> list[Posting]:
-    """Refund to the original payment method (cash leaves the provider) or into the customer's wallet."""
+    """Refund the way the customer paid: the money leaves the provider."""
     if stage == "before_completion":
         debit_account = "liability:customer_funds"
     elif liability == "restaurant":
         debit_account = f"liability:restaurant:{restaurant_id}"
     else:
         debit_account = "expense:refunds"
-    credit_account = wallet_account(to_wallet_of) if to_wallet_of else f"cash:{provider}"
-    return [Posting(debit_account, "debit", amount_kobo), Posting(credit_account, "credit", amount_kobo)]
+    return [
+        Posting(debit_account, "debit", amount_kobo),
+        Posting(f"cash:{provider}", "credit", amount_kobo),
+    ]
 
 
 def payout_made(
-    owner_type: Literal["restaurant", "rider", "vendor", "carrier"], owner_id: str, amount_kobo: int
+    owner_type: Literal["restaurant", "rider", "carrier"], owner_id: str, amount_kobo: int
 ) -> list[Posting]:
     return [
         Posting(f"liability:{owner_type}:{owner_id}", "debit", amount_kobo),
@@ -197,9 +182,9 @@ def payout_made(
 
 
 def waybill_completed(order: Order) -> list[Posting]:
-    """Recognise an interstate shipment when it is delivered: all fees (net of VAT and the COD fee) are waybill
-    revenue, and the carrier's share of the line haul becomes an expense owed to the carrier. Riders who did the
-    first and last mile were paid from their own legs (`leg_rider_pay`) when those finished."""
+    """Recognise an interstate shipment when it is delivered: all fees (net of VAT) are waybill revenue, and the
+    carrier's share of the line haul becomes an expense owed to the carrier. Riders who did the first and last mile
+    were paid from their own legs (`leg_rider_pay`) when those finished."""
     if order.waybill is None:
         raise LedgerError("Not a waybill order")
     b, s = order.breakdown, order.settlement
@@ -207,8 +192,7 @@ def waybill_completed(order: Order) -> list[Posting]:
         [
             Posting("liability:customer_funds", "debit", b.total_kobo),
             Posting("liability:vat", "credit", b.vat_kobo),
-            Posting("revenue:cod_fee", "credit", b.cod_fee_kobo),
-            Posting("revenue:waybill", "credit", b.total_kobo - b.vat_kobo - b.cod_fee_kobo),
+            Posting("revenue:waybill", "credit", b.total_kobo - b.vat_kobo),
             Posting("expense:linehaul", "debit", s.carrier_cost_kobo),
             Posting(carrier_account(order.waybill.carrier_id), "credit", s.carrier_cost_kobo),
         ]
@@ -225,68 +209,17 @@ def leg_rider_pay(rider_id: str, amount_kobo: int) -> list[Posting]:
     ]
 
 
-def wallet_topup(provider: str, uid: str, amount_kobo: int) -> list[Posting]:
-    """A customer adds money to their wallet through a payment provider."""
-    return [
-        Posting(f"cash:{provider}", "debit", amount_kobo),
-        Posting(wallet_account(uid), "credit", amount_kobo),
-    ]
-
-
-def wallet_payment(uid: str, amount_kobo: int) -> list[Posting]:
-    """A customer pays for an order from their wallet: stored value becomes funds held for the order."""
-    return [
-        Posting(wallet_account(uid), "debit", amount_kobo),
-        Posting("liability:customer_funds", "credit", amount_kobo),
-    ]
-
-
-def plus_paid(source_account: str, amount_kobo: int, vat_kobo: int) -> list[Posting]:
-    """Yummy Chops Plus paid (price includes VAT) from a gateway (`cash:<provider>`) or a wallet."""
+def plus_paid(provider: str, amount_kobo: int, vat_kobo: int) -> list[Posting]:
+    """Yummy Chops Plus paid (the price includes VAT)."""
     postings = net(
         [
-            Posting(source_account, "debit", amount_kobo),
+            Posting(f"cash:{provider}", "debit", amount_kobo),
             Posting("revenue:plus", "credit", amount_kobo - vat_kobo),
             Posting("liability:vat", "credit", vat_kobo),
         ]
     )
     validate_postings(postings)
     return postings
-
-
-def cash_collected(rider_id: str, amount_kobo: int) -> list[Posting]:
-    """Pay on delivery: the rider took the order total in cash, which they now owe the platform."""
-    return [
-        Posting(rider_cash_account(rider_id), "debit", amount_kobo),
-        Posting("liability:customer_funds", "credit", amount_kobo),
-    ]
-
-
-def cod_collected(rider_id: str, vendor_id: str, amount_kobo: int) -> list[Posting]:
-    """Vendor cash-on-delivery: the rider took the item price from the recipient; it is owed to the seller."""
-    return [
-        Posting(rider_cash_account(rider_id), "debit", amount_kobo),
-        Posting(vendor_account(vendor_id), "credit", amount_kobo),
-    ]
-
-
-def rider_cash_remitted(
-    rider_id: str, amount_kobo: int, method: Literal["bank_transfer", "cash_deposit", "earnings_offset"]
-) -> list[Posting]:
-    """A rider hands in collected cash (paid into the bank) or it is deducted from what we owe them."""
-    debit = rider_account(rider_id) if method == "earnings_offset" else "cash:bank"
-    return [
-        Posting(debit, "debit", amount_kobo),
-        Posting(rider_cash_account(rider_id), "credit", amount_kobo),
-    ]
-
-
-def vendor_to_wallet(uid: str, amount_kobo: int) -> list[Posting]:
-    """A seller moves cash-on-delivery money into their own Yummy Chops wallet (instant, no bank transfer)."""
-    return [
-        Posting(vendor_account(uid), "debit", amount_kobo),
-        Posting(wallet_account(uid), "credit", amount_kobo),
-    ]
 
 
 # ------------------------------------------------------------------------------------------------

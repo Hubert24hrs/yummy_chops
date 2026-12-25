@@ -153,8 +153,8 @@ class TestMoneySplits:
             split_bill({}, 100)
 
     def test_plus_postings_balance(self):
-        validate_postings(plus_paid("cash:paystack", 150_000, 10_465))
-        validate_postings(plus_paid("liability:wallet:cust-1", 150_000, 0))
+        validate_postings(plus_paid("paystack", 150_000, 10_465))
+        assert {p.account for p in plus_paid("paystack", 150_000, 0)} == {"cash:paystack", "revenue:plus"}
 
 
 class TestPointsAndCodes:

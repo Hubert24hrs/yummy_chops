@@ -32,7 +32,9 @@ class PlusConfig(BaseModel):
         default_factory=lambda: ["food", "beauty", "grocery", "pharmacy", "market"], max_length=10
     )
     points_multiplier: int = Field(default=2, ge=1, le=10)  # Yummy points earned by members
-    renew_window_hours: int = Field(default=24, ge=1, le=168)  # wallet auto-renewal starts this early
+    reminder_hours: int = Field(
+        default=72, ge=1, le=168
+    )  # members hear this long before the end that it ends
 
 
 class GrowthConfig(BaseModel):
@@ -67,11 +69,9 @@ class Membership(Model):
     member_since: datetime
     paid_through: datetime
     periods: int = 0
-    auto_renew: bool = True
     last_payment_reference: str | None = None
     last_price_kobo: int = 0
-    reminder_for: datetime | None = None  # the paid_through date a low-balance reminder was sent for
-    cancelled_at: datetime | None = None
+    reminder_for: datetime | None = None  # the paid_through date the member was reminded of
     updated_at: datetime
 
 

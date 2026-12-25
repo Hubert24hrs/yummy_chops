@@ -46,8 +46,8 @@ export default function GrowthPage() {
       {stats.isLoading ? <Skeleton className="h-28" /> : stats.error ? <ErrorState message={(stats.error as Error).message} /> : s && (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat label="Plus members" value={s.plus.active_members.toLocaleString()} hint={`${s.plus.auto_renew_on} renew from their wallet`} />
-            <Stat label="Ending in 7 days" value={s.plus.ending_in_7_days.toLocaleString()} hint="Wallet renewals run daily" />
+            <Stat label="Plus members" value={s.plus.active_members.toLocaleString()} hint="In a period they paid for" />
+            <Stat label="Ending in 7 days" value={s.plus.ending_in_7_days.toLocaleString()} hint="Reminded once, then renew by paying again" />
             <Stat label="Plus revenue" value={formatNaira(s.plus.revenue_kobo)} hint="Net of VAT, since launch" />
             <Stat label="Yummy points outstanding" value={s.rewards.points_outstanding.toLocaleString()}
               hint={`Worth ${formatNaira(s.rewards.points_outstanding_value_kobo)} in future discounts`} />
@@ -82,7 +82,7 @@ export default function GrowthPage() {
             <Field label="Free delivery from subtotal (₦)" htmlFor="pf"><Input id="pf" type="number" value={naira(plus.free_delivery_min_subtotal_kobo)} onChange={(e) => setPlus({ ...plus, free_delivery_min_subtotal_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
             <Field label="Service fee discount (%)" htmlFor="ps"><Input id="ps" type="number" value={plus.service_fee_discount_bps / 100} onChange={(e) => setPlus({ ...plus, service_fee_discount_bps: Math.round(Number(e.target.value) * 100) })} /></Field>
             <Field label="Points multiplier" htmlFor="pm"><Input id="pm" type="number" value={plus.points_multiplier} onChange={(e) => setPlus({ ...plus, points_multiplier: num(e.target.value) })} /></Field>
-            <Field label="Wallet renewal window (hours)" htmlFor="pw"><Input id="pw" type="number" value={plus.renew_window_hours} onChange={(e) => setPlus({ ...plus, renew_window_hours: num(e.target.value) })} /></Field>
+            <Field label="Reminder before the end (hours)" htmlFor="pw"><Input id="pw" type="number" value={plus.reminder_hours} onChange={(e) => setPlus({ ...plus, reminder_hours: num(e.target.value) })} /></Field>
           </div>
           {savePlus.error && <ErrorState message={settingsError(savePlus.error)} />}
           <Button onClick={() => savePlus.mutate(plus)} loading={savePlus.isPending}>Publish pricing v{pricing.data.version + 1}</Button>

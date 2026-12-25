@@ -21,6 +21,10 @@ const helpFaqs = [
         'orders, and VAT on these fees. The total you approve is exactly what you pay.'
   ),
   (
+    'How do I pay?',
+    'By card, bank transfer or USSD on a secure payment page. We send your order once your payment is confirmed.'
+  ),
+  (
     'Is my payment safe?',
     'Payments are processed on a secure page by our payment partners. Yummy Chops never sees your card details and '
         'will never ask for your PIN or OTP.'
@@ -31,9 +35,8 @@ const helpFaqs = [
   ),
   (
     'Something was missing or wrong',
-    'Open the order and tap "Report a problem" within 48 hours. Our team reviews it, answers in Support under Your '
-        'tickets. Approved refunds go back the way you paid, or to your Yummy Chops wallet if you paid from it, paid in '
-        'cash or chose that.'
+    'Open the order and tap "Report a problem" within 48 hours. Our team reviews it and answers in Support under Your '
+        'tickets. Approved refunds go back the way you paid.'
   ),
   (
     'What is the delivery code?',
@@ -88,7 +91,7 @@ class HelpScreen extends ConsumerWidget {
         block(
           'Terms',
           'Orders are prepared by independent partner restaurants and shops. Prices include VAT where applicable. '
-              'Our policies are on our website:',
+              'You pay by card, bank transfer or USSD on a secure payment page. Our policies are on our website:',
         ),
         for (final (title, url) in policyPages)
           ListTile(
@@ -355,7 +358,7 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
   }
 }
 
-/// "Become our rider" (the website's /ride; docs/adr/0027-rider-kyc.md): the sign-up. The KYC follows in the
+/// "Become our rider" (the website's /ride; ADR-0039): the sign-up. The photo of one valid ID card follows in the
 /// Yummy Chops Rider app, or on the website.
 class RiderApplyScreen extends ConsumerStatefulWidget {
   const RiderApplyScreen({super.key});
@@ -423,9 +426,10 @@ class _RiderApplyState extends ConsumerState<RiderApplyScreen> {
       body: _sent
           ? const _Received(
               title: "You're signed up",
-              body: 'Next, your KYC: open the Yummy Chops Rider app and sign in with this account (or go to '
-                  'yummy247.com/ride/kyc). Upload your documents, NIN, two guarantors and a selfie. When the team '
-                  'has checked them you get the Verified badge and can start delivering.',
+              body: 'Next, open the Yummy Chops Rider app and sign in with this account (or go to '
+                  'yummy247.com/ride/kyc). Send a photo of one valid ID card: your National ID card or NIN slip, '
+                  "driver's licence, voter's card or international passport. When the team has checked it you get the "
+                  'Verified badge and can start delivering.',
             )
           : Form(
               key: _form,
@@ -433,9 +437,9 @@ class _RiderApplyState extends ConsumerState<RiderApplyScreen> {
                 Text('Become our rider', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
                 const SizedBox(height: 8),
                 const Text('Flexible hours, clear earnings for every delivery, and withdrawals to your bank. Sign up '
-                    'here, then complete your KYC in the Yummy Chops Rider app.'),
+                    'here, then send a photo of one valid ID card in the Yummy Chops Rider app.'),
                 const SizedBox(height: 16),
-                _Field(_name, 'Full name', validator: (v) => _atLeast(v, 2, 'Enter your full name'), maxLength: 80),
+                _Field(_name, 'Full name', hint: 'As it stands on your ID card', validator: (v) => _atLeast(v, 2, 'Enter your full name'), maxLength: 80),
                 _Field(_phone, 'WhatsApp phone number', keyboard: TextInputType.phone, validator: (v) => _atLeast(v, 7, 'Enter your WhatsApp number'), maxLength: 20),
                 _Field(
                   _email,

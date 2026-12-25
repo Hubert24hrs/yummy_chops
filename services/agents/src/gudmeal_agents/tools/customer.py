@@ -144,19 +144,16 @@ _OVER = frozenset(
 )
 
 
-async def my_order(ctx: ToolContext) -> dict[str, Any] | None:
+async def my_order(ctx: ToolContext, *, says_paid: bool = False) -> dict[str, Any] | None:
     """The order a customer means by "my order": the newest one on its way, else their newest paid one, else the newest.
     Not simply the last one of this chat: they may have ordered in the app since."""
     orders = await ctx.api.get("/v1/orders", limit=20)  # newest first
+    if says_paid:  # an order that still waits for its payment is the one they ask about
+        waiting = next((o for o in orders if o["status"] == "pending_payment"), None)
+        if waiting is not None:
+            return waiting
     paid = [o for o in orders if o["status"] not in _UNPAID]
     return next((o for o in paid if o["status"] not in _OVER), None) or next(iter(paid or orders), None)
-
-
-async def order_to_pay(ctx: ToolContext) -> str | None:
-    """The order still to be paid: the one of this chat while it is unpaid, else the newest unpaid one."""
-    last = ctx.artifacts.get("last_order_id")
-    unpaid = [o["id"] for o in await ctx.api.get("/v1/orders", limit=20) if o["status"] in _UNPAID]
-    return last if last in unpaid or not unpaid else unpaid[0]
 
 
 def parse_deadline(text: str | None, now: datetime) -> datetime | None:
@@ -208,7 +205,9 @@ def order_summary(order: dict[str, Any]) -> dict[str, Any]:
         "total": money("total_kobo"),
         "total_kobo": b["total_kobo"] if b else None,
         "fulfillment": order.get("fulfillment"),
-        "estimated_arrival": lagos_time(order.get("estimated_delivery_at")),
+        "estimated_arrival": None
+        if order["status"] in _OVER
+        else lagos_time(order.get("estimated_delivery_at")),
         "rider": order.get("rider_name"),
     }
 
@@ -306,6 +305,13 @@ class OrderIdArgs(ToolArgs):
 class OptionalOrderArgs(ToolArgs):
     order_id: ToolId | None = Field(
         default=None, description="Omit for the order that is on its way (else the most recent one)"
+    )
+
+
+class OrderStatusArgs(OptionalOrderArgs):
+    says_paid: bool = Field(
+        default=False,
+        description="True when the customer says they paid: then the order still waiting for its payment comes first",
     )
 
 
@@ -767,8 +773,11 @@ async def confirm_order(args: OrderIdArgs, ctx: ToolContext) -> ToolOutput:
     )
 
 
-async def get_order_status(args: OptionalOrderArgs, ctx: ToolContext) -> ToolOutput:
-    order = await ctx.api.get(f"/v1/orders/{args.order_id}") if args.order_id else await my_order(ctx)
+async def get_order_status(args: OrderStatusArgs, ctx: ToolContext) -> ToolOutput:
+    if args.order_id:
+        order = await ctx.api.get(f"/v1/orders/{args.order_id}")
+    else:
+        order = await my_order(ctx, says_paid=args.says_paid)
     if order is None:
         return ToolOutput({"message": "No orders yet"})
     s = order_summary(order)
@@ -894,7 +903,7 @@ async def get_delivery_tracking(args: OptionalOrderArgs, ctx: ToolContext) -> To
             "status": t["status"],
             "rider": t.get("rider_name"),
             "eta_minutes": t.get("eta_minutes"),
-            "estimated_arrival": lagos_time(t.get("estimated_delivery_at")),
+            "estimated_arrival": None if t["status"] in _OVER else lagos_time(t.get("estimated_delivery_at")),
             "has_live_location": bool(t.get("rider_location")),
         }
     )
@@ -975,7 +984,7 @@ def register(reg: ToolRegistry) -> None:
         ToolSpec(
             "get_order_status",
             "Get the live status and ETA of an order (without order_id: the one on its way, else the latest).",
-            OptionalOrderArgs,
+            OrderStatusArgs,
             get_order_status,
             EVERYONE,
         )
@@ -1077,7 +1086,6 @@ __all__ = [
     "lagos_time",
     "naira",
     "order_summary",
-    "order_to_pay",
     "parse_deadline",
     "register",
 ]

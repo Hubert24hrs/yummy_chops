@@ -145,7 +145,6 @@ export default function HubsPage() {
               ...base,
               { key: "r2", header: "Recipient", render: (x) => x.recipient.name },
               { key: "st", header: "Status", render: (x) => <Badge tone="warning">{x.label}</Badge> },
-              { key: "cod", header: "Cash to collect", render: (x) => (x.cod_amount_kobo ? `₦${(x.cod_amount_kobo / 100).toLocaleString("en-NG")}` : "—") },
             ]} />
           </Card>
         </>

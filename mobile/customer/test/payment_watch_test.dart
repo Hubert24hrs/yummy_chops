@@ -41,9 +41,6 @@ class _PayingApi extends GudMealApi {
     orderListReads++;
     return const [];
   }
-
-  @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 0);
 }
 
 class _Page extends PaymentPage {
@@ -83,7 +80,7 @@ class _RepayApi extends _PayingApi {
   bool get paid => second == 'succeeded';
 
   @override
-  Future<CheckoutResult> checkout(String orderId, String idempotencyKey, {String? provider}) async {
+  Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async {
     checkouts.add(orderId);
     return CheckoutResult(
       orderId: orderId, reference: 'YC-2', amountKobo: 500000, provider: 'paystack', authorizationUrl: 'https://checkout.paystack.com/two',
@@ -156,7 +153,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(page.closed, 1);
-    expect(find.text('The payment did not go through. Choose a way to pay to try again.'), findsOneWidget);
+    expect(find.text('The payment did not go through. Please try again.'), findsOneWidget);
     expect(find.text('Payment received'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -194,7 +191,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(page.closed, 0, reason: 'the open page is the new payment');
-    expect(find.text('The payment did not go through. Choose a way to pay to try again.'), findsNothing);
+    expect(find.text('The payment did not go through. Please try again.'), findsNothing);
 
     api.second = 'succeeded';
     await tester.pump(const Duration(seconds: 2));
@@ -210,7 +207,7 @@ void main() {
     await _open(tester, api, page, paidTogether: true);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(find.text('The payment did not go through. Choose a way to pay to try again.'), findsOneWidget);
+    expect(find.text('The payment did not go through. Please try again.'), findsOneWidget);
 
     await tester.tap(find.text('Pay by card, transfer or USSD'));
     await tester.pump();

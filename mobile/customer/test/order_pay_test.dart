@@ -4,14 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/orders/order_screen.dart';
+import 'package:gud_meal_customer/features/orders/payment_watch.dart';
 import 'package:gud_meal_customer/providers.dart';
 
 /// An order whose payment page was closed before paying (found on a phone test: the order sat at
 /// "Awaiting payment" with only a Cancel button).
 class _UnpaidOrderApi extends GudMealApi {
   _UnpaidOrderApi() : super(baseUrl: 'http://fake', token: () async => 't');
-  final checkouts = <String?>[];
+  final checkouts = <String>[];
   final keys = <String>[];
+  final verified = <String>[];
   final cancelled = <String>[];
   var paid = false;
   ApiException? fails;
@@ -27,12 +29,22 @@ class _UnpaidOrderApi extends GudMealApi {
       );
 
   @override
-  Future<CheckoutResult> checkout(String orderId, String idempotencyKey, {String? provider}) async {
-    checkouts.add(provider);
+  Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async {
+    checkouts.add(orderId);
     keys.add(idempotencyKey);
     if (fails != null) throw fails!;
-    if (provider == 'wallet') paid = true;
-    return CheckoutResult(orderId: orderId, reference: 'YC-MZGBBZ-1', amountKobo: 1333000, provider: provider ?? 'local_sandbox');
+    return CheckoutResult(
+      orderId: orderId, reference: 'YC-MZGBBZ-1', amountKobo: 1333000, provider: 'local_sandbox',
+      authorizationUrl: 'https://pay.example.com/YC-MZGBBZ-1',
+    );
+  }
+
+  /// The customer has paid on the page by the time the app asks.
+  @override
+  Future<String> verifyPayment(String reference) async {
+    verified.add(reference);
+    paid = true;
+    return 'succeeded';
   }
 
   @override
@@ -43,9 +55,27 @@ class _UnpaidOrderApi extends GudMealApi {
   }
 }
 
-Future<void> _open(WidgetTester tester, _UnpaidOrderApi api) async {
+/// The payment page, without a browser.
+class _Page extends PaymentPage {
+  final opened = <Uri>[];
+  int closed = 0;
+
+  /// The phone has nothing to open it with.
+  bool broken = false;
+
+  @override
+  Future<void> open(Uri url) async => broken ? throw Exception('no browser') : opened.add(url);
+  @override
+  Future<void> close() async => closed++;
+}
+
+Future<void> _open(WidgetTester tester, _UnpaidOrderApi api, [_Page? page]) async {
   await tester.pumpWidget(ProviderScope(
-    overrides: [authRepositoryProvider.overrideWithValue(FakeAuthRepository()), apiProvider.overrideWithValue(api)],
+    overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuthRepository()),
+      apiProvider.overrideWithValue(api),
+      paymentPageProvider.overrideWithValue(page ?? _Page()),
+    ],
     child: MaterialApp.router(
       theme: buildGudMealTheme(Brightness.light),
       routerConfig: GoRouter(routes: [
@@ -73,6 +103,23 @@ class _ScheduledOrderApi extends _UnpaidOrderApi {
       });
 }
 
+/// An order that was called off: the food is not coming any more.
+class _RefundedOrderApi extends _UnpaidOrderApi {
+  @override
+  Future<Order> order(String id) async => Order.fromJson({
+        'id': id,
+        'short_code': 'REF123',
+        'vertical': 'food',
+        'status': 'refunded',
+        'restaurant_name': 'Ofada Hub',
+        'progress': {'step': -1, 'total_steps': 5, 'label': 'Refunded'},
+        'estimated_delivery_at': '2099-01-08T12:00:00Z',
+        'payment': {'provider': 'local_sandbox', 'status': 'refunded'},
+      });
+}
+
+final _payButton = find.text('Pay by card, transfer or USSD');
+
 void main() {
   testWidgets('a scheduled order says when it is for and can be cancelled while it waits', (tester) async {
     final api = _ScheduledOrderApi();
@@ -90,40 +137,60 @@ void main() {
     await tester.pumpWidget(const SizedBox()); // dispose the screen and its refresh timer
   });
 
+  testWidgets('an order that was called off promises no arrival', (tester) async {
+    await _open(tester, _RefundedOrderApi());
+    expect(find.textContaining('#REF123'), findsOneWidget);
+    expect(find.textContaining('Estimated'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an unpaid order can still be paid from the order screen', (tester) async {
     final api = _UnpaidOrderApi();
-    await tester.pumpWidget(ProviderScope(
-      overrides: [authRepositoryProvider.overrideWithValue(FakeAuthRepository()), apiProvider.overrideWithValue(api)],
-      child: MaterialApp.router(
-        theme: buildGudMealTheme(Brightness.light),
-        routerConfig: GoRouter(routes: [
-          GoRoute(path: '/', builder: (_, _) => const OrderScreen(id: 'o1')),
-          GoRoute(path: '/orders/:id/receipt', builder: (_, s) => Scaffold(body: Text('RECEIPT ${s.pathParameters['id']}'))),
-        ]),
-      ),
-    ));
-    await tester.pumpAndSettle();
+    final page = _Page();
+    await _open(tester, api, page);
     expect(find.textContaining('Finish paying'), findsOneWidget);
-    expect(find.text('Pay by card, transfer or USSD'), findsOneWidget);
+    expect(find.textContaining(RegExp('wallet|pay on delivery|cash', caseSensitive: false)), findsNothing);
 
-    await tester.tap(find.text('Pay from my Yummy Chops wallet'));
+    await tester.tap(_payButton);
     await tester.pumpAndSettle();
-    expect(api.checkouts, ['wallet']);
-    expect(find.textContaining('Finish paying'), findsNothing); // paid: the order goes ahead
+    expect(api.checkouts, ['o1']);
+    expect(page.opened, [Uri.parse('https://pay.example.com/YC-MZGBBZ-1')]);
+    expect(find.textContaining('Finish paying'), findsOneWidget, reason: 'opening the page pays nothing yet');
+
+    await tester.pump(const Duration(seconds: 2)); // the app asks the server about it
+    await tester.pumpAndSettle();
+    expect(api.verified, ['YC-MZGBBZ-1']);
+    expect(page.closed, 1);
+    expect(find.textContaining('Finish paying', skipOffstage: false), findsNothing); // paid: the order goes ahead
     expect(find.text('RECEIPT o1'), findsOneWidget); // and the receipt printer comes up (ADR-0019)
 
     await tester.pumpWidget(const SizedBox()); // dispose the screen and its refresh timer
   });
 
+  testWidgets("a payment page that didn't open: the customer is told, and the button opens it", (tester) async {
+    final page = _Page()..broken = true;
+    await _open(tester, _UnpaidOrderApi(), page);
+    await tester.tap(_payButton);
+    await tester.pumpAndSettle();
+    expect(find.text("The payment page didn't open. Please try again."), findsOneWidget);
+
+    page.broken = false;
+    await tester.tap(_payButton);
+    await tester.pumpAndSettle();
+    expect(page.opened, hasLength(1));
+    expect(find.text("The payment page didn't open. Please try again."), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('paying again after a lost connection is the same payment, not a second one', (tester) async {
     final api = _UnpaidOrderApi()..fails = ApiException(0, 'network_error', "We couldn't reach Yummy Chops.");
     await _open(tester, api);
-    await tester.tap(find.text('Pay from my Yummy Chops wallet'));
+    await tester.tap(_payButton);
     await tester.pumpAndSettle();
     expect(find.text("We couldn't reach Yummy Chops."), findsOneWidget);
 
     api.fails = null;
-    await tester.tap(find.text('Pay from my Yummy Chops wallet'));
+    await tester.tap(_payButton);
     await tester.pumpAndSettle();
     expect(api.keys, hasLength(2));
     expect(api.keys[1], api.keys[0]); // the server carries out a key only once

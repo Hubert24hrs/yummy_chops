@@ -49,7 +49,7 @@ function mayNotHaveAnswered(error: unknown): boolean {
  * - another body, or the same body after the API answered (done, or refused with a 4xx), gets a new key, so a
  *   corrected request is a new request and a refusal is not repeated for ever.
  *
- * `const send = idempotentCalls("topup"); await send({ kobo }, (key) => api.wallet.topUp(kobo, key));`
+ * `const send = idempotentCalls("redeem"); await send({ points }, (key) => api.rewards.redeem(points, key));`
  */
 export function idempotentCalls(prefix = "gm") {
   let pending: { body: string; key: string } | null = null;
@@ -206,11 +206,10 @@ export function createApi(opts: ClientOptions) {
       quote: (req: T.QuoteRequest) => post<T.Quote>("/v1/quotes", req),
       create: (quoteId: string, key: string, channel: "web" | "app" = "web", contact_phone?: string) =>
         post<T.Order>("/v1/orders", { quote_id: quoteId, channel, contact_phone }, key),
-      checkout: (orderId: string, key: string, provider?: string) =>
-        post<T.CheckoutResult>(`/v1/orders/${orderId}/checkout`, provider ? { provider } : {}, key),
+      /** Starts the payment of an order: the customer pays on the secure page the answer names. */
+      checkout: (orderId: string, key: string) => post<T.CheckoutResult>(`/v1/orders/${orderId}/checkout`, {}, key),
       /** One payment for several orders (a cart with items from several shops: one order per shop). */
-      checkoutMany: (orderIds: string[], key: string, provider?: string) =>
-        post<T.MultiCheckoutResult>("/v1/checkouts", provider ? { order_ids: orderIds, provider } : { order_ids: orderIds }, key),
+      checkoutMany: (orderIds: string[], key: string) => post<T.MultiCheckoutResult>("/v1/checkouts", { order_ids: orderIds }, key),
       list: (limit = 20) => get<T.Order[]>("/v1/orders", { limit }),
       get: (id: string) => get<T.Order>(`/v1/orders/${id}`),
       /** The receipt of a paid order; 409 `order_not_paid` until it is paid. */
@@ -243,28 +242,11 @@ export function createApi(opts: ClientOptions) {
     },
     payments: {
       verify: (reference: string) => post<T.PaymentView>("/v1/payments/verify", { reference }),
-      options: (orderId: string) => get<T.PaymentOptions>(`/v1/orders/${orderId}/payment-options`),
-    },
-    wallet: {
-      get: () => get<T.WalletOverview>("/v1/wallet"),
-      transactions: (limit = 50) => get<T.WalletTransaction[]>("/v1/wallet/transactions", { limit }),
-      topUp: (amount_kobo: number, key: string, provider?: string) =>
-        post<T.TopUpResult>("/v1/wallet/topups", provider ? { amount_kobo, provider } : { amount_kobo }, key),
-      setRefundToWallet: (refund_to_wallet: boolean) =>
-        put<{ refund_to_wallet: boolean }>("/v1/wallet/settings", { refund_to_wallet }),
-    },
-    seller: {
-      balance: () => get<T.SellerOverview>("/v1/seller/balance"),
-      requestPayout: (body: { amount_kobo: number; bank_name: string; account_number: string; account_name: string }, key: string) =>
-        post<T.SellerPayout>("/v1/seller/payouts", body, key),
-      moveToWallet: (amount_kobo: number, key: string) =>
-        post<{ transaction_id: string; moved: boolean; wallet_balance_kobo: number }>("/v1/seller/move-to-wallet", { amount_kobo }, key),
     },
     plus: {
       get: () => get<T.PlusOverview>("/v1/plus"),
-      subscribe: (key: string, provider?: string, auto_renew = true) =>
-        post<T.PlusSubscribeResult>("/v1/plus/subscribe", provider ? { provider, auto_renew } : { auto_renew }, key),
-      setAutoRenew: (auto_renew: boolean) => put<T.PlusOverview>("/v1/plus/auto-renew", { auto_renew }),
+      /** Starts the payment of one period, to join or to renew; the membership starts when it is paid. */
+      subscribe: (key: string) => post<T.PlusSubscribeResult>("/v1/plus/subscribe", {}, key),
     },
     rewards: {
       get: () => get<T.RewardsOverview>("/v1/rewards"),
@@ -289,7 +271,7 @@ export function createApi(opts: ClientOptions) {
         del<T.GroupOrder | { left: true }>(`/v1/group-orders/${id}/members/${uid}`),
       checkout: (id: string, key: string, body: { voucher_code?: string; contact_phone?: string; channel?: "web" | "app" } = {}) =>
         post<T.GroupOrder>(`/v1/group-orders/${id}/checkout`, { channel: "web", ...body }, key),
-      pay: (id: string, key: string, body: { provider?: string; cover_rest?: boolean } = {}) =>
+      pay: (id: string, key: string, body: { cover_rest?: boolean } = {}) =>
         post<T.GroupPayResult>(`/v1/group-orders/${id}/pay`, body, key),
       cancel: (id: string) => post<T.GroupOrder>(`/v1/group-orders/${id}/cancel`),
     },
@@ -313,14 +295,13 @@ export function createApi(opts: ClientOptions) {
       rider: (body: Record<string, unknown>) => post<T.Application>("/v1/applications/rider", body),
       mine: () => get<T.Application[]>("/v1/applications/mine"),
     },
-    /** A rider's own KYC (docs/adr/0027-rider-kyc.md): the same steps as in the rider app. */
+    /** A rider's own KYC (ADR-0039): the kind of ID and one photo of it, the same as in the rider app. */
     riderKyc: {
       get: () => get<T.RiderKyc>("/v1/rider/kyc"),
-      update: (details: { permanent_address?: string; nin?: string; guarantors?: T.RiderKycGuarantor[] }) =>
-        put<T.RiderKyc>("/v1/rider/kyc", details),
-      /** `data` is the file as base64 or a data: URL (at most 5 MB); the API checks what it really is. */
-      upload: (kind: string, data: string) => post<T.RiderKyc>(`/v1/rider/kyc/documents/${kind}`, { data }),
-      document: (kind: string) => file(`/v1/rider/kyc/documents/${kind}`),
+      update: (details: { id_type: T.RiderIdType }) => put<T.RiderKyc>("/v1/rider/kyc", details),
+      /** The photo of the ID: `data` is base64 or a data: URL (at most 5 MB); the API checks what it really is. */
+      upload: (data: string) => post<T.RiderKyc>("/v1/rider/kyc/documents/id_card", { data }),
+      document: () => file("/v1/rider/kyc/documents/id_card"),
       submit: () => post<T.RiderKyc>("/v1/rider/kyc/submit"),
     },
     partner: {
@@ -372,12 +353,13 @@ export function createApi(opts: ClientOptions) {
       assignRider: (id: string, rider_uid: string, reason: string) => post<T.Order>(`/v1/admin/orders/${id}/assign-rider`, { rider_uid, reason }),
       applications: (status?: string) => get<T.Application[]>("/v1/admin/applications", { status }),
       decideApplication: (id: string, approve: boolean, reason?: string) => post<T.Application>(`/v1/admin/applications/${id}/decision`, { approve, reason }),
-      /** Riders' KYC, checked by hand by the team (docs/adr/0027-rider-kyc.md). */
+      /** Riders' KYC, checked by hand by the team (ADR-0039). */
       riderKyc: (status?: string) => get<T.RiderKycSummary[]>("/v1/admin/rider-kyc", { status }),
-      riderKycDetail: (uid: string) => get<T.RiderKyc>(`/v1/admin/rider-kyc/${uid}`),
+      riderKycDetail: (uid: string) => get<T.RiderKycReview>(`/v1/admin/rider-kyc/${uid}`),
       riderKycDocument: (uid: string, kind: string) => file(`/v1/admin/rider-kyc/${uid}/documents/${kind}`),
-      decideRiderKyc: (uid: string, body: { approve: boolean; note?: string; changes_needed?: string[] }) =>
-        post<T.RiderKyc>(`/v1/admin/rider-kyc/${uid}/decision`, body),
+      /** Without approval the note is required: it tells the rider what to change. */
+      decideRiderKyc: (uid: string, body: { approve: boolean; note?: string }) =>
+        post<T.RiderKycReview>(`/v1/admin/rider-kyc/${uid}/decision`, body),
       restaurants: () => get<T.Restaurant[]>("/v1/admin/restaurants"),
       /** The commission agreed with one shop, in all its branches; null: the one in the price settings. */
       setCommission: (id: string, commission_bps: number | null, reason: string) =>
@@ -401,17 +383,6 @@ export function createApi(opts: ClientOptions) {
       markSettlementPaid: (id: string, bank_reference: string) => post(`/v1/admin/settlements/${id}/paid`, { bank_reference }),
       payouts: (status?: string) => get<T.RiderPayout[]>("/v1/admin/payouts", { status }),
       decidePayout: (id: string, approve: boolean, bank_reference?: string) => post(`/v1/admin/payouts/${id}/decision`, { approve, bank_reference }),
-      cash: () => get<T.CashOverview>("/v1/admin/cash"),
-      recordRemittance: (
-        uid: string,
-        body: { amount_kobo: number; method: "bank_transfer" | "cash_deposit" | "earnings_offset"; reference?: string; note?: string },
-        key: string,
-      ) => post<{ transaction_id: string; recorded: boolean; cash_held_kobo: number }>(`/v1/admin/riders/${uid}/cash-remittances`, body, key),
-      sellerPayouts: (status?: string) => get<T.SellerPayout[]>("/v1/admin/seller-payouts", { status }),
-      decideSellerPayout: (id: string, approve: boolean, bank_reference?: string, note?: string) =>
-        post<T.SellerPayout>(`/v1/admin/seller-payouts/${id}/decision`, { approve, bank_reference, note }),
-      setPayOnDelivery: (uid: string, blocked: boolean, reason: string) =>
-        put<{ uid: string; pay_on_delivery_blocked: boolean }>(`/v1/admin/customers/${uid}/pay-on-delivery`, { blocked, reason }),
       hubs: () => get<T.WaybillHub[]>("/v1/admin/hubs"),
       hubBoard: (hubId: string) => get<T.HubBoard>(`/v1/admin/hubs/${hubId}/board`),
       receiveWaybill: (hub_id: string, tracking_code: string) => post<T.HubItem>("/v1/admin/waybills/receive", { hub_id, tracking_code }),
@@ -420,6 +391,8 @@ export function createApi(opts: ClientOptions) {
       arriveWaybill: (hub_id: string, tracking_code: string) => post<T.HubItem>("/v1/admin/waybills/arrive", { hub_id, tracking_code }),
       collectWaybill: (hub_id: string, tracking_code: string, code: string) =>
         post<T.HubItem>("/v1/admin/waybills/collect", { hub_id, tracking_code, code }),
+      /** What the transport companies are owed for the waybills they carried. */
+      carrierBalances: () => get<T.CarrierBalances>("/v1/admin/carriers/balances"),
       carrierPayout: (carrierId: string, amount_kobo: number, bank_reference: string, key: string) =>
         post<{ transaction_id: string; recorded: boolean; owed_kobo: number }>(`/v1/admin/carriers/${carrierId}/payouts`, { amount_kobo, bank_reference }, key),
       growth: () => get<T.GrowthStats>("/v1/admin/growth"),

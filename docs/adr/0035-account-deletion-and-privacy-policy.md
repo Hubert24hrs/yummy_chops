@@ -1,6 +1,7 @@
 # ADR-0035: Account deletion and the privacy policy
 
-- **Status:** Accepted
+- **Status:** Accepted. There is no wallet that could hold an account back since
+  [ADR-0038](0038-everything-paid-in-the-app.md)
 - **Date:** 2026-12-11
 - **Context owner:** the owner, preparing the customer and rider apps for Google Play.
 

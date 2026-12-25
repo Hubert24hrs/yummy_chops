@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -9,11 +10,9 @@ import 'package:gud_meal_customer/features/orders/orders_screen.dart';
 import 'package:gud_meal_customer/features/parcel/parcel_screen.dart';
 import 'package:gud_meal_customer/features/parcel/waybill_screen.dart';
 import 'package:gud_meal_customer/features/vertical/vertical_screen.dart';
-import 'package:gud_meal_customer/features/wallet/wallet_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:gud_meal_customer/ui/components.dart';
 import 'package:gud_meal_customer/ui/gudy.dart';
-import 'package:gud_meal_customer/ui/payment_picker.dart';
 import 'package:gud_meal_customer/widgets.dart' show RestaurantTile;
 
 const ada = GmUser(uid: 'u1', name: 'Ada Obi', email: 'ada@example.com');
@@ -23,11 +22,13 @@ const jollof = RestaurantCard(
 );
 const shea = RestaurantCard(id: 'b-shea', vertical: 'beauty', name: 'Shea Harbour Skin Bar', cuisines: ['Skincare'], rating: 4.8, isOpen: true, deliveryFeeKobo: 80000);
 
-/// Fake API: records parcel quotes; never touches the network.
+/// Fake API: records parcel quotes and payments; never touches the network.
 class FakeApi extends GudMealApi {
   FakeApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
   final parcelRequests = <(ParcelStop, ParcelStop, String)>[];
-  final codRequests = <int?>[];
+
+  /// The orders a payment was started for.
+  final checkouts = <String>[];
 
   @override
   Future<ParcelQuote> parcelQuote({
@@ -37,17 +38,12 @@ class FakeApi extends GudMealApi {
     required String category,
     String description = '',
     DateTime? scheduledFor,
-    int? codAmountKobo,
   }) async {
     parcelRequests.add((pickup, dropoff, size));
-    codRequests.add(codAmountKobo);
-    final cod = codAmountKobo != null;
     return ParcelQuote(
       id: 'pq1',
-      details: ParcelDetails(pickup: pickup, dropoff: dropoff, size: size, category: category, codAmountKobo: codAmountKobo),
-      breakdown: cod
-          ? const PriceBreakdown(subtotalKobo: 0, deliveryFeeKobo: 200000, serviceFeeKobo: 10000, codFeeKobo: 38000, vatKobo: 18600, totalKobo: 266600)
-          : const PriceBreakdown(subtotalKobo: 0, deliveryFeeKobo: 200000, serviceFeeKobo: 10000, vatKobo: 15750, totalKobo: 225750),
+      details: ParcelDetails(pickup: pickup, dropoff: dropoff, size: size, category: category),
+      breakdown: const PriceBreakdown(subtotalKobo: 0, deliveryFeeKobo: 200000, serviceFeeKobo: 10000, vatKobo: 15750, totalKobo: 225750),
       distanceKm: 5.2,
       etaMinutes: 48,
       estimatedDeliveryAt: DateTime.utc(2026, 11, 16, 13, 30),
@@ -56,20 +52,24 @@ class FakeApi extends GudMealApi {
   }
 
   @override
-  Future<List<PlaceArea>> areas({String? city}) async => const [];
+  Future<Order> createParcel(String quoteId, String idempotencyKey) async => Order(id: 'order-$quoteId', shortCode: 'PKG123', status: 'draft', restaurantName: 'x');
 
-  /// As the server publishes it: what a rider may carry (₦50,000), below the ₦100,000 package limit.
   @override
-  Future<CashCollection> cashCollection() async => (maxKobo: 5000000, feeText: '2% of the amount');
+  Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async {
+    checkouts.add(orderId);
+    return CheckoutResult(
+      orderId: orderId, reference: 'YC-PKG123-1', amountKobo: 225750, provider: 'paystack', authorizationUrl: 'https://pay.example.com/$orderId',
+    );
+  }
+
+  @override
+  Future<List<PlaceArea>> areas({String? city}) async => const [];
 
   /// Whether interstate routes can be booked, as `/v1/config/public` says (`waybills.bookable`).
   bool? waybillsOpen = true;
 
   @override
   Future<bool?> waybillsBookable() async => waybillsOpen;
-
-  @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 500000);
 
   final waybillRequests = <(String, String, String, String, WaybillParty)>[];
 
@@ -116,7 +116,6 @@ class FakeApi extends GudMealApi {
     required double weightKg,
     required String category,
     String description = '',
-    int? codAmountKobo,
   }) async {
     waybillRequests.add((originCity, destinationCity, firstMile, lastMile, recipient));
     return WaybillQuote(
@@ -134,14 +133,25 @@ class FakeApi extends GudMealApi {
       expiresAt: DateTime.utc(2026, 11, 16, 12, 45),
     );
   }
+
+  @override
+  Future<Order> bookWaybill(String quoteId, String idempotencyKey) async => Order(id: 'order-$quoteId', shortCode: 'WAY123', status: 'draft', restaurantName: 'x');
 }
 
-const _wallet = WalletOverview(
-  balanceKobo: 1250000,
-  refundToWallet: true,
-  transactions: [],
-  seller: SellerSummary(codBalanceKobo: 2500000, availableKobo: 2500000),
-);
+/// The pages opened in the browser over the app, without a browser.
+List<Object?> _openedPages(WidgetTester tester) {
+  const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+  final opened = <Object?>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (call) async {
+    opened.add((call.arguments as Map)['url']);
+    return true;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
+  return opened;
+}
+
+final _howToPay = find.text('Card, bank transfer or USSD on a secure payment page');
+final _notAWayToPay = find.textContaining(RegExp('wallet|pay on delivery|cash', caseSensitive: false));
 
 /// Pumps [home] inside a router with stub destinations, so taps that navigate can be asserted.
 Future<void> pumpRouted(WidgetTester tester, Widget home, {List overrides = const [], GmUser? user = ada}) async {
@@ -155,6 +165,7 @@ Future<void> pumpRouted(WidgetTester tester, Widget home, {List overrides = cons
     for (final p in ['/food', '/beauty', '/send', '/assistant', '/checkout', '/sign-in'])
       GoRoute(path: p, builder: (_, _) => Scaffold(body: Text('PAGE $p'))),
     GoRoute(path: '/restaurants/:id', builder: (_, s) => Scaffold(body: Text('STORE ${s.pathParameters['id']}'))),
+    GoRoute(path: '/orders/:id', builder: (_, s) => Scaffold(body: Text('ORDER ${s.uri}'))),
   ]);
   await tester.pumpWidget(ProviderScope(
     overrides: [authRepositoryProvider.overrideWithValue(FakeAuthRepository(user)), ...overrides],
@@ -310,7 +321,8 @@ void main() {
     expect(find.text('Package Delivery: ₦2,257.50'), findsOneWidget);
   });
 
-  testWidgets('package delivery validates the form, then shows the exact price before booking', (tester) async {
+  testWidgets('package delivery validates the form, shows the exact price, then books and opens the payment page', (tester) async {
+    final opened = _openedPages(tester);
     final api = FakeApi();
     await pumpRouted(tester, const ParcelScreen(), overrides: [apiProvider.overrideWithValue(api)]);
     await tester.tap(find.byKey(const ValueKey('parcel-primary')));
@@ -341,116 +353,14 @@ void main() {
     expect(size, 'medium');
     expect(find.text('Book & pay ₦2,257.50'), findsOneWidget);
     expect(find.text('₦2,000'), findsOneWidget);
-  });
+    expect(_howToPay, findsOneWidget);
+    expect(_notAWayToPay, findsNothing);
 
-  testWidgets('package delivery can collect cash from the buyer and shows the collection fee', (tester) async {
-    final api = FakeApi();
-    await pumpRouted(tester, const ParcelScreen(), overrides: [apiProvider.overrideWithValue(api)]);
-    Future<void> type(String label, String text, {int index = 0}) async {
-      await tester.enterText(find.widgetWithText(TextField, label).at(index), text);
-    }
-
-    await type('Street address and landmark', '5 Bisola Durosinmi-Etti Drive');
-    await type('Sender phone', '+2348011111111');
-    await tester.tap(find.byType(DropdownButtonFormField<Area>).last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Yaba, Lagos').last);
-    await tester.pumpAndSettle();
-    await type('Street address and landmark', '4 Herbert Macaulay Way', index: 1);
-    await type('Recipient name', 'Ngozi');
-    await type('Recipient phone', '+2348055555555');
-    final cod = find.byKey(const ValueKey('cod-switch'));
-    // Scroll past the switch so it sits clear of the fixed bottom button.
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('interstate-link')), 200, scrollable: find.byType(Scrollable).first);
-    await tester.pumpAndSettle();
-    await tester.tap(cod);
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('parcel-primary')));
     await tester.pumpAndSettle();
-    expect(find.text('Enter the amount the rider should collect from your buyer'), findsOneWidget);
-    // The limit is the server's (it said ₦100,000 here while the server allowed ₦50,000).
-    expect(find.text('Up to ₦50,000. A collection fee (2% of the amount) is added to your booking.'), findsOneWidget);
-
-    await tester.enterText(find.byKey(const ValueKey('cod-amount')), '80000');
-    await tester.tap(find.byKey(const ValueKey('parcel-primary')));
-    await tester.pumpAndSettle();
-    expect(find.text('A rider can collect at most ₦50,000 per package'), findsOneWidget);
-    expect(api.codRequests, isEmpty, reason: 'an amount above the limit is stopped before asking for a price');
-
-    await tester.enterText(find.byKey(const ValueKey('cod-amount')), '25000');
-    await tester.tap(find.byKey(const ValueKey('parcel-primary')));
-    await tester.pumpAndSettle();
-    expect(api.codRequests.single, 2500000);
-    await tester.scrollUntilVisible(find.text('Cash collection fee'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.text('₦380'), findsOneWidget);
-    expect(find.text('The rider collects ₦25,000 from Ngozi for you.'), findsOneWidget);
-    // Packages are prepaid: card or wallet, never cash at the door.
-    expect(find.text('Yummy Chops wallet'), findsOneWidget);
-    expect(find.text('Pay on delivery'), findsNothing);
-  });
-
-  testWidgets('payment picker explains why the wallet and pay on delivery are unavailable', (tester) async {
-    var chosen = PayMethod.card;
-    await pumpRouted(
-      tester,
-      Scaffold(
-        body: StatefulBuilder(
-          builder: (context, setState) => PaymentMethodPicker(
-            totalKobo: 750000,
-            value: chosen,
-            onChanged: (m) => setState(() => chosen = m),
-          ),
-        ),
-      ),
-      overrides: [
-        walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000)),
-        orderSummaryProvider.overrideWith((ref) async => const OrderSummary(completedCount: 0)),
-      ],
-    );
-    expect(find.text('Balance ₦5,000 · top up ₦2,500 more'), findsOneWidget);
-    expect(find.text('Unlocks after your first order'), findsOneWidget);
-    expect(find.text('Top up your wallet'), findsOneWidget);
-    await tester.tap(find.text('Yummy Chops wallet'));
-    await tester.pumpAndSettle();
-    expect(chosen, PayMethod.card); // disabled options can't be picked
-    expect(PayMethod.wallet.provider, 'wallet');
-    expect(PayMethod.card.provider, isNull);
-  });
-
-  testWidgets('while nobody can add money, paying does not ask for a top-up', (tester) async {
-    await pumpRouted(
-      tester,
-      Scaffold(body: PaymentMethodPicker(totalKobo: 750000, value: PayMethod.card, onChanged: (_) {})),
-      overrides: [
-        walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000, topups: false)),
-        orderSummaryProvider.overrideWith((ref) async => const OrderSummary(completedCount: 1)),
-      ],
-    );
-    expect(find.text('Balance ₦5,000 · ₦2,500 short'), findsOneWidget);
-    expect(find.text('Top up your wallet'), findsNothing);
-  });
-
-  testWidgets('while nobody can add money, the wallet shows the balance and what it is for', (tester) async {
-    await pumpRouted(tester, const WalletScreen(), overrides: [
-      walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000, topups: false)),
-    ]);
-    expect(find.text('₦5,000'), findsOneWidget); // the balance, no quick amount
-    expect(find.textContaining("You can't add money yet"), findsOneWidget);
-    expect(find.textContaining('Top up'), findsNothing);
-    expect(find.byKey(const ValueKey('top-up')), findsNothing);
-  });
-
-  testWidgets('wallet shows the balance, refund setting and cash-on-delivery money', (tester) async {
-    await pumpRouted(tester, const WalletScreen(), overrides: [walletProvider.overrideWith((ref) async => _wallet)]);
-    expect(find.text('₦12,500'), findsOneWidget);
-    await tester.tap(find.text('₦5,000'));
-    await tester.pumpAndSettle();
-    expect(find.text('Top up ₦5,000'), findsOneWidget);
-    final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('Instant refunds to my wallet'), 200, scrollable: list);
-    await tester.scrollUntilVisible(find.text('Cash-on-delivery money'), 200, scrollable: list);
-    expect(find.text('₦25,000'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('No wallet activity yet. Top up to pay for your next order in one tap.'), 200, scrollable: list);
+    expect(api.checkouts, ['order-pq1']);
+    expect(opened, ['https://pay.example.com/order-pq1']);
+    expect(find.text('ORDER /orders/order-pq1?ref=YC-PKG123-1'), findsOneWidget, reason: 'the order watches its payment');
   });
 
   testWidgets('a shop nobody has rated yet is new, not the worst one', (tester) async {
@@ -467,7 +377,8 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Iya Basira, New')), findsNWidgets(2));
   });
 
-  testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates', (tester) async {
+  testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates, then the payment page', (tester) async {
+    final opened = _openedPages(tester);
     final api = FakeApi();
     await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
     await tester.tap(find.byKey(const ValueKey('waybill-primary')));
@@ -495,7 +406,13 @@ void main() {
     await tester.scrollUntilVisible(find.text('Expected Tue 17 Nov – Wed 18 Nov'), 200, scrollable: list);
     expect(find.text('₦5,590'), findsOneWidget);
     expect(find.text('Book & pay ₦5,590'), findsOneWidget);
-    expect(find.text('Pay on delivery'), findsNothing);
+    await tester.scrollUntilVisible(_howToPay, 200, scrollable: list);
+    expect(_notAWayToPay, findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.pumpAndSettle();
+    expect(opened, ['https://pay.example.com/order-wq1']);
+    expect(find.text('ORDER /orders/order-wq1?ref=YC-PKG123-1'), findsOneWidget);
   });
 
   testWidgets('interstate waybill: while no route can be booked, both screens say it is coming soon', (tester) async {

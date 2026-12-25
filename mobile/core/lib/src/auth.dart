@@ -58,8 +58,8 @@ abstract class AuthRepository {
   /// Starts phone sign-in (Nigerian numbers in E.164, e.g. +2348012345678). Returns a verification id.
   Future<String> startPhoneSignIn(String phoneNumber);
 
-  /// Checks the code from the text message. A guest keeps their uid (the number is added to them), so their orders,
-  /// wallet and points stay theirs; when the number already has an account, signs in to that one instead.
+  /// Checks the code from the text message. A guest keeps their uid (the number is added to them), so their orders
+  /// and points stay theirs; when the number already has an account, signs in to that one instead.
   Future<LinkOutcome> confirmPhoneCode(String verificationId, String smsCode);
 
   /// Sign in with a Google account ("Continue with Google", as on the website).
@@ -401,7 +401,7 @@ class SessionRecheck {
 }
 
 /// Starts everything under it afresh when the signed-in user leaves: they sign out, or another account takes their
-/// place. What the app keeps in memory (orders, addresses, wallet, cart, a rider's earnings and KYC) belongs to that
+/// place. What the app keeps in memory (orders, addresses, cart, a rider's earnings and KYC) belongs to that
 /// user and must not be shown to the next person on the same phone. Signing in keeps what a visitor already chose,
 /// and so does a guest (anonymous user) signing in to an account: the guest's cart stays on the phone.
 ///

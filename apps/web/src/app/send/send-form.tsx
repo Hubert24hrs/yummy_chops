@@ -16,13 +16,11 @@ import { Button, Field, Input, Select } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, MapPin, Package, Timer } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
-import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
+import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
-import { cashCollectionHint, codAboveLimit, useCashCollection } from "@/lib/cash-on-delivery";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
@@ -56,14 +54,8 @@ export function SendForm() {
   const [quote, setQuote] = useState<ParcelQuote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [codOn, setCodOn] = useState(false);
-  const [codNaira, setCodNaira] = useState("");
-  const [method, setMethod] = useState<PayMethod>("card");
-  const router = useRouter();
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
-  const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
-  const cash = useCashCollection();
   const interstateOpen = useInterstateOpen();
 
   useEffect(() => {
@@ -87,8 +79,6 @@ export function SendForm() {
         ? "Pickup and drop-off must be in the same city. For another city, choose Interstate at the top of this page."
         : "Pickup and drop-off must be in the same city. Interstate waybill is coming soon.";
     }
-    if (codOn && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
-    if (codOn) return codAboveLimit(codKobo, cash.maxKobo);
     return null;
   }
 
@@ -110,7 +100,6 @@ export function SendForm() {
       setQuote(await api.parcels.quote({
         pickup: stop(pickup), dropoff: stop(dropoff), size, category, description: what.trim(),
         scheduled_for: when ? new Date(when).toISOString() : null,
-        cod_amount_kobo: codOn ? codKobo : null,
       }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn’t get a price. Please try again.");
@@ -124,12 +113,11 @@ export function SendForm() {
     setBusy(true);
     setError(null);
     try {
-      // A new price or payment method is a new request with a new key, and so is trying again after a refusal;
-      // only a request the API may not have answered keeps its key. Booking one quote twice gives the same order.
+      // A new price is a new request with a new key, and so is trying again after a refusal; only a request the API
+      // may not have answered keeps its key. Booking one quote twice gives the same order.
       const order = await sendBooking({ quote: quote.id }, (key) => api.parcels.book(quote.id, key));
-      const provider = checkoutProvider(method);
-      const res = await sendCheckout({ order: order.id, provider }, (key) => api.orders.checkout(order.id, key, provider));
-      continueAfterCheckout(res, router.push); // card: provider-hosted page; card data never touches Yummy Chops
+      // The provider's own page: card details never touch Yummy Chops.
+      goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn’t book the delivery. Please try again.");
       // This price cannot be booked any more: the button asks for a new one.
@@ -235,26 +223,6 @@ export function SendForm() {
         <p className="text-xs text-muted">Scheduled pickups: 30 minutes to 7 days ahead, between 7am and 9pm.</p>
       </section>
 
-      <section className="space-y-3 rounded-2xl border border-border p-4">
-        <label className="flex cursor-pointer items-start gap-3">
-          <input type="checkbox" className="mt-1 size-5 accent-[var(--color-primary)]" checked={codOn}
-            onChange={(e) => { setCodOn(e.target.checked); changed(); }} />
-          <span>
-            <span className="block font-bold">Collect cash from my buyer (cash on delivery)</span>
-            <span className="block text-sm text-muted">
-              The rider collects the item price at drop-off. It shows in your wallet as cash-on-delivery money: move it to your
-              wallet instantly or withdraw it to your bank.
-            </span>
-          </span>
-        </label>
-        {codOn && (
-          <Field label="Amount to collect (₦)" htmlFor="cod" hint={cashCollectionHint(cash)}>
-            <Input id="cod" inputMode="decimal" placeholder="e.g. 25000" value={codNaira}
-              onChange={(e) => { setCodNaira(e.target.value); changed(); }} />
-          </Field>
-        )}
-      </section>
-
       {interstateOpen === false ? (
         <div className="rounded-2xl border border-border p-3">
           <p className="font-bold">Sending to another city?</p>
@@ -271,32 +239,21 @@ export function SendForm() {
         <div className="rounded-2xl border border-border bg-surface p-4" aria-live="polite">
           <Row label={`Delivery (${quote.distance_km.toFixed(1)} km, ${size})`} value={b.delivery_fee_kobo} />
           <Row label="Booking fee" value={b.service_fee_kobo} />
-          {(b.cod_fee_kobo ?? 0) > 0 && <Row label="Cash collection fee" value={b.cod_fee_kobo!} />}
           <Row label="VAT on fees" value={b.vat_kobo} />
           <div className="my-2 border-t border-border" />
           <Row label="Total" value={b.total_kobo} bold />
-          {quote.details.cod_amount_kobo ? (
-            <p className="mt-2 rounded-lg bg-secondary-soft p-2 text-sm">
-              The rider collects <strong>{formatNaira(quote.details.cod_amount_kobo)}</strong> from {quote.details.dropoff.name} for you.
-            </p>
-          ) : null}
           <p className="mt-2 text-xs text-muted">
             {quote.scheduled_for ? "Scheduled pickup" : "Rider assigned after payment"} · delivered around {formatTime(quote.estimated_delivery_at)} · price held until {formatTime(quote.expires_at)}
           </p>
         </div>
       )}
 
-      {quote && (
-        <section className="space-y-2">
-          <h2 className="text-lg font-extrabold">Pay with</h2>
-          <PaymentMethodPicker totalKobo={quote.breakdown.total_kobo} value={method} onChange={setMethod} cash={{ offered: false }} />
-        </section>
-      )}
+      {quote && <HowToPay className="px-4 text-sm font-semibold" />}
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-border bg-background/95 p-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
         {error && <p role="alert" className="mb-2 text-sm font-semibold text-danger">{error}</p>}
         <Button size="lg" block loading={busy} onClick={quote ? book : getPrice}>
-          {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}${method === "wallet" ? " from wallet" : ""}` : "See price"}
+          {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}` : "See price"}
         </Button>
       </div>
     </div>

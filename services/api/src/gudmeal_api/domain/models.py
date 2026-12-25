@@ -290,9 +290,7 @@ class ParcelQuoteRequest(Model):
     description: str = Field(default="", max_length=200)
     declared_value_kobo: int | None = Field(default=None, ge=0, le=50_000_000)  # max ₦500,000
     scheduled_for: datetime | None = None  # pickup time; None = as soon as possible
-    # Vendor cash-on-delivery: the rider collects this item price from the recipient for the sender.
-    # The real ceiling comes from the pricing config (ParcelFeeConfig.cod_max_kobo).
-    cod_amount_kobo: int | None = Field(default=None, ge=0, le=50_000_000)
+    cod_amount_kobo: int | None = None  # refused: apps from before ADR-0038 may still ask for it
 
 
 class ParcelDetails(Model):
@@ -303,7 +301,6 @@ class ParcelDetails(Model):
     description: str = ""
     declared_value_kobo: int | None = None
     city: str = "lagos"
-    cod_amount_kobo: int | None = None  # cash the rider collects from the recipient for the sender
 
 
 # ----------------------------------------------------------------------------------------------
@@ -357,9 +354,7 @@ class WaybillQuoteRequest(Model):
     category: ParcelCategory = "other"
     description: str = Field(default="", max_length=200)
     declared_value_kobo: int | None = Field(default=None, ge=0, le=50_000_000)
-    cod_amount_kobo: int | None = Field(
-        default=None, ge=0, le=50_000_000
-    )  # door delivery in Yummy Chops cities only
+    cod_amount_kobo: int | None = None  # refused: apps from before ADR-0038 may still ask for it
 
 
 class WaybillMilestone(Model):
@@ -393,7 +388,6 @@ class WaybillDetails(Model):
     category: ParcelCategory = "other"
     description: str = ""
     declared_value_kobo: int | None = None
-    cod_amount_kobo: int | None = None
     eta_from: date
     eta_to: date
     stage: WaybillStage | None = None  # set once paid
@@ -423,7 +417,6 @@ class PriceBreakdown(Model):
     small_order_fee_kobo: int = 0
     vat_kobo: int = 0
     discount_kobo: int = 0
-    cod_fee_kobo: int = 0  # cash-on-delivery collection fee (parcels)
     linehaul_fee_kobo: int = 0  # waybill: carrying the package between cities
     pickup_fee_kobo: int = 0  # waybill: rider collects from the sender's address
     plus_savings_kobo: int = 0  # Yummy Chops Plus: fees and VAT the member did not pay (informational)
@@ -550,7 +543,6 @@ class Order(Model):
     cancelled_at: datetime | None = None
     cancellation_reason: str | None = None
     refund_total_kobo: int = 0
-    cash_collected_at: datetime | None = None  # rider took cash at the door (pay on delivery and/or COD)
     settled_at: datetime | None = None
     reviewed: bool = False
     channel: Literal["app", "web", "ai_agent", "whatsapp", "admin"] = "app"
@@ -577,25 +569,6 @@ class Order(Model):
     @property
     def is_leg(self) -> bool:
         return self.leg_of is not None
-
-    @property
-    def is_pay_on_delivery(self) -> bool:
-        return self.payment.provider == "cash"
-
-    @property
-    def awaiting_cash_payment(self) -> bool:
-        """Pay-on-delivery order whose cash has not been collected: nothing to refund if it is called off."""
-        return self.is_pay_on_delivery and self.payment.status != "paid"
-
-    @property
-    def cash_to_collect_kobo(self) -> int:
-        """Cash the rider must take at the door: the order total (pay on delivery) plus any vendor COD."""
-        if self.cash_collected_at is not None:
-            return 0
-        due = self.breakdown.total_kobo if self.awaiting_cash_payment else 0
-        if self.parcel is not None and self.parcel.cod_amount_kobo:
-            due += self.parcel.cod_amount_kobo
-        return due
 
 
 class OrderEvent(Model):
@@ -642,25 +615,31 @@ class RiderProfile(Model):
     offers_accepted: int = 0
     active_order_ids: list[str] = Field(default_factory=list)
     completed_deliveries: int = 0
-    cash_held_kobo: int = 0  # copy of the ledger's receivable:rider_cash balance, used by dispatch
     zone_id: str = "lagos"
     last_location: GeoPoint | None = None
     last_location_at: datetime | None = None
     geohash: str | None = None
     missed_offer_at: datetime | None = None  # an offer ran out without an answer (services/dispatch.py)
     created_at: datetime | None = None
-    # Set when the team has checked the rider's KYC (documents, NIN, guarantors, face): the Verified badge.
+    # Set when the team has checked the rider's ID card: the Verified badge.
     verified_at: datetime | None = None
 
 
-# ---- rider KYC (docs/adr/0027-rider-kyc.md) ---------------------------------------------------------------------
-# What a rider uploads, in the order the rider app asks for it. Photos are images; the guarantors' signed forms may
-# also be PDFs.
-KYC_DOCUMENTS: dict[str, str] = {
+# ---- rider KYC: one valid ID card (docs/adr/0039-riders-one-id-card.md) ------------------------------------------
+IdType = Literal["national_id", "drivers_licence", "voters_card", "passport"]
+ID_TYPES: dict[IdType, str] = {
+    "national_id": "National ID card or NIN slip",
+    "drivers_licence": "Driver's licence",
+    "voters_card": "Voter's card",
+    "passport": "International passport",
+}
+ID_CARD = "id_card"  # its photo's name among a rider's documents
+# What riders sent with the longer form before (ADR-0027). The team can still open these.
+EARLIER_DOCUMENTS: dict[str, str] = {
     "plate_number": "Plate number",
     "hackney_permit": "Hackney permit",
     "riders_card": "Rider's card or licence",
-    "bike": "Photo of your bike",
+    "bike": "Photo of the bike",
     "guarantor_1_form": "Guarantor 1: signed form",
     "guarantor_2_form": "Guarantor 2: signed form",
     "face": "Face verification (selfie)",
@@ -672,14 +651,6 @@ class KycDocument(Model):
     content_type: str
     size: int
     uploaded_at: datetime
-
-
-class Guarantor(Model):
-    name: str = Field(default="", max_length=80)
-    phone: str = Field(default="", max_length=20)
-    email: str = Field(default="", max_length=120)
-    address: str = Field(default="", max_length=200)
-    occupation: str = Field(default="", max_length=80)
 
 
 class RiderBank(Model):
@@ -703,18 +674,13 @@ class RiderKyc(Model):
     whatsapp_phone: str = ""
     email: str = ""
     residential_address: str = ""
-    # From the KYC dashboard.
-    permanent_address: str = ""
-    nin: str = ""  # National Identification Number: shown in full only to the reviewing team
-    documents: dict[str, KycDocument] = Field(default_factory=dict)
-    guarantors: list[Guarantor] = Field(default_factory=lambda: [Guarantor(), Guarantor()])
+    # From the rider app.
+    id_type: IdType | None = None
+    documents: dict[str, KycDocument] = Field(default_factory=dict)  # ID_CARD, and any of EARLIER_DOCUMENTS
     submitted_at: datetime | None = None
     reviewed_at: datetime | None = None
     reviewed_by: str | None = None
     review_note: str | None = None
-    changes_needed: list[str] = Field(
-        default_factory=list
-    )  # KYC_DOCUMENTS keys and/or "details", "guarantors"
     updated_at: datetime | None = None
 
 
@@ -738,9 +704,6 @@ class DeliveryAssignment(Model):
     restaurant_name: str
     pickup: GeoPoint
     dropoff_area: str | None = None  # not the door: riders who are only asked have no use for it
-    # Always None. The version before this one cannot read an offer without it, and we may have to go back to that
-    # version: drop it in the next release.
-    dropoff: GeoPoint | None = None
     payout_kobo: int
     offered_at: datetime
     expires_at: datetime
@@ -749,7 +712,6 @@ class DeliveryAssignment(Model):
     job: str = (
         ""  # what it is, in the words of the notice: "Pickup at Jollof Junction", "Package pickup in Ikate"
     )
-    cash_to_collect_kobo: int = 0  # at the customer's door, for the whole trip
     by_notice: bool = False  # the rider's app was closed: only a notice on their phone could tell them
     unseen: bool = (
         False  # ran out while the rider's app was closed: they may be asked again as soon as it is back
@@ -776,8 +738,6 @@ class CustomerProfile(Model):
     personalisation_consent: bool = True
     marketing_consent: bool = False
     loyalty_points: int = 0
-    refund_to_wallet: bool = False  # card refunds go instantly into the Yummy Chops wallet instead
-    pay_on_delivery_blocked: bool = False  # set by support after a refused or failed cash delivery
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

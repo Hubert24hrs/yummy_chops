@@ -160,7 +160,6 @@ class OrderService:
         notifier: Notifier,
         tasks: TaskQueue,
         payments: Any,
-        cash: Any = None,
         restaurant_accept_timeout_seconds: int = 480,
         unpaid_order_ttl_seconds: int = 1800,
         code_max_attempts: int = 5,
@@ -171,7 +170,6 @@ class OrderService:
         self.notifier = notifier
         self.tasks = tasks
         self.payments = payments
-        self.cash = cash  # CashService: pay-on-delivery eligibility
         self.accept_timeout = restaurant_accept_timeout_seconds
         self.unpaid_ttl = unpaid_order_ttl_seconds
         self.code_max_attempts = code_max_attempts
@@ -193,7 +191,7 @@ class OrderService:
         updates: dict[str, Any] = {"status": to, "updated_at": now, "version": order.version + 1}
         if patch:
             updates.update(patch(order) if callable(patch) else patch)
-        _money_guard(order, to, updates)
+        _money_guard(order, to)
         _flow_guard(order, to, actor_type)
         event = OrderEvent(
             id=uuid.uuid4().hex,
@@ -462,16 +460,10 @@ class OrderService:
         return order
 
     async def checkout(
-        self,
-        principal: Principal,
-        order_id: str,
-        *,
-        provider: str | None,
-        idempotency_key: str,
-        together: Sequence[str] = (),
+        self, principal: Principal, order_id: str, *, provider: str | None, idempotency_key: str
     ) -> dict[str, Any]:
-        """Pay for an order: gateway (card/transfer/USSD), Yummy Chops wallet, or cash on delivery. `together` are
-        the other orders of a mixed cart placed with it (pay on delivery)."""
+        """Pay for an order on the payment gateway's page: card, bank transfer or USSD."""
+        self.payments.gateways(provider)  # one we do not have is refused before the order changes
         order = await self.get(order_id)
         if order.customer_id != principal.uid:
             raise NotFound("Order not found")
@@ -483,19 +475,10 @@ class OrderService:
                 raise InvalidTransition("Everyone pays their own share from the group order")
         if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
             raise InvalidTransition(f"Order is already {order.status.value}")
-        if provider == "cash":
-            # Refused orders stay payable online.
-            await self.cash.assert_pay_on_delivery(principal, order, together=together)
         if order.status == S.DRAFT:
             order = await self.transition(
                 order_id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid
             )
-        if provider == "wallet":
-            payment = await self.payments.pay_with_wallet(order, principal, idempotency_key)
-            order = await self.get(order_id)  # payment.succeeded has already moved it on
-            return {"order_id": order_id, "status": order.status.value, **payment}
-        if provider == "cash":
-            return await self._submit_pay_on_delivery(order, idempotency_key, together=together)
         payment = await self.payments.initiate(order, principal, provider, idempotency_key)
         summary = PaymentSummary(
             provider=payment["provider"], reference=payment["reference"], status="pending"
@@ -514,11 +497,10 @@ class OrderService:
     async def checkout_many(
         self, principal: Principal, order_ids: list[str], *, provider: str | None, idempotency_key: str
     ) -> dict[str, Any]:
-        """Pay for a mixed cart: several orders of this customer, one per shop, with ONE payment (ADR-0030).
-
-        Card: one gateway checkout for the sum; when it is verified every order gets its share and goes to its
-        shop. Wallet: one debit of the sum. Cash: each order is placed as pay on delivery (checked one by one).
-        Each order is then prepared, dispatched, delivered, refunded and settled on its own."""
+        """Pay for a mixed cart: several orders of this customer, one per shop, with ONE payment (ADR-0030): one
+        gateway checkout for the sum. When it is verified every order gets its share and goes to its shop, and is then
+        prepared, dispatched, delivered, refunded and settled on its own."""
+        self.payments.gateways(provider)  # one we do not have is refused before any order changes
         ids = list(dict.fromkeys(order_ids))
         if not ids or len(ids) > MAX_ORDERS_PER_CHECKOUT:
             raise ValidationFailed(f"Pay for 1 to {MAX_ORDERS_PER_CHECKOUT} orders at once")
@@ -533,33 +515,14 @@ class OrderService:
                     raise InvalidTransition(f"Order {order.short_code} is paid on its own")
                 if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
                     raise InvalidTransition(f"Order {order.short_code} is already {order.status.value}")
-        if len(ids) == 1 or provider == "cash":
-            if len(ids) > 1:
-                # Every order is checked before any is placed: a refusal must not leave part of the cart sent to
-                # its shop as pay on delivery and the rest unpaid. The cart's own orders are one trip, not "another
-                # pay-on-delivery order on the way".
-                for order in orders:
-                    await self.cash.assert_pay_on_delivery(principal, order, together=ids)
-            placed = [
-                await self.checkout(
-                    principal,
-                    oid,
-                    provider=provider,
-                    idempotency_key=f"{idempotency_key}:{oid}",
-                    together=ids,
-                )
-                for oid in ids
-            ]
-            first = placed[0]
+        if len(ids) == 1:
+            placed = await self.checkout(
+                principal, ids[0], provider=provider, idempotency_key=f"{idempotency_key}:{ids[0]}"
+            )
             return {
-                **first,
+                **placed,
                 "order_ids": ids,
-                "reference": first.get("reference") if len(ids) == 1 else None,
-                "amount_kobo": sum(int(p.get("amount_kobo") or 0) for p in placed),
-                "orders": [
-                    {"order_id": p["order_id"], "status": p["status"], "amount_kobo": p.get("amount_kobo")}
-                    for p in placed
-                ],
+                "orders": [{k: placed[k] for k in ("order_id", "status", "amount_kobo")}],
             }
         orders = [
             await self.transition(o.id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid)
@@ -567,22 +530,19 @@ class OrderService:
             else o
             for o in orders
         ]
-        if provider == "wallet":
-            payment = await self.payments.pay_basket_with_wallet(orders, principal, idempotency_key)
-        else:
-            payment = await self.payments.initiate_basket(orders, principal, provider, idempotency_key)
-            summary = to_doc(
-                PaymentSummary(provider=payment["provider"], reference=payment["reference"], status="pending")
-            )
-            for oid in ids:
+        payment = await self.payments.initiate_basket(orders, principal, provider, idempotency_key)
+        summary = to_doc(
+            PaymentSummary(provider=payment["provider"], reference=payment["reference"], status="pending")
+        )
+        for oid in ids:
 
-                async def fn(tx: Transaction, oid: str = oid) -> None:
-                    # As for one order: "pending" is never written over "paid".
-                    doc = await tx.get(f"orders/{oid}")
-                    if doc is not None and doc.get("status") in (S.DRAFT.value, S.PENDING_PAYMENT.value):
-                        tx.update(f"orders/{oid}", {"payment": summary, "updated_at": utcnow()})
+            async def fn(tx: Transaction, oid: str = oid) -> None:
+                # As for one order: "pending" is never written over "paid".
+                doc = await tx.get(f"orders/{oid}")
+                if doc is not None and doc.get("status") in (S.DRAFT.value, S.PENDING_PAYMENT.value):
+                    tx.update(f"orders/{oid}", {"payment": summary, "updated_at": utcnow()})
 
-                await self.repos.store.run_transaction(fn)
+            await self.repos.store.run_transaction(fn)
         now = [await self.get(oid) for oid in ids]
         return {
             **payment,
@@ -631,25 +591,6 @@ class OrderService:
         found = await self.repos.orders.find(where=[("trip_id", "==", order.trip_id)], limit=20)
         return sorted(found, key=lambda o: (o.created_at, o.id)) or [order]
 
-    async def _submit_pay_on_delivery(
-        self, order: Order, idempotency_key: str, *, together: Sequence[str] = ()
-    ) -> dict[str, Any]:
-        """Eligible cash order: record the cash due and send it to the merchant without online payment."""
-        payment = await self.payments.start_cash_payment(order, idempotency_key, together=together)
-        summary = PaymentSummary(provider="cash", reference=payment["reference"], status="pending")
-        order = await self.transition(
-            order.id,
-            S.SUBMITTED_TO_RESTAURANT,
-            actor_type=A.SYSTEM,
-            actor_id="payments",
-            patch={"payment": to_doc(summary)},
-            metadata={"payment_method": "cash", "reference": payment["reference"]},
-            check=lambda o: _expect(o, {S.PENDING_PAYMENT}),
-        )
-        await self._issue_codes(order)
-        await self._notify_merchant(order)
-        return {"order_id": order.id, "status": order.status.value, **payment}
-
     async def _issue_codes(self, order: Order) -> None:
         # A trip's orders reach the customer together: one delivery code for all of them (ADR-0031).
         delivery_code = None
@@ -673,21 +614,17 @@ class OrderService:
         )
 
     async def _notify_merchant(self, order: Order) -> None:
-        """New order for the merchant ("Payment received" when it is paid already), and the timer that refunds or
-        cancels it if nobody confirms it."""
+        """New order for the merchant, and the timer that refunds it if nobody confirms it."""
         name = f"Order {order.short_code}"
         if order.scheduled_for is not None:
             name += f" for {order.scheduled_for.astimezone(LAGOS).strftime('%I:%M %p').lstrip('0')}"
-        if order.is_pay_on_delivery:
-            title = "New order"
-            body = f"{name} · {format_naira(order.breakdown.subtotal_kobo)} · customer pays cash on delivery"
-        else:
-            title = "Payment received"
-            body = f"{name} · {format_naira(order.breakdown.subtotal_kobo)} paid. Confirm the order to start."
-            if order.payment.split_to_business_kobo:
-                share = format_naira(order.payment.split_to_business_kobo)
-                body += f" Your {share} is on its way to your bank account (Paystack)."
-        await self.notifier.notify_restaurant(order.restaurant_id, title, body, {"order_id": order.id})
+        body = f"{name} · {format_naira(order.breakdown.subtotal_kobo)} paid. Confirm the order to start."
+        if order.payment.split_to_business_kobo:
+            share = format_naira(order.payment.split_to_business_kobo)
+            body += f" Your {share} is on its way to your bank account (Paystack)."
+        await self.notifier.notify_restaurant(
+            order.restaurant_id, "Payment received", body, {"order_id": order.id}
+        )
         await self.tasks.enqueue(
             TASK_RESTAURANT_TIMEOUT, {"order_id": order.id}, delay_seconds=self.accept_timeout
         )
@@ -701,17 +638,6 @@ class OrderService:
         reason = (reason or "Cancelled by customer").strip()[:300]
         if order.is_waybill and order.status == S.PAID:
             return await self._cancel_waybill(principal, order, reason)
-        if order.awaiting_cash_payment and order.status == S.SUBMITTED_TO_RESTAURANT:
-            # Pay on delivery before the merchant accepted: nothing was paid, so nothing to refund.
-            return await self.transition(
-                order_id,
-                S.CANCELLED,
-                actor_type=A.CUSTOMER,
-                actor_id=principal.uid,
-                reason=reason,
-                patch={"cancelled_at": utcnow(), "cancellation_reason": reason},
-                check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT}),
-            )
         if order.status in (S.DRAFT, S.PENDING_PAYMENT):
             return await self.transition(
                 order_id,
@@ -791,7 +717,7 @@ class OrderService:
             order.status not in (S.DRAFT, S.PENDING_PAYMENT) and order.payment.reference != reference
         ):
             # Paid after the order was cancelled/expired, or a second payment for an order that is already paid
-            # (another gateway, the wallet, or switched to pay on delivery) → refund this payment automatically.
+            # (another gateway, or a payment page opened earlier) → refund this payment automatically.
             await self.emitter.emit(
                 "payment.orphaned",
                 {
@@ -1023,7 +949,6 @@ class OrderService:
                 description=d.description,
                 declared_value_kobo=d.declared_value_kobo,
                 scheduled_for=quote.scheduled_for,
-                cod_amount_kobo=d.cod_amount_kobo,
             ),
             now=now,
             route=RouteEstimate(
@@ -1195,17 +1120,14 @@ class OrderService:
     async def reject(self, principal: Principal, order_id: str, reason: str) -> Order:
         order = await self.get(order_id)
         actor, actor_id = self._restaurant_actor(principal, order)
-        unpaid = order.awaiting_cash_payment  # pay on delivery: cancel, nothing to refund
         return await self.transition(
             order_id,
-            S.CANCELLED if unpaid else S.REFUND_PENDING,
+            S.REFUND_PENDING,
             actor_type=actor,
             actor_id=actor_id,
             reason=reason,
             patch={"cancelled_at": utcnow(), "cancellation_reason": reason},
-            metadata=None
-            if unpaid
-            else refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
             check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT, S.RESTAURANT_ACCEPTED, S.PREPARING}),
         )
 
@@ -1265,17 +1187,14 @@ class OrderService:
         order = await self.repos.orders.get(str(payload["order_id"]))
         if order is None or order.status != S.SUBMITTED_TO_RESTAURANT:
             return
-        unpaid = order.awaiting_cash_payment
         await self.transition(
             order.id,
-            S.CANCELLED if unpaid else S.REFUND_PENDING,
+            S.REFUND_PENDING,
             actor_type=A.SYSTEM,
             actor_id="scheduler",
             reason="Restaurant did not respond in time",
             patch={"cancelled_at": utcnow(), "cancellation_reason": "restaurant_timeout"},
-            metadata=None
-            if unpaid
-            else refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
         )
 
     # ============================================================================ rider flows
@@ -1306,53 +1225,23 @@ class OrderService:
             check=lambda o: _rider_check(o, principal.uid),
         )
 
-    async def rider_deliver(
-        self, principal: Principal, order_id: str, code: str, *, cash_collected: bool = False
-    ) -> Order:
+    async def rider_deliver(self, principal: Principal, order_id: str, code: str) -> Order:
         order = await self._rider_order(principal, order_id)
         if order.leg_kind == "first_mile":
             raise InvalidTransition("Hand the package to the hub staff; they confirm it in the hub console")
-        due = order.cash_to_collect_kobo
-        if due and not cash_collected:
-            raise ValidationFailed(
-                f"Collect {format_naira(due)} in cash, then confirm delivery",
-                details={"cash_to_collect_kobo": due},
-            )
         _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
         # A trip's orders share one delivery code: wrong guesses count against all of them, or each extra order
         # of the cart would give the rider more tries at the same code.
         linked = [o.id for o in await self.trip_orders(order) if o.id != order.id]
         await self.verify_code(order_id, "delivery_code", code, linked=linked)
-        now = utcnow()
-        patch: dict[str, Any] = {"delivered_at": now}
-        if due:
-            cash_patch, cash_held = await self._cash_at_the_door(order, principal.uid, now)
-            patch |= cash_patch
-        order = await self.transition(
+        return await self.transition(
             order_id,
             S.DELIVERED,
             actor_type=A.RIDER,
             actor_id=principal.uid,
-            patch=patch,
+            patch={"delivered_at": utcnow()},
             check=lambda o: _rider_check(o, principal.uid),
         )
-        if due:
-            await self.repos.riders.update(principal.uid, {"cash_held_kobo": cash_held})
-        return order
-
-    async def _cash_at_the_door(
-        self, order: Order, rider_id: str, now: datetime, *, recorded_by: str | None = None
-    ) -> tuple[dict[str, Any], int]:
-        """Put the cash the rider took at the door on the books, and return what the order then shows and the
-        cash the rider now holds. Ledger first (idempotent): an order is never delivered without its cash being
-        on the books, whoever marks it delivered."""
-        cash_held = await self.payments.record_cash_collection(order, rider_id, recorded_by=recorded_by)
-        patch: dict[str, Any] = {"cash_collected_at": now}
-        if order.awaiting_cash_payment:
-            patch["payment"] = to_doc(
-                PaymentSummary(provider="cash", reference=order.payment.reference, status="paid", paid_at=now)
-            )
-        return patch, cash_held
 
     async def verify_code(
         self,
@@ -1419,7 +1308,6 @@ class OrderService:
         order = await self.get(order_id)
         metadata: dict[str, Any] = {"intervention": True}
         patch: dict[str, Any] = {}
-        cash_held: int | None = None
         if to == S.REFUND_PENDING:
             amount = refund_amount_kobo or order.breakdown.total_kobo - order.refund_total_kobo
             if amount <= 0 or amount > order.breakdown.total_kobo - order.refund_total_kobo:
@@ -1439,22 +1327,7 @@ class OrderService:
             patch = {"completed_at": order.completed_at or utcnow()}
         if to == S.DELIVERED:
             patch = {"delivered_at": utcnow()}
-        if to == S.DELIVERED and order.cash_to_collect_kobo:
-            # Delivered means the rider took the cash: it goes on the books as the rider's to hand in, the same
-            # way as when the rider confirms the delivery, so no rider holds cash nobody is tracking.
-            if not order.rider_id:
-                raise InvalidTransition(
-                    "This order has cash to collect and no rider. Assign a rider first, "
-                    "or cancel the order if the customer did not pay."
-                )
-            _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
-            now = utcnow()
-            cash_patch, cash_held = await self._cash_at_the_door(
-                order, order.rider_id, now, recorded_by=principal.uid
-            )
-            patch = {"delivered_at": now, **cash_patch}
-            metadata["cash_recorded_kobo"] = order.cash_to_collect_kobo
-        updated = await self.transition(
+        return await self.transition(
             order_id,
             to,
             actor_type=A.STAFF,
@@ -1463,9 +1336,6 @@ class OrderService:
             patch=patch,
             metadata=metadata,
         )
-        if cash_held is not None and order.rider_id:
-            await self.repos.riders.update(order.rider_id, {"cash_held_kobo": cash_held})
-        return updated
 
     async def unsettled_completed(self, older_than: timedelta = timedelta(minutes=5)) -> list[Order]:
         """Completed orders the ledger has not settled yet (their `order.completed` event was lost or failed)."""
@@ -1564,22 +1434,13 @@ def _frees_voucher(order: Order, to: OrderStatus) -> bool:
     return to == S.CANCELLED or (to == S.REFUNDED and order.completed_at is None)
 
 
-def _money_guard(order: Order, to: OrderStatus, updates: dict[str, Any]) -> None:
-    """Keep order status consistent with money: an order holding customer money is refunded, never just
-    cancelled; an unpaid pay-on-delivery order is cancelled (there is nothing to refund); and only cash orders
-    reach the merchant without an online payment."""
-    pay = updates.get("payment")
-    provider = pay.get("provider") if isinstance(pay, dict) else order.payment.provider
-    status = updates.get("payment.status") or (pay.get("status") if isinstance(pay, dict) else None)
-    status = status or order.payment.status
-    # Cash orders before the rider takes the money, and waybill rider jobs (paid through their waybill), hold none.
-    unpaid_cash = provider in ("cash", "internal") and status != "paid"
-    if to == S.CANCELLED and order.status not in (S.DRAFT, S.PENDING_PAYMENT) and not unpaid_cash:
+def _money_guard(order: Order, to: OrderStatus) -> None:
+    """Keep order status consistent with money: an order holding customer money is refunded, never just cancelled."""
+    # A waybill's rider jobs hold none: they are paid through their waybill.
+    if to == S.CANCELLED and order.status not in (S.DRAFT, S.PENDING_PAYMENT) and not order.is_leg:
         raise InvalidTransition("This order has been paid, so it must be refunded rather than cancelled")
-    if to == S.REFUND_PENDING and unpaid_cash:
-        raise InvalidTransition("Nothing has been paid for this order yet; cancel it instead")
-    if to == S.SUBMITTED_TO_RESTAURANT and order.status == S.PENDING_PAYMENT and provider != "cash":
-        raise InvalidTransition("Only pay-on-delivery orders go to the merchant before payment")
+    if to == S.REFUND_PENDING and order.is_leg:
+        raise InvalidTransition("This rider job is paid through its waybill; cancel it instead")
     if order.status == S.REFUND_PENDING and to == S.COMPLETED and order.completed_at is None:
         # Completing settles the order (the shop and the rider are credited) while its refund still pays out.
         raise InvalidTransition(

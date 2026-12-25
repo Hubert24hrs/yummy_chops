@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..api_client import ApiError
-from .customer import EVERYONE, LAGOS, chat_channel, delivery_address, lagos_time, naira, order_to_pay
+from .customer import EVERYONE, LAGOS, chat_channel, delivery_address, lagos_time, naira
 from .registry import ToolArgs, ToolContext, ToolError, ToolId, ToolOutput, ToolRegistry, ToolSpec
 
 SERVICE_NAMES = {
@@ -49,7 +49,6 @@ Screen = Literal[
     "profile",
     "merchant",
     "order",
-    "wallet",
     "waybill",
     "plus",
     "rewards",
@@ -69,7 +68,6 @@ SCREEN_LABELS: dict[str, str] = {
     "profile": "Open my profile",
     "merchant": "Open the store",
     "order": "Track this order",
-    "wallet": "Open my wallet",
     "waybill": "Send to another city",
     "plus": "Open Yummy Chops Plus",
     "rewards": "Open Rewards",
@@ -312,71 +310,6 @@ async def track_waybill(args: TrackWaybillArgs, ctx: ToolContext) -> ToolOutput:
     return ToolOutput(out, card={"type": "waybill_tracking", **out})
 
 
-class OptionalOrderArgs(ToolArgs):
-    order_id: ToolId | None = Field(
-        default=None, description="Order to pay for; defaults to the one still to be paid"
-    )
-
-
-async def get_wallet(args: NoArgs, ctx: ToolContext) -> ToolOutput:
-    """Read-only: Yummy can tell the balance but never tops up, moves or withdraws money."""
-    w = await ctx.api.get("/v1/wallet")
-    recent = [
-        {
-            "what": t["description"],
-            "amount": ("+" if t["direction"] == "in" else "-") + naira(t["amount_kobo"]),
-            "when": lagos_time(t["created_at"]),
-        }
-        for t in w["transactions"][:5]
-    ]
-    data: dict[str, Any] = {
-        "balance": naira(w["balance_kobo"]),
-        "wallet_available": w["enabled"],
-        "refunds_go_to_wallet": w["refund_to_wallet"],
-        "recent": recent,
-    }
-    if w.get("topups", True):
-        limits = w["limits"]
-        data["top_up_limits"] = (
-            f"{naira(limits['min_topup_kobo'])} to {naira(limits['max_topup_kobo'])} per top-up"
-        )
-        data["note"] = (
-            "Yummy cannot top up or move money. To top up, the customer opens the Wallet screen (open_screen)."
-        )
-    else:
-        data["note"] = (
-            "Customers cannot add money to the wallet yet. It holds refunds, which can pay for orders. "
-            "Yummy cannot move money."
-        )
-    if w.get("seller"):
-        data["cash_on_delivery_balance"] = naira(w["seller"]["available_kobo"])
-    card = {"type": "wallet", "balance": data["balance"], "recent": recent}
-    if "cash_on_delivery_balance" in data:
-        card["cash_on_delivery_balance"] = data["cash_on_delivery_balance"]
-    return ToolOutput(data, card=card)
-
-
-async def get_payment_options(args: OptionalOrderArgs, ctx: ToolContext) -> ToolOutput:
-    order_id = args.order_id or await order_to_pay(ctx)
-    if not order_id:
-        raise ToolError("invalid_arguments", "Which order? Create or open an order first.")
-    try:
-        opts = await ctx.api.get(f"/v1/orders/{order_id}/payment-options")
-    except ApiError as exc:
-        raise ToolError(exc.code, exc.message) from exc
-    methods = [
-        {
-            "method": m["label"],
-            "available": m["available"],
-            **({"why_not": m["reason"]} if m.get("reason") else {}),
-            **({"wallet_balance": naira(m["balance_kobo"])} if m["id"] == "wallet" else {}),
-        }
-        for m in opts["methods"]
-    ]
-    data = {"order_total": naira(opts["total_kobo"]), "methods": methods}
-    return ToolOutput(data, card={"type": "payment_options", **data})
-
-
 async def get_support_contacts(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     support = (await ctx.api.get("/v1/config/public"))["support"]
     # Only the contacts that exist: the API sends an empty value for one that is not set up yet.
@@ -546,22 +479,23 @@ GROUP_STATUS = {
 
 
 async def get_plus_membership(args: NoArgs, ctx: ToolContext) -> ToolOutput:
-    """Read-only: Yummy explains Plus but never joins, renews or cancels it."""
+    """Read-only: Yummy explains Plus but never joins or renews it."""
     p = await ctx.api.get("/v1/plus")
     plan, m = p["plan"], p.get("membership")
     data: dict[str, Any] = {
         "member": p["member"],
         "available": plan["enabled"],
-        "price": f"{naira(plan['price_kobo'])} every {plan['period_days']} days (VAT included)",
+        "price": f"{naira(plan['price_kobo'])} for {plan['period_days']} days (VAT included)",
         "benefits": plan["benefits"],
-        "note": "Yummy cannot join, renew or cancel Plus: open_screen('plus') shows the Plus screen.",
+        "note": "Nothing is charged by itself: members are reminded once before the end and renew by paying again. "
+        "Yummy cannot join or renew Plus: open_screen('plus') shows the Plus screen.",
     }
     if m:
         data.update(
             {
                 "status": m["status"],
                 "member_until": m["paid_through_text"],
-                "auto_renew_from_wallet": m["auto_renew"],
+                "can_renew_now": m["can_renew"],
                 "saved_so_far": naira(m["savings_kobo"]),
             }
         )
@@ -708,29 +642,9 @@ def register(reg: ToolRegistry) -> None:
     )
     add(
         ToolSpec(
-            "get_wallet",
-            "The customer's Yummy Chops wallet: balance, recent activity, refund setting and any cash-on-delivery "
-            "money collected for them as a seller. Read-only.",
-            NoArgs,
-            get_wallet,
-            EVERYONE,
-        )
-    )
-    add(
-        ToolSpec(
-            "get_payment_options",
-            "How the customer can pay an order (card/transfer/USSD, Yummy Chops wallet, pay on delivery in cash) and "
-            "why an option is unavailable. Yummy Chops decides eligibility; quote the reasons exactly.",
-            OptionalOrderArgs,
-            get_payment_options,
-            EVERYONE,
-        )
-    )
-    add(
-        ToolSpec(
             "get_plus_membership",
-            "Yummy Chops Plus: price, member benefits, and the customer's membership (until when, auto-renew, "
-            "savings). Read-only; customers join or cancel on the Plus screen.",
+            "Yummy Chops Plus: price, member benefits, and the customer's membership (until when, savings). "
+            "Read-only; customers join and renew on the Plus screen.",
             NoArgs,
             get_plus_membership,
             EVERYONE,

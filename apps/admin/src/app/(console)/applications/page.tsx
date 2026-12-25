@@ -59,7 +59,7 @@ export default function ApplicationsPage() {
               <p className="text-xs text-muted">Submitted {formatDateTime(a.submitted_at)} · {a.document_paths.length} document(s) in secure storage</p>
               {a.status === "submitted" ? (
                 <>
-                  <Textarea placeholder="Decision note (shown in audit log)" value={notes[a.id] ?? ""} onChange={(e) => setNotes({ ...notes, [a.id]: e.target.value })} />
+                  <Textarea placeholder="Reason (the applicant can read it)" value={notes[a.id] ?? ""} onChange={(e) => setNotes({ ...notes, [a.id]: e.target.value })} />
                   <div className="flex gap-2">
                     <Button onClick={() => decide.mutate({ id: a.id, approve: true })} loading={decide.isPending}>Approve</Button>
                     <Button variant="outline" onClick={() => decide.mutate({ id: a.id, approve: false })}>Reject</Button>

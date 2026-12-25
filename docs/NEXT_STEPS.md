@@ -8,9 +8,9 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
   Google Play texts. It is on your computer only (`owner-data/yummy-chops-real-information.xlsx`), never in this public
   repository. Part of it is enough to start: I put in what is there.
 - [ ] **Ask about the licences** before opening, with a lawyer: courier licence (NIPOST), delivery bikes in Lagos and
-  Enugu, data protection (NDPC), the wallet (Central Bank). Pharmacies need a licence of their own for the platform
-  (PCN, Electronic Pharmacy Regulations 2026). The sheet has a line for each, with whom to ask. Pharmacies and wallet
-  top-ups stay closed until you open them in the Command Centre → Configuration.
+  Enugu, data protection (NDPC). Pharmacies need a licence of their own for the platform (PCN, Electronic Pharmacy
+  Regulations 2026). The sheet has a line for each, with whom to ask. Pharmacies stay closed until you open them in the
+  Command Centre → Configuration. The wallet is gone, so the Central Bank's question is too.
 
 - [x] **Domain, websites and email (20 Nov).** yummy247.com is yours (Namecheap). The customer website is at
   https://yummy247.com (www goes there too), the partner dashboard at https://partner.yummy247.com and the
@@ -31,7 +31,7 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
   payment page, start `phone-test-paystack` ([PAYSTACK_TEST_MODE.md](PAYSTACK_TEST_MODE.md); tested 23 Nov).
   QR code page: https://claude.ai/artifact/G8H3KNWTrxetV8iwS7z5Kg. To start the test servers again after a restart,
   see [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md), section 6.
-- [ ] **Try the notifications on your phone** once the tester apps with them are out
+- [ ] **Try the notifications on your phone** with the tester apps of 25 December or later
   ([ADR-0037](adr/0037-phone-notices.md)). Rider app: go online, allow notifications and lock the phone. On the computer,
   with another account, order at yummy247.com from a shop near the phone and pay with the test card. The demo shops accept
   by themselves within about a minute, and then the phone should ring. Then once more with the rider app closed. If it
@@ -74,7 +74,7 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
   ([PILOT_SIMULATION.md](PILOT_SIMULATION.md)).
 - [ ] **Confirm the prices set as defaults** (Plus at ₦1,500 for 30 days, fees, points). The sheet lists all of them with
   a calculator, and every one can be changed in the Command Centre → Configuration without a new release. Also arrange
-  the legal reviews (privacy notice, wallet, terms).
+  the legal reviews (privacy notice, terms).
 - [ ] **Open Google Play and Apple developer accounts.** Google Play: your organisation account is open; the
   listing waits until you finish changing the apps (11 Dec). Apple: not opened as far as I know. The apps use your
   red chef's-hat icon and the Yummy247 logo (24 Nov, [ADR-0029](adr/0029-new-logo-and-app-icon.md)); the icon

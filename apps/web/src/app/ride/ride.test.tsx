@@ -21,7 +21,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 const { default: RidePage } = await import("./page");
-const { default: GuarantorFormPage } = await import("./guarantor-form/page");
 
 function show(page: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -33,8 +32,15 @@ afterEach(() => {
   api.applications.rider.mockClear();
 });
 
-describe("Become our rider (docs/adr/0027-rider-kyc.md)", () => {
-  it("asks for the sign-up details, sends them, then points to the KYC in the rider app", async () => {
+describe("Become our rider", () => {
+  it("says that one valid ID card is all a rider sends", () => {
+    show(<RidePage />);
+    expect(screen.getByText(/a photo of one valid ID card\. That can be your National ID card or NIN slip, driver's licence, voter's card or international passport\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "here on the website" }).getAttribute("href")).toBe("/ride/kyc");
+    expect(document.body.textContent).not.toMatch(/guarantor|permanent address|plate number|selfie/i);
+  });
+
+  it("asks for the sign-up details, sends them, then points to the KYC", async () => {
     show(<RidePage />);
     expect(screen.getByRole("heading", { name: "Become our rider" })).toBeTruthy();
     expect((screen.getByLabelText("Full name") as HTMLInputElement).value).toBe("Bayo Rider"); // from the account
@@ -55,7 +61,6 @@ describe("Become our rider (docs/adr/0027-rider-kyc.md)", () => {
     expect(await screen.findByRole("heading", { name: "You're signed up" })).toBeTruthy();
     expect(auth.refreshToken).toHaveBeenCalled(); // the KYC needs a token that says "rider"
     expect(screen.getByRole("link", { name: "Complete your KYC" }).getAttribute("href")).toBe("/ride/kyc");
-    expect(screen.getAllByRole("link", { name: /Print the guarantor form/ }).length).toBeGreaterThan(0);
   });
 
   it("sends the city they will ride in, and carries on when an earlier try had got through", async () => {
@@ -75,14 +80,5 @@ describe("Become our rider (docs/adr/0027-rider-kyc.md)", () => {
     expect(await screen.findByText("Enter your WhatsApp number")).toBeTruthy();
     expect(screen.getByText("Enter where you live")).toBeTruthy();
     expect(api.applications.rider).not.toHaveBeenCalled();
-  });
-
-  it("prints a guarantor form with the guarantor's details, the declaration and a signature line", () => {
-    show(<GuarantorFormPage />);
-    expect(screen.getByRole("heading", { name: "Rider guarantor form" })).toBeTruthy();
-    for (const label of ["Rider's full name", "Occupation", "Home address", "Relationship to the rider", "Guarantor's signature"]) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    expect(screen.getByRole("button", { name: /Print the form/ })).toBeTruthy();
   });
 });

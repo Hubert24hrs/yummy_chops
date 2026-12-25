@@ -42,7 +42,7 @@ export function PlusSummary({ data, children }: { data: PlusOverview; children?:
         <p className="mt-1 text-4xl font-black tracking-tight">
           {formatNaira(plan.price_kobo)}<span className="text-lg font-bold"> / {plan.period_days} days</span>
         </p>
-        <p className="text-xs text-white/80">VAT included · cancel any time</p>
+        <p className="text-xs text-white/80">VAT included · renews only when you pay again</p>
         <ul className="mt-4 space-y-1.5" aria-label="Member benefits">
           {plan.benefits.map((b) => (
             <li key={b} className="flex items-start gap-2 text-sm"><BadgeCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{b}</li>
@@ -52,7 +52,7 @@ export function PlusSummary({ data, children }: { data: PlusOverview; children?:
       {member && membership && (
         <Card className="space-y-2 p-5" aria-label="Your membership">
           <p className="flex items-center gap-2 text-lg font-extrabold"><Badge tone="success">Member</Badge> until {membership.paid_through_text}</p>
-          <p className="text-sm text-muted">{membership.days_left} days left · {membership.auto_renew ? "renews from your wallet" : "auto-renew is off"}</p>
+          <p className="text-sm text-muted">{membership.days_left === 1 ? "1 day" : `${membership.days_left} days`} left{membership.can_renew ? "" : " · we remind you before it ends"}</p>
           <p className="text-sm">You&apos;ve saved <strong>{formatNaira(membership.savings_kobo)}</strong> with Plus so far.</p>
         </Card>
       )}

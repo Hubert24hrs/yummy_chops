@@ -121,20 +121,6 @@ async def test_the_data_export_does_not_name_the_staff_member(client, container)
     assert "assigned_to" not in exported["tickets"][0]
 
 
-async def test_money_in_the_wallet_blocks_deletion(client, container):
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": 100_000}, headers={**auth("customer2"), **idem()}
-    )
-    assert r.status_code == 201, r.text
-    done = await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-    assert done.status_code == 303
-    r = await client.delete("/v1/me", headers=auth("customer2"))
-    assert r.status_code == 409
-    message = r.json()["error"]["message"]
-    assert "wallet" in message and "customercare@yummy247.com" in message
-    assert container.identity.deleted == []
-
-
 async def test_riders_shops_and_staff_are_sent_to_customer_care(client, container):
     for who in ("rider1", "owner", "kitchen", "support", "admin"):
         r = await client.delete("/v1/me", headers=auth(who))

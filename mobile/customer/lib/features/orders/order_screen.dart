@@ -7,7 +7,6 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/gm_map.dart';
-import '../../ui/payment_picker.dart';
 import '../../widgets.dart';
 import '../notices/notices.dart' show OrderNewsCard;
 import '../support/support_screen.dart' show showTicketForm;
@@ -27,7 +26,7 @@ const _onDelivery = {'rider_assigned', 'picked_up', 'in_transit'};
 
 /// Live order tracking. Polls the API every 5 s while the order is active (Firestore listener in production).
 class OrderScreen extends ConsumerStatefulWidget {
-  const OrderScreen({super.key, required this.id, this.paymentReference, this.justPaid = false, this.paidTogether = false});
+  const OrderScreen({super.key, required this.id, this.paymentReference, this.paidTogether = false});
   final String id;
 
   /// Set when coming from checkout with the payment page open: the screen asks the server about this payment every
@@ -36,9 +35,6 @@ class OrderScreen extends ConsumerStatefulWidget {
 
   /// One payment covered several shops' orders (ADR-0030): once it is paid, Orders lists them all.
   final bool paidTogether;
-
-  /// Opened straight after paying from the wallet: the receipt printer comes up once (ADR-0019).
-  final bool justPaid;
 
   @override
   ConsumerState<OrderScreen> createState() => _OrderScreenState();
@@ -53,10 +49,8 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
   // The receipt printer opens by itself once, right after this customer paid (not when an old order is opened).
   bool _receiptOffered = false;
 
-  bool _paidHere = false;
-
-  // One key per method until the server answers: a second tap after a lost connection is not a second payment.
-  final _payKeys = <PayMethod, IdempotencyKey>{};
+  // One key until the server answers: a second tap after a lost connection is not a second payment.
+  final _payKey = IdempotencyKey('checkout');
   bool _cancelling = false;
   String? _cancelError;
 
@@ -68,9 +62,9 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
 
   /// The payment being watched covers several shops' orders. Not once this order was paid again on its own from
   /// this screen (the shared payment did not go through): then only this order is paid.
-  bool get _together => widget.paidTogether && _payReference == null && !_paidHere;
+  bool get _together => widget.paidTogether && _payReference == null;
 
-  bool get _cameFromPaying => widget.justPaid || _paidHere || widget.paymentReference != null || _payReference != null;
+  bool get _cameFromPaying => widget.paymentReference != null || _payReference != null;
 
   void _offerReceipt(Order? o) {
     // Several shops paid at once: Orders lists them, each with its own receipt.
@@ -79,32 +73,24 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     context.push('/orders/${o.id}/receipt');
   }
 
-  Future<void> _pay(Order o, PayMethod method) async {
+  Future<void> _pay(Order o) async {
     setState(() {
       _paying = true;
       _payError = null;
     });
     try {
-      // The server resumes the pending card payment (same page) or pays from the wallet straight away.
+      // The server resumes a payment that is still open (same page).
       final api = ref.read(apiProvider);
-      final checkout = await _payKeys
-          .putIfAbsent(method, () => IdempotencyKey('checkout'))
-          .send(o.id, (key) => api.checkout(o.id, key, provider: method.provider));
+      final checkout = await _payKey.send(o.id, (key) => api.checkout(o.id, key));
       if (!mounted) return;
-      ref.invalidate(walletProvider);
-      final url = checkout.authorizationUrl;
-      if (url != null) {
-        _payReference = checkout.reference;
-        _payNote = null;
-        // Watched from now on (a page that fails to open is still watched: a payment may already be under way).
-        _watchPayment(checkout.reference);
-        try {
-          await ref.read(paymentPageProvider).open(Uri.parse(url));
-        } catch (_) {
-          if (mounted) setState(() => _payError = "The payment page didn't open. Please try again.");
-        }
-      } else if (checkout.provider == 'wallet') {
-        _paidHere = true; // paid on the spot: the receipt printer comes up
+      _payReference = checkout.reference;
+      _payNote = null;
+      // Watched from now on (a page that fails to open is still watched: a payment may already be under way).
+      _watchPayment(checkout.reference);
+      try {
+        await ref.read(paymentPageProvider).open(Uri.parse(checkout.authorizationUrl));
+      } catch (_) {
+        if (mounted) setState(() => _payError = "The payment page didn't open. Please try again.");
       }
       if (mounted) ref.invalidate(orderProvider(o.id));
     } on ApiException catch (e) {
@@ -173,7 +159,6 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     unawaited(ref.read(paymentPageProvider).close().catchError((Object _) {}));
     ref.invalidate(orderProvider(widget.id));
     ref.invalidate(myOrdersProvider);
-    ref.invalidate(walletProvider);
     if (result == PaymentCheck.succeeded) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(_together ? 'Payment received. Your orders are on their way to the shops.' : 'Payment received')),
@@ -183,7 +168,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     } else {
       setState(() {
         _payNote = null;
-        _payError = 'The payment did not go through. Choose a way to pay to try again.';
+        _payError = 'The payment did not go through. Please try again.';
       });
     }
   }
@@ -277,7 +262,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
               const SizedBox(height: 16),
               LiveDeliveryMap(orderId: o.id, kitchenName: o.restaurantName, parcel: o.vertical == 'parcel'),
             ],
-            if (o.estimatedDeliveryAt != null && step < 5)
+            if (o.estimatedDeliveryAt != null && step >= 0 && step < 5)
               Padding(padding: const EdgeInsets.only(top: 12), child: Text('Estimated ${o.fulfillment == 'pickup' ? 'ready time' : 'arrival'}: ${formatLagosWhen(o.estimatedDeliveryAt)}')),
             if (!unpaid && _live.contains(o.status)) const OrderNewsCard(),
             if (_isWaitingForItsTime(o))
@@ -317,13 +302,8 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                       Padding(padding: const EdgeInsets.only(top: 6), child: Text(_payNote!, style: const TextStyle(fontWeight: FontWeight.w600))),
                     const SizedBox(height: 10),
                     FilledButton(
-                      onPressed: _paying ? null : () => _pay(o, PayMethod.card),
+                      onPressed: _paying ? null : () => _pay(o),
                       child: const Text('Pay by card, transfer or USSD'),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: _paying ? null : () => _pay(o, PayMethod.wallet),
-                      child: const Text('Pay from my Yummy Chops wallet'),
                     ),
                     if (_payError != null)
                       Padding(
@@ -331,17 +311,6 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                         child: Text(_payError!, style: TextStyle(color: theme.colorScheme.error)),
                       ),
                   ]),
-                ),
-              ),
-            if (o.payment.provider == 'cash' && o.payment.status != 'paid' && !['cancelled', 'draft', 'pending_payment'].contains(o.status))
-              Card(
-                color: theme.colorScheme.secondaryContainer,
-                margin: const EdgeInsets.only(top: 12),
-                child: ListTile(
-                  leading: const Icon(Icons.payments_rounded),
-                  title: Text('Pay ${formatNaira(o.breakdown?.totalKobo)} in cash when it arrives',
-                      style: const TextStyle(fontWeight: FontWeight.w800)),
-                  subtitle: const Text('Have the exact amount ready if you can. Share your delivery code after you pay.'),
                 ),
               ),
             if (o.riderName != null)
@@ -367,15 +336,6 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                     _Stop(icon: Icons.trip_origin_rounded, title: 'Pickup', stop: parcel.pickup),
                     const SizedBox(height: 8),
                     _Stop(icon: Icons.location_on_rounded, title: 'Drop-off', stop: parcel.dropoff),
-                    if ((parcel.codAmountKobo ?? 0) > 0) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        o.cashCollectedAt != null
-                            ? 'Collected ${formatNaira(parcel.codAmountKobo)} from ${parcel.dropoff.name}: it is in your wallet as cash-on-delivery money.'
-                            : 'The rider collects ${formatNaira(parcel.codAmountKobo)} from ${parcel.dropoff.name} for you.',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ],
                   ]),
                 ),
               ),
@@ -392,10 +352,6 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
               const Expanded(child: Text('Total', style: TextStyle(fontWeight: FontWeight.w800))),
               Text(formatNaira(o.breakdown?.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
             ]),
-            if (o.payment.provider == 'wallet' && o.payment.status != 'unpaid')
-              const Padding(padding: EdgeInsets.only(top: 4), child: Text('Paid from your Yummy Chops wallet')),
-            if (o.payment.provider == 'cash' && o.payment.status == 'paid')
-              const Padding(padding: EdgeInsets.only(top: 4), child: Text('Paid in cash on delivery')),
             if (const ['paid', 'partially_refunded', 'refunded'].contains(o.payment.status))
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -417,10 +373,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
             if (o.refundTotalKobo > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Refunded ${formatNaira(o.refundTotalKobo)}${['wallet', 'cash'].contains(o.payment.provider) ? ' to your wallet' : ''}',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
+                child: Text('Refunded ${formatNaira(o.refundTotalKobo)}', style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
             if (['draft', 'pending_payment', 'submitted_to_restaurant'].contains(o.status) ||
                 _isWaitingForItsTime(o) ||

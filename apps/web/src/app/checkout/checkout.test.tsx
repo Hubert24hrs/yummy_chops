@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const push = vi.fn();
+/** Where the browser is sent to pay. */
+const goTo = vi.fn();
 let quotes = 0;
 /** Which shop each quote was for. */
 const quoteShop = new Map<string, string>();
@@ -24,24 +25,25 @@ const api = {
   request: vi.fn(async (_method: string, _path: string, _init?: { body?: unknown }) => ({})),
   me: { addresses: vi.fn(async () => [] as object[]), addAddress: vi.fn(async (a: object) => ({ id: "a1", ...a })) },
   rewards: { vouchers: vi.fn(async () => [] as object[]) },
-  wallet: { get: vi.fn(async () => ({ enabled: true, balance_kobo: 0 })) },
   orders: {
     quote: vi.fn(async (req: QuoteRequest) => quoteFor(req)),
     create: vi.fn(async (_quote: string, _key: string, _channel: string, _phone?: string) => ({ id: "o1" })),
-    checkout: vi.fn(async (orderId: string, _key: string, _provider?: string) => ({ order_id: orderId, provider: "cash", authorization_url: null })),
-    checkoutMany: vi.fn(async (orderIds: string[], _key: string, provider?: string) => ({
-      order_ids: orderIds, provider: provider ?? "paystack", reference: null, authorization_url: null, amount_kobo: 0, currency: "NGN",
-      payment_status: "pending", orders: [],
+    checkout: vi.fn(async (orderId: string, _key: string) => ({
+      order_id: orderId, status: "pending_payment", provider: "paystack", reference: `ref-${orderId}`,
+      authorization_url: `https://checkout.test/${orderId}`, amount_kobo: 450_000, payment_status: "pending",
     })),
-    summary: vi.fn(async () => ({ completed_count: 3 })),
+    checkoutMany: vi.fn(async (orderIds: string[], _key: string) => ({
+      order_ids: orderIds, provider: "paystack", reference: "ref-cart", authorization_url: "https://checkout.test/cart",
+      amount_kobo: 900_000, currency: "NGN", payment_status: "pending", orders: [],
+    })),
   },
   places: { suggestions: vi.fn(async () => ({ suggestions: [] })), details: vi.fn(), reverse: vi.fn() },
   plus: { get: vi.fn(async () => ({ member: false, membership: null, plan: { enabled: true } })) },
 };
-vi.mock("@/lib/api", () => ({ useApi: () => api, publicApi: { catalog: { publicConfig: async () => ({}) } } }));
+vi.mock("@/lib/api", () => ({ useApi: () => api }));
 // A guest (ADR-0032): checkout works with no sign-in.
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/checkout" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/checkout" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; "aria-label"?: string }) =>
     <a href={href} aria-label={rest["aria-label"]}>{children}</a>,
@@ -50,6 +52,7 @@ vi.mock("next/link", () => ({
 const { default: CheckoutPage } = await import("./page");
 const { CartProvider } = await import("@/lib/cart");
 const { LocationProvider } = await import("@/lib/location");
+const { ordersPaidTogether } = await import("@/components/payment-page");
 
 function show(qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return render(
@@ -90,14 +93,17 @@ function browserLocation(state: PermissionState, at = { latitude: 6.6018, longit
 }
 
 beforeEach(() => {
+  vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/checkout"), { assign: goTo }));
   quotes = 0;
   quoteShop.clear();
   saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice")]);
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   Reflect.deleteProperty(navigator, "permissions");
   Reflect.deleteProperty(navigator, "geolocation");
   api.me.addresses.mockImplementation(async () => []);
@@ -109,6 +115,19 @@ describe("checkout", () => {
     show();
     expect(await screen.findByText(/1 product from/)).toBeTruthy();
     expect(screen.queryByText(/Sign in/i)).toBeNull();
+  });
+
+  it("says how to pay in one line: nothing to choose, and no wallet or cash", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    const payment = screen.getByRole("region", { name: "Payment" });
+    expect(within(payment).getByText("Card, bank transfer or USSD on a secure payment page")).toBeTruthy();
+    expect(within(payment).queryByRole("radio")).toBeNull();
+    expect(screen.getByText("Your order is sent once we verify the payment.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Pickup" }));
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(document.body.textContent).not.toMatch(/wallet|pay on delivery|cash on delivery/i);
   });
 
   it("lets a customer in Enugu type an address: their own areas are offered and one price is asked for", async () => {
@@ -145,7 +164,7 @@ describe("checkout", () => {
     expect(payButton().textContent).toBe("Pay to order · ₦4,500");
 
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.orders.create).toHaveBeenCalledWith("q1", expect.stringMatching(/^order-/), "web", "+2348030000000");
     expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({ line1: "12 Ogui Road", contact_phone: "+2348030000000", label: "Saved at checkout" }));
   });
@@ -174,7 +193,7 @@ describe("checkout", () => {
     expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toEqual(expect.objectContaining({ id: "a1", contact_phone: "+2348031234567" }));
 
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.orders.create).toHaveBeenCalledWith(expect.any(String), expect.any(String), "web", "+2348031234567");
     // The Orders list is read again, and the number fills in the next checkout.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["orders"] });
@@ -227,7 +246,7 @@ describe("checkout", () => {
 
     // Trying again after the network error repeats the same request with the same key, so it cannot order twice.
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     const [refused, dropped, retried] = api.orders.create.mock.calls;
     expect([refused![0], dropped![0], retried![0]]).toEqual(["q1", "q2", "q2"]);
     expect(dropped![1]).not.toBe(refused![1]);
@@ -273,18 +292,17 @@ describe("checkout", () => {
     await waitFor(() => expect(api.orders.quote).toHaveBeenCalledWith(expect.objectContaining({ restaurant_id: "r1", voucher_code: "WELCOME500" })));
     expect(api.orders.quote.mock.calls.filter(([r]) => r.restaurant_id === "p1").every(([r]) => r.voucher_code === null)).toBe(true);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Pay on delivery/ }));
-    const place = await screen.findByRole("button", { name: "Place orders · ₦9,000" });
-    await waitFor(() => expect((place as HTMLButtonElement).disabled).toBe(false), ready);
-    fireEvent.click(place);
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    fireEvent.click(payButton());
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/cart"));
+    expect(ordersPaidTogether("ref-cart")).toEqual(["o-r1", "o-p1"]); // for the page the customer comes back to
     expect(api.orders.create).toHaveBeenCalledTimes(2);
     const [first, second] = api.orders.create.mock.calls;
     expect([quoteShop.get(first![0]), quoteShop.get(second![0])]).toEqual(["r1", "p1"]);
     expect(first![1]).not.toBe(second![1]); // each order has its own key
     expect(api.orders.checkoutMany).toHaveBeenCalledTimes(1);
-    expect(api.orders.checkoutMany).toHaveBeenCalledWith(["o-r1", "o-p1"], expect.stringMatching(/^checkout-/), "cash");
+    expect(api.orders.checkoutMany).toHaveBeenCalledWith(["o-r1", "o-p1"], expect.stringMatching(/^checkout-/));
     expect(api.orders.checkout).not.toHaveBeenCalled();
     expect(JSON.parse(window.localStorage.getItem("gudmeal.cart.v2")!).items).toEqual([]);
   });
@@ -333,7 +351,7 @@ describe("checkout", () => {
     fireEvent.click(payButton());
     expect(await screen.findByText(/Card payments are down/)).toBeTruthy();
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.me.addAddress).toHaveBeenCalledTimes(1);
   });
 
@@ -377,7 +395,7 @@ describe("checkout", () => {
     await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ contact_phone: "+2348031234567" }), ready);
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.request).not.toHaveBeenCalled();
   });
 
@@ -392,7 +410,7 @@ describe("checkout", () => {
     inSheet(/Phone number/, () => type("Phone number", "08031234567"));
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(payButton());
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.request).not.toHaveBeenCalled();
   });
 
@@ -407,18 +425,17 @@ describe("checkout", () => {
     expect(payButton().disabled).toBe(false); // a warning, not a lock: the shop may know better
   });
 
-  it("a scheduled order is paid online: pay on delivery is off and says why", async () => {
+  it("a scheduled order is paid now, and the estimate says the day it is for", async () => {
     api.me.addresses.mockImplementation(async () => [home]);
     show();
-    const cash = await screen.findByRole("radio", { name: /Pay on delivery/ }) as HTMLButtonElement;
-    await waitFor(() => expect(cash.disabled).toBe(false), ready);
-    fireEvent.click(cash);
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
     fireEvent.click(screen.getByRole("radio", { name: /^Schedule/ }));
-    expect(await screen.findByText("Scheduled orders are paid online")).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("radio", { name: /Card, bank transfer/ }).getAttribute("aria-checked")).toBe("true"));
-    // The day is said too: the estimate is for the chosen day.
+    await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].scheduled_for).not.toBeNull(), ready);
     expect(await screen.findByText(/Estimated arrival 24 Nov/, undefined, ready)).toBeTruthy();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    fireEvent.click(payButton());
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
   });
 
   it("asks for prices at the scheduled time", async () => {
@@ -459,7 +476,7 @@ describe("checkout", () => {
 
     fireEvent.click(payButton());
     fireEvent.click(within(screen.getByRole("dialog", { name: "Far from current location" })).getByRole("button", { name: /^Pay to order/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.orders.create).toHaveBeenCalledTimes(1);
   });
 
@@ -477,6 +494,6 @@ describe("checkout", () => {
     expect(screen.queryByText("Far from current location")).toBeNull();
     fireEvent.click(payButton());
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
   });
 });

@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 
 /**
  * The business: its unique ID, its branches (each with its own address, orders and manager's number, all selling one
- * menu) and the bank account Paystack pays its share of card payments into
+ * menu) and the bank account Paystack pays its share of the orders into
  * (docs/adr/0028-business-branches-and-split-payments.md). Only the owner manages it.
  */
 export default function BusinessPage({ params }: { params: Promise<{ rid: string }> }) {
@@ -52,8 +52,8 @@ function GetBusinessId({ rid, name }: { rid: string; name: string }) {
       <h2 className="font-display text-2xl">Get your business ID</h2>
       <p className="text-sm text-muted">
         {name} gets its own business ID. With it you can add branches (customers order from the one nearest to them,
-        with one menu for all) and connect your bank account, so Paystack sends your share of every card payment
-        straight to you.
+        with one menu for all) and connect your bank account, so Paystack can send your share straight to you when a
+        customer pays.
       </p>
       {claim.error && <p role="alert" className="text-sm text-danger">{(claim.error as Error).message}</p>}
       <Button onClick={() => claim.mutate()} loading={claim.isPending}>Get my business ID</Button>
@@ -289,8 +289,8 @@ function BankCard({ business }: { business: Business }) {
     <Card className="h-fit min-w-0 space-y-3 p-5">
       <h2 className="flex items-center gap-2 font-semibold"><Landmark className="size-4" aria-hidden="true" /> Bank account</h2>
       <p className="text-sm text-muted">
-        Paystack sends your share of every card payment straight to this account when the customer pays. Cash orders
-        and adjustments are settled in your weekly payout.
+        When a customer pays, Paystack sends your share straight to this account. Orders that are not paid out this way
+        (a cart with several shops, for example) and adjustments are settled in your weekly payout.
       </p>
       {business.bank_connected && !changing && (
         <div className="space-y-2 rounded-lg border border-border p-3 text-sm">

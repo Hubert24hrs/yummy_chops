@@ -1,19 +1,17 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/** What the Command Centre → Config closes: pharmacies and adding money to the wallet wait for a licence (ADR-0036). */
+/** What the Command Centre → Config closes: pharmacies wait for a licence (ADR-0036). */
 let features: Record<string, boolean> | undefined;
 let shops: RestaurantCard[] = [];
-const wallet = { get: vi.fn(), topUp: vi.fn() };
 const restaurants = vi.fn(async (q: { category?: string }) => (q.category ? [] : shops));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/lib/api", () => ({
-  useApi: () => ({ wallet }),
   publicApi: {
     catalog: {
       publicConfig: async () => ({ features }),
@@ -24,7 +22,6 @@ vi.mock("@/lib/api", () => ({
 }));
 
 const { VerticalPage } = await import("./vertical-page");
-const { WalletView } = await import("@/app/wallet/wallet-view");
 const { LocationProvider } = await import("@/lib/location");
 
 function show(page: ReactNode) {
@@ -72,30 +69,5 @@ describe("a service that is not open yet", () => {
     expect(await screen.findByText("No matches nearby")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect((await screen.findAllByText("Admiralty Pharmacy")).length).toBeGreaterThan(0);
-  });
-});
-
-describe("the wallet while nobody can add money", () => {
-  const overview = (topups?: boolean) => ({
-    balance_kobo: 120_000, currency: "NGN", enabled: true, topups, refund_to_wallet: false, transactions: [], seller: null,
-    limits: { min_topup_kobo: 50_000, max_topup_kobo: 10_000_000, max_balance_kobo: 30_000_000 },
-  });
-
-  it("shows the balance and what it is for, without a form that would be refused", async () => {
-    wallet.get.mockResolvedValue(overview(false));
-    show(<WalletView />);
-    expect(await screen.findByText("₦1,200")).toBeTruthy();
-    expect(screen.getByText(/can't add money yet/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Top up/ })).toBeNull();
-    expect(screen.queryByText(/Top up/)).toBeNull();
-  });
-
-  it("offers the top-up when it is open, also on a server that does not say", async () => {
-    for (const open of [true, undefined]) {
-      wallet.get.mockResolvedValue(overview(open));
-      show(<WalletView />);
-      await waitFor(() => expect(screen.getByRole("button", { name: /Top up/ })).toBeTruthy());
-      cleanup();
-    }
   });
 });

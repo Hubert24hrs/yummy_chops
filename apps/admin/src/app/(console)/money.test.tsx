@@ -9,9 +9,13 @@ const PRICING = {
   small_order_threshold_kobo: 200_000, small_order_fee_kobo: 30_000, zones: [],
   delivery: { base_kobo: 50_000, per_km_kobo: 15_000, min_kobo: 60_000, max_kobo: 400_000, road_factor: "1.35" },
   rider_pay: { base_kobo: 40_000, per_km_kobo: 10_000, min_kobo: 50_000 },
+  plus: {
+    enabled: true, price_kobo: 150_000, period_days: 30, free_delivery_min_subtotal_kobo: 500_000, service_fee_discount_bps: 5_000,
+    verticals: ["food"], points_multiplier: 2, reminder_hours: 24,
+  },
   parcel: {
     base_by_size_kobo: { small: 100_000, medium: 150_000, large: 250_000 }, per_km_kobo: 15_000, min_kobo: 100_000, max_kobo: 1_500_000,
-    service_fee_kobo: 10_000, rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 50_000 }, cod_fee_bps: 150, cod_fee_min_kobo: 10_000, cod_max_kobo: 10_000_000,
+    service_fee_kobo: 10_000, rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 50_000 },
   },
 };
 const order = (completed: boolean) => ({
@@ -23,6 +27,7 @@ const order = (completed: boolean) => ({
   events: [],
 });
 const api = {
+  me: { get: vi.fn(async () => ({ permissions: [] })) },
   admin: {
     refunds: vi.fn(async (_status?: string): Promise<object[]> => [{ id: "rf1", order_id: "order-123456", amount_kobo: 250_000, reason: "Missing item", liability: "restaurant", status: "requested", created_at: "2026-11-24T10:00:00Z" }]),
     decideRefund: vi.fn(async (_id: string, _approve: boolean, _note?: string) => ({})),
@@ -31,19 +36,16 @@ const api = {
     payments: vi.fn(async () => [
       { id: "p1", order_id: null, purpose: "plus", reference: "YC-PLUS-1", provider: "paystack", amount_kobo: 150_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
       { id: "p2", order_id: null, purpose: "basket", reference: "YC-B-1", provider: "paystack", amount_kobo: 900_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
-      { id: "p3", order_id: null, purpose: "wallet_topup", reference: "YC-W-1", provider: "paystack", amount_kobo: 500_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
     ]),
     overview: vi.fn(async () => ({
       as_of: "2026-11-24T10:00:00Z", orders_today: 0, orders_by_status: {}, gmv_today_kobo: 0, platform_revenue_today_kobo: 0, active_orders: 0,
       stuck_orders: [], riders_online: 0, riders_busy: 0, pending_applications: 0, open_tickets: 0, pending_refunds: 0, failed_refunds: 2, flagged_payments: 0,
     })),
     analytics: vi.fn(async () => ({ series: [], forecast_next_7_days_orders: 0 })),
-    cash: vi.fn(async () => ({
-      totals: { cash_with_riders_kobo: 0, wallet_balances_kobo: 0, seller_balances_kobo: 0 }, rider_cash_limit_kobo: 0, riders: [],
-      carriers: [{ carrier_id: "car1", name: "ABC Transport", owed_kobo: 500_000 }],
+    carrierBalances: vi.fn(async () => ({
+      carriers: [{ carrier_id: "car1", name: "ABC Transport", owed_kobo: 500_000 }, { carrier_id: "car2", name: "Peace Mass", owed_kobo: 250_000 }],
+      total_owed_kobo: 750_000,
     })),
-    sellerPayouts: vi.fn(async () => [{ id: "sp1", vendor_id: "v1", account_name: "Ada Obi", bank_name: "GTB", account_number: "0123456789", amount_kobo: 300_000, requested_at: "2026-11-24T10:00:00Z" }]),
-    decideSellerPayout: vi.fn(async (_id: string, _approve: boolean, _ref?: string, _note?: string) => ({})),
     carrierPayout: vi.fn(async (_id: string, _amount: number, _ref: string, _key: string) => ({})),
     ledger: vi.fn(async () => ({ trial_balance: { debits_kobo: 0, credits_kobo: 0 }, accounts: [] })),
     settlements: vi.fn(async () => [
@@ -68,6 +70,13 @@ const api = {
     })),
     setFlag: vi.fn(async (_key: string, _on: boolean) => ({})),
     updatePricing: vi.fn(async (_cfg: object) => PRICING),
+    growth: vi.fn(async () => ({
+      plus: { active_members: 12, ending_in_7_days: 3, revenue_kobo: 1_800_000, plan: {} },
+      rewards: {
+        points_outstanding: 0, points_outstanding_value_kobo: 0, customers_with_points: 0, referred_customers: 0, referrals_rewarded: 0, vouchers: {},
+      },
+    })),
+    growthConfig: vi.fn(async () => null),
     order: vi.fn(async () => order(false)),
     riders: vi.fn(async () => []),
     transition: vi.fn(async (_id: string, _body: object) => ({})),
@@ -84,9 +93,10 @@ vi.mock("next/link", () => ({
 }));
 
 const { default: RefundsPage } = await import("./refunds/page");
-const { default: CashPage } = await import("./cash/page");
+const { default: CarriersPage } = await import("./carriers/page");
 const { default: FinancePage } = await import("./finance/page");
 const { default: ConfigPage } = await import("./config/page");
+const { default: GrowthPage } = await import("./growth/page");
 const { default: OrderDetail } = await import("./orders/[id]/page");
 const { default: PaymentsPage } = await import("./payments/page");
 const { default: OverviewPage } = await import("./page");
@@ -156,10 +166,27 @@ describe("money actions in the Command Centre", () => {
     await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf3", true, "Paystack shows it as processed"));
   });
 
-  it("the overview points at refunds that failed", async () => {
+  it("a refund Paystack stopped at says what it waits for, and is settled by hand without waiting an hour", async () => {
+    query.value = "status=needs_attention";
+    api.admin.refunds.mockResolvedValue([{ id: "rf4", order_id: "order-444444", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "needs_attention",
+      decision_note: "the payment provider needs the customer's bank details to send this refund", created_at: new Date().toISOString(), decided_at: new Date().toISOString() }]);
+    show(<RefundsPage />);
+    expect(await screen.findByText("Paystack needs the customer's bank details to send this refund")).toBeTruthy();
+    expect(api.admin.refunds).toHaveBeenCalledWith("needs_attention");
+    const row = within(screen.getByText("Cancelled").closest("tr")!);
+    expect(row.getByText("needs attention")).toBeTruthy();
+    expect(screen.queryByText(/the payment provider needs/)).toBeNull(); // said once
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // the provider still has this one
+    answers("The customer has the money");
+    fireEvent.click(row.getByRole("button", { name: "Was made" }));
+    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf4", true, "The customer has the money"));
+  });
+
+  it("the overview points at refunds that failed or need attention", async () => {
     show(<OverviewPage />);
-    const link = await screen.findByText(/2 refunds failed/);
-    expect(link.closest("a")!.getAttribute("href")).toBe("/refunds?status=failed");
+    const line = within(await screen.findByText(/2 refunds did not go through: the customers are still waiting for them/));
+    expect(line.getByRole("link", { name: "failed" }).getAttribute("href")).toBe("/refunds?status=failed");
+    expect(line.getByRole("link", { name: "needs attention" }).getAttribute("href")).toBe("/refunds?status=needs_attention");
     expect(screen.queryByText(/No exceptions right now/)).toBeNull();
   });
 
@@ -167,24 +194,29 @@ describe("money actions in the Command Centre", () => {
     show(<PaymentsPage />);
     expect(await screen.findByText("Yummy Chops Plus")).toBeTruthy();
     expect(screen.getByText("Several orders")).toBeTruthy();
-    expect(screen.getAllByText("Wallet top-up")).toHaveLength(1);
   });
 
-  it("a cancelled reason does not reject a seller's withdrawal", async () => {
-    show(<CashPage />);
-    const row = within((await screen.findByText("Ada Obi")).closest("tr")!);
-    answers(null, null, "Wrong account name");
-    fireEvent.click(row.getByRole("button", { name: "Reject" }));
-    fireEvent.click(row.getByRole("button", { name: "Paid" }));
-    await settle();
-    expect(api.admin.decideSellerPayout).not.toHaveBeenCalled();
-    fireEvent.click(row.getByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(api.admin.decideSellerPayout).toHaveBeenCalledWith("sp1", false, undefined, "Wrong account name"));
+  it("shows what each transport company is owed and the total, and says so when it cannot be read", async () => {
+    show(<CarriersPage />);
+    const row = within((await screen.findByText("ABC Transport")).closest("tr")!);
+    expect(row.getByText("₦5,000")).toBeTruthy();
+    expect(screen.getByText("₦7,500")).toBeTruthy();
+    cleanup();
+
+    api.admin.carrierBalances.mockResolvedValueOnce({ carriers: [], total_owed_kobo: 0 });
+    show(<CarriersPage />);
+    expect(await screen.findByText("Nothing owed to carriers")).toBeTruthy();
+    cleanup();
+
+    api.admin.carrierBalances.mockRejectedValueOnce(new ApiError(503, "error", "The ledger is not available"));
+    show(<CarriersPage />);
+    expect(await screen.findByText("The ledger is not available")).toBeTruthy();
+    expect(screen.queryByText("Nothing owed to carriers")).toBeNull();
   });
 
   it("a carrier payout sent again after a network error is the same request, so it is recorded once", async () => {
-    show(<CashPage />);
-    const record = await screen.findByRole("button", { name: "Record payout" });
+    show(<CarriersPage />);
+    const record = within((await screen.findByText("ABC Transport")).closest("tr")!).getByRole("button", { name: "Record payout" });
     answers("5000", null); // cancelled at the bank reference
     fireEvent.click(record);
     await settle();
@@ -261,7 +293,7 @@ describe("money actions in the Command Centre", () => {
     expect(await screen.findByText(/the customer pays about ₦1,500 for delivery and the rider gets about ₦1,075/)).toBeTruthy();
     const changed: [string, string][] = [
       ["Lowest delivery fee (₦)", "700"], ["Highest delivery fee (₦)", "3000"], ["Small-order fee (₦)", "250"], ["Rider pay: start (₦)", "450"],
-      ["Rider pay: lowest (₦)", "600"], ["Medium package: start (₦)", "1800"], ["Extra for the rider, large (₦)", "700"], ["Cash collection fee (%)", "2"],
+      ["Rider pay: lowest (₦)", "600"], ["Medium package: start (₦)", "1800"], ["Extra for the rider, large (₦)", "700"],
     ];
     for (const [label, value] of changed) fireEvent.change(screen.getByLabelText(label), { target: { value } });
     fireEvent.click(screen.getByRole("button", { name: "Publish pricing v8" }));
@@ -270,10 +302,19 @@ describe("money actions in the Command Centre", () => {
       delivery: { ...PRICING.delivery, min_kobo: 70_000, max_kobo: 300_000 },
       rider_pay: { base_kobo: 45_000, per_km_kobo: 10_000, min_kobo: 60_000 },
       parcel: {
-        ...PRICING.parcel, cod_fee_bps: 200, base_by_size_kobo: { small: 100_000, medium: 180_000, large: 250_000 },
+        ...PRICING.parcel, base_by_size_kobo: { small: 100_000, medium: 180_000, large: 250_000 },
         rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 70_000 },
       },
     }));
+  });
+
+  it("sets how long before the end Plus members are reminded to pay again", async () => {
+    show(<GrowthPage />);
+    expect((await screen.findByText("Plus members")).nextElementSibling!.textContent).toBe("12");
+    fireEvent.change(await screen.findByLabelText("Reminder before the end (hours)"), { target: { value: "48" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish pricing v8" }));
+    await waitFor(() => expect(api.admin.updatePricing).toHaveBeenCalledWith({ ...PRICING, plus: { ...PRICING.plus, reminder_hours: 48 } }));
+    expect(document.body.textContent).not.toMatch(/wallet/i);
   });
 
   it("opens and closes a part of Yummy Chops by its plain name", async () => {

@@ -23,6 +23,7 @@ from .base import (
     InitializeResult,
     ProviderOutcomeUnknown,
     RefundResult,
+    RefundStatus,
     SplitInstruction,
     VerifyResult,
     VerifyStatus,
@@ -50,6 +51,14 @@ _EVENT_MAP = {
     "refund.failed": "refund.failed",
     "refund.pending": "refund.pending",
     "refund.processing": "refund.pending",
+    "refund.needs-attention": "refund.needs_attention",
+}
+
+# Paystack's own words for a refund that has ended or stopped; anything else is still on its way.
+_REFUND_MAP: dict[str, RefundStatus] = {
+    "processed": "processed",
+    "failed": "failed",
+    "needs-attention": "needs_attention",
 }
 
 
@@ -226,10 +235,9 @@ class PaystackProvider:
 
     @staticmethod
     def _refund_result(data: dict[str, Any]) -> RefundResult:
-        status = str(data.get("status", "pending")).lower()
         return RefundResult(
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,
-            status="processed" if status == "processed" else "failed" if status == "failed" else "pending",
+            status=_REFUND_MAP.get(str(data.get("status", "")).lower(), "pending"),
             raw={k: data.get(k) for k in ("id", "status", "amount", "currency")},
         )
 

@@ -48,9 +48,11 @@ export default function Overview() {
           ))}
           {d.flagged_payments > 0 && <Link href="/payments?status=flagged" className="block text-sm font-semibold text-danger">{d.flagged_payments} flagged payment(s) → review</Link>}
           {failedRefunds > 0 && (
-            <Link href="/refunds?status=failed" className="block text-sm font-semibold text-danger">
-              {failedRefunds === 1 ? "1 refund failed: the customer is still waiting for it" : `${failedRefunds} refunds failed: the customers are still waiting for them`} → try again
-            </Link>
+            <p className="text-sm font-semibold text-danger">
+              {failedRefunds === 1 ? "1 refund did not go through: the customer is still waiting for it" : `${failedRefunds} refunds did not go through: the customers are still waiting for them`} →{" "}
+              <Link href="/refunds?status=failed" className="underline">failed</Link> or{" "}
+              <Link href="/refunds?status=needs_attention" className="underline">needs attention</Link>
+            </p>
           )}
           <div className="flex flex-wrap gap-2 pt-2 text-sm">
             <Link href="/applications" className="rounded-full bg-surface-muted px-3 py-1">{d.pending_applications} applications</Link>

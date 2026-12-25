@@ -31,14 +31,13 @@ export default function DeleteAccountPage() {
           <li><strong className="text-text">By email:</strong> write to <a href={`mailto:${CARE}?subject=Delete%20my%20account`} className="font-semibold text-primary">{CARE}</a> from the email address or with the phone number on your account, and ask us to delete it. We will confirm it is you before we do.</li>
         </ol>
         <p className="text-muted">
-          Before you go: an order that is still on its way must be delivered, completed or cancelled first, and money left
-          in your Yummy Chops wallet must be spent (or email us and we will pay it back).
+          Before you go: an order that is still on its way must be delivered, completed or cancelled first.
         </p>
         <p className="text-muted">
           <strong className="text-text">Riders and shops:</strong> we close these accounts for you, so we can pay what we owe you first. In
           the Yummy Chops Rider app, open <strong className="text-text">Your account</strong> at the top right and choose <strong className="text-text">Close my
-          account</strong>. Shops, write to us at the email address above. Then we erase your details, for riders also your NIN,
-          bank account, photos and guarantors.
+          account</strong>. Shops, write to us at the email address above. Then we erase your details, for riders also your
+          bank account and what you sent us to check who you are.
         </p>
       </section>
 
@@ -63,7 +62,7 @@ export default function DeleteAccountPage() {
         <h2 className="font-display text-2xl">What we keep, and for how long</h2>
         <ul className="list-disc space-y-1 pl-5 text-muted">
           <li>
-            <strong className="text-text">Orders, payments, refunds and wallet transactions</strong>, without your name,
+            <strong className="text-text">Orders, payments and refunds</strong>, without your name,
             phone number or street address (the delivery area is kept to about 1 km). Nigerian tax and accounting law
             requires us to keep these records, usually for six years, after which they are deleted.
           </li>

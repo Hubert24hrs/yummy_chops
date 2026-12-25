@@ -172,11 +172,11 @@ async def test_a_notice_only_goes_to_the_app_it_is_for(client, container, google
     await register(client, "rider1", "chidi-rides-1", "rider")
     uid = PRINCIPALS["rider1"].uid
     await container.notifier.notify_user(uid, "Withdrawal paid", "₦5,000", kind=Notice.RIDER_PAYOUT)
-    await container.notifier.notify_user(uid, "Wallet topped up", "₦2,000", kind=Notice.WALLET)
+    await container.notifier.notify_user(uid, "Plus renewed", "Until Sunday", kind=Notice.PLUS)
     await container.notifier.notify_user(uid, "Answer", "Done", {"ticket_id": "t1"}, kind=Notice.SUPPORT)
     await send(container)
     assert google.titles("chidi-rides-1") == ["Withdrawal paid", "Answer"]
-    assert google.titles("chidi-eats-1") == ["Wallet topped up", "Answer"]
+    assert google.titles("chidi-eats-1") == ["Plus renewed", "Answer"]
 
 
 async def test_a_phone_belongs_to_whoever_signed_in_last(client, container, google):
@@ -188,7 +188,7 @@ async def test_a_phone_belongs_to_whoever_signed_in_last(client, container, goog
     )
     assert r.status_code == 204
     assert await owner_of(container, "shared-phone") == PRINCIPALS["customer2"].uid
-    await container.notifier.notify_user(CUSTOMER, "Refunded", "Private", kind=Notice.WALLET)
+    await container.notifier.notify_user(CUSTOMER, "Refunded", "Private", kind=Notice.PLUS)
     await send(container)
     assert google.sent == []
 
@@ -255,9 +255,9 @@ async def test_only_phones_that_are_gone_are_forgotten(client, container, google
         "phone-busy": PushOutcome.BUSY,
         "phone-refused": PushOutcome.REFUSED,
     }
-    await container.notifier.notify_user(CUSTOMER, "Wallet topped up", "₦2,000", kind=Notice.WALLET)
+    await container.notifier.notify_user(CUSTOMER, "Plus renewed", "Until Sunday", kind=Notice.PLUS)
     await send(container)
-    assert google.titles("phone-fine") == ["Wallet topped up"]
+    assert google.titles("phone-fine") == ["Plus renewed"]
     assert await owner_of(container, "phone-gone") is None
     assert await owner_of(container, "phone-busy") == CUSTOMER
     assert await owner_of(container, "phone-refused") == CUSTOMER
@@ -267,7 +267,7 @@ async def test_only_phones_that_are_gone_are_forgotten(client, container, google
     assert payload["phones"] == [phone_key("phone-busy")] and delay == RETRY_AFTER[0] >= 60
     google.answers = {}
     await send(container)
-    assert google.titles("phone-busy") == ["Wallet topped up"] == google.titles("phone-fine")
+    assert google.titles("phone-busy") == ["Plus renewed"] == google.titles("phone-fine")
 
 
 async def test_a_phone_that_is_back_meanwhile_is_kept(client, container, google):
@@ -282,7 +282,7 @@ async def test_a_phone_that_is_back_meanwhile_is_kept(client, container, google)
         return results
 
     google.send = slowly
-    await container.notifier.notify_user(CUSTOMER, "Wallet topped up", "₦2,000", kind=Notice.WALLET)
+    await container.notifier.notify_user(CUSTOMER, "Plus renewed", "Until Sunday", kind=Notice.PLUS)
     assert await send(container) == 1
     assert await owner_of(container, "ada-phone-1") == CUSTOMER
 
@@ -290,7 +290,7 @@ async def test_a_phone_that_is_back_meanwhile_is_kept(client, container, google)
 async def test_trying_again_ends(client, container, google):
     await register(client, "customer", "ada-phone-1")
     google.down = True
-    await container.notifier.notify_user(CUSTOMER, "Wallet topped up", "₦2,000", kind=Notice.WALLET)
+    await container.notifier.notify_user(CUSTOMER, "Plus renewed", "Until Sunday", kind=Notice.PLUS)
     rounds = 0
     while await send(container):
         rounds += 1
@@ -317,7 +317,7 @@ async def test_a_queue_that_is_down_does_not_stop_the_order(flow, client, contai
 async def test_old_news_is_not_sent(client, container, google):
     await register(client, "customer", "ada-phone-1")
     await container.notifier.notify_user(
-        CUSTOMER, "Too late", "", kind=Notice.WALLET, until=utcnow() - timedelta(seconds=1)
+        CUSTOMER, "Too late", "", kind=Notice.PLUS, until=utcnow() - timedelta(seconds=1)
     )
     await send(container)
     assert google.sent == []
@@ -326,7 +326,7 @@ async def test_old_news_is_not_sent(client, container, google):
 async def test_a_deleted_account_gets_nothing(client, container, google):
     await register(client, "customer3", "chika-phone-1")
     uid = PRINCIPALS["customer3"].uid
-    await container.notifier.notify_user(uid, "Wallet topped up", "₦2,000", kind=Notice.WALLET)
+    await container.notifier.notify_user(uid, "Plus renewed", "Until Sunday", kind=Notice.PLUS)
     assert (await client.delete("/v1/me", headers=auth("customer3"))).status_code == 200
     await send(container)
     assert google.sent == [] and await owner_of(container, "chika-phone-1") is None

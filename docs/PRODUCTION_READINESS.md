@@ -112,7 +112,7 @@ this order:
    `yummy-chops-dev`: its shops are invented and run by a job every minute.
 4. ⬜ **App Check in the phone apps** (Play Integrity): production enforces it and the apps send none today.
 5. 👤 **Real shops and riders** (the pilot), with real menus, prices and bank accounts.
-6. 👤 **Legal and money rules:** terms, refunds, the wallet (CBN), NDPA items, Paystack's settlement and refund terms; the
+6. 👤 **Legal and money rules:** terms, refunds, NDPA items, Paystack's settlement and refund terms; the
    courier licence (NIPOST) and the states' rules for delivery bikes; the PCN licence before pharmacies open;
    Vercel Pro (Hobby is non-commercial only) and two-step sign-in on every account.
 7. Then the owner puts the live secret key (`sk_live_...`) into the production project's Secret Manager

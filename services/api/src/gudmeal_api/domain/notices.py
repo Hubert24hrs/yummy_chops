@@ -22,7 +22,6 @@ class Notice(StrEnum):
 
     ORDER = "order"  # news about a customer's order
     GROUP_ORDER = "group_order"
-    WALLET = "wallet"
     PLUS = "plus"
     REWARDS = "rewards"
     SUPPORT = "support"  # an answer to a support request
@@ -70,7 +69,6 @@ RULES: dict[Notice, NoticeRule] = {
     Notice.GROUP_ORDER: NoticeRule(
         _CUSTOMER, ORDERS_CHANNEL, _NEWS, urgent=True, tag="group-{group_order_id}"
     ),
-    Notice.WALLET: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
     Notice.PLUS: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
     Notice.REWARDS: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
     Notice.SUPPORT: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY, urgent=True, tag="ticket-{ticket_id}"),

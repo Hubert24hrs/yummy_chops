@@ -81,9 +81,6 @@ const targets = {
       DEMO_SHOPS_ALWAYS_OPEN: process.env.DEMO_SHOPS_ALWAYS_OPEN ?? "true",
       DISPATCH_PICKUP_RADIUS_KM: process.env.DISPATCH_PICKUP_RADIUS_KM ?? "40",
       DISPATCH_REOFFER_SECONDS: process.env.DISPATCH_REOFFER_SECONDS ?? "20",
-      // Riders normally stop getting cash jobs once they hold N50,000; a tester would hit that after a few
-      // pay-on-delivery orders (cash is handed in on the Command Centre's Cash page). N1,000,000 locally.
-      RIDER_CASH_LIMIT_KOBO: process.env.RIDER_CASH_LIMIT_KOBO ?? "100000000",
       // Phone tests (--lan) have nobody at the shop's dashboard: demo shops accept and pack orders by themselves
       // after a few seconds. Set DEMO_SHOP_AUTOPILOT=false to play the shop in the partner dashboard instead.
       DEMO_SHOP_AUTOPILOT: process.env.DEMO_SHOP_AUTOPILOT ?? (lan ? "true" : "false"),

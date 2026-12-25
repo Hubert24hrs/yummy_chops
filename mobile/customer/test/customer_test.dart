@@ -72,16 +72,10 @@ class FakeApi extends GudMealApi {
   }
 
   @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 2000000);
-
-  @override
   Future<List<DeliveryAddress>> addresses() async => const [];
 
   @override
   Future<List<RewardVoucher>> myVouchers() async => const [];
-
-  @override
-  Future<OrderSummary> orderSummary() async => const OrderSummary(completedCount: 1);
 
   /// A member: no Plus offer at checkout.
   @override
@@ -122,15 +116,15 @@ class _OrderingApi extends FakeApi {
 class _MixedApi extends FakeApi {
   final quoted = <(String restaurantId, String? voucher, List<CartLine> lines, DateTime? scheduledFor, DeliveryAddress? address)>[];
   final orders = <(String quoteId, String key, String? phone)>[];
-  final checkouts = <(List<String> orderIds, String key, String? provider)>[];
+  final checkouts = <(List<String> orderIds, String key)>[];
   final updatedAddresses = <(String id, DeliveryAddress address)>[];
   int orderListReads = 0;
 
-  /// Set: card payments continue on this page.
-  String? payUrl;
-
   /// Set: the checkout waits for it (a slow connection).
   Completer<void>? hold;
+
+  /// Set: the checkout does not work.
+  ApiException? refuse;
 
   @override
   Future<List<Order>> myOrders() async {
@@ -168,12 +162,13 @@ class _MixedApi extends FakeApi {
   }
 
   @override
-  Future<MultiCheckoutResult> checkoutMany(List<String> orderIds, String idempotencyKey, {String? provider}) async {
-    checkouts.add((orderIds, idempotencyKey, provider));
+  Future<MultiCheckoutResult> checkoutMany(List<String> orderIds, String idempotencyKey) async {
+    checkouts.add((orderIds, idempotencyKey));
     if (hold != null) await hold!.future;
+    if (refuse != null) throw refuse!;
     return MultiCheckoutResult(
-      orderIds: orderIds, provider: provider ?? 'paystack', reference: 'YC-B-1', amountKobo: 1636500,
-      authorizationUrl: provider == null || provider == 'paystack' ? payUrl : null, paymentStatus: payUrl == null ? 'succeeded' : 'pending',
+      orderIds: orderIds, provider: 'paystack', reference: 'YC-B-1', amountKobo: 1636500,
+      authorizationUrl: 'https://checkout.paystack.com/abc', paymentStatus: 'pending',
     );
   }
 }
@@ -300,7 +295,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  FilledButton payButton(WidgetTester tester) => tester.widget<FilledButton>(find.byKey(const ValueKey('checkout-pay')));
+  final pay = find.byKey(const ValueKey('checkout-pay'));
+  FilledButton payButton(WidgetTester tester) => tester.widget<FilledButton>(pay);
 
   testWidgets('checkout prices the order by itself once it has an address, not on every keystroke', (tester) async {
     tester.view.physicalSize = const Size(1080, 5400); // the whole checkout on screen
@@ -330,7 +326,7 @@ void main() {
     expect(find.text('Total to pay'), findsOneWidget);
     expect(find.text('₦11,365'), findsOneWidget);
     expect(find.text('₦1,750'), findsOneWidget);
-    expect(find.text('Pay to order'), findsOneWidget);
+    expect(find.text('Pay to order · ₦11,365'), findsOneWidget);
     // No phone number yet: the rider could not call, so nothing can be paid.
     expect(find.byKey(const ValueKey('checkout-phone-error')), findsOneWidget);
     expect(find.text(missingPhoneMessage), findsNWidgets(2)); // by the phone row and by the button
@@ -364,16 +360,16 @@ void main() {
 
     // The price is no longer held: the customer is told, and a new price is asked for straight away.
     api.refuse = ApiException(409, 'quote_expired', 'Your price quote expired; please review your cart again');
-    await tester.tap(find.text('Pay to order'));
+    await tester.tap(pay);
     await tester.pumpAndSettle();
     expect(find.text('Your price quote expired; please review your cart again'), findsOneWidget);
     expect(api.quotes, hasLength(2));
 
     // No answer (the connection dropped): trying again is the same order with the same key.
     api.refuse = ApiException(0, 'network_error', 'offline');
-    await tester.tap(find.text('Pay to order'));
+    await tester.tap(pay);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pay to order'));
+    await tester.tap(pay);
     await tester.pumpAndSettle();
     // A changed phone number is a changed order (it is on the quote's address): a new price and a new key.
     await tapVisible(tester, find.text('08031234567'));
@@ -381,7 +377,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await settleQuote(tester);
     expect(find.text('+234 903 123 4567'), findsOneWidget);
-    await tester.tap(find.text('Pay to order'));
+    await tester.tap(pay);
     await tester.pumpAndSettle();
 
     expect(api.orders.map((o) => o.$1), ['q1', 'q2', 'q2', 'q3']);
@@ -598,7 +594,6 @@ void main() {
         GoRoute(path: '/checkout', builder: (_, _) => const CheckoutScreen()),
         GoRoute(path: '/cart', builder: (_, _) => const Scaffold(body: Text('PAGE /cart'))),
         GoRoute(path: '/plus', builder: (_, _) => const Scaffold(body: Text('PAGE /plus'))),
-        GoRoute(path: '/orders', builder: (_, s) => Scaffold(body: Text('orders ${s.uri}'))),
         GoRoute(path: '/orders/:id', builder: (_, s) => Scaffold(body: Text('order ${s.uri}'))),
       ]);
       addTearDown(router.dispose);
@@ -607,8 +602,22 @@ void main() {
       return (api, container);
     }
 
+    testWidgets('how to pay is one line, with one button that shows the amount', (tester) async {
+      await openCheckout(tester);
+      expect(find.text('Payment'), findsOneWidget);
+      expect(find.text('Card, bank transfer or USSD on a secure payment page'), findsOneWidget);
+      expect(find.text('Pay to order'), findsOneWidget, reason: 'no price yet');
+      expect(payButton(tester).onPressed, isNull);
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
+      await settleQuote(tester);
+      expect(find.text('Pay to order · ₦16,365'), findsOneWidget);
+      expect(payButton(tester).onPressed, isNotNull);
+      expect(find.textContaining(RegExp('wallet|pay on delivery|cash', caseSensitive: false)), findsNothing);
+    });
+
     testWidgets('one price per shop, allergies and voucher, a grand total, and one payment for every order', (tester) async {
-      final (api, container) = await openCheckout(tester);
+      final page = FakePaymentPage();
+      final (api, container) = await openCheckout(tester, page: page);
       expect(find.text('Checkout'), findsOneWidget);
       expect(find.text('4 products from 2 shops', findRichText: true), findsOneWidget);
       expect(find.text('Phone number'), findsOneWidget);
@@ -641,16 +650,43 @@ void main() {
       expect(find.text('Total to pay'), findsOneWidget);
       expect(find.text('₦16,365'), findsOneWidget); // 11,365 + 5,000
 
-      await tapVisible(tester, find.text('Yummy Chops wallet'));
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(api.orders.map((o) => o.$1), ['q-r-suya-5', 'q-r-pharm-6']);
       expect(api.orders[0].$2, isNot(api.orders[1].$2), reason: 'each order has its own key');
       expect(api.checkouts, hasLength(1));
       expect(api.checkouts.single.$1, ['o-q-r-suya-5', 'o-q-r-pharm-6']);
-      expect(api.checkouts.single.$3, 'wallet');
+      expect(page.opened, hasLength(1), reason: 'one page to pay on, whatever the number of shops');
       expect(container.read(cartProvider).isEmpty, isTrue);
-      expect(find.text('orders /orders'), findsOneWidget, reason: 'several orders: each is listed on Orders');
+      expect(find.text('order /orders/o-q-r-suya-5?ref=YC-B-1&many=1'), findsOneWidget,
+          reason: 'the first order watches the payment of them all');
+    });
+
+    testWidgets('paying again after a failure pays the same orders: with the same key when no answer came, a new one after a "no"',
+        (tester) async {
+      final page = FakePaymentPage();
+      final (api, container) = await openCheckout(tester, page: page);
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
+      await settleQuote(tester);
+      for (final failure in [
+        ApiException(0, 'network_error', 'No connection. Try again.'),
+        ApiException(422, 'validation_failed', 'The payment page is not available right now.'),
+      ]) {
+        api.refuse = failure;
+        await tester.tap(pay);
+        await tester.pumpAndSettle();
+        expect(find.text(failure.message), findsOneWidget);
+        expect(container.read(cartProvider).isEmpty, isFalse, reason: 'nothing is paid');
+      }
+      api.refuse = null;
+      await tester.tap(pay);
+      await tester.pumpAndSettle();
+      expect(api.orders, hasLength(2), reason: 'one order per shop, placed once');
+      expect(api.checkouts.map((c) => c.$1.join(',')).toSet(), {'o-q-r-suya-1,o-q-r-pharm-2'});
+      final keys = [for (final c in api.checkouts) c.$2];
+      expect(keys[1], keys[0], reason: 'it may have arrived the first time');
+      expect(keys[2], isNot(keys[1]), reason: 'the old key would only get the old answer');
+      expect(page.opened, hasLength(1));
     });
 
     testWidgets('a changed cart is priced again by itself', (tester) async {
@@ -667,14 +703,8 @@ void main() {
       expect(find.text('Total to pay'), findsOneWidget);
     });
 
-    testWidgets('pickup can be scheduled: the price is asked for that time', (tester) async {
-      final (api, _) = await openCheckout(tester);
-      await tester.tap(find.text('Pickup'));
-      await settleQuote(tester);
-      expect(api.quoted.map((q) => q.$4), [null, null]);
-      expect(find.text('Pickup options'), findsOneWidget);
-      expect(find.text('Ready in about 40 min'), findsOneWidget);
-
+    /// The first time offered tomorrow.
+    Future<void> scheduleForTomorrow(WidgetTester tester) async {
       await tapVisible(tester, find.byKey(const ValueKey('delivery-options')));
       await tapVisible(tester, find.byKey(const ValueKey('schedule-option')));
       await tester.tap(find.text('Tomorrow'));
@@ -683,7 +713,37 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('Schedule for Tomorrow'));
       await settleQuote(tester);
+    }
 
+    testWidgets('a delivery can be scheduled: the price is asked for that time, and it is paid now', (tester) async {
+      final page = FakePaymentPage();
+      final (api, _) = await openCheckout(tester, page: page);
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
+      await settleQuote(tester);
+      expect(find.text('Delivery options'), findsOneWidget);
+
+      await scheduleForTomorrow(tester);
+      final at = api.quoted.last.$4;
+      expect(at, isNotNull);
+      expect(api.quoted.map((q) => q.$4), [null, null, at, at], reason: 'every shop for the same time');
+      expect(api.quoted.last.$5?.line1, '5 Admiralty Road');
+      expect(find.text('Scheduled'), findsOneWidget);
+
+      await tester.tap(pay);
+      await tester.pumpAndSettle();
+      expect(page.opened, hasLength(1));
+    });
+
+    testWidgets('pickup can be scheduled: the price is asked for that time, and it is paid now', (tester) async {
+      final page = FakePaymentPage();
+      final (api, _) = await openCheckout(tester, page: page);
+      await tester.tap(find.text('Pickup'));
+      await settleQuote(tester);
+      expect(api.quoted.map((q) => q.$4), [null, null]);
+      expect(find.text('Pickup options'), findsOneWidget);
+      expect(find.text('Ready in about 40 min'), findsOneWidget);
+
+      await scheduleForTomorrow(tester);
       final at = api.quoted.last.$4;
       expect(at, isNotNull);
       expect(api.quoted.skip(2).map((q) => q.$4), [at, at], reason: 'every shop for the same time');
@@ -691,20 +751,10 @@ void main() {
       expect(at!.isAfter(now.add(const Duration(minutes: 30))), isTrue);
       expect(at.isBefore(now.add(const Duration(days: 7))), isTrue);
       expect(find.text('Scheduled'), findsOneWidget);
-    });
 
-    testWidgets('a scheduled order is paid online: pay on delivery is off and says why', (tester) async {
-      await openCheckout(tester);
-      expect(find.text('Scheduled orders are paid online'), findsNothing);
-      await tapVisible(tester, find.byKey(const ValueKey('delivery-options')));
-      await tapVisible(tester, find.byKey(const ValueKey('schedule-option')));
-      await tester.tap(find.text('Tomorrow'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
-      await tester.tap(find.descendant(of: find.byType(GridView), matching: find.byType(ChoiceChip)).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('Schedule for Tomorrow'));
-      await settleQuote(tester);
-      expect(find.text('Scheduled orders are paid online'), findsOneWidget);
+      expect(page.opened, hasLength(1));
     });
 
     testWidgets('far from the phone: asked before paying, with "Edit address" and "Pay to order"', (tester) async {
@@ -717,7 +767,7 @@ void main() {
       expect(find.text('Far from current location'), findsOneWidget);
       expect(api.quoted.first.$3, isNotEmpty);
 
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(find.text('Is this address correct?'), findsOneWidget);
       expect(api.orders, isEmpty, reason: 'nothing is paid before the customer answers');
@@ -727,8 +777,9 @@ void main() {
       await tester.tap(find.text('Home'));
       await settleQuote(tester);
 
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const ValueKey('far-pay')), matching: find.text('Pay to order · ₦16,365')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('far-pay')));
       await tester.pumpAndSettle();
       expect(api.orders, hasLength(2));
@@ -769,8 +820,7 @@ void main() {
       expect(find.byKey(const ValueKey('checkout-phone-error')), findsNothing);
       expect(api.quoted.skip(api.quoted.length - 2).map((q) => q.$5?.contactPhone), ['+2348031234567', '+2348031234567']);
 
-      await tapVisible(tester, find.text('Yummy Chops wallet'));
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(api.orders.map((o) => o.$3), ['+2348031234567', '+2348031234567'], reason: 'every order has the number');
       // Remembered on the phone and on the Home address, so the next checkout is filled in.
@@ -811,17 +861,16 @@ void main() {
       expect(api.quoted.last.$5?.line1, '5 Admiralty Road');
     });
 
-    testWidgets('a card payment opens the payment page inside the app, refreshes Orders and goes to the order', (tester) async {
+    testWidgets('paying opens the payment page inside the app, refreshes Orders and goes to the order', (tester) async {
       final page = FakePaymentPage();
       final (api, container) = await openCheckout(tester, page: page);
       final sub = container.listen(myOrdersProvider, (_, _) {});
       addTearDown(sub.close);
       await tester.pumpAndSettle();
       final readsBefore = api.orderListReads;
-      api.payUrl = 'https://checkout.paystack.com/abc';
       await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
       await settleQuote(tester);
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(page.opened, [Uri.parse('https://checkout.paystack.com/abc')]);
       expect(find.text('order /orders/o-q-r-suya-1?ref=YC-B-1&many=1'), findsOneWidget);
@@ -829,11 +878,10 @@ void main() {
     });
 
     testWidgets('a payment page that cannot open still leaves the orders placed: the cart is emptied and the order shows', (tester) async {
-      final (api, container) = await openCheckout(tester, page: _BrokenPaymentPage());
-      api.payUrl = 'https://checkout.paystack.com/abc';
+      final (_, container) = await openCheckout(tester, page: _BrokenPaymentPage());
       await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
       await settleQuote(tester);
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(container.read(cartProvider).isEmpty, isTrue, reason: 'paying again from the cart would place the orders twice');
@@ -856,7 +904,7 @@ void main() {
       final router = GoRouter(initialLocation: '/cart', routes: [
         GoRoute(path: '/cart', builder: (_, _) => const Scaffold(body: Text('PAGE /cart'))),
         GoRoute(path: '/checkout', builder: (_, _) => const CheckoutScreen()),
-        GoRoute(path: '/orders', builder: (_, s) => Scaffold(body: Text('orders ${s.uri}'))),
+        GoRoute(path: '/orders/:id', builder: (_, s) => Scaffold(body: Text('order ${s.uri}'))),
       ]);
       addTearDown(router.dispose);
       await tester.pumpWidget(UncontrolledProviderScope(container: container, child: MaterialApp.router(routerConfig: router)));
@@ -864,8 +912,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Admiralty Road');
       await settleQuote(tester);
-      await tapVisible(tester, find.text('Yummy Chops wallet'));
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pump();
       expect(api.checkouts, hasLength(1));
 
@@ -879,7 +926,7 @@ void main() {
       api.hold!.complete();
       await tester.pumpAndSettle();
       expect(container.read(cartProvider).isEmpty, isTrue);
-      expect(find.text('orders /orders'), findsOneWidget);
+      expect(find.text('order /orders/o-q-r-suya-1?ref=YC-B-1&many=1'), findsOneWidget);
     });
 
     testWidgets("the number remembered on this phone is not filled in for someone else who signs in", (tester) async {
@@ -897,8 +944,7 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0803 123 4567');
       await tester.tap(find.text('Save'));
       await settleQuote(tester);
-      await tapVisible(tester, find.text('Yummy Chops wallet'));
-      await tester.tap(find.text('Pay to order'));
+      await tester.tap(pay);
       await tester.pumpAndSettle();
       expect(phones.phoneFor('u1'), '+2348031234567');
       expect(phones.phoneFor('guest-2'), isNull);

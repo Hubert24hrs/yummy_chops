@@ -14,10 +14,16 @@ const chevron = {
   place: { place_id: "p-chevron", formatted_address: "14 Chevron Drive", area: "Lekki Phase 1", city: "lagos", location: { lat: 6.4409, lng: 3.5362 }, precision: "rooftop" },
   serviceable: true,
 };
+/** Where the browser is sent to pay. */
+const goTo = vi.fn();
 const api = {
   request: vi.fn(async () => ({})),
-  orders: { summary: vi.fn(async () => ({ completed_count: 0 })), checkout: vi.fn() },
-  wallet: { get: vi.fn(async () => ({ enabled: false, balance_kobo: 0 })) },
+  orders: {
+    checkout: vi.fn(async (id: string, _key: string) => ({
+      order_id: id, status: "pending_payment", provider: "paystack", reference: "ref-1", authorization_url: `https://checkout.test/${id}`,
+      amount_kobo: 118_250, payment_status: "pending",
+    })),
+  },
   parcels: { quote: vi.fn(async (_body: Record<string, any>) => quote), book: vi.fn(async (_quote: string, _key: string) => ({ id: "o1" })) },
   places: {
     suggestions: vi.fn(async (q: string) => ({ suggestions: [{ place_id: "p-chevron", title: "14 Chevron Drive", subtitle: "Lekki", query: q }] })),
@@ -30,7 +36,6 @@ vi.mock("@/lib/api", () => ({
 }));
 const user = { uid: "u1", isAnonymous: false, displayName: "Ada" };
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user, isGuest: false, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/send" }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
 
 const { SendForm } = await import("./send-form");
@@ -54,8 +59,14 @@ function fillIn() {
 }
 const seePrice = () => fireEvent.click(screen.getByRole("button", { name: "See price" }));
 
-beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/send"), { assign: goTo }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("sending a package", () => {
   it("prices the exact address, not the middle of the neighbourhood", async () => {
@@ -95,6 +106,21 @@ describe("sending a package", () => {
     seePrice(); // the booking is made from the priced request, so it is asked for again
     await waitFor(() => expect(api.parcels.quote).toHaveBeenCalledTimes(2));
     expect(api.parcels.quote.mock.calls[1]![0].dropoff.instructions).toBe("Call at the gate");
+  });
+
+  it("is booked and paid for on the payment page, with nothing collected at the door", async () => {
+    show();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fillIn();
+    seePrice();
+    const book = await screen.findByRole("button", { name: "Book & pay ₦1,182.50" });
+    expect(api.parcels.quote.mock.calls[0]![0]).not.toHaveProperty("cod_amount_kobo");
+    expect(screen.getByText("Card, bank transfer or USSD on a secure payment page")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/wallet|cash/i);
+    fireEvent.click(book);
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
+    expect(api.parcels.book).toHaveBeenCalledWith("q1", expect.stringMatching(/^parcel-/));
+    expect(api.orders.checkout).toHaveBeenCalledWith("o1", expect.stringMatching(/^checkout-/));
   });
 
   it("an expired price is asked for again instead of being sent for ever", async () => {

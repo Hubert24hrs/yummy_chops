@@ -1,14 +1,19 @@
+import json
+import re
 from datetime import UTC, datetime
 
 import pytest
-from pydantic import BaseModel
+from pydantic import create_model
 
-from gudmeal_agents.agents import AGENTS, allowed_agents, keyword_route
+from gudmeal_agents.agents import AGENTS, HOW_TO_PAY, allowed_agents, keyword_route
 from gudmeal_agents.guardrails import check_input
 from gudmeal_agents.identity import Caller
 from gudmeal_agents.main import build_registry
+from gudmeal_agents.offline import T
 from gudmeal_agents.tools.customer import naira, parse_deadline
+from gudmeal_agents.tools.operations import HELP_ARTICLES
 from gudmeal_agents.tools.registry import RateLimiter, ToolError, ToolRegistry, ToolSpec
+from gudmeal_agents.tools.services import SCREEN_LABELS
 
 CUSTOMER = Caller(uid="c", roles=frozenset({"customer"}))
 OWNER = Caller(uid="o", roles=frozenset({"customer", "restaurant_owner"}), restaurant_roles={"r1": "owner"})
@@ -22,15 +27,14 @@ def test_every_agent_tool_is_registered():
             assert registry.get(name) is not None, f"{spec.name} references unknown tool {name}"
 
 
-def test_registry_refuses_identity_or_amount_arguments():
-    class Bad(BaseModel):
-        user_id: str
-
+@pytest.mark.parametrize("argument", ["user_id", "amount", "amount_kobo"])
+def test_registry_refuses_identity_or_amount_arguments(argument):
     async def handler(args, ctx):
         raise AssertionError
 
+    bad = create_model("Bad", **{argument: (str, ...)})
     with pytest.raises(ValueError, match="identity/amount"):
-        ToolRegistry().register(ToolSpec("bad", "x", Bad, handler, frozenset({"customer"})))
+        ToolRegistry().register(ToolSpec("bad", "x", bad, handler, frozenset({"customer"})))
 
 
 def test_authorize_checks_agent_role_and_arguments():
@@ -87,6 +91,73 @@ def test_role_aware_routing():
     assert keyword_route("any stuck orders right now?", OPS).agent == "admin"
     assert keyword_route("yes", CUSTOMER, previous="support").agent == "support"
     assert keyword_route("I want jollof", CUSTOMER).agent == "customer"
+
+
+@pytest.mark.parametrize(
+    ("text", "agent"),
+    [
+        ("How can I pay?", "customer"),
+        ("can I pay cash?", "customer"),
+        ("una dey do pay on delivery?", "customer"),
+        ("I want to top up my wallet", "customer"),
+        ("can the rider collect money from my buyer?", "customer"),
+        ("I paid by transfer but my order is not confirmed", "payment"),
+        ("did you receive my transfer?", "payment"),
+        ("I paid but my order is not confirmed, can I pay again?", "payment"),
+        ("I've already paid, how do I pay again?", "payment"),
+        ("I haven't paid yet, how do I pay?", "customer"),
+        ("I paid the rider cash last time, can I do that again?", "customer"),
+        ("my card was charged twice", "payment"),
+    ],
+)
+def test_how_to_pay_is_asked_of_the_agent_that_takes_the_order(text, agent):
+    assert keyword_route(text, CUSTOMER).agent == agent
+    assert keyword_route(text, CUSTOMER, previous="delivery").agent == agent
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "pay now",
+        "yes, i'll pay by card",
+        "ok, take my card",
+        "i have 5k cash, find me food",
+        "i get 5000 naira cash",
+        "how much do i pay for delivery?",
+        "how much do i pay to send a package to yaba?",
+        "how much should i pay for jollof rice?",
+        "how much i fit pay to send package?",
+        "i want to collect my money back",
+        "do i have to pay for delivery?",
+        "i don pay for my food, when e go reach?",
+        "how do i know my payment went through?",
+        "when will my payment be confirmed?",
+        "do you have cod liver oil?",
+        "how do i cash out my earnings?",
+        "where do i enter my account number for the refund?",
+        "can i transfer my order to my friend?",
+    ],
+)
+def test_what_is_not_a_question_about_how_to_pay(text):
+    assert not re.search(HOW_TO_PAY, text)
+
+
+def test_yummy_offers_one_way_to_pay():
+    """In what customers read and in what the model is told about the tools. Only the rule for the model names what people
+    ask about, to say how orders are paid."""
+    another_way = re.compile(r"wallet|\bcash\b|top[ -]?up|(pay|cash) on delivery|auto-?renew", re.I)
+    said = [text for by_language in T.values() for text in by_language.values()]
+    said += [a["title"] + " " + a["body"] for a in HELP_ARTICLES]
+    said += SCREEN_LABELS.values()
+    said += [json.dumps(spec.schema()) for spec in build_registry().tools.values()]
+    said += [f"{agent.description} {agent.instructions}" for agent in AGENTS.values()]
+    for text in said:
+        assert not another_way.search(text), text
+
+    for agent in AGENTS.values():
+        prompt = " ".join(agent.system_prompt(CUSTOMER, datetime.now(UTC), {}).split())
+        assert "all paid by card, bank transfer or USSD on a secure payment page" in prompt
+        assert "a sender who wants money from a buyer asks the buyer to pay them directly" in prompt
 
 
 @pytest.mark.parametrize(

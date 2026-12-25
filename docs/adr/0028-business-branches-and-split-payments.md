@@ -1,6 +1,7 @@
 # ADR-0028: Businesses with branches, one menu, and split card payments
 
-- **Status:** Accepted
+- **Status:** Accepted. Every order is paid by card, bank transfer or USSD since
+  [ADR-0038](0038-everything-paid-in-the-app.md), so what is said here about wallet and cash orders no longer applies
 - **Date:** 2026-11-24
 - **Context owner:** owner's spec of 2026-11-24, "Business partnership (Restaurants etc) and the way they should
   operate": register a business with its name, phone number, email and address, plus more branch addresses; signed in,

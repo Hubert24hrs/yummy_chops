@@ -11,7 +11,6 @@ import 'package:gud_meal_customer/features/plus/plus_screen.dart';
 import 'package:gud_meal_customer/features/profile/profile_screen.dart';
 import 'package:gud_meal_customer/features/restaurant/restaurant_screen.dart' show ItemSheet;
 import 'package:gud_meal_customer/features/rewards/rewards_screen.dart';
-import 'package:gud_meal_customer/features/wallet/wallet_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,23 +31,18 @@ class _Api extends GudMealApi {
   Future<List<DeliveryAddress>> addresses() async => saved;
   @override
   Future<void> updateAddress(String id, DeliveryAddress a) async => updated.add((id, a));
-  @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 1000000);
 
-  TopUpResult _pay(Object what, String key) {
+  StartedPayment _pay(Object what, String key) {
     asked.add((what, key));
     if (refuses != null) throw refuses!;
-    return const TopUpResult(reference: 'YC-1', provider: 'wallet', amountKobo: 0);
+    return const StartedPayment(reference: 'YC-1', provider: 'paystack', authorizationUrl: 'https://pay.example.com/1', amountKobo: 0);
   }
-
-  @override
-  Future<TopUpResult> topUpWallet(int amountKobo, String idempotencyKey) async => _pay(amountKobo, idempotencyKey);
 
   @override
   Future<PlusOverview> plus() async => const PlusOverview(plan: PlusPlan(priceKobo: 150000));
   @override
-  Future<({TopUpResult payment, PlusOverview plus})> subscribePlus(String idempotencyKey, {String? provider, bool autoRenew = true}) async =>
-      (payment: _pay(provider ?? 'card', idempotencyKey), plus: await plus());
+  Future<({StartedPayment payment, PlusOverview plus})> subscribePlus(String idempotencyKey) async =>
+      (payment: _pay('plus', idempotencyKey), plus: await plus());
 
   @override
   Future<RewardsOverview> rewards() async => const RewardsOverview(
@@ -82,7 +76,7 @@ class _Api extends GudMealApi {
         canPay: true,
       );
   @override
-  Future<({TopUpResult payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {String? provider, bool coverRest = false}) async =>
+  Future<({StartedPayment payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {bool coverRest = false}) async =>
       (payment: _pay(coverRest, idempotencyKey), group: await group(id));
 
   FoodPreferences preferences = const FoodPreferences(allergens: ['peanuts', 'shellfish'], dietary: ['halal']);
@@ -171,22 +165,7 @@ Future<void> _close(WidgetTester tester) => tester.pumpWidget(const SizedBox());
 void main() {
   group('a payment the server refused can be put right and tried again', () {
     // The API answers a key once: asking for something else with the same key only got "already used".
-    final refused = ApiException(422, 'validation_failed', 'Your wallet does not have enough');
-
-    testWidgets('topping up the wallet', (tester) async {
-      final api = _Api()..refuses = refused;
-      await _open(tester, const WalletScreen(), api);
-      await tester.enterText(find.byType(TextField).first, '5000');
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('top-up')));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, '2000');
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('top-up')));
-      await tester.pumpAndSettle();
-      expect(api.asked.map((a) => a.$1), [500000, 200000]);
-      expect(api.asked.map((a) => a.$2).toSet(), hasLength(2));
-    });
+    final refused = ApiException(422, 'validation_failed', 'This is not possible right now');
 
     testWidgets('joining Plus', (tester) async {
       final api = _Api()..refuses = refused;

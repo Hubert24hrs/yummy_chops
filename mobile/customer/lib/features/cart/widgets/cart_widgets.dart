@@ -57,7 +57,7 @@ class BigTitle extends StatelessWidget {
       Text(text, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.5));
 }
 
-/// A section heading ("Delivery address", "Payment method", "Summary").
+/// A section heading ("Delivery address", "Payment", "Summary").
 class SectionHeading extends StatelessWidget {
   const SectionHeading(this.text, {super.key, this.padding = const EdgeInsets.fromLTRB(20, 28, 20, 12)});
   final String text;

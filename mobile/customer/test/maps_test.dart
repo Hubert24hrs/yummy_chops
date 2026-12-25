@@ -75,12 +75,6 @@ class MapsApi extends GudMealApi {
   }
 
   @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 0);
-
-  @override
-  Future<OrderSummary> orderSummary() async => const OrderSummary(completedCount: 1);
-
-  @override
   Future<List<RewardVoucher>> myVouchers() async => const [];
 
   @override

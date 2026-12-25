@@ -1,6 +1,7 @@
 # ADR-0019: Receipts and the receipt printer
 
-- **Status:** Accepted (built and tested locally)
+- **Status:** Accepted (built and tested locally). Receipts no longer show wallet or cash payments
+  ([ADR-0038](0038-everything-paid-in-the-app.md))
 - **Date:** 2026-11-17
 - **Context owner:** owner's request of 2026-11-17: after checkout and payment, show the customer a receipt
   printer; the red PRINT button prints the receipt of what was just paid for and stores it "where the receipts

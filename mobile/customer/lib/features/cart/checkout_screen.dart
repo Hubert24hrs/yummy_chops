@@ -81,13 +81,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// One key per shop's order; a new price is a new set of orders.
   final _orderKeys = <String, IdempotencyKey>{};
 
-  /// Orders already placed for a (quote id, phone): paying again (another method, a dropped connection)
+  /// Orders already placed for a (quote id, phone): paying again (after a refusal or a dropped connection)
   /// pays the same orders instead of placing new ones.
   final _placed = <(String, String?), Order>{};
 
-  // One key per method: switching method after a refusal is a new request, a retry is not.
-  final _checkoutKeys = <PayMethod, IdempotencyKey>{};
-  PayMethod _method = PayMethod.card;
+  /// For the one payment of these orders.
+  final _checkoutKey = IdempotencyKey('checkout');
 
   @override
   void initState() {
@@ -281,7 +280,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         // A new price is a new order: it never goes out with the keys of the last one.
         _orderKeys.clear();
         _placed.clear();
-        _checkoutKeys.clear();
+        _checkoutKey.renew();
       });
     } on ApiException catch (e) {
       if (mounted && round == _quoteRound) setState(() => _quoteError = e.message);
@@ -304,7 +303,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     return picked?.address.label ?? (line1.isNotEmpty ? line1 : picked?.address.area ?? 'Delivery address');
   }
 
-  String get _payLabel => _method == PayMethod.cash ? 'Place order' : 'Pay to order';
+  String get _payLabel => _quotes == null ? 'Pay to order' : 'Pay to order · ${formatNaira(_totalKobo)}';
 
   Future<void> _onPayPressed() async {
     if (!_phoneOk) {
@@ -349,11 +348,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ids.add(order.id);
       }
       // ONE payment for every shop's order.
-      final checkout = await _checkoutKeys
-          .putIfAbsent(_method, () => IdempotencyKey('checkout'))
-          .send(ids.join(','), (key) => api.checkoutMany(ids, key, provider: _method.provider));
+      final checkout = await _checkoutKey.send(ids.join(','), (key) => api.checkoutMany(ids, key));
       container.read(cartProvider.notifier).clear();
-      container.invalidate(walletProvider);
       // The new orders are on Orders straight away (an earlier, empty list is not kept).
       container.invalidate(myOrdersProvider);
       container.invalidate(orderSummaryProvider);
@@ -362,29 +358,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (phone != null && mounted) {
         unawaited(rememberContactPhone(ref, phone, deliveredTo: _fulfillment == 'delivery' ? _picked?.address : null));
       }
-      final first = ids.first;
-      final url = checkout.authorizationUrl;
-      if (url == null) {
-        // Wallet and pay-on-delivery orders are placed already: go straight to tracking. An order paid from
-        // the wallet is paid now, so its receipt printer comes up; cash is paid at the door. Several orders are
-        // each listed on Orders.
-        if (!mounted) return;
-        if (ids.length > 1) {
-          context.go('/orders');
-        } else {
-          context.go('/orders/$first${checkout.provider == 'wallet' ? '?paid=1' : ''}');
-        }
-        return;
-      }
       // Provider-hosted payment page, inside the app: card data never touches the app. The order screen behind it
       // asks the server about the reference every 2 s, which marks every order of this payment paid, then closes
       // the page by itself.
       try {
-        await container.read(paymentPageProvider).open(Uri.parse(url));
+        await container.read(paymentPageProvider).open(Uri.parse(checkout.authorizationUrl));
       } catch (_) {
         // The page could not open (no browser component): the orders are placed and the order screen offers to pay.
       }
-      if (mounted) context.go('/orders/$first?ref=${checkout.reference}${ids.length > 1 ? '&many=1' : ''}');
+      if (mounted) context.go('/orders/${ids.first}?ref=${checkout.reference}${ids.length > 1 ? '&many=1' : ''}');
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _payError = e.message);
@@ -468,7 +450,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 ? null
                 : (v) {
                     _fulfillment = v;
-                    if (v == 'pickup' && _method == PayMethod.cash) _method = PayMethod.card;
                     _changed(now: true);
                   },
           ),
@@ -496,7 +477,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
         if (delivery) ..._deliveryAddress(context),
         _timeOptions(context),
-        const SectionHeading('Payment method'),
+        const SectionHeading('Payment'),
         if (plus != null && !plus.member && plus.plan.enabled)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -515,19 +496,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               ]),
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: PaymentMethodPicker(
-            totalKobo: _totalKobo,
-            value: _method,
-            onChanged: (m) => setState(() => _method = m),
-            cashReason: !delivery
-                ? 'Only for delivery orders'
-                : _scheduledFor != null
-                    ? 'Scheduled orders are paid online'
-                    : null,
-          ),
-        ),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: HowToPay()),
         ..._promo(context, shops),
         const SizedBox(height: 24),
         OrderSummaryPanel(

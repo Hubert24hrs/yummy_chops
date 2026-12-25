@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, type Refund } from "@gudmeal/api-client";
 import { Badge, Button, DataTable, ErrorState, Select, Skeleton } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -9,6 +9,9 @@ import { Suspense } from "react";
 import { useApi } from "@/lib/api";
 
 const HOUR = 3_600_000;
+
+/** What the team reads under the reason: the note of who decided or the provider, or what the refund waits for. */
+const noteOf = (r: Refund) => (r.status === "needs_attention" ? "Paystack needs the customer's bank details to send this refund" : r.decision_note);
 
 export default function RefundsPage() {
   return <Suspense><Refunds /></Suspense>;
@@ -39,7 +42,7 @@ function Refunds() {
   const settle = (id: string, made: boolean) => {
     const note = window.prompt(made
       ? "The payment provider's dashboard shows this refund as made? Say what you found. The order is then marked refunded."
-      : "The payment provider's dashboard has NO refund for this payment? Say what you found. It can then be sent again, so if it was made after all the customer is refunded twice.")?.trim();
+      : "The payment provider's dashboard shows that this refund was NOT made? Say what you found. It can then be sent again, so if it is made after all the customer is refunded twice.")?.trim();
     if (note) outcome.mutate({ id, made, note });
   };
   return (
@@ -47,12 +50,15 @@ function Refunds() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-3xl">Refunds</h1>
         <Select value={status} onChange={(e) => router.replace(`/refunds?status=${e.target.value}`)} className="w-44" aria-label="Status">
-          {["requested", "approved", "processing", "succeeded", "failed", "rejected", ""].map((s) => <option key={s} value={s}>{s || "All"}</option>)}
+          {["requested", "approved", "processing", "needs_attention", "succeeded", "failed", "rejected", ""].map((s) => (
+            <option key={s} value={s}>{s.replaceAll("_", " ") || "All"}</option>
+          ))}
         </Select>
       </div>
       <p className="text-sm text-muted">
         Approving a refund requires the finance role; it is executed through the payment provider and posted to the ledger. A failed refund waits here
-        until finance tries again. One still processing after an hour is asked about every few minutes; if it stays, look it up at the payment provider.
+        until finance tries again. One that needs attention waits until Paystack has the customer&apos;s bank details. One still processing after an hour
+        is asked about every few minutes; if it stays, look it up at the payment provider.
       </p>
       {error && <ErrorState message={error.message} />}
       {list.isLoading ? <Skeleton className="h-64" /> : list.error ? <ErrorState message={(list.error as Error).message} /> : (
@@ -63,11 +69,11 @@ function Refunds() {
           { key: "reason", header: "Reason", render: (r) => (
             <div className="max-w-xs">
               <span className="line-clamp-2">{r.reason}</span>
-              {r.decision_note && <span className="line-clamp-3 text-xs text-muted">{r.decision_note}</span>}
+              {noteOf(r) && <span className="line-clamp-3 text-xs text-muted">{noteOf(r)}</span>}
             </div>
           ) },
           { key: "liability", header: "Liability", render: (r) => r.liability },
-          { key: "status", header: "Status", render: (r) => <Badge tone={r.status === "succeeded" ? "success" : r.status === "requested" ? "warning" : r.status === "failed" ? "danger" : "neutral"}>{r.status}</Badge> },
+          { key: "status", header: "Status", render: (r) => <Badge tone={r.status === "succeeded" ? "success" : r.status === "requested" ? "warning" : r.status === "failed" || r.status === "needs_attention" ? "danger" : "neutral"}>{r.status.replaceAll("_", " ")}</Badge> },
           { key: "actions", header: "", render: (r) => r.status === "requested" ? (
             <div className="flex gap-2">
               <Button size="sm" onClick={() => ask(r.id, true)}>Approve</Button>
@@ -76,7 +82,7 @@ function Refunds() {
           ) : r.status === "failed" ? (
             <Button size="sm" loading={retry.isPending && retry.variables === r.id}
               onClick={() => { if (window.confirm(`Send the refund of ${formatNaira(r.amount_kobo)} to the payment provider again?`)) retry.mutate(r.id); }}>Try again</Button>
-          ) : r.status === "processing" && Date.now() - Date.parse(r.decided_at ?? r.created_at) > HOUR ? (
+          ) : r.status === "needs_attention" || (r.status === "processing" && Date.now() - Date.parse(r.decided_at ?? r.created_at) > HOUR) ? (
             <div className="flex gap-2">
               <Button size="sm" variant="outline" onClick={() => settle(r.id, true)}>Was made</Button>
               <Button size="sm" variant="outline" onClick={() => settle(r.id, false)}>Was not made</Button>

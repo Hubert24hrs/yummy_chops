@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from conftest import auth, idem
+from conftest import auth
 from gudmeal_api.domain.hours import LAGOS, OpeningHours
 from gudmeal_api.services import orders as orders_mod
 
@@ -89,20 +89,6 @@ async def test_a_waiting_order_can_be_cancelled_for_a_full_refund(flow, client, 
     assert done["status"] == "refunded" and done["refund_total_kobo"] == order["breakdown"]["total_kobo"]
     await container.orders.release_scheduled({"order_id": order["id"]})  # its timer fires later: no effect
     assert (await flow.get(order["id"]))["status"] == "refunded"
-
-
-async def test_orders_for_later_are_paid_online(flow, client):
-    """The shop would cook, days later, for someone who has paid nothing: like pickups, packages and group orders."""
-    done = await flow.paid_order()
-    await flow.deliver(done["id"])  # pay on delivery is unlocked by a first completed order
-    order = await flow.order(scheduled_for=tomorrow(13))
-    r = await client.post(
-        f"/v1/orders/{order['id']}/checkout",
-        json={"provider": "cash"},
-        headers={**auth("customer"), **idem()},
-    )
-    assert r.status_code == 422 and "scheduled" in r.json()["error"]["message"].lower(), r.text
-    assert (await flow.get(order["id"]))["status"] == "draft"
 
 
 async def test_the_sweep_sends_on_paid_orders_whose_timer_was_lost(flow, client, container):

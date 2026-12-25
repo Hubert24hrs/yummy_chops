@@ -9,7 +9,7 @@ import { Suspense } from "react";
 import { useApi } from "@/lib/api";
 
 /** What a payment without an order of its own was for. */
-const PURPOSE: Record<string, string> = { wallet_topup: "Wallet top-up", plus: "Yummy Chops Plus", basket: "Several orders", group_share: "Group order share" };
+const PURPOSE: Record<string, string> = { plus: "Yummy Chops Plus", basket: "Several orders", group_share: "Group order share" };
 
 export default function PaymentsPage() {
   return <Suspense><Payments /></Suspense>;

@@ -31,7 +31,6 @@ class CustomerNoticeDesk extends NoticeDesk {
   static String? pageOf(Notice notice) => switch (notice.kind) {
         NoticeKind.order when notice.orderId != null => '/orders/${notice.orderId}',
         NoticeKind.groupOrder when notice.groupOrderId != null => '/group/${notice.groupOrderId}',
-        NoticeKind.wallet => '/wallet',
         NoticeKind.plus => '/plus',
         NoticeKind.rewards => '/rewards',
         NoticeKind.support => '/support',
@@ -60,8 +59,6 @@ class CustomerNoticeDesk extends NoticeDesk {
       case NoticeKind.groupOrder:
         if (group != null) _ref.invalidate(groupProvider(group));
         _ref.invalidate(myGroupsProvider);
-      case NoticeKind.wallet:
-        _ref.invalidate(walletProvider);
       case NoticeKind.plus:
         _ref.invalidate(plusProvider);
       case NoticeKind.rewards:

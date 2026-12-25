@@ -10,10 +10,9 @@ const link = "font-semibold text-primary";
 const CANCELLING: [what: string, until: string, refund: string][] = [
   ["An order you have not paid for yet", "Any time", "Nothing to refund. An unpaid order is cancelled by itself after 30 minutes."],
   ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it", "Everything you paid, automatically"],
-  ["A pay-on-delivery order", "Until the shop accepts it", "Nothing to refund: you have not paid"],
   ["A package within the city", "Until a rider is assigned to it", "Everything you paid, automatically"],
   ["An interstate waybill", "Until a rider is assigned to collect it, or until you drop it off at the hub", "Everything you paid, automatically"],
-  ["Yummy Chops Plus", "Any time: turn off auto-renew", "No refund for the current period; your benefits last until it ends"],
+  ["Yummy Chops Plus", "It ends by itself if you do not renew it", "No refund for the current period; your benefits last until it ends"],
 ];
 
 export default function RefundsPage() {
@@ -35,10 +34,7 @@ export default function RefundsPage() {
             delivery fee, the service fee, the small-order fee and the VAT. We never charge a cancellation fee.
           </li>
           <li>If something is missing or wrong with a delivered order, report it within 48 hours: we review every report and refund what was affected if we agree.</li>
-          <li>
-            Card, bank transfer and USSD payments are refunded the way you paid, or into your Yummy Chops wallet straight
-            away if you turn on instant refunds. Wallet and cash payments are refunded into your wallet.
-          </li>
+          <li>Every refund goes back the way you paid.</li>
         </ul>
       </PolicySection>
 
@@ -75,15 +71,14 @@ export default function RefundsPage() {
       <PolicySection id="shop-cannot" title="When a shop cannot fulfil your order">
         <p>
           If a shop declines your order, cancels it after accepting it, or does not confirm it in time (currently 8
-          minutes), the order is cancelled. If you paid, you get back everything you paid, automatically: you do not need
-          to ask.
+          minutes), the order is cancelled and you get back everything you paid, automatically: you do not need to ask.
         </p>
       </PolicySection>
 
       <PolicySection id="payment-problems" title="Late, double and group payments">
         <ul className="list-disc space-y-1 pl-5">
           <li>If your payment arrives after an unpaid order was cancelled, it is refunded in full automatically.</li>
-          <li>If you pay twice for the same order (for example on two payment pages, or by card after paying from your wallet), the extra payment is refunded in full automatically.</li>
+          <li>If you pay twice for the same order (for example on two payment pages), the extra payment is refunded in full automatically.</li>
           <li>If friends pay their own shares of a group order and the order is not fully paid in time, it is cancelled and every share that was paid is refunded in full automatically.</li>
         </ul>
       </PolicySection>
@@ -123,20 +118,10 @@ export default function RefundsPage() {
             <Decision name="refundTiming" />
           </li>
           <li>
-            <strong className="text-text">Instant refunds to your wallet:</strong> turn on instant refunds on the Wallet
-            page of the website or the Wallet screen of the app, and refunds of card payments go into your Yummy Chops
-            wallet straight away instead.
-          </li>
-          <li><strong className="text-text">Wallet payments and pay-on-delivery (cash) orders</strong> are refunded into your wallet, straight away.</li>
-          <li>
             <strong className="text-text">Group orders paid in shares:</strong> each person&apos;s part goes back to the
             person who paid it, in proportion to what they paid, in the same way.
           </li>
           <li>If you used a voucher on an order that is cancelled, or refunded in full before it was completed, you get the voucher back.</li>
-          <li>
-            Money in your wallet cannot be withdrawn. If you close your account, email us and we will pay back what is
-            left (see our <Link href="/terms#wallet" className={link}>Terms of Service</Link>).
-          </li>
         </ul>
       </PolicySection>
 

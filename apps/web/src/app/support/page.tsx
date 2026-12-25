@@ -19,7 +19,7 @@ const CATEGORIES: Record<string, string> = {
 
 const FAQ = [
   ["How do refunds work?", "If a store rejects your order, or you cancel before it is accepted (or before a rider is assigned to your package), you get a full refund automatically. For anything else, open a ticket and our team reviews it within 24 hours."],
-  ["How do I pay?", "Card, bank transfer or USSD on a secure payment page (Yummy Chops never sees your card details), from your Yummy Chops wallet in one tap, or in cash on delivery once you have completed an order."],
+  ["How do I pay?", "By card, bank transfer or USSD on a secure payment page. Yummy Chops never sees your card details."],
   ["What is the delivery code?", "A 4-digit code in your order. Only give it to the rider once you have your order. For packages, share it with the person receiving it."],
   ["Where do you deliver?", "Lagos and Enugu for now. Choose your area at the top of the page; more cities are coming."],
   ["Is Yummy a real person?", "Yummy is Yummy Chops’ AI assistant. It always asks you to approve before placing an order or creating a payment, and you can ask for a person at any time. It can make mistakes: if an answer is wrong or offensive, press Report under it."],

@@ -528,8 +528,8 @@ void main() {
   });
 
   test('two notices without a tag do not replace each other', () {
-    const first = Notice(kind: NoticeKind.wallet, data: {'note_id': 'n1'});
-    const second = Notice(kind: NoticeKind.wallet, data: {'note_id': 'n2'});
+    const first = Notice(kind: NoticeKind.rewards, data: {'note_id': 'n1'});
+    const second = Notice(kind: NoticeKind.rewards, data: {'note_id': 'n2'});
     expect(first.shownAs, isNot(second.shownAs));
   });
 

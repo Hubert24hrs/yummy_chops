@@ -55,15 +55,15 @@ Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [d
 | `expense:delivery_subsidy` | expense | Rider pay exceeding the delivery fee |
 | `expense:refunds` | expense | Refunds absorbed by the platform |
 | `expense:provider_fees` | expense | Payment processing fees |
-| `liability:wallet:{uid}` | liability | A customer's Yummy Chops wallet (closed-loop stored value) |
-| `liability:vendor:{uid}` | liability | Cash-on-delivery money collected for a seller, not yet paid out |
-| `receivable:rider_cash:{uid}` | asset | Cash a rider collected at the door and has not handed in |
-| `revenue:cod_fee` | revenue | Cash-on-delivery collection fees on packages |
 | `liability:carrier:{id}` | liability | Owed to a line-haul carrier for interstate waybills |
-| `revenue:waybill` | revenue | Waybill line haul, pickup, door delivery and booking fees (net of VAT and the COD fee) |
+| `revenue:waybill` | revenue | Waybill line haul, pickup, door delivery and booking fees (net of VAT) |
 | `expense:linehaul` | expense | Carriers' share of waybill line haul |
 | `expense:waybill_riders` | expense | Rider pay for waybill pickups and door deliveries |
 | `revenue:plus` | revenue | Yummy Chops Plus membership fees (net of VAT) |
+
+A ledger from before [ADR-0038](../adr/0038-everything-paid-in-the-app.md) also has `liability:wallet:{uid}`,
+`liability:vendor:{uid}`, `receivable:rider_cash:{uid}` and `revenue:cod_fee`. Nothing is posted to them any more; their
+entries stay, because the ledger is append-only.
 
 ### Postings
 
@@ -88,37 +88,17 @@ Balanced because `T = S + F + V + X − Dr − Dp`.
 **Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`.
 **Refund after completion**: Dr `liability:restaurant:{id}` (restaurant at fault) or `expense:refunds`
 (platform absorbs) / Cr `cash:<provider>`.
-**Payout**: Dr `liability:restaurant:{id}`, `liability:rider:{id}`, `liability:vendor:{id}` or
-`liability:carrier:{id}` / Cr `cash:bank`.
+**Payout**: Dr `liability:restaurant:{id}`, `liability:rider:{id}` or `liability:carrier:{id}` / Cr `cash:bank`.
 
-### Wallet, pay on delivery and vendor COD (phase 2, [ADR-0013](../adr/0013-wallet-and-cash.md))
-
-| Event | Debit | Credit |
-|---|---|---|
-| Wallet top-up verified (`payment_records.purpose = wallet_topup`) | `cash:<provider>` | `liability:wallet:{uid}` |
-| Order paid from the wallet (account row locked, balance checked) | `liability:wallet:{uid}` | `liability:customer_funds` |
-| Refund into the wallet (before / after completion) | `liability:customer_funds` / restaurant / `expense:refunds` | `liability:wallet:{uid}` |
-| Pay on delivery: rider confirms the cash (before `delivered`) | `receivable:rider_cash:{rider}` | `liability:customer_funds` |
-| Vendor COD: rider confirms the cash at drop-off | `receivable:rider_cash:{rider}` | `liability:vendor:{sender}` |
-| Rider hands cash in (bank transfer / cash deposit) | `cash:bank` | `receivable:rider_cash:{rider}` |
-| Rider cash deducted from earnings | `liability:rider:{rider}` | `receivable:rider_cash:{rider}` |
-| Seller moves COD money to their wallet | `liability:vendor:{uid}` | `liability:wallet:{uid}` |
-| Seller bank payout marked paid by finance | `liability:vendor:{uid}` | `cash:bank` |
-
-Wallet and cash payments are `payment_records` with `provider = wallet | cash`; they are never sent to a gateway,
-webhooks for them are refused, and reconciliation skips them. Pay-on-delivery records stay `pending` (no ledger
-entry) until the rider confirms the cash; if the order is called off first they become `abandoned`. Settlement
-refuses any order without a succeeded payment record. Refunds record their `destination` (`original` or
-`wallet`); wallet and cash payments are always refunded into the wallet.
+Settlement refuses any order without a succeeded payment record.
 
 ### Interstate waybill (phase 3, [ADR-0015](../adr/0015-interstate-waybill.md))
 
 | Event | Debit | Credit |
 |---|---|---|
-| Waybill paid (card or wallet; pay on delivery is not offered) | as for any order | `liability:customer_funds` |
+| Waybill paid | as for any order | `liability:customer_funds` |
 | A waybill rider job (pickup or door delivery) completed | `expense:waybill_riders` | `liability:rider:{rider}` |
-| Last-mile rider confirms cash on delivery | `receivable:rider_cash:{rider}` | `liability:vendor:{sender}` |
-| Waybill completed: total `T`, VAT `X`, COD fee `C` | `liability:customer_funds` T | `liability:vat` X, `revenue:cod_fee` C, `revenue:waybill` T − X − C |
+| Waybill completed: total `T`, VAT `X` | `liability:customer_funds` T | `liability:vat` X, `revenue:waybill` T − X |
 | ↳ in the same transaction: carrier cost `L` (lane share of the line haul, fixed at quote time) | `expense:linehaul` L | `liability:carrier:{carrier}` L |
 | Carrier paid by bank transfer (finance, bank reference, at most the balance owed) | `liability:carrier:{carrier}` | `cash:bank` |
 
@@ -130,10 +110,8 @@ cancellation before the package reaches a rider or a hub is refunded in full lik
 
 | Event | Debit | Credit |
 |---|---|---|
-| Plus paid by card (`payment_records.purpose = plus`, verified) | `cash:<provider>` (price) | `revenue:plus` (price − VAT), `liability:vat` |
-| Plus paid or renewed from the wallet (account row locked) | `liability:wallet:{uid}` | `revenue:plus`, `liability:vat` |
-| A member's share of a group order (`purpose = group_share`), card | `cash:<provider>` | `liability:customer_funds` |
-| A member's share paid from their own wallet | `liability:wallet:{member}` | `liability:customer_funds` |
+| Plus paid (`payment_records.purpose = plus`, verified) | `cash:<provider>` (price) | `revenue:plus` (price − VAT), `liability:vat` |
+| A member's share of a group order (`purpose = group_share`) | `cash:<provider>` | `liability:customer_funds` |
 | Paid group order completed | as for any order (the shares add up to the total) | |
 | Reward voucher used on an order | `expense:promotions` (platform-funded discount at completion) | |
 
@@ -159,7 +137,7 @@ Split bills:
 - **Unpaid expiry.** If the payment window ends first, the order is cancelled and every share is refunded in full.
   A late or duplicate share payment is refunded automatically.
 - **Refunds after payment** are split across the share payments in proportion to what each person still has paid
-  in. Each part goes to its payer (wallet or original method), and the order changes status with the last part.
+  in. Each part goes back the way its payer paid, and the order changes status with the last part.
 
 ### Gateway failover
 

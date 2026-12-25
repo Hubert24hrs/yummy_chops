@@ -8,13 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
-const config = {
-  fees_text: "A 4% service fee applies.",
-  cash_on_delivery: { max_kobo: 4_000_000, fee_text: "2% of the amount" },
-  pay_on_delivery: { enabled: true, max_order_kobo: 2_000_000 },
-  wallet: { enabled: true, min_topup_kobo: 50_000, max_topup_kobo: 8_000_000, max_balance_kobo: 20_000_000 },
-};
-const publicConfig = vi.fn(async (): Promise<unknown> => config);
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+const publicConfig = vi.fn(async (): Promise<unknown> => ({ fees_text: "A 4% service fee applies, at least ₦100." }));
 vi.mock("@/lib/server-api", () => ({
   serverApi: { catalog: { publicConfig: () => publicConfig() } },
   safe: async (p: Promise<unknown>) => { try { return { data: await p, error: null }; } catch { return { data: null, error: "Unavailable" }; } },
@@ -26,6 +21,8 @@ const { default: TermsPage } = await import("./terms/page");
 const { default: RefundsPage } = await import("./refunds/page");
 const { default: DeliveryPage } = await import("./delivery/page");
 const { default: HelpPage } = await import("./help/page");
+const { default: PrivacyPage } = await import("./privacy/page");
+const { default: DeleteAccountPage } = await import("./delete-account/page");
 const { Footer } = await import("@/components/footer");
 
 const PAGES = [
@@ -112,15 +109,48 @@ describe("the customer policies", () => {
     for (const { href } of PAGES) expect(links()).toContain(href);
   });
 
-  it("the amounts are the ones of the settings, and none is named when they can't be read", async () => {
+  it("the fees are the ones of the settings, and no amount is named when they can't be read", async () => {
     complete();
     render(await TermsPage());
-    for (const words of ["A 4% service fee applies.", "currently 2% of the amount", "currently up to ₦20,000", "between ₦500 and ₦80,000",
-      "holds at most ₦200,000", "currently up to ₦40,000 per package"]) expect(text()).toContain(words);
+    expect(text()).toContain("The current amounts for orders from shops: A 4% service fee applies, at least ₦100.");
     cleanup();
     publicConfig.mockRejectedValueOnce(new Error("offline"));
     render(await TermsPage());
-    expect(text()).not.toMatch(/₦|currently/);
+    expect(text()).not.toMatch(/₦|\d%|current amounts/);
+  });
+
+  it("everything is paid by card, bank transfer or USSD, and refunded the same way", async () => {
+    complete();
+    render(await TermsPage());
+    expect(text()).toContain("You pay by card, bank transfer or USSD on the secure payment page of our payment provider, Paystack");
+    expect(text()).toContain("Nothing is charged by itself: we remind you once before the period ends, and you renew by paying again.");
+    render(await RefundsPage());
+    expect(text()).toContain("Every refund goes back the way you paid.");
+    for (const page of [await DeliveryPage(), await HelpPage(), <PrivacyPage key="privacy" />, <DeleteAccountPage key="delete" />]) render(page);
+    expect(text()).not.toMatch(/wallet|pay[ -]on[ -]delivery|cash on delivery|in cash|cash collection|auto-renew/i);
+  });
+
+  it("the terms and the privacy policy say that one ID card is what we check of a rider", async () => {
+    complete();
+    render(await TermsPage());
+    expect(text()).toContain("Our team checks every rider's ID card before they can deliver.");
+    render(<PrivacyPage />);
+    expect(text()).toContain("one ID card to check who you are (KYC)");
+    expect(text()).not.toMatch(/guarantor|selfie|plate number/i);
+  });
+
+  it("a link to a section of a policy leads to a section that is there", async () => {
+    complete();
+    const sections: string[] = [];
+    const found: string[] = [];
+    for (const { href, page } of PAGES) {
+      const { container } = render(await page());
+      sections.push(...[...container.querySelectorAll("section[id]")].map((s) => `${href}#${s.id}`));
+      found.push(...links().filter((to): to is string => !!to?.includes("#")));
+      cleanup();
+    }
+    expect(found).toContain("/terms#fees");
+    for (const to of found) expect(sections).toContain(to);
   });
 
   it("the refund policy says until when each kind of order can be cancelled", async () => {
@@ -131,7 +161,7 @@ describe("the customer policies", () => {
       ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it"],
       ["A package within the city", "Until a rider is assigned to it"],
       ["An interstate waybill", "Until a rider is assigned to collect it, or until you drop it off at the hub"],
-      ["Yummy Chops Plus", "Any time: turn off auto-renew"],
+      ["Yummy Chops Plus", "It ends by itself if you do not renew it"],
     ] as const) {
       const row = within(table).getByRole("row", { name: new RegExp(`^${what.replace(/[()]/g, "\\$&")}`) });
       expect(within(row).getByText(until)).toBeTruthy();

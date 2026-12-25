@@ -33,7 +33,7 @@ class SignInScreen extends ConsumerStatefulWidget {
 
 /// Shown when a guest signs in to an account they already had: the guest's own things can't come along.
 const existingAccountNotice = 'You already had an account, so you are signed in to it. Your cart stays on this phone. '
-    'Orders and wallet money from before stay with the guest: write to customer care if you need them.';
+    'Orders from before stay with the guest: write to customer care if you need them.';
 
 class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _name = TextEditingController();

@@ -64,14 +64,11 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
   final _weight = TextEditingController(text: '1');
   String _category = 'clothing';
   final _what = TextEditingController();
-  bool _cod = false;
-  final _codAmount = TextEditingController();
   WaybillQuote? _quote;
-  PayMethod _method = PayMethod.card;
   String? _error;
   bool _busy = false;
   final _orderKey = IdempotencyKey('waybill');
-  final _checkoutKeys = <PayMethod, IdempotencyKey>{};
+  final _checkoutKey = IdempotencyKey('checkout');
 
   @override
   void initState() {
@@ -87,7 +84,6 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     _recipient.dispose();
     _weight.dispose();
     _what.dispose();
-    _codAmount.dispose();
     super.dispose();
   }
 
@@ -98,8 +94,6 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
   }
 
   void _changed() => setState(() => _quote = null);
-
-  int get _codKobo => ((double.tryParse(_codAmount.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0) * 100).round();
 
   WaybillParty _party(_Person p, {required bool withAddress}) => WaybillParty(
         name: p.name.text.trim(),
@@ -118,11 +112,6 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
       if (withAddress && p.line.text.trim().length < 3) return 'Enter the ${who == 'sender' ? 'pickup' : 'delivery'} street address';
     }
     if ((double.tryParse(_weight.text) ?? 0) <= 0) return 'Enter the weight in kg';
-    if (_cod && door && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
-    if (_cod && door) {
-      final over = codAboveLimit(_codKobo, ref.read(cashCollectionProvider).value?.maxKobo);
-      if (over != null) return over;
-    }
     return null;
   }
 
@@ -150,14 +139,13 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             weightKg: double.parse(_weight.text),
             category: _category,
             description: _what.text.trim(),
-            codAmountKobo: _cod && door ? _codKobo : null,
           );
       if (!mounted) return;
       setState(() {
         _quote = q;
         // A new price is a new booking: it never goes out with the keys of the last one.
         _orderKey.renew();
-        _checkoutKeys.clear();
+        _checkoutKey.renew();
       });
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -173,16 +161,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     try {
       final api = ref.read(apiProvider);
       final order = await _orderKey.send(quote.id, (key) => api.bookWaybill(quote.id, key));
-      final checkout = await _checkoutKeys
-          .putIfAbsent(_method, () => IdempotencyKey('checkout'))
-          .send(order.id, (key) => api.checkout(order.id, key, provider: _method.provider));
-      ref.invalidate(walletProvider);
-      final url = checkout.authorizationUrl;
-      if (url == null) {
-        if (mounted) context.go('/orders/${order.id}?paid=1'); // paid from the wallet: the receipt comes up
-        return;
-      }
-      await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
+      final checkout = await _checkoutKey.send(order.id, (key) => api.checkout(order.id, key));
+      await launchUrl(Uri.parse(checkout.authorizationUrl), mode: LaunchMode.inAppBrowserView);
       if (mounted) context.go('/orders/${order.id}?ref=${checkout.reference}');
     } on ApiException catch (e) {
       setState(() {
@@ -420,28 +400,6 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             ),
         ]),
         TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(labelText: 'What is it? (optional)'), onChanged: (_) => _changed()),
-        if (door)
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _cod,
-            title: const Text('Collect cash from my buyer'),
-            subtitle: const Text('The rider collects the price at the door; it shows in your wallet.'),
-            onChanged: (on) => setState(() {
-              _cod = on;
-              _quote = null;
-            }),
-          ),
-        if (door && _cod)
-          TextField(
-            controller: _codAmount,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Amount to collect (₦)',
-              helperText: cashCollectionHint(ref.watch(cashCollectionProvider).value),
-              helperMaxLines: 3,
-            ),
-            onChanged: (_) => _changed(),
-          ),
         if (b != null) ...[
           const SizedBox(height: 16),
           Card(
@@ -452,7 +410,6 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
                 if (b.pickupFeeKobo > 0) _row('Rider pickup', b.pickupFeeKobo),
                 if (b.deliveryFeeKobo > 0) _row('Door delivery', b.deliveryFeeKobo),
                 _row('Booking fee', b.serviceFeeKobo),
-                if (b.codFeeKobo > 0) _row('Cash collection fee', b.codFeeKobo),
                 _row('VAT on fees', b.vatKobo),
                 const Divider(),
                 _row('Total', b.totalKobo, bold: true),
@@ -465,9 +422,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               ]),
             ),
           ),
-          const SizedBox(height: 12),
-          Text('Pay with', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-          PaymentMethodPicker(totalKobo: b.totalKobo, value: _method, onChanged: (m) => setState(() => _method = m), offerCash: false),
+          const SizedBox(height: 8),
+          const HowToPay(),
         ],
       ]),
       bottomNavigationBar: SafeArea(
@@ -486,7 +442,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
                   ? 'Please wait…'
                   : _quote == null
                       ? 'See price'
-                      : 'Book & pay ${formatNaira(_quote!.breakdown.totalKobo)}${_method == PayMethod.wallet ? ' from wallet' : ''}'),
+                      : 'Book & pay ${formatNaira(_quote!.breakdown.totalKobo)}'),
             ),
           ]),
         ),

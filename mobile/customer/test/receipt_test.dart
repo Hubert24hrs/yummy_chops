@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/orders/order_screen.dart';
+import 'package:gud_meal_customer/features/orders/payment_watch.dart';
 import 'package:gud_meal_customer/features/receipts/receipt_printer.dart';
 import 'package:gud_meal_customer/features/receipts/receipt_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
@@ -65,14 +66,29 @@ class _Api extends GudMealApi {
         shortCode: '7K2M9P',
         status: paid ? 'submitted_to_restaurant' : 'pending_payment',
         restaurantName: 'Jollof Junction',
-        payment: OrderPayment(provider: 'wallet', status: paid ? 'paid' : 'unpaid'),
+        payment: OrderPayment(provider: 'paystack', status: paid ? 'paid' : 'unpaid'),
       );
 
   @override
-  Future<CheckoutResult> checkout(String orderId, String idempotencyKey, {String? provider}) async {
-    if (provider == 'wallet') paid = true;
-    return CheckoutResult(orderId: orderId, reference: 'YC-7K2M9P-1', amountKobo: 1522000, provider: provider ?? 'local_sandbox');
+  Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async => CheckoutResult(
+        orderId: orderId, reference: 'YC-7K2M9P-1', amountKobo: 1522000, provider: 'paystack',
+        authorizationUrl: 'https://checkout.paystack.com/abc',
+      );
+
+  /// The customer has paid on the page by the time the app asks.
+  @override
+  Future<String> verifyPayment(String reference) async {
+    paid = true;
+    return 'succeeded';
   }
+}
+
+/// The payment page, without a browser.
+class _Page extends PaymentPage {
+  @override
+  Future<void> open(Uri url) async {}
+  @override
+  Future<void> close() async {}
 }
 
 Future<void> _pump(WidgetTester tester, Widget home, {_Api? api, bool still = false}) async {
@@ -93,7 +109,11 @@ Future<void> _pump(WidgetTester tester, Widget home, {_Api? api, bool still = fa
     ),
   ]);
   await tester.pumpWidget(ProviderScope(
-    overrides: [authRepositoryProvider.overrideWithValue(FakeAuthRepository()), apiProvider.overrideWithValue(api ?? _Api())],
+    overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuthRepository()),
+      apiProvider.overrideWithValue(api ?? _Api()),
+      paymentPageProvider.overrideWithValue(_Page()),
+    ],
     child: MaterialApp.router(theme: buildGudMealTheme(Brightness.light), routerConfig: router),
   ));
   await tester.pump();
@@ -165,7 +185,7 @@ void main() {
             receipt: Receipt(
               id: 'p1', number: 'YC-PKG001', orderId: 'p1', orderCode: 'PKG001', service: 'parcel', serviceName: 'Package Delivery',
               seller: 'Yummy Chops', sellerAddress: 'Package Delivery', summary: ['From Lekki Phase 1 to Victoria Island', 'Small package: documents'],
-              charges: [ReceiptCharge(label: 'Delivery fee', amountKobo: 150000)], totalKobo: 150000, paidWith: 'Yummy Chops wallet',
+              charges: [ReceiptCharge(label: 'Delivery fee', amountKobo: 150000)], totalKobo: 150000, paidWith: 'Card, bank transfer or USSD',
               refundedKobo: 150000, savingsKobo: 20000,
             ),
           ),
@@ -174,7 +194,7 @@ void main() {
     );
     expect(find.text('YUMMY CHOPS'), findsOneWidget);
     expect(find.text('From Lekki Phase 1 to Victoria Island'), findsOneWidget);
-    expect(find.text('Yummy Chops wallet'), findsOneWidget);
+    expect(find.text('Card, bank transfer or USSD'), findsOneWidget);
     expect(find.text('Refunded'), findsOneWidget);
     expect(find.text('Saved with Yummy Chops Plus'), findsOneWidget);
     expect(find.textContaining('Ref '), findsNothing);
@@ -232,8 +252,8 @@ void main() {
   });
 
   testWidgets('the receipt printer comes up by itself right after paying, and stays one tap away afterwards', (tester) async {
-    // Paid from the wallet at checkout: the order screen opens with `paid=1`.
-    await _pump(tester, const OrderScreen(id: 'o1', justPaid: true), still: true);
+    // Opened by checkout, which passes on the payment's reference, and paid.
+    await _pump(tester, const OrderScreen(id: 'o1', paymentReference: 'YC-7K2M9P-1'), still: true);
     await tester.pumpAndSettle();
     expect(find.text('RECEIPT o1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox()); // dispose the screen and its refresh timer
@@ -253,7 +273,10 @@ void main() {
     await _pump(tester, const OrderScreen(id: 'o1'), api: api, still: true);
     await tester.pumpAndSettle();
     expect(find.text('Print my receipt'), findsNothing);
-    await tester.tap(find.text('Pay from my Yummy Chops wallet'));
+    await tester.tap(find.text('Pay by card, transfer or USSD'));
+    await tester.pumpAndSettle();
+    expect(find.text('RECEIPT o1'), findsNothing, reason: 'not paid yet');
+    await tester.pump(const Duration(seconds: 2)); // the app asks the server about the payment
     await tester.pumpAndSettle();
     expect(find.text('RECEIPT o1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());

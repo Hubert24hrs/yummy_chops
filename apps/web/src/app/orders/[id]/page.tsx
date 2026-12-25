@@ -3,10 +3,11 @@
 import { formatDateTime, formatTime, formatWhen, idempotentCalls, isMeasured, TRACKING_STEPS, type Order, type Tracking } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, MapView, Price, Skeleton, StatusBadge, Textarea, cn, type MapPin } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, Bike, CalendarClock, KeyRound, MessageCircleWarning, Printer, Star, Wallet } from "lucide-react";
+import { Bike, CalendarClock, KeyRound, MessageCircleWarning, Printer, Star } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
 import { CancelOrderButton } from "@/components/cancel-order-button";
+import { goToPaymentPage } from "@/components/payment-page";
 import { RequireAuth } from "@/components/require-auth";
 import { WaybillPanel } from "@/components/waybill-panel";
 import { useApi } from "@/lib/api";
@@ -30,16 +31,13 @@ function OrderDetail({ id }: { id: string }) {
   });
   const o = order.data;
   const enRoute = o && ["rider_assigned", "picked_up", "in_transit"].includes(o.status);
-  const payOnDelivery = o?.payment.provider === "cash";
-  const cashDue = Boolean(payOnDelivery && o && o.payment.status !== "paid" && !["cancelled", "draft", "pending_payment"].includes(o.status));
-  // Pay-on-delivery orders get their delivery code as soon as the kitchen has them (cash is paid at the door).
-  const codes = useQuery({ queryKey: ["codes", id], queryFn: () => api.orders.codes(id), enabled: Boolean(o && (o.payment.status === "paid" || cashDue)) });
+  const codes = useQuery({ queryKey: ["codes", id], queryFn: () => api.orders.codes(id), enabled: o?.payment.status === "paid" });
   const tracking = useQuery({ queryKey: ["tracking", id], queryFn: () => api.orders.tracking(id), enabled: Boolean(enRoute), refetchInterval: 5000 });
   // The key is kept only until the API answers: trying again after a refusal is a new request (see `idempotentCalls`).
   const [sendPay] = useState(() => idempotentCalls("checkout"));
   const pay = useMutation({
     mutationFn: () => sendPay({ order: id }, (key) => api.orders.checkout(id, key)),
-    onSuccess: (r) => (r.authorization_url ? window.location.assign(r.authorization_url) : order.refetch()),
+    onSuccess: goToPaymentPage,
   });
   const cancel = useMutation({ mutationFn: () => api.orders.cancel(id, "Cancelled from website"), onSuccess: () => qc.invalidateQueries({ queryKey: ["order", id] }) });
 
@@ -96,16 +94,7 @@ function OrderDetail({ id }: { id: string }) {
             <Button onClick={() => pay.mutate()} loading={pay.isPending}>Complete payment</Button>
           </Card>
         )}
-
-        {cashDue && (
-          <Card className="flex items-center gap-4 border-secondary/40 bg-secondary-soft p-5">
-            <Banknote className="size-6 shrink-0 text-secondary" aria-hidden="true" />
-            <div className="text-sm">
-              <p className="font-semibold">Pay {o.breakdown.total_kobo ? <Price kobo={o.breakdown.total_kobo} /> : null} in cash when it arrives</p>
-              <p className="text-muted">Have the exact amount ready if you can. Share your delivery code only after you pay and get your order.</p>
-            </div>
-          </Card>
-        )}
+        {pay.error && <ErrorState message={(pay.error as Error).message} />}
 
         {enRoute && (
           <Card className="space-y-4 p-5">
@@ -152,23 +141,7 @@ function OrderDetail({ id }: { id: string }) {
             ))}
           </ul>
           <div className="flex justify-between border-t border-border pt-2 font-bold"><span>Total</span><Price kobo={o.breakdown.total_kobo} /></div>
-          {o.payment.provider === "wallet" && o.payment.status !== "unpaid" && (
-            <p className="flex items-center gap-1.5 text-xs text-muted"><Wallet className="size-4" aria-hidden="true" /> Paid from your Yummy Chops wallet</p>
-          )}
-          {payOnDelivery && o.payment.status === "paid" && (
-            <p className="flex items-center gap-1.5 text-xs text-muted"><Banknote className="size-4" aria-hidden="true" /> Paid in cash on delivery</p>
-          )}
-          {o.parcel?.cod_amount_kobo ? (
-            <p className="rounded-lg bg-secondary-soft p-2 text-xs">
-              {o.cash_collected_at ? "Collected" : "Rider collects"} <strong><Price kobo={o.parcel.cod_amount_kobo} /></strong> from {o.parcel.dropoff.name} for you
-              {o.cash_collected_at ? ": it's in your wallet's cash-on-delivery balance." : "."}
-            </p>
-          ) : null}
-          {o.refund_total_kobo > 0 && (
-            <Badge tone="warning">
-              Refunded <Price kobo={o.refund_total_kobo} />{["wallet", "cash"].includes(o.payment.provider ?? "") ? " to your wallet" : ""}
-            </Badge>
-          )}
+          {o.refund_total_kobo > 0 && <Badge tone="warning">Refunded <Price kobo={o.refund_total_kobo} /></Badge>}
           {o.delivery_address && <p className="text-xs text-muted">Delivering to {o.delivery_address.line1}, {o.delivery_address.area}</p>}
         </Card>
         {canCancel && (

@@ -3863,7 +3863,7 @@ as int,
 /// @nodoc
 mixin _$PriceBreakdown {
 
- int get subtotalKobo; int get deliveryFeeKobo; int get serviceFeeKobo; int get smallOrderFeeKobo; int get vatKobo; int get discountKobo; int get codFeeKobo; int get linehaulFeeKobo; int get pickupFeeKobo;/// Yummy Chops Plus: fees and VAT the member did not pay (informational).
+ int get subtotalKobo; int get deliveryFeeKobo; int get serviceFeeKobo; int get smallOrderFeeKobo; int get vatKobo; int get discountKobo; int get linehaulFeeKobo; int get pickupFeeKobo;/// Yummy Chops Plus: fees and VAT the member did not pay (informational).
  int get plusSavingsKobo; int get totalKobo; String? get voucherCode;
 /// Create a copy of PriceBreakdown
 /// with the given fields replaced by the non-null parameter values.
@@ -3878,20 +3878,20 @@ $PriceBreakdownCopyWith<PriceBreakdown> get copyWith => _$PriceBreakdownCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as PriceBreakdown;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PriceBreakdown&&(identical(other.subtotalKobo, _this.subtotalKobo) || other.subtotalKobo == _this.subtotalKobo)&&(identical(other.deliveryFeeKobo, _this.deliveryFeeKobo) || other.deliveryFeeKobo == _this.deliveryFeeKobo)&&(identical(other.serviceFeeKobo, _this.serviceFeeKobo) || other.serviceFeeKobo == _this.serviceFeeKobo)&&(identical(other.smallOrderFeeKobo, _this.smallOrderFeeKobo) || other.smallOrderFeeKobo == _this.smallOrderFeeKobo)&&(identical(other.vatKobo, _this.vatKobo) || other.vatKobo == _this.vatKobo)&&(identical(other.discountKobo, _this.discountKobo) || other.discountKobo == _this.discountKobo)&&(identical(other.codFeeKobo, _this.codFeeKobo) || other.codFeeKobo == _this.codFeeKobo)&&(identical(other.linehaulFeeKobo, _this.linehaulFeeKobo) || other.linehaulFeeKobo == _this.linehaulFeeKobo)&&(identical(other.pickupFeeKobo, _this.pickupFeeKobo) || other.pickupFeeKobo == _this.pickupFeeKobo)&&(identical(other.plusSavingsKobo, _this.plusSavingsKobo) || other.plusSavingsKobo == _this.plusSavingsKobo)&&(identical(other.totalKobo, _this.totalKobo) || other.totalKobo == _this.totalKobo)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PriceBreakdown&&(identical(other.subtotalKobo, _this.subtotalKobo) || other.subtotalKobo == _this.subtotalKobo)&&(identical(other.deliveryFeeKobo, _this.deliveryFeeKobo) || other.deliveryFeeKobo == _this.deliveryFeeKobo)&&(identical(other.serviceFeeKobo, _this.serviceFeeKobo) || other.serviceFeeKobo == _this.serviceFeeKobo)&&(identical(other.smallOrderFeeKobo, _this.smallOrderFeeKobo) || other.smallOrderFeeKobo == _this.smallOrderFeeKobo)&&(identical(other.vatKobo, _this.vatKobo) || other.vatKobo == _this.vatKobo)&&(identical(other.discountKobo, _this.discountKobo) || other.discountKobo == _this.discountKobo)&&(identical(other.linehaulFeeKobo, _this.linehaulFeeKobo) || other.linehaulFeeKobo == _this.linehaulFeeKobo)&&(identical(other.pickupFeeKobo, _this.pickupFeeKobo) || other.pickupFeeKobo == _this.pickupFeeKobo)&&(identical(other.plusSavingsKobo, _this.plusSavingsKobo) || other.plusSavingsKobo == _this.plusSavingsKobo)&&(identical(other.totalKobo, _this.totalKobo) || other.totalKobo == _this.totalKobo)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as PriceBreakdown;
-  return Object.hash(runtimeType,_this.subtotalKobo,_this.deliveryFeeKobo,_this.serviceFeeKobo,_this.smallOrderFeeKobo,_this.vatKobo,_this.discountKobo,_this.codFeeKobo,_this.linehaulFeeKobo,_this.pickupFeeKobo,_this.plusSavingsKobo,_this.totalKobo,_this.voucherCode);
+  return Object.hash(runtimeType,_this.subtotalKobo,_this.deliveryFeeKobo,_this.serviceFeeKobo,_this.smallOrderFeeKobo,_this.vatKobo,_this.discountKobo,_this.linehaulFeeKobo,_this.pickupFeeKobo,_this.plusSavingsKobo,_this.totalKobo,_this.voucherCode);
 }
 
 @override
 String toString() {
   final _this = this as PriceBreakdown;
-  return 'PriceBreakdown(subtotalKobo: ${_this.subtotalKobo}, deliveryFeeKobo: ${_this.deliveryFeeKobo}, serviceFeeKobo: ${_this.serviceFeeKobo}, smallOrderFeeKobo: ${_this.smallOrderFeeKobo}, vatKobo: ${_this.vatKobo}, discountKobo: ${_this.discountKobo}, codFeeKobo: ${_this.codFeeKobo}, linehaulFeeKobo: ${_this.linehaulFeeKobo}, pickupFeeKobo: ${_this.pickupFeeKobo}, plusSavingsKobo: ${_this.plusSavingsKobo}, totalKobo: ${_this.totalKobo}, voucherCode: ${_this.voucherCode})';
+  return 'PriceBreakdown(subtotalKobo: ${_this.subtotalKobo}, deliveryFeeKobo: ${_this.deliveryFeeKobo}, serviceFeeKobo: ${_this.serviceFeeKobo}, smallOrderFeeKobo: ${_this.smallOrderFeeKobo}, vatKobo: ${_this.vatKobo}, discountKobo: ${_this.discountKobo}, linehaulFeeKobo: ${_this.linehaulFeeKobo}, pickupFeeKobo: ${_this.pickupFeeKobo}, plusSavingsKobo: ${_this.plusSavingsKobo}, totalKobo: ${_this.totalKobo}, voucherCode: ${_this.voucherCode})';
 }
 
 
@@ -3902,7 +3902,7 @@ abstract mixin class $PriceBreakdownCopyWith<$Res>  {
   factory $PriceBreakdownCopyWith(PriceBreakdown value, $Res Function(PriceBreakdown) _then) = _$PriceBreakdownCopyWithImpl;
 @useResult
 $Res call({
- int subtotalKobo, int deliveryFeeKobo, int serviceFeeKobo, int smallOrderFeeKobo, int vatKobo, int discountKobo, int codFeeKobo, int linehaulFeeKobo, int pickupFeeKobo, int plusSavingsKobo, int totalKobo, String? voucherCode
+ int subtotalKobo, int deliveryFeeKobo, int serviceFeeKobo, int smallOrderFeeKobo, int vatKobo, int discountKobo, int linehaulFeeKobo, int pickupFeeKobo, int plusSavingsKobo, int totalKobo, String? voucherCode
 });
 
 
@@ -3919,7 +3919,7 @@ class _$PriceBreakdownCopyWithImpl<$Res>
 
 /// Create a copy of PriceBreakdown
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? subtotalKobo = null,Object? deliveryFeeKobo = null,Object? serviceFeeKobo = null,Object? smallOrderFeeKobo = null,Object? vatKobo = null,Object? discountKobo = null,Object? codFeeKobo = null,Object? linehaulFeeKobo = null,Object? pickupFeeKobo = null,Object? plusSavingsKobo = null,Object? totalKobo = null,Object? voucherCode = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? subtotalKobo = null,Object? deliveryFeeKobo = null,Object? serviceFeeKobo = null,Object? smallOrderFeeKobo = null,Object? vatKobo = null,Object? discountKobo = null,Object? linehaulFeeKobo = null,Object? pickupFeeKobo = null,Object? plusSavingsKobo = null,Object? totalKobo = null,Object? voucherCode = freezed,}) {
   return _then(PriceBreakdown(
 subtotalKobo: null == subtotalKobo ? _self.subtotalKobo : subtotalKobo // ignore: cast_nullable_to_non_nullable
 as int,deliveryFeeKobo: null == deliveryFeeKobo ? _self.deliveryFeeKobo : deliveryFeeKobo // ignore: cast_nullable_to_non_nullable
@@ -3927,7 +3927,6 @@ as int,serviceFeeKobo: null == serviceFeeKobo ? _self.serviceFeeKobo : serviceFe
 as int,smallOrderFeeKobo: null == smallOrderFeeKobo ? _self.smallOrderFeeKobo : smallOrderFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,vatKobo: null == vatKobo ? _self.vatKobo : vatKobo // ignore: cast_nullable_to_non_nullable
 as int,discountKobo: null == discountKobo ? _self.discountKobo : discountKobo // ignore: cast_nullable_to_non_nullable
-as int,codFeeKobo: null == codFeeKobo ? _self.codFeeKobo : codFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,linehaulFeeKobo: null == linehaulFeeKobo ? _self.linehaulFeeKobo : linehaulFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,pickupFeeKobo: null == pickupFeeKobo ? _self.pickupFeeKobo : pickupFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,plusSavingsKobo: null == plusSavingsKobo ? _self.plusSavingsKobo : plusSavingsKobo // ignore: cast_nullable_to_non_nullable
@@ -4018,10 +4017,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int codFeeKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PriceBreakdown() when $default != null:
-return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.codFeeKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
+return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
   return orElse();
 
 }
@@ -4039,10 +4038,10 @@ return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int codFeeKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)  $default,) {final _that = this;
 switch (_that) {
 case _PriceBreakdown():
-return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.codFeeKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
+return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4059,10 +4058,10 @@ return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int codFeeKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int subtotalKobo,  int deliveryFeeKobo,  int serviceFeeKobo,  int smallOrderFeeKobo,  int vatKobo,  int discountKobo,  int linehaulFeeKobo,  int pickupFeeKobo,  int plusSavingsKobo,  int totalKobo,  String? voucherCode)?  $default,) {final _that = this;
 switch (_that) {
 case _PriceBreakdown() when $default != null:
-return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.codFeeKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
+return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_that.smallOrderFeeKobo,_that.vatKobo,_that.discountKobo,_that.linehaulFeeKobo,_that.pickupFeeKobo,_that.plusSavingsKobo,_that.totalKobo,_that.voucherCode);case _:
   return null;
 
 }
@@ -4074,7 +4073,7 @@ return $default(_that.subtotalKobo,_that.deliveryFeeKobo,_that.serviceFeeKobo,_t
 @JsonSerializable()
 
 class _PriceBreakdown implements PriceBreakdown {
-  const _PriceBreakdown({required this.subtotalKobo, this.deliveryFeeKobo = 0, this.serviceFeeKobo = 0, this.smallOrderFeeKobo = 0, this.vatKobo = 0, this.discountKobo = 0, this.codFeeKobo = 0, this.linehaulFeeKobo = 0, this.pickupFeeKobo = 0, this.plusSavingsKobo = 0, required this.totalKobo, this.voucherCode});
+  const _PriceBreakdown({required this.subtotalKobo, this.deliveryFeeKobo = 0, this.serviceFeeKobo = 0, this.smallOrderFeeKobo = 0, this.vatKobo = 0, this.discountKobo = 0, this.linehaulFeeKobo = 0, this.pickupFeeKobo = 0, this.plusSavingsKobo = 0, required this.totalKobo, this.voucherCode});
   factory _PriceBreakdown.fromJson(Map<String, dynamic> json) => _$PriceBreakdownFromJson(json);
 
 @override final  int subtotalKobo;
@@ -4083,7 +4082,6 @@ class _PriceBreakdown implements PriceBreakdown {
 @override@JsonKey() final  int smallOrderFeeKobo;
 @override@JsonKey() final  int vatKobo;
 @override@JsonKey() final  int discountKobo;
-@override@JsonKey() final  int codFeeKobo;
 @override@JsonKey() final  int linehaulFeeKobo;
 @override@JsonKey() final  int pickupFeeKobo;
 /// Yummy Chops Plus: fees and VAT the member did not pay (informational).
@@ -4104,18 +4102,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PriceBreakdown&&(identical(other.subtotalKobo, subtotalKobo) || other.subtotalKobo == subtotalKobo)&&(identical(other.deliveryFeeKobo, deliveryFeeKobo) || other.deliveryFeeKobo == deliveryFeeKobo)&&(identical(other.serviceFeeKobo, serviceFeeKobo) || other.serviceFeeKobo == serviceFeeKobo)&&(identical(other.smallOrderFeeKobo, smallOrderFeeKobo) || other.smallOrderFeeKobo == smallOrderFeeKobo)&&(identical(other.vatKobo, vatKobo) || other.vatKobo == vatKobo)&&(identical(other.discountKobo, discountKobo) || other.discountKobo == discountKobo)&&(identical(other.codFeeKobo, codFeeKobo) || other.codFeeKobo == codFeeKobo)&&(identical(other.linehaulFeeKobo, linehaulFeeKobo) || other.linehaulFeeKobo == linehaulFeeKobo)&&(identical(other.pickupFeeKobo, pickupFeeKobo) || other.pickupFeeKobo == pickupFeeKobo)&&(identical(other.plusSavingsKobo, plusSavingsKobo) || other.plusSavingsKobo == plusSavingsKobo)&&(identical(other.totalKobo, totalKobo) || other.totalKobo == totalKobo)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PriceBreakdown&&(identical(other.subtotalKobo, subtotalKobo) || other.subtotalKobo == subtotalKobo)&&(identical(other.deliveryFeeKobo, deliveryFeeKobo) || other.deliveryFeeKobo == deliveryFeeKobo)&&(identical(other.serviceFeeKobo, serviceFeeKobo) || other.serviceFeeKobo == serviceFeeKobo)&&(identical(other.smallOrderFeeKobo, smallOrderFeeKobo) || other.smallOrderFeeKobo == smallOrderFeeKobo)&&(identical(other.vatKobo, vatKobo) || other.vatKobo == vatKobo)&&(identical(other.discountKobo, discountKobo) || other.discountKobo == discountKobo)&&(identical(other.linehaulFeeKobo, linehaulFeeKobo) || other.linehaulFeeKobo == linehaulFeeKobo)&&(identical(other.pickupFeeKobo, pickupFeeKobo) || other.pickupFeeKobo == pickupFeeKobo)&&(identical(other.plusSavingsKobo, plusSavingsKobo) || other.plusSavingsKobo == plusSavingsKobo)&&(identical(other.totalKobo, totalKobo) || other.totalKobo == totalKobo)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,subtotalKobo,deliveryFeeKobo,serviceFeeKobo,smallOrderFeeKobo,vatKobo,discountKobo,codFeeKobo,linehaulFeeKobo,pickupFeeKobo,plusSavingsKobo,totalKobo,voucherCode);
+    return Object.hash(runtimeType,subtotalKobo,deliveryFeeKobo,serviceFeeKobo,smallOrderFeeKobo,vatKobo,discountKobo,linehaulFeeKobo,pickupFeeKobo,plusSavingsKobo,totalKobo,voucherCode);
 }
 
 @override
 String toString() {
-    return 'PriceBreakdown(subtotalKobo: $subtotalKobo, deliveryFeeKobo: $deliveryFeeKobo, serviceFeeKobo: $serviceFeeKobo, smallOrderFeeKobo: $smallOrderFeeKobo, vatKobo: $vatKobo, discountKobo: $discountKobo, codFeeKobo: $codFeeKobo, linehaulFeeKobo: $linehaulFeeKobo, pickupFeeKobo: $pickupFeeKobo, plusSavingsKobo: $plusSavingsKobo, totalKobo: $totalKobo, voucherCode: $voucherCode)';
+    return 'PriceBreakdown(subtotalKobo: $subtotalKobo, deliveryFeeKobo: $deliveryFeeKobo, serviceFeeKobo: $serviceFeeKobo, smallOrderFeeKobo: $smallOrderFeeKobo, vatKobo: $vatKobo, discountKobo: $discountKobo, linehaulFeeKobo: $linehaulFeeKobo, pickupFeeKobo: $pickupFeeKobo, plusSavingsKobo: $plusSavingsKobo, totalKobo: $totalKobo, voucherCode: $voucherCode)';
 }
 
 
@@ -4126,7 +4124,7 @@ abstract mixin class _$PriceBreakdownCopyWith<$Res> implements $PriceBreakdownCo
   factory _$PriceBreakdownCopyWith(_PriceBreakdown value, $Res Function(_PriceBreakdown) _then) = __$PriceBreakdownCopyWithImpl;
 @override @useResult
 $Res call({
- int subtotalKobo, int deliveryFeeKobo, int serviceFeeKobo, int smallOrderFeeKobo, int vatKobo, int discountKobo, int codFeeKobo, int linehaulFeeKobo, int pickupFeeKobo, int plusSavingsKobo, int totalKobo, String? voucherCode
+ int subtotalKobo, int deliveryFeeKobo, int serviceFeeKobo, int smallOrderFeeKobo, int vatKobo, int discountKobo, int linehaulFeeKobo, int pickupFeeKobo, int plusSavingsKobo, int totalKobo, String? voucherCode
 });
 
 
@@ -4143,7 +4141,7 @@ class __$PriceBreakdownCopyWithImpl<$Res>
 
 /// Create a copy of PriceBreakdown
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? subtotalKobo = null,Object? deliveryFeeKobo = null,Object? serviceFeeKobo = null,Object? smallOrderFeeKobo = null,Object? vatKobo = null,Object? discountKobo = null,Object? codFeeKobo = null,Object? linehaulFeeKobo = null,Object? pickupFeeKobo = null,Object? plusSavingsKobo = null,Object? totalKobo = null,Object? voucherCode = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? subtotalKobo = null,Object? deliveryFeeKobo = null,Object? serviceFeeKobo = null,Object? smallOrderFeeKobo = null,Object? vatKobo = null,Object? discountKobo = null,Object? linehaulFeeKobo = null,Object? pickupFeeKobo = null,Object? plusSavingsKobo = null,Object? totalKobo = null,Object? voucherCode = freezed,}) {
   return _then(_PriceBreakdown(
 subtotalKobo: null == subtotalKobo ? _self.subtotalKobo : subtotalKobo // ignore: cast_nullable_to_non_nullable
 as int,deliveryFeeKobo: null == deliveryFeeKobo ? _self.deliveryFeeKobo : deliveryFeeKobo // ignore: cast_nullable_to_non_nullable
@@ -4151,7 +4149,6 @@ as int,serviceFeeKobo: null == serviceFeeKobo ? _self.serviceFeeKobo : serviceFe
 as int,smallOrderFeeKobo: null == smallOrderFeeKobo ? _self.smallOrderFeeKobo : smallOrderFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,vatKobo: null == vatKobo ? _self.vatKobo : vatKobo // ignore: cast_nullable_to_non_nullable
 as int,discountKobo: null == discountKobo ? _self.discountKobo : discountKobo // ignore: cast_nullable_to_non_nullable
-as int,codFeeKobo: null == codFeeKobo ? _self.codFeeKobo : codFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,linehaulFeeKobo: null == linehaulFeeKobo ? _self.linehaulFeeKobo : linehaulFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,pickupFeeKobo: null == pickupFeeKobo ? _self.pickupFeeKobo : pickupFeeKobo // ignore: cast_nullable_to_non_nullable
 as int,plusSavingsKobo: null == plusSavingsKobo ? _self.plusSavingsKobo : plusSavingsKobo // ignore: cast_nullable_to_non_nullable
@@ -5064,7 +5061,7 @@ mixin _$Order {
 
  String get id; String get shortCode; String get vertical; String get status; String get restaurantName; String get fulfillment; List<PricedLine> get lines;/// The rider's view: what to collect, as names and quantities (riders never see prices, so no `lines`).
  List<OrderItem> get items; PriceBreakdown? get breakdown; DeliveryAddress? get deliveryAddress; OrderProgress? get progress; String? get riderName; String? get customerName; String? get restaurantAddress; GeoPoint? get restaurantLocation; DateTime? get estimatedDeliveryAt;/// The time the customer chose, for an order that is not for right away.
- DateTime? get scheduledFor; DateTime? get readyAt; DateTime? get createdAt; int? get riderPayKobo; bool get reviewed; ParcelDetails? get parcel; int get refundTotalKobo; OrderPayment get payment; DateTime? get cashCollectedAt; String? get paymentMethod; int get collectCashKobo;/// Interstate waybill details (vertical 'waybill').
+ DateTime? get scheduledFor; DateTime? get readyAt; DateTime? get createdAt; int? get riderPayKobo; bool get reviewed; ParcelDetails? get parcel; int get refundTotalKobo; OrderPayment get payment;/// Interstate waybill details (vertical 'waybill').
  WaybillDetails? get waybill;/// Rider view of a waybill's rider job: 'first_mile' ends with hub staff, 'last_mile' at the door.
  String? get legKind; bool get hubHandover;/// Placed by the host of a group order.
  String? get groupOrderId;/// Rider view: the number to call at the shop (branch manager, else the shop, else the business).
@@ -5083,20 +5080,20 @@ $OrderCopyWith<Order> get copyWith => _$OrderCopyWithImpl<Order>(this as Order, 
 @override
 bool operator ==(Object other) {
   final _this = this as Order;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Order&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.restaurantName, _this.restaurantName) || other.restaurantName == _this.restaurantName)&&(identical(other.fulfillment, _this.fulfillment) || other.fulfillment == _this.fulfillment)&&const DeepCollectionEquality().equals(other.lines, _this.lines)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.breakdown, _this.breakdown) || other.breakdown == _this.breakdown)&&(identical(other.deliveryAddress, _this.deliveryAddress) || other.deliveryAddress == _this.deliveryAddress)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.riderName, _this.riderName) || other.riderName == _this.riderName)&&(identical(other.customerName, _this.customerName) || other.customerName == _this.customerName)&&(identical(other.restaurantAddress, _this.restaurantAddress) || other.restaurantAddress == _this.restaurantAddress)&&(identical(other.restaurantLocation, _this.restaurantLocation) || other.restaurantLocation == _this.restaurantLocation)&&(identical(other.estimatedDeliveryAt, _this.estimatedDeliveryAt) || other.estimatedDeliveryAt == _this.estimatedDeliveryAt)&&(identical(other.scheduledFor, _this.scheduledFor) || other.scheduledFor == _this.scheduledFor)&&(identical(other.readyAt, _this.readyAt) || other.readyAt == _this.readyAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.riderPayKobo, _this.riderPayKobo) || other.riderPayKobo == _this.riderPayKobo)&&(identical(other.reviewed, _this.reviewed) || other.reviewed == _this.reviewed)&&(identical(other.parcel, _this.parcel) || other.parcel == _this.parcel)&&(identical(other.refundTotalKobo, _this.refundTotalKobo) || other.refundTotalKobo == _this.refundTotalKobo)&&(identical(other.payment, _this.payment) || other.payment == _this.payment)&&(identical(other.cashCollectedAt, _this.cashCollectedAt) || other.cashCollectedAt == _this.cashCollectedAt)&&(identical(other.paymentMethod, _this.paymentMethod) || other.paymentMethod == _this.paymentMethod)&&(identical(other.collectCashKobo, _this.collectCashKobo) || other.collectCashKobo == _this.collectCashKobo)&&(identical(other.waybill, _this.waybill) || other.waybill == _this.waybill)&&(identical(other.legKind, _this.legKind) || other.legKind == _this.legKind)&&(identical(other.hubHandover, _this.hubHandover) || other.hubHandover == _this.hubHandover)&&(identical(other.groupOrderId, _this.groupOrderId) || other.groupOrderId == _this.groupOrderId)&&(identical(other.restaurantPhone, _this.restaurantPhone) || other.restaurantPhone == _this.restaurantPhone)&&(identical(other.tripId, _this.tripId) || other.tripId == _this.tripId));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Order&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.restaurantName, _this.restaurantName) || other.restaurantName == _this.restaurantName)&&(identical(other.fulfillment, _this.fulfillment) || other.fulfillment == _this.fulfillment)&&const DeepCollectionEquality().equals(other.lines, _this.lines)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.breakdown, _this.breakdown) || other.breakdown == _this.breakdown)&&(identical(other.deliveryAddress, _this.deliveryAddress) || other.deliveryAddress == _this.deliveryAddress)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.riderName, _this.riderName) || other.riderName == _this.riderName)&&(identical(other.customerName, _this.customerName) || other.customerName == _this.customerName)&&(identical(other.restaurantAddress, _this.restaurantAddress) || other.restaurantAddress == _this.restaurantAddress)&&(identical(other.restaurantLocation, _this.restaurantLocation) || other.restaurantLocation == _this.restaurantLocation)&&(identical(other.estimatedDeliveryAt, _this.estimatedDeliveryAt) || other.estimatedDeliveryAt == _this.estimatedDeliveryAt)&&(identical(other.scheduledFor, _this.scheduledFor) || other.scheduledFor == _this.scheduledFor)&&(identical(other.readyAt, _this.readyAt) || other.readyAt == _this.readyAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.riderPayKobo, _this.riderPayKobo) || other.riderPayKobo == _this.riderPayKobo)&&(identical(other.reviewed, _this.reviewed) || other.reviewed == _this.reviewed)&&(identical(other.parcel, _this.parcel) || other.parcel == _this.parcel)&&(identical(other.refundTotalKobo, _this.refundTotalKobo) || other.refundTotalKobo == _this.refundTotalKobo)&&(identical(other.payment, _this.payment) || other.payment == _this.payment)&&(identical(other.waybill, _this.waybill) || other.waybill == _this.waybill)&&(identical(other.legKind, _this.legKind) || other.legKind == _this.legKind)&&(identical(other.hubHandover, _this.hubHandover) || other.hubHandover == _this.hubHandover)&&(identical(other.groupOrderId, _this.groupOrderId) || other.groupOrderId == _this.groupOrderId)&&(identical(other.restaurantPhone, _this.restaurantPhone) || other.restaurantPhone == _this.restaurantPhone)&&(identical(other.tripId, _this.tripId) || other.tripId == _this.tripId));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as Order;
-  return Object.hashAll([runtimeType,_this.id,_this.shortCode,_this.vertical,_this.status,_this.restaurantName,_this.fulfillment,const DeepCollectionEquality().hash(_this.lines),const DeepCollectionEquality().hash(_this.items),_this.breakdown,_this.deliveryAddress,_this.progress,_this.riderName,_this.customerName,_this.restaurantAddress,_this.restaurantLocation,_this.estimatedDeliveryAt,_this.scheduledFor,_this.readyAt,_this.createdAt,_this.riderPayKobo,_this.reviewed,_this.parcel,_this.refundTotalKobo,_this.payment,_this.cashCollectedAt,_this.paymentMethod,_this.collectCashKobo,_this.waybill,_this.legKind,_this.hubHandover,_this.groupOrderId,_this.restaurantPhone,_this.tripId]);
+  return Object.hashAll([runtimeType,_this.id,_this.shortCode,_this.vertical,_this.status,_this.restaurantName,_this.fulfillment,const DeepCollectionEquality().hash(_this.lines),const DeepCollectionEquality().hash(_this.items),_this.breakdown,_this.deliveryAddress,_this.progress,_this.riderName,_this.customerName,_this.restaurantAddress,_this.restaurantLocation,_this.estimatedDeliveryAt,_this.scheduledFor,_this.readyAt,_this.createdAt,_this.riderPayKobo,_this.reviewed,_this.parcel,_this.refundTotalKobo,_this.payment,_this.waybill,_this.legKind,_this.hubHandover,_this.groupOrderId,_this.restaurantPhone,_this.tripId]);
 }
 
 @override
 String toString() {
   final _this = this as Order;
-  return 'Order(id: ${_this.id}, shortCode: ${_this.shortCode}, vertical: ${_this.vertical}, status: ${_this.status}, restaurantName: ${_this.restaurantName}, fulfillment: ${_this.fulfillment}, lines: ${_this.lines}, items: ${_this.items}, breakdown: ${_this.breakdown}, deliveryAddress: ${_this.deliveryAddress}, progress: ${_this.progress}, riderName: ${_this.riderName}, customerName: ${_this.customerName}, restaurantAddress: ${_this.restaurantAddress}, restaurantLocation: ${_this.restaurantLocation}, estimatedDeliveryAt: ${_this.estimatedDeliveryAt}, scheduledFor: ${_this.scheduledFor}, readyAt: ${_this.readyAt}, createdAt: ${_this.createdAt}, riderPayKobo: ${_this.riderPayKobo}, reviewed: ${_this.reviewed}, parcel: ${_this.parcel}, refundTotalKobo: ${_this.refundTotalKobo}, payment: ${_this.payment}, cashCollectedAt: ${_this.cashCollectedAt}, paymentMethod: ${_this.paymentMethod}, collectCashKobo: ${_this.collectCashKobo}, waybill: ${_this.waybill}, legKind: ${_this.legKind}, hubHandover: ${_this.hubHandover}, groupOrderId: ${_this.groupOrderId}, restaurantPhone: ${_this.restaurantPhone}, tripId: ${_this.tripId})';
+  return 'Order(id: ${_this.id}, shortCode: ${_this.shortCode}, vertical: ${_this.vertical}, status: ${_this.status}, restaurantName: ${_this.restaurantName}, fulfillment: ${_this.fulfillment}, lines: ${_this.lines}, items: ${_this.items}, breakdown: ${_this.breakdown}, deliveryAddress: ${_this.deliveryAddress}, progress: ${_this.progress}, riderName: ${_this.riderName}, customerName: ${_this.customerName}, restaurantAddress: ${_this.restaurantAddress}, restaurantLocation: ${_this.restaurantLocation}, estimatedDeliveryAt: ${_this.estimatedDeliveryAt}, scheduledFor: ${_this.scheduledFor}, readyAt: ${_this.readyAt}, createdAt: ${_this.createdAt}, riderPayKobo: ${_this.riderPayKobo}, reviewed: ${_this.reviewed}, parcel: ${_this.parcel}, refundTotalKobo: ${_this.refundTotalKobo}, payment: ${_this.payment}, waybill: ${_this.waybill}, legKind: ${_this.legKind}, hubHandover: ${_this.hubHandover}, groupOrderId: ${_this.groupOrderId}, restaurantPhone: ${_this.restaurantPhone}, tripId: ${_this.tripId})';
 }
 
 
@@ -5107,7 +5104,7 @@ abstract mixin class $OrderCopyWith<$Res>  {
   factory $OrderCopyWith(Order value, $Res Function(Order) _then) = _$OrderCopyWithImpl;
 @useResult
 $Res call({
- String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, DateTime? cashCollectedAt, String? paymentMethod, int collectCashKobo, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId
+ String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId
 });
 
 
@@ -5124,7 +5121,7 @@ class _$OrderCopyWithImpl<$Res>
 
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? cashCollectedAt = freezed,Object? paymentMethod = freezed,Object? collectCashKobo = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,}) {
   return _then(Order(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,shortCode: null == shortCode ? _self.shortCode : shortCode // ignore: cast_nullable_to_non_nullable
@@ -5150,10 +5147,7 @@ as int?,reviewed: null == reviewed ? _self.reviewed : reviewed // ignore: cast_n
 as bool,parcel: freezed == parcel ? _self.parcel : parcel // ignore: cast_nullable_to_non_nullable
 as ParcelDetails?,refundTotalKobo: null == refundTotalKobo ? _self.refundTotalKobo : refundTotalKobo // ignore: cast_nullable_to_non_nullable
 as int,payment: null == payment ? _self.payment : payment // ignore: cast_nullable_to_non_nullable
-as OrderPayment,cashCollectedAt: freezed == cashCollectedAt ? _self.cashCollectedAt : cashCollectedAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,paymentMethod: freezed == paymentMethod ? _self.paymentMethod : paymentMethod // ignore: cast_nullable_to_non_nullable
-as String?,collectCashKobo: null == collectCashKobo ? _self.collectCashKobo : collectCashKobo // ignore: cast_nullable_to_non_nullable
-as int,waybill: freezed == waybill ? _self.waybill : waybill // ignore: cast_nullable_to_non_nullable
+as OrderPayment,waybill: freezed == waybill ? _self.waybill : waybill // ignore: cast_nullable_to_non_nullable
 as WaybillDetails?,legKind: freezed == legKind ? _self.legKind : legKind // ignore: cast_nullable_to_non_nullable
 as String?,hubHandover: null == hubHandover ? _self.hubHandover : hubHandover // ignore: cast_nullable_to_non_nullable
 as bool,groupOrderId: freezed == groupOrderId ? _self.groupOrderId : groupOrderId // ignore: cast_nullable_to_non_nullable
@@ -5325,10 +5319,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  DateTime? cashCollectedAt,  String? paymentMethod,  int collectCashKobo,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Order() when $default != null:
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.cashCollectedAt,_that.paymentMethod,_that.collectCashKobo,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
   return orElse();
 
 }
@@ -5346,10 +5340,10 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  DateTime? cashCollectedAt,  String? paymentMethod,  int collectCashKobo,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)  $default,) {final _that = this;
 switch (_that) {
 case _Order():
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.cashCollectedAt,_that.paymentMethod,_that.collectCashKobo,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -5366,10 +5360,10 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  DateTime? cashCollectedAt,  String? paymentMethod,  int collectCashKobo,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId)?  $default,) {final _that = this;
 switch (_that) {
 case _Order() when $default != null:
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.cashCollectedAt,_that.paymentMethod,_that.collectCashKobo,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId);case _:
   return null;
 
 }
@@ -5381,7 +5375,7 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 @JsonSerializable()
 
 class _Order implements Order {
-  const _Order({required this.id, required this.shortCode, this.vertical = 'food', required this.status, required this.restaurantName, this.fulfillment = 'delivery',  List<PricedLine> lines = const <PricedLine>[],  List<OrderItem> items = const <OrderItem>[], this.breakdown, this.deliveryAddress, this.progress, this.riderName, this.customerName, this.restaurantAddress, this.restaurantLocation, this.estimatedDeliveryAt, this.scheduledFor, this.readyAt, this.createdAt, this.riderPayKobo, this.reviewed = false, this.parcel, this.refundTotalKobo = 0, this.payment = const OrderPayment(), this.cashCollectedAt, this.paymentMethod, this.collectCashKobo = 0, this.waybill, this.legKind, this.hubHandover = false, this.groupOrderId, this.restaurantPhone, this.tripId}): _lines = lines,_items = items;
+  const _Order({required this.id, required this.shortCode, this.vertical = 'food', required this.status, required this.restaurantName, this.fulfillment = 'delivery',  List<PricedLine> lines = const <PricedLine>[],  List<OrderItem> items = const <OrderItem>[], this.breakdown, this.deliveryAddress, this.progress, this.riderName, this.customerName, this.restaurantAddress, this.restaurantLocation, this.estimatedDeliveryAt, this.scheduledFor, this.readyAt, this.createdAt, this.riderPayKobo, this.reviewed = false, this.parcel, this.refundTotalKobo = 0, this.payment = const OrderPayment(), this.waybill, this.legKind, this.hubHandover = false, this.groupOrderId, this.restaurantPhone, this.tripId}): _lines = lines,_items = items;
   factory _Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 
 @override final  String id;
@@ -5423,9 +5417,6 @@ class _Order implements Order {
 @override final  ParcelDetails? parcel;
 @override@JsonKey() final  int refundTotalKobo;
 @override@JsonKey() final  OrderPayment payment;
-@override final  DateTime? cashCollectedAt;
-@override final  String? paymentMethod;
-@override@JsonKey() final  int collectCashKobo;
 /// Interstate waybill details (vertical 'waybill').
 @override final  WaybillDetails? waybill;
 /// Rider view of a waybill's rider job: 'first_mile' ends with hub staff, 'last_mile' at the door.
@@ -5451,18 +5442,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Order&&(identical(other.id, id) || other.id == id)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.status, status) || other.status == status)&&(identical(other.restaurantName, restaurantName) || other.restaurantName == restaurantName)&&(identical(other.fulfillment, fulfillment) || other.fulfillment == fulfillment)&&const DeepCollectionEquality().equals(other.lines, _lines)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.breakdown, breakdown) || other.breakdown == breakdown)&&(identical(other.deliveryAddress, deliveryAddress) || other.deliveryAddress == deliveryAddress)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.riderName, riderName) || other.riderName == riderName)&&(identical(other.customerName, customerName) || other.customerName == customerName)&&(identical(other.restaurantAddress, restaurantAddress) || other.restaurantAddress == restaurantAddress)&&(identical(other.restaurantLocation, restaurantLocation) || other.restaurantLocation == restaurantLocation)&&(identical(other.estimatedDeliveryAt, estimatedDeliveryAt) || other.estimatedDeliveryAt == estimatedDeliveryAt)&&(identical(other.scheduledFor, scheduledFor) || other.scheduledFor == scheduledFor)&&(identical(other.readyAt, readyAt) || other.readyAt == readyAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.riderPayKobo, riderPayKobo) || other.riderPayKobo == riderPayKobo)&&(identical(other.reviewed, reviewed) || other.reviewed == reviewed)&&(identical(other.parcel, parcel) || other.parcel == parcel)&&(identical(other.refundTotalKobo, refundTotalKobo) || other.refundTotalKobo == refundTotalKobo)&&(identical(other.payment, payment) || other.payment == payment)&&(identical(other.cashCollectedAt, cashCollectedAt) || other.cashCollectedAt == cashCollectedAt)&&(identical(other.paymentMethod, paymentMethod) || other.paymentMethod == paymentMethod)&&(identical(other.collectCashKobo, collectCashKobo) || other.collectCashKobo == collectCashKobo)&&(identical(other.waybill, waybill) || other.waybill == waybill)&&(identical(other.legKind, legKind) || other.legKind == legKind)&&(identical(other.hubHandover, hubHandover) || other.hubHandover == hubHandover)&&(identical(other.groupOrderId, groupOrderId) || other.groupOrderId == groupOrderId)&&(identical(other.restaurantPhone, restaurantPhone) || other.restaurantPhone == restaurantPhone)&&(identical(other.tripId, tripId) || other.tripId == tripId));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Order&&(identical(other.id, id) || other.id == id)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.status, status) || other.status == status)&&(identical(other.restaurantName, restaurantName) || other.restaurantName == restaurantName)&&(identical(other.fulfillment, fulfillment) || other.fulfillment == fulfillment)&&const DeepCollectionEquality().equals(other.lines, _lines)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.breakdown, breakdown) || other.breakdown == breakdown)&&(identical(other.deliveryAddress, deliveryAddress) || other.deliveryAddress == deliveryAddress)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.riderName, riderName) || other.riderName == riderName)&&(identical(other.customerName, customerName) || other.customerName == customerName)&&(identical(other.restaurantAddress, restaurantAddress) || other.restaurantAddress == restaurantAddress)&&(identical(other.restaurantLocation, restaurantLocation) || other.restaurantLocation == restaurantLocation)&&(identical(other.estimatedDeliveryAt, estimatedDeliveryAt) || other.estimatedDeliveryAt == estimatedDeliveryAt)&&(identical(other.scheduledFor, scheduledFor) || other.scheduledFor == scheduledFor)&&(identical(other.readyAt, readyAt) || other.readyAt == readyAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.riderPayKobo, riderPayKobo) || other.riderPayKobo == riderPayKobo)&&(identical(other.reviewed, reviewed) || other.reviewed == reviewed)&&(identical(other.parcel, parcel) || other.parcel == parcel)&&(identical(other.refundTotalKobo, refundTotalKobo) || other.refundTotalKobo == refundTotalKobo)&&(identical(other.payment, payment) || other.payment == payment)&&(identical(other.waybill, waybill) || other.waybill == waybill)&&(identical(other.legKind, legKind) || other.legKind == legKind)&&(identical(other.hubHandover, hubHandover) || other.hubHandover == hubHandover)&&(identical(other.groupOrderId, groupOrderId) || other.groupOrderId == groupOrderId)&&(identical(other.restaurantPhone, restaurantPhone) || other.restaurantPhone == restaurantPhone)&&(identical(other.tripId, tripId) || other.tripId == tripId));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,shortCode,vertical,status,restaurantName,fulfillment,const DeepCollectionEquality().hash(_lines),const DeepCollectionEquality().hash(_items),breakdown,deliveryAddress,progress,riderName,customerName,restaurantAddress,restaurantLocation,estimatedDeliveryAt,scheduledFor,readyAt,createdAt,riderPayKobo,reviewed,parcel,refundTotalKobo,payment,cashCollectedAt,paymentMethod,collectCashKobo,waybill,legKind,hubHandover,groupOrderId,restaurantPhone,tripId]);
+    return Object.hashAll([runtimeType,id,shortCode,vertical,status,restaurantName,fulfillment,const DeepCollectionEquality().hash(_lines),const DeepCollectionEquality().hash(_items),breakdown,deliveryAddress,progress,riderName,customerName,restaurantAddress,restaurantLocation,estimatedDeliveryAt,scheduledFor,readyAt,createdAt,riderPayKobo,reviewed,parcel,refundTotalKobo,payment,waybill,legKind,hubHandover,groupOrderId,restaurantPhone,tripId]);
 }
 
 @override
 String toString() {
-    return 'Order(id: $id, shortCode: $shortCode, vertical: $vertical, status: $status, restaurantName: $restaurantName, fulfillment: $fulfillment, lines: $lines, items: $items, breakdown: $breakdown, deliveryAddress: $deliveryAddress, progress: $progress, riderName: $riderName, customerName: $customerName, restaurantAddress: $restaurantAddress, restaurantLocation: $restaurantLocation, estimatedDeliveryAt: $estimatedDeliveryAt, scheduledFor: $scheduledFor, readyAt: $readyAt, createdAt: $createdAt, riderPayKobo: $riderPayKobo, reviewed: $reviewed, parcel: $parcel, refundTotalKobo: $refundTotalKobo, payment: $payment, cashCollectedAt: $cashCollectedAt, paymentMethod: $paymentMethod, collectCashKobo: $collectCashKobo, waybill: $waybill, legKind: $legKind, hubHandover: $hubHandover, groupOrderId: $groupOrderId, restaurantPhone: $restaurantPhone, tripId: $tripId)';
+    return 'Order(id: $id, shortCode: $shortCode, vertical: $vertical, status: $status, restaurantName: $restaurantName, fulfillment: $fulfillment, lines: $lines, items: $items, breakdown: $breakdown, deliveryAddress: $deliveryAddress, progress: $progress, riderName: $riderName, customerName: $customerName, restaurantAddress: $restaurantAddress, restaurantLocation: $restaurantLocation, estimatedDeliveryAt: $estimatedDeliveryAt, scheduledFor: $scheduledFor, readyAt: $readyAt, createdAt: $createdAt, riderPayKobo: $riderPayKobo, reviewed: $reviewed, parcel: $parcel, refundTotalKobo: $refundTotalKobo, payment: $payment, waybill: $waybill, legKind: $legKind, hubHandover: $hubHandover, groupOrderId: $groupOrderId, restaurantPhone: $restaurantPhone, tripId: $tripId)';
 }
 
 
@@ -5473,7 +5464,7 @@ abstract mixin class _$OrderCopyWith<$Res> implements $OrderCopyWith<$Res> {
   factory _$OrderCopyWith(_Order value, $Res Function(_Order) _then) = __$OrderCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, DateTime? cashCollectedAt, String? paymentMethod, int collectCashKobo, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId
+ String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId
 });
 
 
@@ -5490,7 +5481,7 @@ class __$OrderCopyWithImpl<$Res>
 
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? cashCollectedAt = freezed,Object? paymentMethod = freezed,Object? collectCashKobo = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,}) {
   return _then(_Order(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,shortCode: null == shortCode ? _self.shortCode : shortCode // ignore: cast_nullable_to_non_nullable
@@ -5516,10 +5507,7 @@ as int?,reviewed: null == reviewed ? _self.reviewed : reviewed // ignore: cast_n
 as bool,parcel: freezed == parcel ? _self.parcel : parcel // ignore: cast_nullable_to_non_nullable
 as ParcelDetails?,refundTotalKobo: null == refundTotalKobo ? _self.refundTotalKobo : refundTotalKobo // ignore: cast_nullable_to_non_nullable
 as int,payment: null == payment ? _self.payment : payment // ignore: cast_nullable_to_non_nullable
-as OrderPayment,cashCollectedAt: freezed == cashCollectedAt ? _self.cashCollectedAt : cashCollectedAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,paymentMethod: freezed == paymentMethod ? _self.paymentMethod : paymentMethod // ignore: cast_nullable_to_non_nullable
-as String?,collectCashKobo: null == collectCashKobo ? _self.collectCashKobo : collectCashKobo // ignore: cast_nullable_to_non_nullable
-as int,waybill: freezed == waybill ? _self.waybill : waybill // ignore: cast_nullable_to_non_nullable
+as OrderPayment,waybill: freezed == waybill ? _self.waybill : waybill // ignore: cast_nullable_to_non_nullable
 as WaybillDetails?,legKind: freezed == legKind ? _self.legKind : legKind // ignore: cast_nullable_to_non_nullable
 as String?,hubHandover: null == hubHandover ? _self.hubHandover : hubHandover // ignore: cast_nullable_to_non_nullable
 as bool,groupOrderId: freezed == groupOrderId ? _self.groupOrderId : groupOrderId // ignore: cast_nullable_to_non_nullable
@@ -5896,8 +5884,8 @@ as DateTime?,
 /// @nodoc
 mixin _$CheckoutResult {
 
- String get orderId; String get status; String get reference;/// Null for wallet and pay-on-delivery checkouts: the order is already placed.
- String? get authorizationUrl; int get amountKobo; String get provider; String? get failoverFrom;
+ String get orderId; String get status; String get reference;/// The secure payment page (card, bank transfer or USSD).
+ String get authorizationUrl; int get amountKobo; String get provider; String? get failoverFrom;
 /// Create a copy of CheckoutResult
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -5935,7 +5923,7 @@ abstract mixin class $CheckoutResultCopyWith<$Res>  {
   factory $CheckoutResultCopyWith(CheckoutResult value, $Res Function(CheckoutResult) _then) = _$CheckoutResultCopyWithImpl;
 @useResult
 $Res call({
- String orderId, String status, String reference, String? authorizationUrl, int amountKobo, String provider, String? failoverFrom
+ String orderId, String status, String reference, String authorizationUrl, int amountKobo, String provider, String? failoverFrom
 });
 
 
@@ -5952,13 +5940,13 @@ class _$CheckoutResultCopyWithImpl<$Res>
 
 /// Create a copy of CheckoutResult
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? status = null,Object? reference = null,Object? authorizationUrl = freezed,Object? amountKobo = null,Object? provider = null,Object? failoverFrom = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? status = null,Object? reference = null,Object? authorizationUrl = null,Object? amountKobo = null,Object? provider = null,Object? failoverFrom = freezed,}) {
   return _then(CheckoutResult(
 orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
 as String,failoverFrom: freezed == failoverFrom ? _self.failoverFrom : failoverFrom // ignore: cast_nullable_to_non_nullable
 as String?,
@@ -6046,7 +6034,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId,  String status,  String reference,  String? authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId,  String status,  String reference,  String authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _CheckoutResult() when $default != null:
 return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.provider,_that.failoverFrom);case _:
@@ -6067,7 +6055,7 @@ return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUr
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId,  String status,  String reference,  String? authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId,  String status,  String reference,  String authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)  $default,) {final _that = this;
 switch (_that) {
 case _CheckoutResult():
 return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.provider,_that.failoverFrom);case _:
@@ -6087,7 +6075,7 @@ return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUr
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId,  String status,  String reference,  String? authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId,  String status,  String reference,  String authorizationUrl,  int amountKobo,  String provider,  String? failoverFrom)?  $default,) {final _that = this;
 switch (_that) {
 case _CheckoutResult() when $default != null:
 return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.provider,_that.failoverFrom);case _:
@@ -6102,14 +6090,14 @@ return $default(_that.orderId,_that.status,_that.reference,_that.authorizationUr
 @JsonSerializable()
 
 class _CheckoutResult implements CheckoutResult {
-  const _CheckoutResult({required this.orderId, this.status = '', required this.reference, this.authorizationUrl, required this.amountKobo, required this.provider, this.failoverFrom});
+  const _CheckoutResult({required this.orderId, this.status = '', required this.reference, required this.authorizationUrl, required this.amountKobo, required this.provider, this.failoverFrom});
   factory _CheckoutResult.fromJson(Map<String, dynamic> json) => _$CheckoutResultFromJson(json);
 
 @override final  String orderId;
 @override@JsonKey() final  String status;
 @override final  String reference;
-/// Null for wallet and pay-on-delivery checkouts: the order is already placed.
-@override final  String? authorizationUrl;
+/// The secure payment page (card, bank transfer or USSD).
+@override final  String authorizationUrl;
 @override final  int amountKobo;
 @override final  String provider;
 @override final  String? failoverFrom;
@@ -6149,7 +6137,7 @@ abstract mixin class _$CheckoutResultCopyWith<$Res> implements $CheckoutResultCo
   factory _$CheckoutResultCopyWith(_CheckoutResult value, $Res Function(_CheckoutResult) _then) = __$CheckoutResultCopyWithImpl;
 @override @useResult
 $Res call({
- String orderId, String status, String reference, String? authorizationUrl, int amountKobo, String provider, String? failoverFrom
+ String orderId, String status, String reference, String authorizationUrl, int amountKobo, String provider, String? failoverFrom
 });
 
 
@@ -6166,13 +6154,13 @@ class __$CheckoutResultCopyWithImpl<$Res>
 
 /// Create a copy of CheckoutResult
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? status = null,Object? reference = null,Object? authorizationUrl = freezed,Object? amountKobo = null,Object? provider = null,Object? failoverFrom = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? status = null,Object? reference = null,Object? authorizationUrl = null,Object? amountKobo = null,Object? provider = null,Object? failoverFrom = freezed,}) {
   return _then(_CheckoutResult(
 orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
 as String,failoverFrom: freezed == failoverFrom ? _self.failoverFrom : failoverFrom // ignore: cast_nullable_to_non_nullable
 as String?,
@@ -6186,7 +6174,7 @@ as String?,
 /// @nodoc
 mixin _$MultiCheckoutResult {
 
- List<String> get orderIds; String get provider; String? get reference; String? get authorizationUrl; int get amountKobo; String get paymentStatus; List<MultiCheckoutOrder> get orders;
+ List<String> get orderIds; String get provider; String get reference; String get authorizationUrl; int get amountKobo; String get paymentStatus; List<MultiCheckoutOrder> get orders;
 /// Create a copy of MultiCheckoutResult
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -6224,7 +6212,7 @@ abstract mixin class $MultiCheckoutResultCopyWith<$Res>  {
   factory $MultiCheckoutResultCopyWith(MultiCheckoutResult value, $Res Function(MultiCheckoutResult) _then) = _$MultiCheckoutResultCopyWithImpl;
 @useResult
 $Res call({
- List<String> orderIds, String provider, String? reference, String? authorizationUrl, int amountKobo, String paymentStatus, List<MultiCheckoutOrder> orders
+ List<String> orderIds, String provider, String reference, String authorizationUrl, int amountKobo, String paymentStatus, List<MultiCheckoutOrder> orders
 });
 
 
@@ -6241,13 +6229,13 @@ class _$MultiCheckoutResultCopyWithImpl<$Res>
 
 /// Create a copy of MultiCheckoutResult
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? orderIds = null,Object? provider = null,Object? reference = freezed,Object? authorizationUrl = freezed,Object? amountKobo = null,Object? paymentStatus = null,Object? orders = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? orderIds = null,Object? provider = null,Object? reference = null,Object? authorizationUrl = null,Object? amountKobo = null,Object? paymentStatus = null,Object? orders = null,}) {
   return _then(MultiCheckoutResult(
 orderIds: null == orderIds ? _self.orderIds : orderIds // ignore: cast_nullable_to_non_nullable
 as List<String>,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
-as String,reference: freezed == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String?,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,paymentStatus: null == paymentStatus ? _self.paymentStatus : paymentStatus // ignore: cast_nullable_to_non_nullable
 as String,orders: null == orders ? _self.orders : orders // ignore: cast_nullable_to_non_nullable
 as List<MultiCheckoutOrder>,
@@ -6335,7 +6323,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<String> orderIds,  String provider,  String? reference,  String? authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( List<String> orderIds,  String provider,  String reference,  String authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _MultiCheckoutResult() when $default != null:
 return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.paymentStatus,_that.orders);case _:
@@ -6356,7 +6344,7 @@ return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizatio
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<String> orderIds,  String provider,  String? reference,  String? authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( List<String> orderIds,  String provider,  String reference,  String authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)  $default,) {final _that = this;
 switch (_that) {
 case _MultiCheckoutResult():
 return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.paymentStatus,_that.orders);case _:
@@ -6376,7 +6364,7 @@ return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizatio
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<String> orderIds,  String provider,  String? reference,  String? authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( List<String> orderIds,  String provider,  String reference,  String authorizationUrl,  int amountKobo,  String paymentStatus,  List<MultiCheckoutOrder> orders)?  $default,) {final _that = this;
 switch (_that) {
 case _MultiCheckoutResult() when $default != null:
 return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizationUrl,_that.amountKobo,_that.paymentStatus,_that.orders);case _:
@@ -6391,7 +6379,7 @@ return $default(_that.orderIds,_that.provider,_that.reference,_that.authorizatio
 @JsonSerializable()
 
 class _MultiCheckoutResult implements MultiCheckoutResult {
-  const _MultiCheckoutResult({required  List<String> orderIds, required this.provider, this.reference, this.authorizationUrl, required this.amountKobo, this.paymentStatus = '',  List<MultiCheckoutOrder> orders = const []}): _orderIds = orderIds,_orders = orders;
+  const _MultiCheckoutResult({required  List<String> orderIds, required this.provider, required this.reference, required this.authorizationUrl, required this.amountKobo, this.paymentStatus = '',  List<MultiCheckoutOrder> orders = const []}): _orderIds = orderIds,_orders = orders;
   factory _MultiCheckoutResult.fromJson(Map<String, dynamic> json) => _$MultiCheckoutResultFromJson(json);
 
  final  List<String> _orderIds;
@@ -6402,8 +6390,8 @@ class _MultiCheckoutResult implements MultiCheckoutResult {
 }
 
 @override final  String provider;
-@override final  String? reference;
-@override final  String? authorizationUrl;
+@override final  String reference;
+@override final  String authorizationUrl;
 @override final  int amountKobo;
 @override@JsonKey() final  String paymentStatus;
  final  List<MultiCheckoutOrder> _orders;
@@ -6449,7 +6437,7 @@ abstract mixin class _$MultiCheckoutResultCopyWith<$Res> implements $MultiChecko
   factory _$MultiCheckoutResultCopyWith(_MultiCheckoutResult value, $Res Function(_MultiCheckoutResult) _then) = __$MultiCheckoutResultCopyWithImpl;
 @override @useResult
 $Res call({
- List<String> orderIds, String provider, String? reference, String? authorizationUrl, int amountKobo, String paymentStatus, List<MultiCheckoutOrder> orders
+ List<String> orderIds, String provider, String reference, String authorizationUrl, int amountKobo, String paymentStatus, List<MultiCheckoutOrder> orders
 });
 
 
@@ -6466,13 +6454,13 @@ class __$MultiCheckoutResultCopyWithImpl<$Res>
 
 /// Create a copy of MultiCheckoutResult
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? orderIds = null,Object? provider = null,Object? reference = freezed,Object? authorizationUrl = freezed,Object? amountKobo = null,Object? paymentStatus = null,Object? orders = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? orderIds = null,Object? provider = null,Object? reference = null,Object? authorizationUrl = null,Object? amountKobo = null,Object? paymentStatus = null,Object? orders = null,}) {
   return _then(_MultiCheckoutResult(
 orderIds: null == orderIds ? _self._orderIds : orderIds // ignore: cast_nullable_to_non_nullable
 as List<String>,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
-as String,reference: freezed == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String?,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,paymentStatus: null == paymentStatus ? _self.paymentStatus : paymentStatus // ignore: cast_nullable_to_non_nullable
 as String,orders: null == orders ? _self._orders : orders // ignore: cast_nullable_to_non_nullable
 as List<MultiCheckoutOrder>,
@@ -6756,1757 +6744,6 @@ as int,
 }
 
 
-}
-
-
-/// @nodoc
-mixin _$PaymentMethodOption {
-
- String get id; String get label; bool get available; String? get reason; int? get balanceKobo; int? get shortByKobo;
-/// Create a copy of PaymentMethodOption
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PaymentMethodOptionCopyWith<PaymentMethodOption> get copyWith => _$PaymentMethodOptionCopyWithImpl<PaymentMethodOption>(this as PaymentMethodOption, _$identity);
-
-  /// Serializes this PaymentMethodOption to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as PaymentMethodOption;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PaymentMethodOption&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.available, _this.available) || other.available == _this.available)&&(identical(other.reason, _this.reason) || other.reason == _this.reason)&&(identical(other.balanceKobo, _this.balanceKobo) || other.balanceKobo == _this.balanceKobo)&&(identical(other.shortByKobo, _this.shortByKobo) || other.shortByKobo == _this.shortByKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as PaymentMethodOption;
-  return Object.hash(runtimeType,_this.id,_this.label,_this.available,_this.reason,_this.balanceKobo,_this.shortByKobo);
-}
-
-@override
-String toString() {
-  final _this = this as PaymentMethodOption;
-  return 'PaymentMethodOption(id: ${_this.id}, label: ${_this.label}, available: ${_this.available}, reason: ${_this.reason}, balanceKobo: ${_this.balanceKobo}, shortByKobo: ${_this.shortByKobo})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $PaymentMethodOptionCopyWith<$Res>  {
-  factory $PaymentMethodOptionCopyWith(PaymentMethodOption value, $Res Function(PaymentMethodOption) _then) = _$PaymentMethodOptionCopyWithImpl;
-@useResult
-$Res call({
- String id, String label, bool available, String? reason, int? balanceKobo, int? shortByKobo
-});
-
-
-
-
-}
-/// @nodoc
-class _$PaymentMethodOptionCopyWithImpl<$Res>
-    implements $PaymentMethodOptionCopyWith<$Res> {
-  _$PaymentMethodOptionCopyWithImpl(this._self, this._then);
-
-  final PaymentMethodOption _self;
-  final $Res Function(PaymentMethodOption) _then;
-
-/// Create a copy of PaymentMethodOption
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? label = null,Object? available = null,Object? reason = freezed,Object? balanceKobo = freezed,Object? shortByKobo = freezed,}) {
-  return _then(PaymentMethodOption(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
-as String,available: null == available ? _self.available : available // ignore: cast_nullable_to_non_nullable
-as bool,reason: freezed == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
-as String?,balanceKobo: freezed == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
-as int?,shortByKobo: freezed == shortByKobo ? _self.shortByKobo : shortByKobo // ignore: cast_nullable_to_non_nullable
-as int?,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [PaymentMethodOption].
-extension PaymentMethodOptionPatterns on PaymentMethodOption {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _PaymentMethodOption value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _PaymentMethodOption() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _PaymentMethodOption value)  $default,){
-final _that = this;
-switch (_that) {
-case _PaymentMethodOption():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _PaymentMethodOption value)?  $default,){
-final _that = this;
-switch (_that) {
-case _PaymentMethodOption() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String label,  bool available,  String? reason,  int? balanceKobo,  int? shortByKobo)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _PaymentMethodOption() when $default != null:
-return $default(_that.id,_that.label,_that.available,_that.reason,_that.balanceKobo,_that.shortByKobo);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String label,  bool available,  String? reason,  int? balanceKobo,  int? shortByKobo)  $default,) {final _that = this;
-switch (_that) {
-case _PaymentMethodOption():
-return $default(_that.id,_that.label,_that.available,_that.reason,_that.balanceKobo,_that.shortByKobo);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String label,  bool available,  String? reason,  int? balanceKobo,  int? shortByKobo)?  $default,) {final _that = this;
-switch (_that) {
-case _PaymentMethodOption() when $default != null:
-return $default(_that.id,_that.label,_that.available,_that.reason,_that.balanceKobo,_that.shortByKobo);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _PaymentMethodOption implements PaymentMethodOption {
-  const _PaymentMethodOption({required this.id, required this.label, this.available = false, this.reason, this.balanceKobo, this.shortByKobo});
-  factory _PaymentMethodOption.fromJson(Map<String, dynamic> json) => _$PaymentMethodOptionFromJson(json);
-
-@override final  String id;
-@override final  String label;
-@override@JsonKey() final  bool available;
-@override final  String? reason;
-@override final  int? balanceKobo;
-@override final  int? shortByKobo;
-
-/// Create a copy of PaymentMethodOption
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$PaymentMethodOptionCopyWith<_PaymentMethodOption> get copyWith => __$PaymentMethodOptionCopyWithImpl<_PaymentMethodOption>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$PaymentMethodOptionToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PaymentMethodOption&&(identical(other.id, id) || other.id == id)&&(identical(other.label, label) || other.label == label)&&(identical(other.available, available) || other.available == available)&&(identical(other.reason, reason) || other.reason == reason)&&(identical(other.balanceKobo, balanceKobo) || other.balanceKobo == balanceKobo)&&(identical(other.shortByKobo, shortByKobo) || other.shortByKobo == shortByKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,id,label,available,reason,balanceKobo,shortByKobo);
-}
-
-@override
-String toString() {
-    return 'PaymentMethodOption(id: $id, label: $label, available: $available, reason: $reason, balanceKobo: $balanceKobo, shortByKobo: $shortByKobo)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$PaymentMethodOptionCopyWith<$Res> implements $PaymentMethodOptionCopyWith<$Res> {
-  factory _$PaymentMethodOptionCopyWith(_PaymentMethodOption value, $Res Function(_PaymentMethodOption) _then) = __$PaymentMethodOptionCopyWithImpl;
-@override @useResult
-$Res call({
- String id, String label, bool available, String? reason, int? balanceKobo, int? shortByKobo
-});
-
-
-
-
-}
-/// @nodoc
-class __$PaymentMethodOptionCopyWithImpl<$Res>
-    implements _$PaymentMethodOptionCopyWith<$Res> {
-  __$PaymentMethodOptionCopyWithImpl(this._self, this._then);
-
-  final _PaymentMethodOption _self;
-  final $Res Function(_PaymentMethodOption) _then;
-
-/// Create a copy of PaymentMethodOption
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? label = null,Object? available = null,Object? reason = freezed,Object? balanceKobo = freezed,Object? shortByKobo = freezed,}) {
-  return _then(_PaymentMethodOption(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
-as String,available: null == available ? _self.available : available // ignore: cast_nullable_to_non_nullable
-as bool,reason: freezed == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
-as String?,balanceKobo: freezed == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
-as int?,shortByKobo: freezed == shortByKobo ? _self.shortByKobo : shortByKobo // ignore: cast_nullable_to_non_nullable
-as int?,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$PaymentOptions {
-
- String get orderId; int get totalKobo; List<PaymentMethodOption> get methods;
-/// Create a copy of PaymentOptions
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$PaymentOptionsCopyWith<PaymentOptions> get copyWith => _$PaymentOptionsCopyWithImpl<PaymentOptions>(this as PaymentOptions, _$identity);
-
-  /// Serializes this PaymentOptions to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as PaymentOptions;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PaymentOptions&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.totalKobo, _this.totalKobo) || other.totalKobo == _this.totalKobo)&&const DeepCollectionEquality().equals(other.methods, _this.methods));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as PaymentOptions;
-  return Object.hash(runtimeType,_this.orderId,_this.totalKobo,const DeepCollectionEquality().hash(_this.methods));
-}
-
-@override
-String toString() {
-  final _this = this as PaymentOptions;
-  return 'PaymentOptions(orderId: ${_this.orderId}, totalKobo: ${_this.totalKobo}, methods: ${_this.methods})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $PaymentOptionsCopyWith<$Res>  {
-  factory $PaymentOptionsCopyWith(PaymentOptions value, $Res Function(PaymentOptions) _then) = _$PaymentOptionsCopyWithImpl;
-@useResult
-$Res call({
- String orderId, int totalKobo, List<PaymentMethodOption> methods
-});
-
-
-
-
-}
-/// @nodoc
-class _$PaymentOptionsCopyWithImpl<$Res>
-    implements $PaymentOptionsCopyWith<$Res> {
-  _$PaymentOptionsCopyWithImpl(this._self, this._then);
-
-  final PaymentOptions _self;
-  final $Res Function(PaymentOptions) _then;
-
-/// Create a copy of PaymentOptions
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? orderId = null,Object? totalKobo = null,Object? methods = null,}) {
-  return _then(PaymentOptions(
-orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
-as String,totalKobo: null == totalKobo ? _self.totalKobo : totalKobo // ignore: cast_nullable_to_non_nullable
-as int,methods: null == methods ? _self.methods : methods // ignore: cast_nullable_to_non_nullable
-as List<PaymentMethodOption>,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [PaymentOptions].
-extension PaymentOptionsPatterns on PaymentOptions {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _PaymentOptions value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _PaymentOptions() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _PaymentOptions value)  $default,){
-final _that = this;
-switch (_that) {
-case _PaymentOptions():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _PaymentOptions value)?  $default,){
-final _that = this;
-switch (_that) {
-case _PaymentOptions() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String orderId,  int totalKobo,  List<PaymentMethodOption> methods)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _PaymentOptions() when $default != null:
-return $default(_that.orderId,_that.totalKobo,_that.methods);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String orderId,  int totalKobo,  List<PaymentMethodOption> methods)  $default,) {final _that = this;
-switch (_that) {
-case _PaymentOptions():
-return $default(_that.orderId,_that.totalKobo,_that.methods);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String orderId,  int totalKobo,  List<PaymentMethodOption> methods)?  $default,) {final _that = this;
-switch (_that) {
-case _PaymentOptions() when $default != null:
-return $default(_that.orderId,_that.totalKobo,_that.methods);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _PaymentOptions implements PaymentOptions {
-  const _PaymentOptions({required this.orderId, required this.totalKobo,  List<PaymentMethodOption> methods = const <PaymentMethodOption>[]}): _methods = methods;
-  factory _PaymentOptions.fromJson(Map<String, dynamic> json) => _$PaymentOptionsFromJson(json);
-
-@override final  String orderId;
-@override final  int totalKobo;
- final  List<PaymentMethodOption> _methods;
-@override@JsonKey() List<PaymentMethodOption> get methods {
-  if (_methods is EqualUnmodifiableListView) return _methods;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(_methods);
-}
-
-
-/// Create a copy of PaymentOptions
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$PaymentOptionsCopyWith<_PaymentOptions> get copyWith => __$PaymentOptionsCopyWithImpl<_PaymentOptions>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$PaymentOptionsToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PaymentOptions&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.totalKobo, totalKobo) || other.totalKobo == totalKobo)&&const DeepCollectionEquality().equals(other.methods, _methods));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,orderId,totalKobo,const DeepCollectionEquality().hash(_methods));
-}
-
-@override
-String toString() {
-    return 'PaymentOptions(orderId: $orderId, totalKobo: $totalKobo, methods: $methods)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$PaymentOptionsCopyWith<$Res> implements $PaymentOptionsCopyWith<$Res> {
-  factory _$PaymentOptionsCopyWith(_PaymentOptions value, $Res Function(_PaymentOptions) _then) = __$PaymentOptionsCopyWithImpl;
-@override @useResult
-$Res call({
- String orderId, int totalKobo, List<PaymentMethodOption> methods
-});
-
-
-
-
-}
-/// @nodoc
-class __$PaymentOptionsCopyWithImpl<$Res>
-    implements _$PaymentOptionsCopyWith<$Res> {
-  __$PaymentOptionsCopyWithImpl(this._self, this._then);
-
-  final _PaymentOptions _self;
-  final $Res Function(_PaymentOptions) _then;
-
-/// Create a copy of PaymentOptions
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? orderId = null,Object? totalKobo = null,Object? methods = null,}) {
-  return _then(_PaymentOptions(
-orderId: null == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
-as String,totalKobo: null == totalKobo ? _self.totalKobo : totalKobo // ignore: cast_nullable_to_non_nullable
-as int,methods: null == methods ? _self._methods : methods // ignore: cast_nullable_to_non_nullable
-as List<PaymentMethodOption>,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$WalletTransaction {
-
- String get id; String get kind; String get description; String? get reference; String? get orderId; DateTime get createdAt; String get direction; int get amountKobo;
-/// Create a copy of WalletTransaction
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$WalletTransactionCopyWith<WalletTransaction> get copyWith => _$WalletTransactionCopyWithImpl<WalletTransaction>(this as WalletTransaction, _$identity);
-
-  /// Serializes this WalletTransaction to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as WalletTransaction;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WalletTransaction&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.reference, _this.reference) || other.reference == _this.reference)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.direction, _this.direction) || other.direction == _this.direction)&&(identical(other.amountKobo, _this.amountKobo) || other.amountKobo == _this.amountKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as WalletTransaction;
-  return Object.hash(runtimeType,_this.id,_this.kind,_this.description,_this.reference,_this.orderId,_this.createdAt,_this.direction,_this.amountKobo);
-}
-
-@override
-String toString() {
-  final _this = this as WalletTransaction;
-  return 'WalletTransaction(id: ${_this.id}, kind: ${_this.kind}, description: ${_this.description}, reference: ${_this.reference}, orderId: ${_this.orderId}, createdAt: ${_this.createdAt}, direction: ${_this.direction}, amountKobo: ${_this.amountKobo})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $WalletTransactionCopyWith<$Res>  {
-  factory $WalletTransactionCopyWith(WalletTransaction value, $Res Function(WalletTransaction) _then) = _$WalletTransactionCopyWithImpl;
-@useResult
-$Res call({
- String id, String kind, String description, String? reference, String? orderId, DateTime createdAt, String direction, int amountKobo
-});
-
-
-
-
-}
-/// @nodoc
-class _$WalletTransactionCopyWithImpl<$Res>
-    implements $WalletTransactionCopyWith<$Res> {
-  _$WalletTransactionCopyWithImpl(this._self, this._then);
-
-  final WalletTransaction _self;
-  final $Res Function(WalletTransaction) _then;
-
-/// Create a copy of WalletTransaction
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? description = null,Object? reference = freezed,Object? orderId = freezed,Object? createdAt = null,Object? direction = null,Object? amountKobo = null,}) {
-  return _then(WalletTransaction(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,reference: freezed == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String?,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
-as String?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
-as DateTime,direction: null == direction ? _self.direction : direction // ignore: cast_nullable_to_non_nullable
-as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [WalletTransaction].
-extension WalletTransactionPatterns on WalletTransaction {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _WalletTransaction value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _WalletTransaction() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _WalletTransaction value)  $default,){
-final _that = this;
-switch (_that) {
-case _WalletTransaction():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _WalletTransaction value)?  $default,){
-final _that = this;
-switch (_that) {
-case _WalletTransaction() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String kind,  String description,  String? reference,  String? orderId,  DateTime createdAt,  String direction,  int amountKobo)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _WalletTransaction() when $default != null:
-return $default(_that.id,_that.kind,_that.description,_that.reference,_that.orderId,_that.createdAt,_that.direction,_that.amountKobo);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String kind,  String description,  String? reference,  String? orderId,  DateTime createdAt,  String direction,  int amountKobo)  $default,) {final _that = this;
-switch (_that) {
-case _WalletTransaction():
-return $default(_that.id,_that.kind,_that.description,_that.reference,_that.orderId,_that.createdAt,_that.direction,_that.amountKobo);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String kind,  String description,  String? reference,  String? orderId,  DateTime createdAt,  String direction,  int amountKobo)?  $default,) {final _that = this;
-switch (_that) {
-case _WalletTransaction() when $default != null:
-return $default(_that.id,_that.kind,_that.description,_that.reference,_that.orderId,_that.createdAt,_that.direction,_that.amountKobo);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _WalletTransaction implements WalletTransaction {
-  const _WalletTransaction({required this.id, required this.kind, this.description = '', this.reference, this.orderId, required this.createdAt, this.direction = 'in', required this.amountKobo});
-  factory _WalletTransaction.fromJson(Map<String, dynamic> json) => _$WalletTransactionFromJson(json);
-
-@override final  String id;
-@override final  String kind;
-@override@JsonKey() final  String description;
-@override final  String? reference;
-@override final  String? orderId;
-@override final  DateTime createdAt;
-@override@JsonKey() final  String direction;
-@override final  int amountKobo;
-
-/// Create a copy of WalletTransaction
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$WalletTransactionCopyWith<_WalletTransaction> get copyWith => __$WalletTransactionCopyWithImpl<_WalletTransaction>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$WalletTransactionToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WalletTransaction&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.description, description) || other.description == description)&&(identical(other.reference, reference) || other.reference == reference)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.direction, direction) || other.direction == direction)&&(identical(other.amountKobo, amountKobo) || other.amountKobo == amountKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,id,kind,description,reference,orderId,createdAt,direction,amountKobo);
-}
-
-@override
-String toString() {
-    return 'WalletTransaction(id: $id, kind: $kind, description: $description, reference: $reference, orderId: $orderId, createdAt: $createdAt, direction: $direction, amountKobo: $amountKobo)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$WalletTransactionCopyWith<$Res> implements $WalletTransactionCopyWith<$Res> {
-  factory _$WalletTransactionCopyWith(_WalletTransaction value, $Res Function(_WalletTransaction) _then) = __$WalletTransactionCopyWithImpl;
-@override @useResult
-$Res call({
- String id, String kind, String description, String? reference, String? orderId, DateTime createdAt, String direction, int amountKobo
-});
-
-
-
-
-}
-/// @nodoc
-class __$WalletTransactionCopyWithImpl<$Res>
-    implements _$WalletTransactionCopyWith<$Res> {
-  __$WalletTransactionCopyWithImpl(this._self, this._then);
-
-  final _WalletTransaction _self;
-  final $Res Function(_WalletTransaction) _then;
-
-/// Create a copy of WalletTransaction
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? description = null,Object? reference = freezed,Object? orderId = freezed,Object? createdAt = null,Object? direction = null,Object? amountKobo = null,}) {
-  return _then(_WalletTransaction(
-id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
-as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,reference: freezed == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
-as String?,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
-as String?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
-as DateTime,direction: null == direction ? _self.direction : direction // ignore: cast_nullable_to_non_nullable
-as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$WalletLimits {
-
- int get minTopupKobo; int get maxTopupKobo; int get maxBalanceKobo;
-/// Create a copy of WalletLimits
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$WalletLimitsCopyWith<WalletLimits> get copyWith => _$WalletLimitsCopyWithImpl<WalletLimits>(this as WalletLimits, _$identity);
-
-  /// Serializes this WalletLimits to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as WalletLimits;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WalletLimits&&(identical(other.minTopupKobo, _this.minTopupKobo) || other.minTopupKobo == _this.minTopupKobo)&&(identical(other.maxTopupKobo, _this.maxTopupKobo) || other.maxTopupKobo == _this.maxTopupKobo)&&(identical(other.maxBalanceKobo, _this.maxBalanceKobo) || other.maxBalanceKobo == _this.maxBalanceKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as WalletLimits;
-  return Object.hash(runtimeType,_this.minTopupKobo,_this.maxTopupKobo,_this.maxBalanceKobo);
-}
-
-@override
-String toString() {
-  final _this = this as WalletLimits;
-  return 'WalletLimits(minTopupKobo: ${_this.minTopupKobo}, maxTopupKobo: ${_this.maxTopupKobo}, maxBalanceKobo: ${_this.maxBalanceKobo})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $WalletLimitsCopyWith<$Res>  {
-  factory $WalletLimitsCopyWith(WalletLimits value, $Res Function(WalletLimits) _then) = _$WalletLimitsCopyWithImpl;
-@useResult
-$Res call({
- int minTopupKobo, int maxTopupKobo, int maxBalanceKobo
-});
-
-
-
-
-}
-/// @nodoc
-class _$WalletLimitsCopyWithImpl<$Res>
-    implements $WalletLimitsCopyWith<$Res> {
-  _$WalletLimitsCopyWithImpl(this._self, this._then);
-
-  final WalletLimits _self;
-  final $Res Function(WalletLimits) _then;
-
-/// Create a copy of WalletLimits
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? minTopupKobo = null,Object? maxTopupKobo = null,Object? maxBalanceKobo = null,}) {
-  return _then(WalletLimits(
-minTopupKobo: null == minTopupKobo ? _self.minTopupKobo : minTopupKobo // ignore: cast_nullable_to_non_nullable
-as int,maxTopupKobo: null == maxTopupKobo ? _self.maxTopupKobo : maxTopupKobo // ignore: cast_nullable_to_non_nullable
-as int,maxBalanceKobo: null == maxBalanceKobo ? _self.maxBalanceKobo : maxBalanceKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [WalletLimits].
-extension WalletLimitsPatterns on WalletLimits {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _WalletLimits value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _WalletLimits() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _WalletLimits value)  $default,){
-final _that = this;
-switch (_that) {
-case _WalletLimits():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _WalletLimits value)?  $default,){
-final _that = this;
-switch (_that) {
-case _WalletLimits() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int minTopupKobo,  int maxTopupKobo,  int maxBalanceKobo)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _WalletLimits() when $default != null:
-return $default(_that.minTopupKobo,_that.maxTopupKobo,_that.maxBalanceKobo);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int minTopupKobo,  int maxTopupKobo,  int maxBalanceKobo)  $default,) {final _that = this;
-switch (_that) {
-case _WalletLimits():
-return $default(_that.minTopupKobo,_that.maxTopupKobo,_that.maxBalanceKobo);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int minTopupKobo,  int maxTopupKobo,  int maxBalanceKobo)?  $default,) {final _that = this;
-switch (_that) {
-case _WalletLimits() when $default != null:
-return $default(_that.minTopupKobo,_that.maxTopupKobo,_that.maxBalanceKobo);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _WalletLimits implements WalletLimits {
-  const _WalletLimits({this.minTopupKobo = 50000, this.maxTopupKobo = 10000000, this.maxBalanceKobo = 30000000});
-  factory _WalletLimits.fromJson(Map<String, dynamic> json) => _$WalletLimitsFromJson(json);
-
-@override@JsonKey() final  int minTopupKobo;
-@override@JsonKey() final  int maxTopupKobo;
-@override@JsonKey() final  int maxBalanceKobo;
-
-/// Create a copy of WalletLimits
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$WalletLimitsCopyWith<_WalletLimits> get copyWith => __$WalletLimitsCopyWithImpl<_WalletLimits>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$WalletLimitsToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WalletLimits&&(identical(other.minTopupKobo, minTopupKobo) || other.minTopupKobo == minTopupKobo)&&(identical(other.maxTopupKobo, maxTopupKobo) || other.maxTopupKobo == maxTopupKobo)&&(identical(other.maxBalanceKobo, maxBalanceKobo) || other.maxBalanceKobo == maxBalanceKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,minTopupKobo,maxTopupKobo,maxBalanceKobo);
-}
-
-@override
-String toString() {
-    return 'WalletLimits(minTopupKobo: $minTopupKobo, maxTopupKobo: $maxTopupKobo, maxBalanceKobo: $maxBalanceKobo)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$WalletLimitsCopyWith<$Res> implements $WalletLimitsCopyWith<$Res> {
-  factory _$WalletLimitsCopyWith(_WalletLimits value, $Res Function(_WalletLimits) _then) = __$WalletLimitsCopyWithImpl;
-@override @useResult
-$Res call({
- int minTopupKobo, int maxTopupKobo, int maxBalanceKobo
-});
-
-
-
-
-}
-/// @nodoc
-class __$WalletLimitsCopyWithImpl<$Res>
-    implements _$WalletLimitsCopyWith<$Res> {
-  __$WalletLimitsCopyWithImpl(this._self, this._then);
-
-  final _WalletLimits _self;
-  final $Res Function(_WalletLimits) _then;
-
-/// Create a copy of WalletLimits
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? minTopupKobo = null,Object? maxTopupKobo = null,Object? maxBalanceKobo = null,}) {
-  return _then(_WalletLimits(
-minTopupKobo: null == minTopupKobo ? _self.minTopupKobo : minTopupKobo // ignore: cast_nullable_to_non_nullable
-as int,maxTopupKobo: null == maxTopupKobo ? _self.maxTopupKobo : maxTopupKobo // ignore: cast_nullable_to_non_nullable
-as int,maxBalanceKobo: null == maxBalanceKobo ? _self.maxBalanceKobo : maxBalanceKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$SellerSummary {
-
- int get codBalanceKobo; int get pendingPayoutsKobo; int get availableKobo; int get minPayoutKobo;
-/// Create a copy of SellerSummary
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$SellerSummaryCopyWith<SellerSummary> get copyWith => _$SellerSummaryCopyWithImpl<SellerSummary>(this as SellerSummary, _$identity);
-
-  /// Serializes this SellerSummary to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as SellerSummary;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SellerSummary&&(identical(other.codBalanceKobo, _this.codBalanceKobo) || other.codBalanceKobo == _this.codBalanceKobo)&&(identical(other.pendingPayoutsKobo, _this.pendingPayoutsKobo) || other.pendingPayoutsKobo == _this.pendingPayoutsKobo)&&(identical(other.availableKobo, _this.availableKobo) || other.availableKobo == _this.availableKobo)&&(identical(other.minPayoutKobo, _this.minPayoutKobo) || other.minPayoutKobo == _this.minPayoutKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as SellerSummary;
-  return Object.hash(runtimeType,_this.codBalanceKobo,_this.pendingPayoutsKobo,_this.availableKobo,_this.minPayoutKobo);
-}
-
-@override
-String toString() {
-  final _this = this as SellerSummary;
-  return 'SellerSummary(codBalanceKobo: ${_this.codBalanceKobo}, pendingPayoutsKobo: ${_this.pendingPayoutsKobo}, availableKobo: ${_this.availableKobo}, minPayoutKobo: ${_this.minPayoutKobo})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $SellerSummaryCopyWith<$Res>  {
-  factory $SellerSummaryCopyWith(SellerSummary value, $Res Function(SellerSummary) _then) = _$SellerSummaryCopyWithImpl;
-@useResult
-$Res call({
- int codBalanceKobo, int pendingPayoutsKobo, int availableKobo, int minPayoutKobo
-});
-
-
-
-
-}
-/// @nodoc
-class _$SellerSummaryCopyWithImpl<$Res>
-    implements $SellerSummaryCopyWith<$Res> {
-  _$SellerSummaryCopyWithImpl(this._self, this._then);
-
-  final SellerSummary _self;
-  final $Res Function(SellerSummary) _then;
-
-/// Create a copy of SellerSummary
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? codBalanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? minPayoutKobo = null,}) {
-  return _then(SellerSummary(
-codBalanceKobo: null == codBalanceKobo ? _self.codBalanceKobo : codBalanceKobo // ignore: cast_nullable_to_non_nullable
-as int,pendingPayoutsKobo: null == pendingPayoutsKobo ? _self.pendingPayoutsKobo : pendingPayoutsKobo // ignore: cast_nullable_to_non_nullable
-as int,availableKobo: null == availableKobo ? _self.availableKobo : availableKobo // ignore: cast_nullable_to_non_nullable
-as int,minPayoutKobo: null == minPayoutKobo ? _self.minPayoutKobo : minPayoutKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-}
-
-
-/// Adds pattern-matching-related methods to [SellerSummary].
-extension SellerSummaryPatterns on SellerSummary {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _SellerSummary value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _SellerSummary() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _SellerSummary value)  $default,){
-final _that = this;
-switch (_that) {
-case _SellerSummary():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _SellerSummary value)?  $default,){
-final _that = this;
-switch (_that) {
-case _SellerSummary() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int codBalanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int minPayoutKobo)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _SellerSummary() when $default != null:
-return $default(_that.codBalanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.minPayoutKobo);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int codBalanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int minPayoutKobo)  $default,) {final _that = this;
-switch (_that) {
-case _SellerSummary():
-return $default(_that.codBalanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.minPayoutKobo);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int codBalanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int minPayoutKobo)?  $default,) {final _that = this;
-switch (_that) {
-case _SellerSummary() when $default != null:
-return $default(_that.codBalanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.minPayoutKobo);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _SellerSummary implements SellerSummary {
-  const _SellerSummary({this.codBalanceKobo = 0, this.pendingPayoutsKobo = 0, this.availableKobo = 0, this.minPayoutKobo = 100000});
-  factory _SellerSummary.fromJson(Map<String, dynamic> json) => _$SellerSummaryFromJson(json);
-
-@override@JsonKey() final  int codBalanceKobo;
-@override@JsonKey() final  int pendingPayoutsKobo;
-@override@JsonKey() final  int availableKobo;
-@override@JsonKey() final  int minPayoutKobo;
-
-/// Create a copy of SellerSummary
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$SellerSummaryCopyWith<_SellerSummary> get copyWith => __$SellerSummaryCopyWithImpl<_SellerSummary>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$SellerSummaryToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SellerSummary&&(identical(other.codBalanceKobo, codBalanceKobo) || other.codBalanceKobo == codBalanceKobo)&&(identical(other.pendingPayoutsKobo, pendingPayoutsKobo) || other.pendingPayoutsKobo == pendingPayoutsKobo)&&(identical(other.availableKobo, availableKobo) || other.availableKobo == availableKobo)&&(identical(other.minPayoutKobo, minPayoutKobo) || other.minPayoutKobo == minPayoutKobo));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,codBalanceKobo,pendingPayoutsKobo,availableKobo,minPayoutKobo);
-}
-
-@override
-String toString() {
-    return 'SellerSummary(codBalanceKobo: $codBalanceKobo, pendingPayoutsKobo: $pendingPayoutsKobo, availableKobo: $availableKobo, minPayoutKobo: $minPayoutKobo)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$SellerSummaryCopyWith<$Res> implements $SellerSummaryCopyWith<$Res> {
-  factory _$SellerSummaryCopyWith(_SellerSummary value, $Res Function(_SellerSummary) _then) = __$SellerSummaryCopyWithImpl;
-@override @useResult
-$Res call({
- int codBalanceKobo, int pendingPayoutsKobo, int availableKobo, int minPayoutKobo
-});
-
-
-
-
-}
-/// @nodoc
-class __$SellerSummaryCopyWithImpl<$Res>
-    implements _$SellerSummaryCopyWith<$Res> {
-  __$SellerSummaryCopyWithImpl(this._self, this._then);
-
-  final _SellerSummary _self;
-  final $Res Function(_SellerSummary) _then;
-
-/// Create a copy of SellerSummary
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? codBalanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? minPayoutKobo = null,}) {
-  return _then(_SellerSummary(
-codBalanceKobo: null == codBalanceKobo ? _self.codBalanceKobo : codBalanceKobo // ignore: cast_nullable_to_non_nullable
-as int,pendingPayoutsKobo: null == pendingPayoutsKobo ? _self.pendingPayoutsKobo : pendingPayoutsKobo // ignore: cast_nullable_to_non_nullable
-as int,availableKobo: null == availableKobo ? _self.availableKobo : availableKobo // ignore: cast_nullable_to_non_nullable
-as int,minPayoutKobo: null == minPayoutKobo ? _self.minPayoutKobo : minPayoutKobo // ignore: cast_nullable_to_non_nullable
-as int,
-  ));
-}
-
-
-}
-
-
-/// @nodoc
-mixin _$WalletOverview {
-
- int get balanceKobo; bool get enabled;/// Whether customers can add money (the team opens it); a server that does not say has it open.
- bool get topups; WalletLimits get limits; bool get refundToWallet; List<WalletTransaction> get transactions; SellerSummary? get seller;
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-$WalletOverviewCopyWith<WalletOverview> get copyWith => _$WalletOverviewCopyWithImpl<WalletOverview>(this as WalletOverview, _$identity);
-
-  /// Serializes this WalletOverview to a JSON map.
-  Map<String, dynamic> toJson();
-
-
-@override
-bool operator ==(Object other) {
-  final _this = this as WalletOverview;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WalletOverview&&(identical(other.balanceKobo, _this.balanceKobo) || other.balanceKobo == _this.balanceKobo)&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.topups, _this.topups) || other.topups == _this.topups)&&(identical(other.limits, _this.limits) || other.limits == _this.limits)&&(identical(other.refundToWallet, _this.refundToWallet) || other.refundToWallet == _this.refundToWallet)&&const DeepCollectionEquality().equals(other.transactions, _this.transactions)&&(identical(other.seller, _this.seller) || other.seller == _this.seller));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-  final _this = this as WalletOverview;
-  return Object.hash(runtimeType,_this.balanceKobo,_this.enabled,_this.topups,_this.limits,_this.refundToWallet,const DeepCollectionEquality().hash(_this.transactions),_this.seller);
-}
-
-@override
-String toString() {
-  final _this = this as WalletOverview;
-  return 'WalletOverview(balanceKobo: ${_this.balanceKobo}, enabled: ${_this.enabled}, topups: ${_this.topups}, limits: ${_this.limits}, refundToWallet: ${_this.refundToWallet}, transactions: ${_this.transactions}, seller: ${_this.seller})';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class $WalletOverviewCopyWith<$Res>  {
-  factory $WalletOverviewCopyWith(WalletOverview value, $Res Function(WalletOverview) _then) = _$WalletOverviewCopyWithImpl;
-@useResult
-$Res call({
- int balanceKobo, bool enabled, bool topups, WalletLimits limits, bool refundToWallet, List<WalletTransaction> transactions, SellerSummary? seller
-});
-
-
-$WalletLimitsCopyWith<$Res> get limits;$SellerSummaryCopyWith<$Res>? get seller;
-
-}
-/// @nodoc
-class _$WalletOverviewCopyWithImpl<$Res>
-    implements $WalletOverviewCopyWith<$Res> {
-  _$WalletOverviewCopyWithImpl(this._self, this._then);
-
-  final WalletOverview _self;
-  final $Res Function(WalletOverview) _then;
-
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? balanceKobo = null,Object? enabled = null,Object? topups = null,Object? limits = null,Object? refundToWallet = null,Object? transactions = null,Object? seller = freezed,}) {
-  return _then(WalletOverview(
-balanceKobo: null == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
-as int,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
-as bool,topups: null == topups ? _self.topups : topups // ignore: cast_nullable_to_non_nullable
-as bool,limits: null == limits ? _self.limits : limits // ignore: cast_nullable_to_non_nullable
-as WalletLimits,refundToWallet: null == refundToWallet ? _self.refundToWallet : refundToWallet // ignore: cast_nullable_to_non_nullable
-as bool,transactions: null == transactions ? _self.transactions : transactions // ignore: cast_nullable_to_non_nullable
-as List<WalletTransaction>,seller: freezed == seller ? _self.seller : seller // ignore: cast_nullable_to_non_nullable
-as SellerSummary?,
-  ));
-}
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$WalletLimitsCopyWith<$Res> get limits {
-  
-  return $WalletLimitsCopyWith<$Res>(_self.limits, (value) {
-    return _then(_self.copyWith(limits: value));
-  });
-}/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$SellerSummaryCopyWith<$Res>? get seller {
-    if (_self.seller == null) {
-    return null;
-  }
-
-  return $SellerSummaryCopyWith<$Res>(_self.seller!, (value) {
-    return _then(_self.copyWith(seller: value));
-  });
-}
-}
-
-
-/// Adds pattern-matching-related methods to [WalletOverview].
-extension WalletOverviewPatterns on WalletOverview {
-/// A variant of `map` that fallback to returning `orElse`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _WalletOverview value)?  $default,{required TResult orElse(),}){
-final _that = this;
-switch (_that) {
-case _WalletOverview() when $default != null:
-return $default(_that);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// Callbacks receives the raw object, upcasted.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case final Subclass2 value:
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _WalletOverview value)  $default,){
-final _that = this;
-switch (_that) {
-case _WalletOverview():
-return $default(_that);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `map` that fallback to returning `null`.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case final Subclass value:
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _WalletOverview value)?  $default,){
-final _that = this;
-switch (_that) {
-case _WalletOverview() when $default != null:
-return $default(_that);case _:
-  return null;
-
-}
-}
-/// A variant of `when` that fallback to an `orElse` callback.
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return orElse();
-/// }
-/// ```
-
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int balanceKobo,  bool enabled,  bool topups,  WalletLimits limits,  bool refundToWallet,  List<WalletTransaction> transactions,  SellerSummary? seller)?  $default,{required TResult orElse(),}) {final _that = this;
-switch (_that) {
-case _WalletOverview() when $default != null:
-return $default(_that.balanceKobo,_that.enabled,_that.topups,_that.limits,_that.refundToWallet,_that.transactions,_that.seller);case _:
-  return orElse();
-
-}
-}
-/// A `switch`-like method, using callbacks.
-///
-/// As opposed to `map`, this offers destructuring.
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case Subclass2(:final field2):
-///     return ...;
-/// }
-/// ```
-
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int balanceKobo,  bool enabled,  bool topups,  WalletLimits limits,  bool refundToWallet,  List<WalletTransaction> transactions,  SellerSummary? seller)  $default,) {final _that = this;
-switch (_that) {
-case _WalletOverview():
-return $default(_that.balanceKobo,_that.enabled,_that.topups,_that.limits,_that.refundToWallet,_that.transactions,_that.seller);case _:
-  throw StateError('Unexpected subclass');
-
-}
-}
-/// A variant of `when` that fallback to returning `null`
-///
-/// It is equivalent to doing:
-/// ```dart
-/// switch (sealedClass) {
-///   case Subclass(:final field):
-///     return ...;
-///   case _:
-///     return null;
-/// }
-/// ```
-
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int balanceKobo,  bool enabled,  bool topups,  WalletLimits limits,  bool refundToWallet,  List<WalletTransaction> transactions,  SellerSummary? seller)?  $default,) {final _that = this;
-switch (_that) {
-case _WalletOverview() when $default != null:
-return $default(_that.balanceKobo,_that.enabled,_that.topups,_that.limits,_that.refundToWallet,_that.transactions,_that.seller);case _:
-  return null;
-
-}
-}
-
-}
-
-/// @nodoc
-@JsonSerializable()
-
-class _WalletOverview implements WalletOverview {
-  const _WalletOverview({this.balanceKobo = 0, this.enabled = true, this.topups = true, this.limits = const WalletLimits(), this.refundToWallet = false,  List<WalletTransaction> transactions = const <WalletTransaction>[], this.seller}): _transactions = transactions;
-  factory _WalletOverview.fromJson(Map<String, dynamic> json) => _$WalletOverviewFromJson(json);
-
-@override@JsonKey() final  int balanceKobo;
-@override@JsonKey() final  bool enabled;
-/// Whether customers can add money (the team opens it); a server that does not say has it open.
-@override@JsonKey() final  bool topups;
-@override@JsonKey() final  WalletLimits limits;
-@override@JsonKey() final  bool refundToWallet;
- final  List<WalletTransaction> _transactions;
-@override@JsonKey() List<WalletTransaction> get transactions {
-  if (_transactions is EqualUnmodifiableListView) return _transactions;
-  // ignore: implicit_dynamic_type
-  return EqualUnmodifiableListView(_transactions);
-}
-
-@override final  SellerSummary? seller;
-
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override @JsonKey(includeFromJson: false, includeToJson: false)
-@pragma('vm:prefer-inline')
-_$WalletOverviewCopyWith<_WalletOverview> get copyWith => __$WalletOverviewCopyWithImpl<_WalletOverview>(this, _$identity);
-
-@override
-Map<String, dynamic> toJson() {
-  return _$WalletOverviewToJson(this, );
-}
-
-@override
-bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WalletOverview&&(identical(other.balanceKobo, balanceKobo) || other.balanceKobo == balanceKobo)&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.topups, topups) || other.topups == topups)&&(identical(other.limits, limits) || other.limits == limits)&&(identical(other.refundToWallet, refundToWallet) || other.refundToWallet == refundToWallet)&&const DeepCollectionEquality().equals(other.transactions, _transactions)&&(identical(other.seller, seller) || other.seller == seller));
-}
-
-@JsonKey(includeFromJson: false, includeToJson: false)
-@override
-int get hashCode {
-    return Object.hash(runtimeType,balanceKobo,enabled,topups,limits,refundToWallet,const DeepCollectionEquality().hash(_transactions),seller);
-}
-
-@override
-String toString() {
-    return 'WalletOverview(balanceKobo: $balanceKobo, enabled: $enabled, topups: $topups, limits: $limits, refundToWallet: $refundToWallet, transactions: $transactions, seller: $seller)';
-}
-
-
-}
-
-/// @nodoc
-abstract mixin class _$WalletOverviewCopyWith<$Res> implements $WalletOverviewCopyWith<$Res> {
-  factory _$WalletOverviewCopyWith(_WalletOverview value, $Res Function(_WalletOverview) _then) = __$WalletOverviewCopyWithImpl;
-@override @useResult
-$Res call({
- int balanceKobo, bool enabled, bool topups, WalletLimits limits, bool refundToWallet, List<WalletTransaction> transactions, SellerSummary? seller
-});
-
-
-@override $WalletLimitsCopyWith<$Res> get limits;@override $SellerSummaryCopyWith<$Res>? get seller;
-
-}
-/// @nodoc
-class __$WalletOverviewCopyWithImpl<$Res>
-    implements _$WalletOverviewCopyWith<$Res> {
-  __$WalletOverviewCopyWithImpl(this._self, this._then);
-
-  final _WalletOverview _self;
-  final $Res Function(_WalletOverview) _then;
-
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? balanceKobo = null,Object? enabled = null,Object? topups = null,Object? limits = null,Object? refundToWallet = null,Object? transactions = null,Object? seller = freezed,}) {
-  return _then(_WalletOverview(
-balanceKobo: null == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
-as int,enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
-as bool,topups: null == topups ? _self.topups : topups // ignore: cast_nullable_to_non_nullable
-as bool,limits: null == limits ? _self.limits : limits // ignore: cast_nullable_to_non_nullable
-as WalletLimits,refundToWallet: null == refundToWallet ? _self.refundToWallet : refundToWallet // ignore: cast_nullable_to_non_nullable
-as bool,transactions: null == transactions ? _self._transactions : transactions // ignore: cast_nullable_to_non_nullable
-as List<WalletTransaction>,seller: freezed == seller ? _self.seller : seller // ignore: cast_nullable_to_non_nullable
-as SellerSummary?,
-  ));
-}
-
-/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$WalletLimitsCopyWith<$Res> get limits {
-  
-  return $WalletLimitsCopyWith<$Res>(_self.limits, (value) {
-    return _then(_self.copyWith(limits: value));
-  });
-}/// Create a copy of WalletOverview
-/// with the given fields replaced by the non-null parameter values.
-@override
-@pragma('vm:prefer-inline')
-$SellerSummaryCopyWith<$Res>? get seller {
-    if (_self.seller == null) {
-    return null;
-  }
-
-  return $SellerSummaryCopyWith<$Res>(_self.seller!, (value) {
-    return _then(_self.copyWith(seller: value));
-  });
-}
 }
 
 
@@ -8822,7 +7059,7 @@ $GeoPointCopyWith<$Res>? get location {
 /// @nodoc
 mixin _$WaybillDetails {
 
- String? get trackingCode; String get originCity; String get destinationCity; String get originCityName; String get destinationCityName; String get originHubId; String get destinationHubId; String get originHubName; String get destinationHubName; String get destinationHubAddress; String get destinationHubHours; String get firstMile; String get lastMile; WaybillParty get sender; WaybillParty get recipient; String get size; double get weightKg; String get category; String get description; int? get codAmountKobo; String get carrierName; String? get stage; String? get etaFrom; String? get etaTo;
+ String? get trackingCode; String get originCity; String get destinationCity; String get originCityName; String get destinationCityName; String get originHubId; String get destinationHubId; String get originHubName; String get destinationHubName; String get destinationHubAddress; String get destinationHubHours; String get firstMile; String get lastMile; WaybillParty get sender; WaybillParty get recipient; String get size; double get weightKg; String get category; String get description; String get carrierName; String? get stage; String? get etaFrom; String? get etaTo;
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -8836,20 +7073,20 @@ $WaybillDetailsCopyWith<WaybillDetails> get copyWith => _$WaybillDetailsCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as WaybillDetails;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillDetails&&(identical(other.trackingCode, _this.trackingCode) || other.trackingCode == _this.trackingCode)&&(identical(other.originCity, _this.originCity) || other.originCity == _this.originCity)&&(identical(other.destinationCity, _this.destinationCity) || other.destinationCity == _this.destinationCity)&&(identical(other.originCityName, _this.originCityName) || other.originCityName == _this.originCityName)&&(identical(other.destinationCityName, _this.destinationCityName) || other.destinationCityName == _this.destinationCityName)&&(identical(other.originHubId, _this.originHubId) || other.originHubId == _this.originHubId)&&(identical(other.destinationHubId, _this.destinationHubId) || other.destinationHubId == _this.destinationHubId)&&(identical(other.originHubName, _this.originHubName) || other.originHubName == _this.originHubName)&&(identical(other.destinationHubName, _this.destinationHubName) || other.destinationHubName == _this.destinationHubName)&&(identical(other.destinationHubAddress, _this.destinationHubAddress) || other.destinationHubAddress == _this.destinationHubAddress)&&(identical(other.destinationHubHours, _this.destinationHubHours) || other.destinationHubHours == _this.destinationHubHours)&&(identical(other.firstMile, _this.firstMile) || other.firstMile == _this.firstMile)&&(identical(other.lastMile, _this.lastMile) || other.lastMile == _this.lastMile)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.recipient, _this.recipient) || other.recipient == _this.recipient)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.weightKg, _this.weightKg) || other.weightKg == _this.weightKg)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.codAmountKobo, _this.codAmountKobo) || other.codAmountKobo == _this.codAmountKobo)&&(identical(other.carrierName, _this.carrierName) || other.carrierName == _this.carrierName)&&(identical(other.stage, _this.stage) || other.stage == _this.stage)&&(identical(other.etaFrom, _this.etaFrom) || other.etaFrom == _this.etaFrom)&&(identical(other.etaTo, _this.etaTo) || other.etaTo == _this.etaTo));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillDetails&&(identical(other.trackingCode, _this.trackingCode) || other.trackingCode == _this.trackingCode)&&(identical(other.originCity, _this.originCity) || other.originCity == _this.originCity)&&(identical(other.destinationCity, _this.destinationCity) || other.destinationCity == _this.destinationCity)&&(identical(other.originCityName, _this.originCityName) || other.originCityName == _this.originCityName)&&(identical(other.destinationCityName, _this.destinationCityName) || other.destinationCityName == _this.destinationCityName)&&(identical(other.originHubId, _this.originHubId) || other.originHubId == _this.originHubId)&&(identical(other.destinationHubId, _this.destinationHubId) || other.destinationHubId == _this.destinationHubId)&&(identical(other.originHubName, _this.originHubName) || other.originHubName == _this.originHubName)&&(identical(other.destinationHubName, _this.destinationHubName) || other.destinationHubName == _this.destinationHubName)&&(identical(other.destinationHubAddress, _this.destinationHubAddress) || other.destinationHubAddress == _this.destinationHubAddress)&&(identical(other.destinationHubHours, _this.destinationHubHours) || other.destinationHubHours == _this.destinationHubHours)&&(identical(other.firstMile, _this.firstMile) || other.firstMile == _this.firstMile)&&(identical(other.lastMile, _this.lastMile) || other.lastMile == _this.lastMile)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.recipient, _this.recipient) || other.recipient == _this.recipient)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.weightKg, _this.weightKg) || other.weightKg == _this.weightKg)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.carrierName, _this.carrierName) || other.carrierName == _this.carrierName)&&(identical(other.stage, _this.stage) || other.stage == _this.stage)&&(identical(other.etaFrom, _this.etaFrom) || other.etaFrom == _this.etaFrom)&&(identical(other.etaTo, _this.etaTo) || other.etaTo == _this.etaTo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as WaybillDetails;
-  return Object.hashAll([runtimeType,_this.trackingCode,_this.originCity,_this.destinationCity,_this.originCityName,_this.destinationCityName,_this.originHubId,_this.destinationHubId,_this.originHubName,_this.destinationHubName,_this.destinationHubAddress,_this.destinationHubHours,_this.firstMile,_this.lastMile,_this.sender,_this.recipient,_this.size,_this.weightKg,_this.category,_this.description,_this.codAmountKobo,_this.carrierName,_this.stage,_this.etaFrom,_this.etaTo]);
+  return Object.hashAll([runtimeType,_this.trackingCode,_this.originCity,_this.destinationCity,_this.originCityName,_this.destinationCityName,_this.originHubId,_this.destinationHubId,_this.originHubName,_this.destinationHubName,_this.destinationHubAddress,_this.destinationHubHours,_this.firstMile,_this.lastMile,_this.sender,_this.recipient,_this.size,_this.weightKg,_this.category,_this.description,_this.carrierName,_this.stage,_this.etaFrom,_this.etaTo]);
 }
 
 @override
 String toString() {
   final _this = this as WaybillDetails;
-  return 'WaybillDetails(trackingCode: ${_this.trackingCode}, originCity: ${_this.originCity}, destinationCity: ${_this.destinationCity}, originCityName: ${_this.originCityName}, destinationCityName: ${_this.destinationCityName}, originHubId: ${_this.originHubId}, destinationHubId: ${_this.destinationHubId}, originHubName: ${_this.originHubName}, destinationHubName: ${_this.destinationHubName}, destinationHubAddress: ${_this.destinationHubAddress}, destinationHubHours: ${_this.destinationHubHours}, firstMile: ${_this.firstMile}, lastMile: ${_this.lastMile}, sender: ${_this.sender}, recipient: ${_this.recipient}, size: ${_this.size}, weightKg: ${_this.weightKg}, category: ${_this.category}, description: ${_this.description}, codAmountKobo: ${_this.codAmountKobo}, carrierName: ${_this.carrierName}, stage: ${_this.stage}, etaFrom: ${_this.etaFrom}, etaTo: ${_this.etaTo})';
+  return 'WaybillDetails(trackingCode: ${_this.trackingCode}, originCity: ${_this.originCity}, destinationCity: ${_this.destinationCity}, originCityName: ${_this.originCityName}, destinationCityName: ${_this.destinationCityName}, originHubId: ${_this.originHubId}, destinationHubId: ${_this.destinationHubId}, originHubName: ${_this.originHubName}, destinationHubName: ${_this.destinationHubName}, destinationHubAddress: ${_this.destinationHubAddress}, destinationHubHours: ${_this.destinationHubHours}, firstMile: ${_this.firstMile}, lastMile: ${_this.lastMile}, sender: ${_this.sender}, recipient: ${_this.recipient}, size: ${_this.size}, weightKg: ${_this.weightKg}, category: ${_this.category}, description: ${_this.description}, carrierName: ${_this.carrierName}, stage: ${_this.stage}, etaFrom: ${_this.etaFrom}, etaTo: ${_this.etaTo})';
 }
 
 
@@ -8860,7 +7097,7 @@ abstract mixin class $WaybillDetailsCopyWith<$Res>  {
   factory $WaybillDetailsCopyWith(WaybillDetails value, $Res Function(WaybillDetails) _then) = _$WaybillDetailsCopyWithImpl;
 @useResult
 $Res call({
- String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, int? codAmountKobo, String carrierName, String? stage, String? etaFrom, String? etaTo
+ String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
 });
 
 
@@ -8877,7 +7114,7 @@ class _$WaybillDetailsCopyWithImpl<$Res>
 
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? codAmountKobo = freezed,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
   return _then(WaybillDetails(
 trackingCode: freezed == trackingCode ? _self.trackingCode : trackingCode // ignore: cast_nullable_to_non_nullable
 as String?,originCity: null == originCity ? _self.originCity : originCity // ignore: cast_nullable_to_non_nullable
@@ -8898,8 +7135,7 @@ as WaybillParty,size: null == size ? _self.size : size // ignore: cast_nullable_
 as String,weightKg: null == weightKg ? _self.weightKg : weightKg // ignore: cast_nullable_to_non_nullable
 as double,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
 as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,codAmountKobo: freezed == codAmountKobo ? _self.codAmountKobo : codAmountKobo // ignore: cast_nullable_to_non_nullable
-as int?,carrierName: null == carrierName ? _self.carrierName : carrierName // ignore: cast_nullable_to_non_nullable
+as String,carrierName: null == carrierName ? _self.carrierName : carrierName // ignore: cast_nullable_to_non_nullable
 as String,stage: freezed == stage ? _self.stage : stage // ignore: cast_nullable_to_non_nullable
 as String?,etaFrom: freezed == etaFrom ? _self.etaFrom : etaFrom // ignore: cast_nullable_to_non_nullable
 as String?,etaTo: freezed == etaTo ? _self.etaTo : etaTo // ignore: cast_nullable_to_non_nullable
@@ -9006,10 +7242,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  int? codAmountKobo,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WaybillDetails() when $default != null:
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.codAmountKobo,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   return orElse();
 
 }
@@ -9027,10 +7263,10 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  int? codAmountKobo,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)  $default,) {final _that = this;
 switch (_that) {
 case _WaybillDetails():
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.codAmountKobo,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -9047,10 +7283,10 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  int? codAmountKobo,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,) {final _that = this;
 switch (_that) {
 case _WaybillDetails() when $default != null:
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.codAmountKobo,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   return null;
 
 }
@@ -9062,7 +7298,7 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 @JsonSerializable()
 
 class _WaybillDetails implements WaybillDetails {
-  const _WaybillDetails({this.trackingCode, this.originCity = '', this.destinationCity = '', this.originCityName = '', this.destinationCityName = '', this.originHubId = '', this.destinationHubId = '', this.originHubName = '', this.destinationHubName = '', this.destinationHubAddress = '', this.destinationHubHours = '', this.firstMile = 'pickup', this.lastMile = 'door', required this.sender, required this.recipient, this.size = 'small', this.weightKg = 1, this.category = 'other', this.description = '', this.codAmountKobo, this.carrierName = '', this.stage, this.etaFrom, this.etaTo});
+  const _WaybillDetails({this.trackingCode, this.originCity = '', this.destinationCity = '', this.originCityName = '', this.destinationCityName = '', this.originHubId = '', this.destinationHubId = '', this.originHubName = '', this.destinationHubName = '', this.destinationHubAddress = '', this.destinationHubHours = '', this.firstMile = 'pickup', this.lastMile = 'door', required this.sender, required this.recipient, this.size = 'small', this.weightKg = 1, this.category = 'other', this.description = '', this.carrierName = '', this.stage, this.etaFrom, this.etaTo});
   factory _WaybillDetails.fromJson(Map<String, dynamic> json) => _$WaybillDetailsFromJson(json);
 
 @override final  String? trackingCode;
@@ -9084,7 +7320,6 @@ class _WaybillDetails implements WaybillDetails {
 @override@JsonKey() final  double weightKg;
 @override@JsonKey() final  String category;
 @override@JsonKey() final  String description;
-@override final  int? codAmountKobo;
 @override@JsonKey() final  String carrierName;
 @override final  String? stage;
 @override final  String? etaFrom;
@@ -9103,18 +7338,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillDetails&&(identical(other.trackingCode, trackingCode) || other.trackingCode == trackingCode)&&(identical(other.originCity, originCity) || other.originCity == originCity)&&(identical(other.destinationCity, destinationCity) || other.destinationCity == destinationCity)&&(identical(other.originCityName, originCityName) || other.originCityName == originCityName)&&(identical(other.destinationCityName, destinationCityName) || other.destinationCityName == destinationCityName)&&(identical(other.originHubId, originHubId) || other.originHubId == originHubId)&&(identical(other.destinationHubId, destinationHubId) || other.destinationHubId == destinationHubId)&&(identical(other.originHubName, originHubName) || other.originHubName == originHubName)&&(identical(other.destinationHubName, destinationHubName) || other.destinationHubName == destinationHubName)&&(identical(other.destinationHubAddress, destinationHubAddress) || other.destinationHubAddress == destinationHubAddress)&&(identical(other.destinationHubHours, destinationHubHours) || other.destinationHubHours == destinationHubHours)&&(identical(other.firstMile, firstMile) || other.firstMile == firstMile)&&(identical(other.lastMile, lastMile) || other.lastMile == lastMile)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.recipient, recipient) || other.recipient == recipient)&&(identical(other.size, size) || other.size == size)&&(identical(other.weightKg, weightKg) || other.weightKg == weightKg)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.codAmountKobo, codAmountKobo) || other.codAmountKobo == codAmountKobo)&&(identical(other.carrierName, carrierName) || other.carrierName == carrierName)&&(identical(other.stage, stage) || other.stage == stage)&&(identical(other.etaFrom, etaFrom) || other.etaFrom == etaFrom)&&(identical(other.etaTo, etaTo) || other.etaTo == etaTo));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillDetails&&(identical(other.trackingCode, trackingCode) || other.trackingCode == trackingCode)&&(identical(other.originCity, originCity) || other.originCity == originCity)&&(identical(other.destinationCity, destinationCity) || other.destinationCity == destinationCity)&&(identical(other.originCityName, originCityName) || other.originCityName == originCityName)&&(identical(other.destinationCityName, destinationCityName) || other.destinationCityName == destinationCityName)&&(identical(other.originHubId, originHubId) || other.originHubId == originHubId)&&(identical(other.destinationHubId, destinationHubId) || other.destinationHubId == destinationHubId)&&(identical(other.originHubName, originHubName) || other.originHubName == originHubName)&&(identical(other.destinationHubName, destinationHubName) || other.destinationHubName == destinationHubName)&&(identical(other.destinationHubAddress, destinationHubAddress) || other.destinationHubAddress == destinationHubAddress)&&(identical(other.destinationHubHours, destinationHubHours) || other.destinationHubHours == destinationHubHours)&&(identical(other.firstMile, firstMile) || other.firstMile == firstMile)&&(identical(other.lastMile, lastMile) || other.lastMile == lastMile)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.recipient, recipient) || other.recipient == recipient)&&(identical(other.size, size) || other.size == size)&&(identical(other.weightKg, weightKg) || other.weightKg == weightKg)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.carrierName, carrierName) || other.carrierName == carrierName)&&(identical(other.stage, stage) || other.stage == stage)&&(identical(other.etaFrom, etaFrom) || other.etaFrom == etaFrom)&&(identical(other.etaTo, etaTo) || other.etaTo == etaTo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,trackingCode,originCity,destinationCity,originCityName,destinationCityName,originHubId,destinationHubId,originHubName,destinationHubName,destinationHubAddress,destinationHubHours,firstMile,lastMile,sender,recipient,size,weightKg,category,description,codAmountKobo,carrierName,stage,etaFrom,etaTo]);
+    return Object.hashAll([runtimeType,trackingCode,originCity,destinationCity,originCityName,destinationCityName,originHubId,destinationHubId,originHubName,destinationHubName,destinationHubAddress,destinationHubHours,firstMile,lastMile,sender,recipient,size,weightKg,category,description,carrierName,stage,etaFrom,etaTo]);
 }
 
 @override
 String toString() {
-    return 'WaybillDetails(trackingCode: $trackingCode, originCity: $originCity, destinationCity: $destinationCity, originCityName: $originCityName, destinationCityName: $destinationCityName, originHubId: $originHubId, destinationHubId: $destinationHubId, originHubName: $originHubName, destinationHubName: $destinationHubName, destinationHubAddress: $destinationHubAddress, destinationHubHours: $destinationHubHours, firstMile: $firstMile, lastMile: $lastMile, sender: $sender, recipient: $recipient, size: $size, weightKg: $weightKg, category: $category, description: $description, codAmountKobo: $codAmountKobo, carrierName: $carrierName, stage: $stage, etaFrom: $etaFrom, etaTo: $etaTo)';
+    return 'WaybillDetails(trackingCode: $trackingCode, originCity: $originCity, destinationCity: $destinationCity, originCityName: $originCityName, destinationCityName: $destinationCityName, originHubId: $originHubId, destinationHubId: $destinationHubId, originHubName: $originHubName, destinationHubName: $destinationHubName, destinationHubAddress: $destinationHubAddress, destinationHubHours: $destinationHubHours, firstMile: $firstMile, lastMile: $lastMile, sender: $sender, recipient: $recipient, size: $size, weightKg: $weightKg, category: $category, description: $description, carrierName: $carrierName, stage: $stage, etaFrom: $etaFrom, etaTo: $etaTo)';
 }
 
 
@@ -9125,7 +7360,7 @@ abstract mixin class _$WaybillDetailsCopyWith<$Res> implements $WaybillDetailsCo
   factory _$WaybillDetailsCopyWith(_WaybillDetails value, $Res Function(_WaybillDetails) _then) = __$WaybillDetailsCopyWithImpl;
 @override @useResult
 $Res call({
- String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, int? codAmountKobo, String carrierName, String? stage, String? etaFrom, String? etaTo
+ String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
 });
 
 
@@ -9142,7 +7377,7 @@ class __$WaybillDetailsCopyWithImpl<$Res>
 
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? codAmountKobo = freezed,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
   return _then(_WaybillDetails(
 trackingCode: freezed == trackingCode ? _self.trackingCode : trackingCode // ignore: cast_nullable_to_non_nullable
 as String?,originCity: null == originCity ? _self.originCity : originCity // ignore: cast_nullable_to_non_nullable
@@ -9163,8 +7398,7 @@ as WaybillParty,size: null == size ? _self.size : size // ignore: cast_nullable_
 as String,weightKg: null == weightKg ? _self.weightKg : weightKg // ignore: cast_nullable_to_non_nullable
 as double,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
 as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
-as String,codAmountKobo: freezed == codAmountKobo ? _self.codAmountKobo : codAmountKobo // ignore: cast_nullable_to_non_nullable
-as int?,carrierName: null == carrierName ? _self.carrierName : carrierName // ignore: cast_nullable_to_non_nullable
+as String,carrierName: null == carrierName ? _self.carrierName : carrierName // ignore: cast_nullable_to_non_nullable
 as String,stage: freezed == stage ? _self.stage : stage // ignore: cast_nullable_to_non_nullable
 as String?,etaFrom: freezed == etaFrom ? _self.etaFrom : etaFrom // ignore: cast_nullable_to_non_nullable
 as String?,etaTo: freezed == etaTo ? _self.etaTo : etaTo // ignore: cast_nullable_to_non_nullable
@@ -11555,7 +9789,7 @@ as List<String>,
 /// @nodoc
 mixin _$PlusMembership {
 
- String get status; DateTime get paidThrough; String get paidThroughText; int get daysLeft; bool get autoRenew; bool get canRenew; int get periods; int get savingsKobo;
+ String get status; DateTime get paidThrough; String get paidThroughText; int get daysLeft; bool get canRenew; int get periods; int get savingsKobo;
 /// Create a copy of PlusMembership
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -11569,20 +9803,20 @@ $PlusMembershipCopyWith<PlusMembership> get copyWith => _$PlusMembershipCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as PlusMembership;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PlusMembership&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.paidThrough, _this.paidThrough) || other.paidThrough == _this.paidThrough)&&(identical(other.paidThroughText, _this.paidThroughText) || other.paidThroughText == _this.paidThroughText)&&(identical(other.daysLeft, _this.daysLeft) || other.daysLeft == _this.daysLeft)&&(identical(other.autoRenew, _this.autoRenew) || other.autoRenew == _this.autoRenew)&&(identical(other.canRenew, _this.canRenew) || other.canRenew == _this.canRenew)&&(identical(other.periods, _this.periods) || other.periods == _this.periods)&&(identical(other.savingsKobo, _this.savingsKobo) || other.savingsKobo == _this.savingsKobo));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PlusMembership&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.paidThrough, _this.paidThrough) || other.paidThrough == _this.paidThrough)&&(identical(other.paidThroughText, _this.paidThroughText) || other.paidThroughText == _this.paidThroughText)&&(identical(other.daysLeft, _this.daysLeft) || other.daysLeft == _this.daysLeft)&&(identical(other.canRenew, _this.canRenew) || other.canRenew == _this.canRenew)&&(identical(other.periods, _this.periods) || other.periods == _this.periods)&&(identical(other.savingsKobo, _this.savingsKobo) || other.savingsKobo == _this.savingsKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as PlusMembership;
-  return Object.hash(runtimeType,_this.status,_this.paidThrough,_this.paidThroughText,_this.daysLeft,_this.autoRenew,_this.canRenew,_this.periods,_this.savingsKobo);
+  return Object.hash(runtimeType,_this.status,_this.paidThrough,_this.paidThroughText,_this.daysLeft,_this.canRenew,_this.periods,_this.savingsKobo);
 }
 
 @override
 String toString() {
   final _this = this as PlusMembership;
-  return 'PlusMembership(status: ${_this.status}, paidThrough: ${_this.paidThrough}, paidThroughText: ${_this.paidThroughText}, daysLeft: ${_this.daysLeft}, autoRenew: ${_this.autoRenew}, canRenew: ${_this.canRenew}, periods: ${_this.periods}, savingsKobo: ${_this.savingsKobo})';
+  return 'PlusMembership(status: ${_this.status}, paidThrough: ${_this.paidThrough}, paidThroughText: ${_this.paidThroughText}, daysLeft: ${_this.daysLeft}, canRenew: ${_this.canRenew}, periods: ${_this.periods}, savingsKobo: ${_this.savingsKobo})';
 }
 
 
@@ -11593,7 +9827,7 @@ abstract mixin class $PlusMembershipCopyWith<$Res>  {
   factory $PlusMembershipCopyWith(PlusMembership value, $Res Function(PlusMembership) _then) = _$PlusMembershipCopyWithImpl;
 @useResult
 $Res call({
- String status, DateTime paidThrough, String paidThroughText, int daysLeft, bool autoRenew, bool canRenew, int periods, int savingsKobo
+ String status, DateTime paidThrough, String paidThroughText, int daysLeft, bool canRenew, int periods, int savingsKobo
 });
 
 
@@ -11610,14 +9844,13 @@ class _$PlusMembershipCopyWithImpl<$Res>
 
 /// Create a copy of PlusMembership
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? status = null,Object? paidThrough = null,Object? paidThroughText = null,Object? daysLeft = null,Object? autoRenew = null,Object? canRenew = null,Object? periods = null,Object? savingsKobo = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? status = null,Object? paidThrough = null,Object? paidThroughText = null,Object? daysLeft = null,Object? canRenew = null,Object? periods = null,Object? savingsKobo = null,}) {
   return _then(PlusMembership(
 status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,paidThrough: null == paidThrough ? _self.paidThrough : paidThrough // ignore: cast_nullable_to_non_nullable
 as DateTime,paidThroughText: null == paidThroughText ? _self.paidThroughText : paidThroughText // ignore: cast_nullable_to_non_nullable
 as String,daysLeft: null == daysLeft ? _self.daysLeft : daysLeft // ignore: cast_nullable_to_non_nullable
-as int,autoRenew: null == autoRenew ? _self.autoRenew : autoRenew // ignore: cast_nullable_to_non_nullable
-as bool,canRenew: null == canRenew ? _self.canRenew : canRenew // ignore: cast_nullable_to_non_nullable
+as int,canRenew: null == canRenew ? _self.canRenew : canRenew // ignore: cast_nullable_to_non_nullable
 as bool,periods: null == periods ? _self.periods : periods // ignore: cast_nullable_to_non_nullable
 as int,savingsKobo: null == savingsKobo ? _self.savingsKobo : savingsKobo // ignore: cast_nullable_to_non_nullable
 as int,
@@ -11705,10 +9938,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool autoRenew,  bool canRenew,  int periods,  int savingsKobo)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool canRenew,  int periods,  int savingsKobo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PlusMembership() when $default != null:
-return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.autoRenew,_that.canRenew,_that.periods,_that.savingsKobo);case _:
+return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.canRenew,_that.periods,_that.savingsKobo);case _:
   return orElse();
 
 }
@@ -11726,10 +9959,10 @@ return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysL
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool autoRenew,  bool canRenew,  int periods,  int savingsKobo)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool canRenew,  int periods,  int savingsKobo)  $default,) {final _that = this;
 switch (_that) {
 case _PlusMembership():
-return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.autoRenew,_that.canRenew,_that.periods,_that.savingsKobo);case _:
+return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.canRenew,_that.periods,_that.savingsKobo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -11746,10 +9979,10 @@ return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysL
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool autoRenew,  bool canRenew,  int periods,  int savingsKobo)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String status,  DateTime paidThrough,  String paidThroughText,  int daysLeft,  bool canRenew,  int periods,  int savingsKobo)?  $default,) {final _that = this;
 switch (_that) {
 case _PlusMembership() when $default != null:
-return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.autoRenew,_that.canRenew,_that.periods,_that.savingsKobo);case _:
+return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysLeft,_that.canRenew,_that.periods,_that.savingsKobo);case _:
   return null;
 
 }
@@ -11761,14 +9994,13 @@ return $default(_that.status,_that.paidThrough,_that.paidThroughText,_that.daysL
 @JsonSerializable()
 
 class _PlusMembership implements PlusMembership {
-  const _PlusMembership({this.status = 'active', required this.paidThrough, this.paidThroughText = '', this.daysLeft = 0, this.autoRenew = true, this.canRenew = false, this.periods = 0, this.savingsKobo = 0});
+  const _PlusMembership({this.status = 'active', required this.paidThrough, this.paidThroughText = '', this.daysLeft = 0, this.canRenew = false, this.periods = 0, this.savingsKobo = 0});
   factory _PlusMembership.fromJson(Map<String, dynamic> json) => _$PlusMembershipFromJson(json);
 
 @override@JsonKey() final  String status;
 @override final  DateTime paidThrough;
 @override@JsonKey() final  String paidThroughText;
 @override@JsonKey() final  int daysLeft;
-@override@JsonKey() final  bool autoRenew;
 @override@JsonKey() final  bool canRenew;
 @override@JsonKey() final  int periods;
 @override@JsonKey() final  int savingsKobo;
@@ -11786,18 +10018,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PlusMembership&&(identical(other.status, status) || other.status == status)&&(identical(other.paidThrough, paidThrough) || other.paidThrough == paidThrough)&&(identical(other.paidThroughText, paidThroughText) || other.paidThroughText == paidThroughText)&&(identical(other.daysLeft, daysLeft) || other.daysLeft == daysLeft)&&(identical(other.autoRenew, autoRenew) || other.autoRenew == autoRenew)&&(identical(other.canRenew, canRenew) || other.canRenew == canRenew)&&(identical(other.periods, periods) || other.periods == periods)&&(identical(other.savingsKobo, savingsKobo) || other.savingsKobo == savingsKobo));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PlusMembership&&(identical(other.status, status) || other.status == status)&&(identical(other.paidThrough, paidThrough) || other.paidThrough == paidThrough)&&(identical(other.paidThroughText, paidThroughText) || other.paidThroughText == paidThroughText)&&(identical(other.daysLeft, daysLeft) || other.daysLeft == daysLeft)&&(identical(other.canRenew, canRenew) || other.canRenew == canRenew)&&(identical(other.periods, periods) || other.periods == periods)&&(identical(other.savingsKobo, savingsKobo) || other.savingsKobo == savingsKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,status,paidThrough,paidThroughText,daysLeft,autoRenew,canRenew,periods,savingsKobo);
+    return Object.hash(runtimeType,status,paidThrough,paidThroughText,daysLeft,canRenew,periods,savingsKobo);
 }
 
 @override
 String toString() {
-    return 'PlusMembership(status: $status, paidThrough: $paidThrough, paidThroughText: $paidThroughText, daysLeft: $daysLeft, autoRenew: $autoRenew, canRenew: $canRenew, periods: $periods, savingsKobo: $savingsKobo)';
+    return 'PlusMembership(status: $status, paidThrough: $paidThrough, paidThroughText: $paidThroughText, daysLeft: $daysLeft, canRenew: $canRenew, periods: $periods, savingsKobo: $savingsKobo)';
 }
 
 
@@ -11808,7 +10040,7 @@ abstract mixin class _$PlusMembershipCopyWith<$Res> implements $PlusMembershipCo
   factory _$PlusMembershipCopyWith(_PlusMembership value, $Res Function(_PlusMembership) _then) = __$PlusMembershipCopyWithImpl;
 @override @useResult
 $Res call({
- String status, DateTime paidThrough, String paidThroughText, int daysLeft, bool autoRenew, bool canRenew, int periods, int savingsKobo
+ String status, DateTime paidThrough, String paidThroughText, int daysLeft, bool canRenew, int periods, int savingsKobo
 });
 
 
@@ -11825,14 +10057,13 @@ class __$PlusMembershipCopyWithImpl<$Res>
 
 /// Create a copy of PlusMembership
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? status = null,Object? paidThrough = null,Object? paidThroughText = null,Object? daysLeft = null,Object? autoRenew = null,Object? canRenew = null,Object? periods = null,Object? savingsKobo = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? status = null,Object? paidThrough = null,Object? paidThroughText = null,Object? daysLeft = null,Object? canRenew = null,Object? periods = null,Object? savingsKobo = null,}) {
   return _then(_PlusMembership(
 status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,paidThrough: null == paidThrough ? _self.paidThrough : paidThrough // ignore: cast_nullable_to_non_nullable
 as DateTime,paidThroughText: null == paidThroughText ? _self.paidThroughText : paidThroughText // ignore: cast_nullable_to_non_nullable
 as String,daysLeft: null == daysLeft ? _self.daysLeft : daysLeft // ignore: cast_nullable_to_non_nullable
-as int,autoRenew: null == autoRenew ? _self.autoRenew : autoRenew // ignore: cast_nullable_to_non_nullable
-as bool,canRenew: null == canRenew ? _self.canRenew : canRenew // ignore: cast_nullable_to_non_nullable
+as int,canRenew: null == canRenew ? _self.canRenew : canRenew // ignore: cast_nullable_to_non_nullable
 as bool,periods: null == periods ? _self.periods : periods // ignore: cast_nullable_to_non_nullable
 as int,savingsKobo: null == savingsKobo ? _self.savingsKobo : savingsKobo // ignore: cast_nullable_to_non_nullable
 as int,
@@ -16653,47 +14884,47 @@ as String,
 
 
 /// @nodoc
-mixin _$TopUpResult {
+mixin _$StartedPayment {
 
- String get reference; String get provider; String? get authorizationUrl; int get amountKobo;
-/// Create a copy of TopUpResult
+ String get reference; String get provider; String get authorizationUrl; int get amountKobo;
+/// Create a copy of StartedPayment
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-$TopUpResultCopyWith<TopUpResult> get copyWith => _$TopUpResultCopyWithImpl<TopUpResult>(this as TopUpResult, _$identity);
+$StartedPaymentCopyWith<StartedPayment> get copyWith => _$StartedPaymentCopyWithImpl<StartedPayment>(this as StartedPayment, _$identity);
 
-  /// Serializes this TopUpResult to a JSON map.
+  /// Serializes this StartedPayment to a JSON map.
   Map<String, dynamic> toJson();
 
 
 @override
 bool operator ==(Object other) {
-  final _this = this as TopUpResult;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is TopUpResult&&(identical(other.reference, _this.reference) || other.reference == _this.reference)&&(identical(other.provider, _this.provider) || other.provider == _this.provider)&&(identical(other.authorizationUrl, _this.authorizationUrl) || other.authorizationUrl == _this.authorizationUrl)&&(identical(other.amountKobo, _this.amountKobo) || other.amountKobo == _this.amountKobo));
+  final _this = this as StartedPayment;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is StartedPayment&&(identical(other.reference, _this.reference) || other.reference == _this.reference)&&(identical(other.provider, _this.provider) || other.provider == _this.provider)&&(identical(other.authorizationUrl, _this.authorizationUrl) || other.authorizationUrl == _this.authorizationUrl)&&(identical(other.amountKobo, _this.amountKobo) || other.amountKobo == _this.amountKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-  final _this = this as TopUpResult;
+  final _this = this as StartedPayment;
   return Object.hash(runtimeType,_this.reference,_this.provider,_this.authorizationUrl,_this.amountKobo);
 }
 
 @override
 String toString() {
-  final _this = this as TopUpResult;
-  return 'TopUpResult(reference: ${_this.reference}, provider: ${_this.provider}, authorizationUrl: ${_this.authorizationUrl}, amountKobo: ${_this.amountKobo})';
+  final _this = this as StartedPayment;
+  return 'StartedPayment(reference: ${_this.reference}, provider: ${_this.provider}, authorizationUrl: ${_this.authorizationUrl}, amountKobo: ${_this.amountKobo})';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class $TopUpResultCopyWith<$Res>  {
-  factory $TopUpResultCopyWith(TopUpResult value, $Res Function(TopUpResult) _then) = _$TopUpResultCopyWithImpl;
+abstract mixin class $StartedPaymentCopyWith<$Res>  {
+  factory $StartedPaymentCopyWith(StartedPayment value, $Res Function(StartedPayment) _then) = _$StartedPaymentCopyWithImpl;
 @useResult
 $Res call({
- String reference, String provider, String? authorizationUrl, int amountKobo
+ String reference, String provider, String authorizationUrl, int amountKobo
 });
 
 
@@ -16701,21 +14932,21 @@ $Res call({
 
 }
 /// @nodoc
-class _$TopUpResultCopyWithImpl<$Res>
-    implements $TopUpResultCopyWith<$Res> {
-  _$TopUpResultCopyWithImpl(this._self, this._then);
+class _$StartedPaymentCopyWithImpl<$Res>
+    implements $StartedPaymentCopyWith<$Res> {
+  _$StartedPaymentCopyWithImpl(this._self, this._then);
 
-  final TopUpResult _self;
-  final $Res Function(TopUpResult) _then;
+  final StartedPayment _self;
+  final $Res Function(StartedPayment) _then;
 
-/// Create a copy of TopUpResult
+/// Create a copy of StartedPayment
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? reference = null,Object? provider = null,Object? authorizationUrl = freezed,Object? amountKobo = null,}) {
-  return _then(TopUpResult(
+@pragma('vm:prefer-inline') @override $Res call({Object? reference = null,Object? provider = null,Object? authorizationUrl = null,Object? amountKobo = null,}) {
+  return _then(StartedPayment(
 reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
 as String,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
-as String,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }
@@ -16723,8 +14954,8 @@ as int,
 }
 
 
-/// Adds pattern-matching-related methods to [TopUpResult].
-extension TopUpResultPatterns on TopUpResult {
+/// Adds pattern-matching-related methods to [StartedPayment].
+extension StartedPaymentPatterns on StartedPayment {
 /// A variant of `map` that fallback to returning `orElse`.
 ///
 /// It is equivalent to doing:
@@ -16737,10 +14968,10 @@ extension TopUpResultPatterns on TopUpResult {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _TopUpResult value)?  $default,{required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _StartedPayment value)?  $default,{required TResult orElse(),}){
 final _that = this;
 switch (_that) {
-case _TopUpResult() when $default != null:
+case _StartedPayment() when $default != null:
 return $default(_that);case _:
   return orElse();
 
@@ -16759,10 +14990,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _TopUpResult value)  $default,){
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _StartedPayment value)  $default,){
 final _that = this;
 switch (_that) {
-case _TopUpResult():
+case _StartedPayment():
 return $default(_that);case _:
   throw StateError('Unexpected subclass');
 
@@ -16780,10 +15011,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _TopUpResult value)?  $default,){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _StartedPayment value)?  $default,){
 final _that = this;
 switch (_that) {
-case _TopUpResult() when $default != null:
+case _StartedPayment() when $default != null:
 return $default(_that);case _:
   return null;
 
@@ -16801,9 +15032,9 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String reference,  String provider,  String? authorizationUrl,  int amountKobo)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String reference,  String provider,  String authorizationUrl,  int amountKobo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
-case _TopUpResult() when $default != null:
+case _StartedPayment() when $default != null:
 return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amountKobo);case _:
   return orElse();
 
@@ -16822,9 +15053,9 @@ return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amou
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String reference,  String provider,  String? authorizationUrl,  int amountKobo)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String reference,  String provider,  String authorizationUrl,  int amountKobo)  $default,) {final _that = this;
 switch (_that) {
-case _TopUpResult():
+case _StartedPayment():
 return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amountKobo);case _:
   throw StateError('Unexpected subclass');
 
@@ -16842,9 +15073,9 @@ return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amou
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String reference,  String provider,  String? authorizationUrl,  int amountKobo)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String reference,  String provider,  String authorizationUrl,  int amountKobo)?  $default,) {final _that = this;
 switch (_that) {
-case _TopUpResult() when $default != null:
+case _StartedPayment() when $default != null:
 return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amountKobo);case _:
   return null;
 
@@ -16856,29 +15087,29 @@ return $default(_that.reference,_that.provider,_that.authorizationUrl,_that.amou
 /// @nodoc
 @JsonSerializable()
 
-class _TopUpResult implements TopUpResult {
-  const _TopUpResult({required this.reference, required this.provider, this.authorizationUrl, required this.amountKobo});
-  factory _TopUpResult.fromJson(Map<String, dynamic> json) => _$TopUpResultFromJson(json);
+class _StartedPayment implements StartedPayment {
+  const _StartedPayment({required this.reference, required this.provider, required this.authorizationUrl, required this.amountKobo});
+  factory _StartedPayment.fromJson(Map<String, dynamic> json) => _$StartedPaymentFromJson(json);
 
 @override final  String reference;
 @override final  String provider;
-@override final  String? authorizationUrl;
+@override final  String authorizationUrl;
 @override final  int amountKobo;
 
-/// Create a copy of TopUpResult
+/// Create a copy of StartedPayment
 /// with the given fields replaced by the non-null parameter values.
 @override @JsonKey(includeFromJson: false, includeToJson: false)
 @pragma('vm:prefer-inline')
-_$TopUpResultCopyWith<_TopUpResult> get copyWith => __$TopUpResultCopyWithImpl<_TopUpResult>(this, _$identity);
+_$StartedPaymentCopyWith<_StartedPayment> get copyWith => __$StartedPaymentCopyWithImpl<_StartedPayment>(this, _$identity);
 
 @override
 Map<String, dynamic> toJson() {
-  return _$TopUpResultToJson(this, );
+  return _$StartedPaymentToJson(this, );
 }
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _TopUpResult&&(identical(other.reference, reference) || other.reference == reference)&&(identical(other.provider, provider) || other.provider == provider)&&(identical(other.authorizationUrl, authorizationUrl) || other.authorizationUrl == authorizationUrl)&&(identical(other.amountKobo, amountKobo) || other.amountKobo == amountKobo));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _StartedPayment&&(identical(other.reference, reference) || other.reference == reference)&&(identical(other.provider, provider) || other.provider == provider)&&(identical(other.authorizationUrl, authorizationUrl) || other.authorizationUrl == authorizationUrl)&&(identical(other.amountKobo, amountKobo) || other.amountKobo == amountKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -16889,18 +15120,18 @@ int get hashCode {
 
 @override
 String toString() {
-    return 'TopUpResult(reference: $reference, provider: $provider, authorizationUrl: $authorizationUrl, amountKobo: $amountKobo)';
+    return 'StartedPayment(reference: $reference, provider: $provider, authorizationUrl: $authorizationUrl, amountKobo: $amountKobo)';
 }
 
 
 }
 
 /// @nodoc
-abstract mixin class _$TopUpResultCopyWith<$Res> implements $TopUpResultCopyWith<$Res> {
-  factory _$TopUpResultCopyWith(_TopUpResult value, $Res Function(_TopUpResult) _then) = __$TopUpResultCopyWithImpl;
+abstract mixin class _$StartedPaymentCopyWith<$Res> implements $StartedPaymentCopyWith<$Res> {
+  factory _$StartedPaymentCopyWith(_StartedPayment value, $Res Function(_StartedPayment) _then) = __$StartedPaymentCopyWithImpl;
 @override @useResult
 $Res call({
- String reference, String provider, String? authorizationUrl, int amountKobo
+ String reference, String provider, String authorizationUrl, int amountKobo
 });
 
 
@@ -16908,21 +15139,21 @@ $Res call({
 
 }
 /// @nodoc
-class __$TopUpResultCopyWithImpl<$Res>
-    implements _$TopUpResultCopyWith<$Res> {
-  __$TopUpResultCopyWithImpl(this._self, this._then);
+class __$StartedPaymentCopyWithImpl<$Res>
+    implements _$StartedPaymentCopyWith<$Res> {
+  __$StartedPaymentCopyWithImpl(this._self, this._then);
 
-  final _TopUpResult _self;
-  final $Res Function(_TopUpResult) _then;
+  final _StartedPayment _self;
+  final $Res Function(_StartedPayment) _then;
 
-/// Create a copy of TopUpResult
+/// Create a copy of StartedPayment
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? reference = null,Object? provider = null,Object? authorizationUrl = freezed,Object? amountKobo = null,}) {
-  return _then(_TopUpResult(
+@override @pragma('vm:prefer-inline') $Res call({Object? reference = null,Object? provider = null,Object? authorizationUrl = null,Object? amountKobo = null,}) {
+  return _then(_StartedPayment(
 reference: null == reference ? _self.reference : reference // ignore: cast_nullable_to_non_nullable
 as String,provider: null == provider ? _self.provider : provider // ignore: cast_nullable_to_non_nullable
-as String,authorizationUrl: freezed == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
-as String?,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
+as String,authorizationUrl: null == authorizationUrl ? _self.authorizationUrl : authorizationUrl // ignore: cast_nullable_to_non_nullable
+as String,amountKobo: null == amountKobo ? _self.amountKobo : amountKobo // ignore: cast_nullable_to_non_nullable
 as int,
   ));
 }
@@ -18195,7 +16426,7 @@ as List<String>,
 /// @nodoc
 mixin _$TripStop {
 
- String get kind; String? get orderId; List<String> get orderIds; String? get shortCode; String get name; String? get vertical; String? get address; GeoPoint? get location; String? get phone; List<TripItem> get items; String? get status; bool get ready; bool get done; String? get instructions; int get cashToCollectKobo; double? get legKm; int? get legMinutes;
+ String get kind; String? get orderId; List<String> get orderIds; String? get shortCode; String get name; String? get vertical; String? get address; GeoPoint? get location; String? get phone; List<TripItem> get items; String? get status; bool get ready; bool get done; String? get instructions; double? get legKm; int? get legMinutes;
 /// Create a copy of TripStop
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -18209,20 +16440,20 @@ $TripStopCopyWith<TripStop> get copyWith => _$TripStopCopyWithImpl<TripStop>(thi
 @override
 bool operator ==(Object other) {
   final _this = this as TripStop;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is TripStop&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&const DeepCollectionEquality().equals(other.orderIds, _this.orderIds)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.location, _this.location) || other.location == _this.location)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.ready, _this.ready) || other.ready == _this.ready)&&(identical(other.done, _this.done) || other.done == _this.done)&&(identical(other.instructions, _this.instructions) || other.instructions == _this.instructions)&&(identical(other.cashToCollectKobo, _this.cashToCollectKobo) || other.cashToCollectKobo == _this.cashToCollectKobo)&&(identical(other.legKm, _this.legKm) || other.legKm == _this.legKm)&&(identical(other.legMinutes, _this.legMinutes) || other.legMinutes == _this.legMinutes));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is TripStop&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&const DeepCollectionEquality().equals(other.orderIds, _this.orderIds)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.location, _this.location) || other.location == _this.location)&&(identical(other.phone, _this.phone) || other.phone == _this.phone)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.ready, _this.ready) || other.ready == _this.ready)&&(identical(other.done, _this.done) || other.done == _this.done)&&(identical(other.instructions, _this.instructions) || other.instructions == _this.instructions)&&(identical(other.legKm, _this.legKm) || other.legKm == _this.legKm)&&(identical(other.legMinutes, _this.legMinutes) || other.legMinutes == _this.legMinutes));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as TripStop;
-  return Object.hash(runtimeType,_this.kind,_this.orderId,const DeepCollectionEquality().hash(_this.orderIds),_this.shortCode,_this.name,_this.vertical,_this.address,_this.location,_this.phone,const DeepCollectionEquality().hash(_this.items),_this.status,_this.ready,_this.done,_this.instructions,_this.cashToCollectKobo,_this.legKm,_this.legMinutes);
+  return Object.hash(runtimeType,_this.kind,_this.orderId,const DeepCollectionEquality().hash(_this.orderIds),_this.shortCode,_this.name,_this.vertical,_this.address,_this.location,_this.phone,const DeepCollectionEquality().hash(_this.items),_this.status,_this.ready,_this.done,_this.instructions,_this.legKm,_this.legMinutes);
 }
 
 @override
 String toString() {
   final _this = this as TripStop;
-  return 'TripStop(kind: ${_this.kind}, orderId: ${_this.orderId}, orderIds: ${_this.orderIds}, shortCode: ${_this.shortCode}, name: ${_this.name}, vertical: ${_this.vertical}, address: ${_this.address}, location: ${_this.location}, phone: ${_this.phone}, items: ${_this.items}, status: ${_this.status}, ready: ${_this.ready}, done: ${_this.done}, instructions: ${_this.instructions}, cashToCollectKobo: ${_this.cashToCollectKobo}, legKm: ${_this.legKm}, legMinutes: ${_this.legMinutes})';
+  return 'TripStop(kind: ${_this.kind}, orderId: ${_this.orderId}, orderIds: ${_this.orderIds}, shortCode: ${_this.shortCode}, name: ${_this.name}, vertical: ${_this.vertical}, address: ${_this.address}, location: ${_this.location}, phone: ${_this.phone}, items: ${_this.items}, status: ${_this.status}, ready: ${_this.ready}, done: ${_this.done}, instructions: ${_this.instructions}, legKm: ${_this.legKm}, legMinutes: ${_this.legMinutes})';
 }
 
 
@@ -18233,7 +16464,7 @@ abstract mixin class $TripStopCopyWith<$Res>  {
   factory $TripStopCopyWith(TripStop value, $Res Function(TripStop) _then) = _$TripStopCopyWithImpl;
 @useResult
 $Res call({
- String kind, String? orderId, List<String> orderIds, String? shortCode, String name, String? vertical, String? address, GeoPoint? location, String? phone, List<TripItem> items, String? status, bool ready, bool done, String? instructions, int cashToCollectKobo, double? legKm, int? legMinutes
+ String kind, String? orderId, List<String> orderIds, String? shortCode, String name, String? vertical, String? address, GeoPoint? location, String? phone, List<TripItem> items, String? status, bool ready, bool done, String? instructions, double? legKm, int? legMinutes
 });
 
 
@@ -18250,7 +16481,7 @@ class _$TripStopCopyWithImpl<$Res>
 
 /// Create a copy of TripStop
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? kind = null,Object? orderId = freezed,Object? orderIds = null,Object? shortCode = freezed,Object? name = null,Object? vertical = freezed,Object? address = freezed,Object? location = freezed,Object? phone = freezed,Object? items = null,Object? status = freezed,Object? ready = null,Object? done = null,Object? instructions = freezed,Object? cashToCollectKobo = null,Object? legKm = freezed,Object? legMinutes = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? kind = null,Object? orderId = freezed,Object? orderIds = null,Object? shortCode = freezed,Object? name = null,Object? vertical = freezed,Object? address = freezed,Object? location = freezed,Object? phone = freezed,Object? items = null,Object? status = freezed,Object? ready = null,Object? done = null,Object? instructions = freezed,Object? legKm = freezed,Object? legMinutes = freezed,}) {
   return _then(TripStop(
 kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
@@ -18266,8 +16497,7 @@ as List<TripItem>,status: freezed == status ? _self.status : status // ignore: c
 as String?,ready: null == ready ? _self.ready : ready // ignore: cast_nullable_to_non_nullable
 as bool,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
 as bool,instructions: freezed == instructions ? _self.instructions : instructions // ignore: cast_nullable_to_non_nullable
-as String?,cashToCollectKobo: null == cashToCollectKobo ? _self.cashToCollectKobo : cashToCollectKobo // ignore: cast_nullable_to_non_nullable
-as int,legKm: freezed == legKm ? _self.legKm : legKm // ignore: cast_nullable_to_non_nullable
+as String?,legKm: freezed == legKm ? _self.legKm : legKm // ignore: cast_nullable_to_non_nullable
 as double?,legMinutes: freezed == legMinutes ? _self.legMinutes : legMinutes // ignore: cast_nullable_to_non_nullable
 as int?,
   ));
@@ -18366,10 +16596,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  int cashToCollectKobo,  double? legKm,  int? legMinutes)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  double? legKm,  int? legMinutes)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _TripStop() when $default != null:
-return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.cashToCollectKobo,_that.legKm,_that.legMinutes);case _:
+return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.legKm,_that.legMinutes);case _:
   return orElse();
 
 }
@@ -18387,10 +16617,10 @@ return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.na
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  int cashToCollectKobo,  double? legKm,  int? legMinutes)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  double? legKm,  int? legMinutes)  $default,) {final _that = this;
 switch (_that) {
 case _TripStop():
-return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.cashToCollectKobo,_that.legKm,_that.legMinutes);case _:
+return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.legKm,_that.legMinutes);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -18407,10 +16637,10 @@ return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.na
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  int cashToCollectKobo,  double? legKm,  int? legMinutes)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String kind,  String? orderId,  List<String> orderIds,  String? shortCode,  String name,  String? vertical,  String? address,  GeoPoint? location,  String? phone,  List<TripItem> items,  String? status,  bool ready,  bool done,  String? instructions,  double? legKm,  int? legMinutes)?  $default,) {final _that = this;
 switch (_that) {
 case _TripStop() when $default != null:
-return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.cashToCollectKobo,_that.legKm,_that.legMinutes);case _:
+return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.name,_that.vertical,_that.address,_that.location,_that.phone,_that.items,_that.status,_that.ready,_that.done,_that.instructions,_that.legKm,_that.legMinutes);case _:
   return null;
 
 }
@@ -18422,7 +16652,7 @@ return $default(_that.kind,_that.orderId,_that.orderIds,_that.shortCode,_that.na
 @JsonSerializable()
 
 class _TripStop extends TripStop {
-  const _TripStop({required this.kind, this.orderId,  List<String> orderIds = const <String>[], this.shortCode, this.name = '', this.vertical, this.address, this.location, this.phone,  List<TripItem> items = const <TripItem>[], this.status, this.ready = false, this.done = false, this.instructions, this.cashToCollectKobo = 0, this.legKm, this.legMinutes}): _orderIds = orderIds,_items = items,super._();
+  const _TripStop({required this.kind, this.orderId,  List<String> orderIds = const <String>[], this.shortCode, this.name = '', this.vertical, this.address, this.location, this.phone,  List<TripItem> items = const <TripItem>[], this.status, this.ready = false, this.done = false, this.instructions, this.legKm, this.legMinutes}): _orderIds = orderIds,_items = items,super._();
   factory _TripStop.fromJson(Map<String, dynamic> json) => _$TripStopFromJson(json);
 
 @override final  String kind;
@@ -18451,7 +16681,6 @@ class _TripStop extends TripStop {
 @override@JsonKey() final  bool ready;
 @override@JsonKey() final  bool done;
 @override final  String? instructions;
-@override@JsonKey() final  int cashToCollectKobo;
 @override final  double? legKm;
 @override final  int? legMinutes;
 
@@ -18468,18 +16697,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _TripStop&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&const DeepCollectionEquality().equals(other.orderIds, _orderIds)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.name, name) || other.name == name)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.address, address) || other.address == address)&&(identical(other.location, location) || other.location == location)&&(identical(other.phone, phone) || other.phone == phone)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.status, status) || other.status == status)&&(identical(other.ready, ready) || other.ready == ready)&&(identical(other.done, done) || other.done == done)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.cashToCollectKobo, cashToCollectKobo) || other.cashToCollectKobo == cashToCollectKobo)&&(identical(other.legKm, legKm) || other.legKm == legKm)&&(identical(other.legMinutes, legMinutes) || other.legMinutes == legMinutes));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _TripStop&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&const DeepCollectionEquality().equals(other.orderIds, _orderIds)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.name, name) || other.name == name)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.address, address) || other.address == address)&&(identical(other.location, location) || other.location == location)&&(identical(other.phone, phone) || other.phone == phone)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.status, status) || other.status == status)&&(identical(other.ready, ready) || other.ready == ready)&&(identical(other.done, done) || other.done == done)&&(identical(other.instructions, instructions) || other.instructions == instructions)&&(identical(other.legKm, legKm) || other.legKm == legKm)&&(identical(other.legMinutes, legMinutes) || other.legMinutes == legMinutes));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,kind,orderId,const DeepCollectionEquality().hash(_orderIds),shortCode,name,vertical,address,location,phone,const DeepCollectionEquality().hash(_items),status,ready,done,instructions,cashToCollectKobo,legKm,legMinutes);
+    return Object.hash(runtimeType,kind,orderId,const DeepCollectionEquality().hash(_orderIds),shortCode,name,vertical,address,location,phone,const DeepCollectionEquality().hash(_items),status,ready,done,instructions,legKm,legMinutes);
 }
 
 @override
 String toString() {
-    return 'TripStop(kind: $kind, orderId: $orderId, orderIds: $orderIds, shortCode: $shortCode, name: $name, vertical: $vertical, address: $address, location: $location, phone: $phone, items: $items, status: $status, ready: $ready, done: $done, instructions: $instructions, cashToCollectKobo: $cashToCollectKobo, legKm: $legKm, legMinutes: $legMinutes)';
+    return 'TripStop(kind: $kind, orderId: $orderId, orderIds: $orderIds, shortCode: $shortCode, name: $name, vertical: $vertical, address: $address, location: $location, phone: $phone, items: $items, status: $status, ready: $ready, done: $done, instructions: $instructions, legKm: $legKm, legMinutes: $legMinutes)';
 }
 
 
@@ -18490,7 +16719,7 @@ abstract mixin class _$TripStopCopyWith<$Res> implements $TripStopCopyWith<$Res>
   factory _$TripStopCopyWith(_TripStop value, $Res Function(_TripStop) _then) = __$TripStopCopyWithImpl;
 @override @useResult
 $Res call({
- String kind, String? orderId, List<String> orderIds, String? shortCode, String name, String? vertical, String? address, GeoPoint? location, String? phone, List<TripItem> items, String? status, bool ready, bool done, String? instructions, int cashToCollectKobo, double? legKm, int? legMinutes
+ String kind, String? orderId, List<String> orderIds, String? shortCode, String name, String? vertical, String? address, GeoPoint? location, String? phone, List<TripItem> items, String? status, bool ready, bool done, String? instructions, double? legKm, int? legMinutes
 });
 
 
@@ -18507,7 +16736,7 @@ class __$TripStopCopyWithImpl<$Res>
 
 /// Create a copy of TripStop
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? kind = null,Object? orderId = freezed,Object? orderIds = null,Object? shortCode = freezed,Object? name = null,Object? vertical = freezed,Object? address = freezed,Object? location = freezed,Object? phone = freezed,Object? items = null,Object? status = freezed,Object? ready = null,Object? done = null,Object? instructions = freezed,Object? cashToCollectKobo = null,Object? legKm = freezed,Object? legMinutes = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? kind = null,Object? orderId = freezed,Object? orderIds = null,Object? shortCode = freezed,Object? name = null,Object? vertical = freezed,Object? address = freezed,Object? location = freezed,Object? phone = freezed,Object? items = null,Object? status = freezed,Object? ready = null,Object? done = null,Object? instructions = freezed,Object? legKm = freezed,Object? legMinutes = freezed,}) {
   return _then(_TripStop(
 kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
@@ -18523,8 +16752,7 @@ as List<TripItem>,status: freezed == status ? _self.status : status // ignore: c
 as String?,ready: null == ready ? _self.ready : ready // ignore: cast_nullable_to_non_nullable
 as bool,done: null == done ? _self.done : done // ignore: cast_nullable_to_non_nullable
 as bool,instructions: freezed == instructions ? _self.instructions : instructions // ignore: cast_nullable_to_non_nullable
-as String?,cashToCollectKobo: null == cashToCollectKobo ? _self.cashToCollectKobo : cashToCollectKobo // ignore: cast_nullable_to_non_nullable
-as int,legKm: freezed == legKm ? _self.legKm : legKm // ignore: cast_nullable_to_non_nullable
+as String?,legKm: freezed == legKm ? _self.legKm : legKm // ignore: cast_nullable_to_non_nullable
 as double?,legMinutes: freezed == legMinutes ? _self.legMinutes : legMinutes // ignore: cast_nullable_to_non_nullable
 as int?,
   ));
@@ -19152,8 +17380,7 @@ as int,
 /// @nodoc
 mixin _$Earnings {
 
- int get balanceKobo; int get pendingPayoutsKobo; int get availableKobo; int get deliveriesCompleted;@JsonKey(name: 'earned_last_7_days_kobo') int get earnedLast7DaysKobo;/// Cash collected at the door that the rider still has to hand in (netted off before withdrawals).
- int get cashHeldKobo;/// The account withdrawals are paid into; null until the rider has given one.
+ int get balanceKobo; int get pendingPayoutsKobo; int get availableKobo; int get deliveriesCompleted;@JsonKey(name: 'earned_last_7_days_kobo') int get earnedLast7DaysKobo;/// The account withdrawals are paid into; null until the rider has given one.
  RiderBank? get bank;/// The latest withdrawals, newest first.
  List<RiderPayout> get payouts;
 /// Create a copy of Earnings
@@ -19169,20 +17396,20 @@ $EarningsCopyWith<Earnings> get copyWith => _$EarningsCopyWithImpl<Earnings>(thi
 @override
 bool operator ==(Object other) {
   final _this = this as Earnings;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Earnings&&(identical(other.balanceKobo, _this.balanceKobo) || other.balanceKobo == _this.balanceKobo)&&(identical(other.pendingPayoutsKobo, _this.pendingPayoutsKobo) || other.pendingPayoutsKobo == _this.pendingPayoutsKobo)&&(identical(other.availableKobo, _this.availableKobo) || other.availableKobo == _this.availableKobo)&&(identical(other.deliveriesCompleted, _this.deliveriesCompleted) || other.deliveriesCompleted == _this.deliveriesCompleted)&&(identical(other.earnedLast7DaysKobo, _this.earnedLast7DaysKobo) || other.earnedLast7DaysKobo == _this.earnedLast7DaysKobo)&&(identical(other.cashHeldKobo, _this.cashHeldKobo) || other.cashHeldKobo == _this.cashHeldKobo)&&(identical(other.bank, _this.bank) || other.bank == _this.bank)&&const DeepCollectionEquality().equals(other.payouts, _this.payouts));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Earnings&&(identical(other.balanceKobo, _this.balanceKobo) || other.balanceKobo == _this.balanceKobo)&&(identical(other.pendingPayoutsKobo, _this.pendingPayoutsKobo) || other.pendingPayoutsKobo == _this.pendingPayoutsKobo)&&(identical(other.availableKobo, _this.availableKobo) || other.availableKobo == _this.availableKobo)&&(identical(other.deliveriesCompleted, _this.deliveriesCompleted) || other.deliveriesCompleted == _this.deliveriesCompleted)&&(identical(other.earnedLast7DaysKobo, _this.earnedLast7DaysKobo) || other.earnedLast7DaysKobo == _this.earnedLast7DaysKobo)&&(identical(other.bank, _this.bank) || other.bank == _this.bank)&&const DeepCollectionEquality().equals(other.payouts, _this.payouts));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as Earnings;
-  return Object.hash(runtimeType,_this.balanceKobo,_this.pendingPayoutsKobo,_this.availableKobo,_this.deliveriesCompleted,_this.earnedLast7DaysKobo,_this.cashHeldKobo,_this.bank,const DeepCollectionEquality().hash(_this.payouts));
+  return Object.hash(runtimeType,_this.balanceKobo,_this.pendingPayoutsKobo,_this.availableKobo,_this.deliveriesCompleted,_this.earnedLast7DaysKobo,_this.bank,const DeepCollectionEquality().hash(_this.payouts));
 }
 
 @override
 String toString() {
   final _this = this as Earnings;
-  return 'Earnings(balanceKobo: ${_this.balanceKobo}, pendingPayoutsKobo: ${_this.pendingPayoutsKobo}, availableKobo: ${_this.availableKobo}, deliveriesCompleted: ${_this.deliveriesCompleted}, earnedLast7DaysKobo: ${_this.earnedLast7DaysKobo}, cashHeldKobo: ${_this.cashHeldKobo}, bank: ${_this.bank}, payouts: ${_this.payouts})';
+  return 'Earnings(balanceKobo: ${_this.balanceKobo}, pendingPayoutsKobo: ${_this.pendingPayoutsKobo}, availableKobo: ${_this.availableKobo}, deliveriesCompleted: ${_this.deliveriesCompleted}, earnedLast7DaysKobo: ${_this.earnedLast7DaysKobo}, bank: ${_this.bank}, payouts: ${_this.payouts})';
 }
 
 
@@ -19193,7 +17420,7 @@ abstract mixin class $EarningsCopyWith<$Res>  {
   factory $EarningsCopyWith(Earnings value, $Res Function(Earnings) _then) = _$EarningsCopyWithImpl;
 @useResult
 $Res call({
- int balanceKobo, int pendingPayoutsKobo, int availableKobo, int deliveriesCompleted,@JsonKey(name: 'earned_last_7_days_kobo') int earnedLast7DaysKobo, int cashHeldKobo, RiderBank? bank, List<RiderPayout> payouts
+ int balanceKobo, int pendingPayoutsKobo, int availableKobo, int deliveriesCompleted,@JsonKey(name: 'earned_last_7_days_kobo') int earnedLast7DaysKobo, RiderBank? bank, List<RiderPayout> payouts
 });
 
 
@@ -19210,14 +17437,13 @@ class _$EarningsCopyWithImpl<$Res>
 
 /// Create a copy of Earnings
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? balanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? deliveriesCompleted = null,Object? earnedLast7DaysKobo = null,Object? cashHeldKobo = null,Object? bank = freezed,Object? payouts = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? balanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? deliveriesCompleted = null,Object? earnedLast7DaysKobo = null,Object? bank = freezed,Object? payouts = null,}) {
   return _then(Earnings(
 balanceKobo: null == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
 as int,pendingPayoutsKobo: null == pendingPayoutsKobo ? _self.pendingPayoutsKobo : pendingPayoutsKobo // ignore: cast_nullable_to_non_nullable
 as int,availableKobo: null == availableKobo ? _self.availableKobo : availableKobo // ignore: cast_nullable_to_non_nullable
 as int,deliveriesCompleted: null == deliveriesCompleted ? _self.deliveriesCompleted : deliveriesCompleted // ignore: cast_nullable_to_non_nullable
 as int,earnedLast7DaysKobo: null == earnedLast7DaysKobo ? _self.earnedLast7DaysKobo : earnedLast7DaysKobo // ignore: cast_nullable_to_non_nullable
-as int,cashHeldKobo: null == cashHeldKobo ? _self.cashHeldKobo : cashHeldKobo // ignore: cast_nullable_to_non_nullable
 as int,bank: freezed == bank ? _self.bank : bank // ignore: cast_nullable_to_non_nullable
 as RiderBank?,payouts: null == payouts ? _self.payouts : payouts // ignore: cast_nullable_to_non_nullable
 as List<RiderPayout>,
@@ -19317,10 +17543,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  int cashHeldKobo,  RiderBank? bank,  List<RiderPayout> payouts)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  RiderBank? bank,  List<RiderPayout> payouts)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Earnings() when $default != null:
-return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.cashHeldKobo,_that.bank,_that.payouts);case _:
+return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.bank,_that.payouts);case _:
   return orElse();
 
 }
@@ -19338,10 +17564,10 @@ return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  int cashHeldKobo,  RiderBank? bank,  List<RiderPayout> payouts)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  RiderBank? bank,  List<RiderPayout> payouts)  $default,) {final _that = this;
 switch (_that) {
 case _Earnings():
-return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.cashHeldKobo,_that.bank,_that.payouts);case _:
+return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.bank,_that.payouts);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -19358,10 +17584,10 @@ return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  int cashHeldKobo,  RiderBank? bank,  List<RiderPayout> payouts)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int balanceKobo,  int pendingPayoutsKobo,  int availableKobo,  int deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo')  int earnedLast7DaysKobo,  RiderBank? bank,  List<RiderPayout> payouts)?  $default,) {final _that = this;
 switch (_that) {
 case _Earnings() when $default != null:
-return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.cashHeldKobo,_that.bank,_that.payouts);case _:
+return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_that.deliveriesCompleted,_that.earnedLast7DaysKobo,_that.bank,_that.payouts);case _:
   return null;
 
 }
@@ -19373,7 +17599,7 @@ return $default(_that.balanceKobo,_that.pendingPayoutsKobo,_that.availableKobo,_
 @JsonSerializable()
 
 class _Earnings implements Earnings {
-  const _Earnings({required this.balanceKobo, required this.pendingPayoutsKobo, required this.availableKobo, required this.deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo') required this.earnedLast7DaysKobo, this.cashHeldKobo = 0, this.bank,  List<RiderPayout> payouts = const <RiderPayout>[]}): _payouts = payouts;
+  const _Earnings({required this.balanceKobo, required this.pendingPayoutsKobo, required this.availableKobo, required this.deliveriesCompleted, @JsonKey(name: 'earned_last_7_days_kobo') required this.earnedLast7DaysKobo, this.bank,  List<RiderPayout> payouts = const <RiderPayout>[]}): _payouts = payouts;
   factory _Earnings.fromJson(Map<String, dynamic> json) => _$EarningsFromJson(json);
 
 @override final  int balanceKobo;
@@ -19381,8 +17607,6 @@ class _Earnings implements Earnings {
 @override final  int availableKobo;
 @override final  int deliveriesCompleted;
 @override@JsonKey(name: 'earned_last_7_days_kobo') final  int earnedLast7DaysKobo;
-/// Cash collected at the door that the rider still has to hand in (netted off before withdrawals).
-@override@JsonKey() final  int cashHeldKobo;
 /// The account withdrawals are paid into; null until the rider has given one.
 @override final  RiderBank? bank;
 /// The latest withdrawals, newest first.
@@ -19408,18 +17632,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Earnings&&(identical(other.balanceKobo, balanceKobo) || other.balanceKobo == balanceKobo)&&(identical(other.pendingPayoutsKobo, pendingPayoutsKobo) || other.pendingPayoutsKobo == pendingPayoutsKobo)&&(identical(other.availableKobo, availableKobo) || other.availableKobo == availableKobo)&&(identical(other.deliveriesCompleted, deliveriesCompleted) || other.deliveriesCompleted == deliveriesCompleted)&&(identical(other.earnedLast7DaysKobo, earnedLast7DaysKobo) || other.earnedLast7DaysKobo == earnedLast7DaysKobo)&&(identical(other.cashHeldKobo, cashHeldKobo) || other.cashHeldKobo == cashHeldKobo)&&(identical(other.bank, bank) || other.bank == bank)&&const DeepCollectionEquality().equals(other.payouts, _payouts));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Earnings&&(identical(other.balanceKobo, balanceKobo) || other.balanceKobo == balanceKobo)&&(identical(other.pendingPayoutsKobo, pendingPayoutsKobo) || other.pendingPayoutsKobo == pendingPayoutsKobo)&&(identical(other.availableKobo, availableKobo) || other.availableKobo == availableKobo)&&(identical(other.deliveriesCompleted, deliveriesCompleted) || other.deliveriesCompleted == deliveriesCompleted)&&(identical(other.earnedLast7DaysKobo, earnedLast7DaysKobo) || other.earnedLast7DaysKobo == earnedLast7DaysKobo)&&(identical(other.bank, bank) || other.bank == bank)&&const DeepCollectionEquality().equals(other.payouts, _payouts));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,balanceKobo,pendingPayoutsKobo,availableKobo,deliveriesCompleted,earnedLast7DaysKobo,cashHeldKobo,bank,const DeepCollectionEquality().hash(_payouts));
+    return Object.hash(runtimeType,balanceKobo,pendingPayoutsKobo,availableKobo,deliveriesCompleted,earnedLast7DaysKobo,bank,const DeepCollectionEquality().hash(_payouts));
 }
 
 @override
 String toString() {
-    return 'Earnings(balanceKobo: $balanceKobo, pendingPayoutsKobo: $pendingPayoutsKobo, availableKobo: $availableKobo, deliveriesCompleted: $deliveriesCompleted, earnedLast7DaysKobo: $earnedLast7DaysKobo, cashHeldKobo: $cashHeldKobo, bank: $bank, payouts: $payouts)';
+    return 'Earnings(balanceKobo: $balanceKobo, pendingPayoutsKobo: $pendingPayoutsKobo, availableKobo: $availableKobo, deliveriesCompleted: $deliveriesCompleted, earnedLast7DaysKobo: $earnedLast7DaysKobo, bank: $bank, payouts: $payouts)';
 }
 
 
@@ -19430,7 +17654,7 @@ abstract mixin class _$EarningsCopyWith<$Res> implements $EarningsCopyWith<$Res>
   factory _$EarningsCopyWith(_Earnings value, $Res Function(_Earnings) _then) = __$EarningsCopyWithImpl;
 @override @useResult
 $Res call({
- int balanceKobo, int pendingPayoutsKobo, int availableKobo, int deliveriesCompleted,@JsonKey(name: 'earned_last_7_days_kobo') int earnedLast7DaysKobo, int cashHeldKobo, RiderBank? bank, List<RiderPayout> payouts
+ int balanceKobo, int pendingPayoutsKobo, int availableKobo, int deliveriesCompleted,@JsonKey(name: 'earned_last_7_days_kobo') int earnedLast7DaysKobo, RiderBank? bank, List<RiderPayout> payouts
 });
 
 
@@ -19447,14 +17671,13 @@ class __$EarningsCopyWithImpl<$Res>
 
 /// Create a copy of Earnings
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? balanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? deliveriesCompleted = null,Object? earnedLast7DaysKobo = null,Object? cashHeldKobo = null,Object? bank = freezed,Object? payouts = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? balanceKobo = null,Object? pendingPayoutsKobo = null,Object? availableKobo = null,Object? deliveriesCompleted = null,Object? earnedLast7DaysKobo = null,Object? bank = freezed,Object? payouts = null,}) {
   return _then(_Earnings(
 balanceKobo: null == balanceKobo ? _self.balanceKobo : balanceKobo // ignore: cast_nullable_to_non_nullable
 as int,pendingPayoutsKobo: null == pendingPayoutsKobo ? _self.pendingPayoutsKobo : pendingPayoutsKobo // ignore: cast_nullable_to_non_nullable
 as int,availableKobo: null == availableKobo ? _self.availableKobo : availableKobo // ignore: cast_nullable_to_non_nullable
 as int,deliveriesCompleted: null == deliveriesCompleted ? _self.deliveriesCompleted : deliveriesCompleted // ignore: cast_nullable_to_non_nullable
 as int,earnedLast7DaysKobo: null == earnedLast7DaysKobo ? _self.earnedLast7DaysKobo : earnedLast7DaysKobo // ignore: cast_nullable_to_non_nullable
-as int,cashHeldKobo: null == cashHeldKobo ? _self.cashHeldKobo : cashHeldKobo // ignore: cast_nullable_to_non_nullable
 as int,bank: freezed == bank ? _self.bank : bank // ignore: cast_nullable_to_non_nullable
 as RiderBank?,payouts: null == payouts ? _self._payouts : payouts // ignore: cast_nullable_to_non_nullable
 as List<RiderPayout>,
@@ -22363,8 +20586,7 @@ $GeoPointCopyWith<$Res> get location {
 /// @nodoc
 mixin _$ParcelDetails {
 
- ParcelStop get pickup; ParcelStop get dropoff; String get size; String get category; String get description; String get city;/// Cash the rider collects from the recipient for the sender (vendor cash on delivery).
- int? get codAmountKobo;
+ ParcelStop get pickup; ParcelStop get dropoff; String get size; String get category; String get description; String get city;
 /// Create a copy of ParcelDetails
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -22378,20 +20600,20 @@ $ParcelDetailsCopyWith<ParcelDetails> get copyWith => _$ParcelDetailsCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as ParcelDetails;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ParcelDetails&&(identical(other.pickup, _this.pickup) || other.pickup == _this.pickup)&&(identical(other.dropoff, _this.dropoff) || other.dropoff == _this.dropoff)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.city, _this.city) || other.city == _this.city)&&(identical(other.codAmountKobo, _this.codAmountKobo) || other.codAmountKobo == _this.codAmountKobo));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ParcelDetails&&(identical(other.pickup, _this.pickup) || other.pickup == _this.pickup)&&(identical(other.dropoff, _this.dropoff) || other.dropoff == _this.dropoff)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.city, _this.city) || other.city == _this.city));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as ParcelDetails;
-  return Object.hash(runtimeType,_this.pickup,_this.dropoff,_this.size,_this.category,_this.description,_this.city,_this.codAmountKobo);
+  return Object.hash(runtimeType,_this.pickup,_this.dropoff,_this.size,_this.category,_this.description,_this.city);
 }
 
 @override
 String toString() {
   final _this = this as ParcelDetails;
-  return 'ParcelDetails(pickup: ${_this.pickup}, dropoff: ${_this.dropoff}, size: ${_this.size}, category: ${_this.category}, description: ${_this.description}, city: ${_this.city}, codAmountKobo: ${_this.codAmountKobo})';
+  return 'ParcelDetails(pickup: ${_this.pickup}, dropoff: ${_this.dropoff}, size: ${_this.size}, category: ${_this.category}, description: ${_this.description}, city: ${_this.city})';
 }
 
 
@@ -22402,7 +20624,7 @@ abstract mixin class $ParcelDetailsCopyWith<$Res>  {
   factory $ParcelDetailsCopyWith(ParcelDetails value, $Res Function(ParcelDetails) _then) = _$ParcelDetailsCopyWithImpl;
 @useResult
 $Res call({
- ParcelStop pickup, ParcelStop dropoff, String size, String category, String description, String city, int? codAmountKobo
+ ParcelStop pickup, ParcelStop dropoff, String size, String category, String description, String city
 });
 
 
@@ -22419,7 +20641,7 @@ class _$ParcelDetailsCopyWithImpl<$Res>
 
 /// Create a copy of ParcelDetails
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? pickup = null,Object? dropoff = null,Object? size = null,Object? category = null,Object? description = null,Object? city = null,Object? codAmountKobo = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? pickup = null,Object? dropoff = null,Object? size = null,Object? category = null,Object? description = null,Object? city = null,}) {
   return _then(ParcelDetails(
 pickup: null == pickup ? _self.pickup : pickup // ignore: cast_nullable_to_non_nullable
 as ParcelStop,dropoff: null == dropoff ? _self.dropoff : dropoff // ignore: cast_nullable_to_non_nullable
@@ -22427,8 +20649,7 @@ as ParcelStop,size: null == size ? _self.size : size // ignore: cast_nullable_to
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
 as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String,city: null == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
-as String,codAmountKobo: freezed == codAmountKobo ? _self.codAmountKobo : codAmountKobo // ignore: cast_nullable_to_non_nullable
-as int?,
+as String,
   ));
 }
 /// Create a copy of ParcelDetails
@@ -22531,10 +20752,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city,  int? codAmountKobo)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ParcelDetails() when $default != null:
-return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city,_that.codAmountKobo);case _:
+return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city);case _:
   return orElse();
 
 }
@@ -22552,10 +20773,10 @@ return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.descr
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city,  int? codAmountKobo)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city)  $default,) {final _that = this;
 switch (_that) {
 case _ParcelDetails():
-return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city,_that.codAmountKobo);case _:
+return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -22572,10 +20793,10 @@ return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.descr
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city,  int? codAmountKobo)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( ParcelStop pickup,  ParcelStop dropoff,  String size,  String category,  String description,  String city)?  $default,) {final _that = this;
 switch (_that) {
 case _ParcelDetails() when $default != null:
-return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city,_that.codAmountKobo);case _:
+return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.description,_that.city);case _:
   return null;
 
 }
@@ -22587,7 +20808,7 @@ return $default(_that.pickup,_that.dropoff,_that.size,_that.category,_that.descr
 @JsonSerializable()
 
 class _ParcelDetails implements ParcelDetails {
-  const _ParcelDetails({required this.pickup, required this.dropoff, this.size = 'small', this.category = 'other', this.description = '', this.city = 'lagos', this.codAmountKobo});
+  const _ParcelDetails({required this.pickup, required this.dropoff, this.size = 'small', this.category = 'other', this.description = '', this.city = 'lagos'});
   factory _ParcelDetails.fromJson(Map<String, dynamic> json) => _$ParcelDetailsFromJson(json);
 
 @override final  ParcelStop pickup;
@@ -22596,8 +20817,6 @@ class _ParcelDetails implements ParcelDetails {
 @override@JsonKey() final  String category;
 @override@JsonKey() final  String description;
 @override@JsonKey() final  String city;
-/// Cash the rider collects from the recipient for the sender (vendor cash on delivery).
-@override final  int? codAmountKobo;
 
 /// Create a copy of ParcelDetails
 /// with the given fields replaced by the non-null parameter values.
@@ -22612,18 +20831,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ParcelDetails&&(identical(other.pickup, pickup) || other.pickup == pickup)&&(identical(other.dropoff, dropoff) || other.dropoff == dropoff)&&(identical(other.size, size) || other.size == size)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.city, city) || other.city == city)&&(identical(other.codAmountKobo, codAmountKobo) || other.codAmountKobo == codAmountKobo));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ParcelDetails&&(identical(other.pickup, pickup) || other.pickup == pickup)&&(identical(other.dropoff, dropoff) || other.dropoff == dropoff)&&(identical(other.size, size) || other.size == size)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.city, city) || other.city == city));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,pickup,dropoff,size,category,description,city,codAmountKobo);
+    return Object.hash(runtimeType,pickup,dropoff,size,category,description,city);
 }
 
 @override
 String toString() {
-    return 'ParcelDetails(pickup: $pickup, dropoff: $dropoff, size: $size, category: $category, description: $description, city: $city, codAmountKobo: $codAmountKobo)';
+    return 'ParcelDetails(pickup: $pickup, dropoff: $dropoff, size: $size, category: $category, description: $description, city: $city)';
 }
 
 
@@ -22634,7 +20853,7 @@ abstract mixin class _$ParcelDetailsCopyWith<$Res> implements $ParcelDetailsCopy
   factory _$ParcelDetailsCopyWith(_ParcelDetails value, $Res Function(_ParcelDetails) _then) = __$ParcelDetailsCopyWithImpl;
 @override @useResult
 $Res call({
- ParcelStop pickup, ParcelStop dropoff, String size, String category, String description, String city, int? codAmountKobo
+ ParcelStop pickup, ParcelStop dropoff, String size, String category, String description, String city
 });
 
 
@@ -22651,7 +20870,7 @@ class __$ParcelDetailsCopyWithImpl<$Res>
 
 /// Create a copy of ParcelDetails
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? pickup = null,Object? dropoff = null,Object? size = null,Object? category = null,Object? description = null,Object? city = null,Object? codAmountKobo = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? pickup = null,Object? dropoff = null,Object? size = null,Object? category = null,Object? description = null,Object? city = null,}) {
   return _then(_ParcelDetails(
 pickup: null == pickup ? _self.pickup : pickup // ignore: cast_nullable_to_non_nullable
 as ParcelStop,dropoff: null == dropoff ? _self.dropoff : dropoff // ignore: cast_nullable_to_non_nullable
@@ -22659,8 +20878,7 @@ as ParcelStop,size: null == size ? _self.size : size // ignore: cast_nullable_to
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
 as String,description: null == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
 as String,city: null == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
-as String,codAmountKobo: freezed == codAmountKobo ? _self.codAmountKobo : codAmountKobo // ignore: cast_nullable_to_non_nullable
-as int?,
+as String,
   ));
 }
 

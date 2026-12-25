@@ -96,9 +96,6 @@ export default function ConfigPage() {
           <Naira key={size} label={`Extra for the rider, ${size} (₦)`} kobo={cfg.parcel.rider_bonus_by_size_kobo[size]}
             onChange={(v) => setParcel({ rider_bonus_by_size_kobo: { ...cfg.parcel.rider_bonus_by_size_kobo, [size]: v } })} />
         ))}
-        <Percent label="Cash collection fee (%)" bps={cfg.parcel.cod_fee_bps} onChange={(v) => setParcel({ cod_fee_bps: v })} />
-        <Naira label="Lowest cash collection fee (₦)" kobo={cfg.parcel.cod_fee_min_kobo} onChange={(v) => setParcel({ cod_fee_min_kobo: v })} />
-        <Naira label="Most cash per package (₦)" kobo={cfg.parcel.cod_max_kobo} onChange={(v) => setParcel({ cod_max_kobo: v })} />
       </PriceCard>
       <Card className="space-y-2 p-5">
         <h2 className="font-semibold">Delivery zones</h2>

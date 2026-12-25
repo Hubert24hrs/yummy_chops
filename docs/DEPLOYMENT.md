@@ -88,7 +88,8 @@ bounds, the Cloud SQL connector, Secret Manager bindings and the five Cloud Run 
 
 Run the follow-up commands printed by the bootstrap script: Cloud Run invoker for `gudmeal-tasks`, the
 Pub/Sub push subscription to `/internal/events` (with dead-letter topic) and Cloud Scheduler jobs for
-`relay-outbox`, `reconcile-payments`, `sweep` and `renew-plus` (daily, Yummy Chops Plus wallet renewals). Then set the Paystack webhook URL to
+`relay-outbox`, `reconcile-payments`, `sweep` and `renew-plus` (daily: reminds Plus members before their membership
+ends). Then set the Paystack webhook URL to
 `https://<api-url>/v1/webhooks/paystack` and (optionally) restrict by Paystack's source IPs via
 `PAYSTACK_WEBHOOK_IP_ALLOWLIST`.
 
@@ -111,16 +112,15 @@ rehearses the first shop, the first rider, the first order and the first payout 
 2. **Prices and rewards:** check them in the Command Centre → Config and Growth, and publish the owner's numbers.
 3. **Shops** apply at https://yummy247.com/partner-with-us; the team approves them (Applications), and each shop enters
    its menu in the partner dashboard, by hand or from the spreadsheet template (ADR-0034), then opens for orders.
-4. **Riders** sign up in the rider app, complete the KYC, and are approved under Rider KYC (ADR-0027). They add the bank
-   account their withdrawals go to under Earnings.
+4. **Riders** sign up in the rider app, send a photo of one valid ID card, and are approved under Rider KYC (ADR-0039).
+   They add the bank account their withdrawals go to under Earnings.
 5. **Support contacts:** the variables `SUPPORT_PHONE`, `SUPPORT_WHATSAPP` and `SUPPORT_HOURS` (section 3), then deploy;
    until then the phone and WhatsApp show as "coming soon".
 6. **Policies:** `apps/web/src/lib/legal.ts` holds what only the owner can give or decide. The terms, refund and delivery
    pages show their full text once every point is filled in and approved.
 7. **Hubs and carriers** for interstate waybills: `PUT /v1/admin/config/logistics` (no page for this yet).
-8. **What waits for a licence:** pharmacies and wallet top-ups start closed ([ADR-0036](adr/0036-switches-and-audit-rules.md)).
-   Open each in the Command Centre → Config once the owner has the Pharmacy Council's licence, or the lawyer's answer on
-   the Central Bank's rules.
+8. **What waits for a licence:** pharmacies start closed ([ADR-0036](adr/0036-switches-and-audit-rules.md)). Open them in
+   the Command Centre → Config once the owner has the Pharmacy Council's licence.
 
 ## 4a. Yummy on WhatsApp (optional; paid Meta service)
 
@@ -319,6 +319,10 @@ so they cannot use the production API (which enforces App Check) until they do (
 (`gudmeal-api`, `gudmeal-agents`, `gudmeal-web`, `gudmeal-partner`, `gudmeal-admin`). Database migrations are
 forward-only in production; ship a new migration to revert schema changes.
 
+Back to an API from before migration 0007 (ADR-0038): that version does not know refunds that wait for the customer's bank
+details. After moving the traffic, run `UPDATE refund_records SET status = 'processing' WHERE status = 'needs_attention'`
+on the database; finance can settle them there as before.
+
 ## 8. The online test server (`yummy-chops-dev`, ADR-0026)
 
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
@@ -340,7 +344,13 @@ gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy
 ```
 
 (the same for `gudmeal-agents`; run `alembic upgrade head` first when `services/api/migrations` changed). Roll back
-with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100`.
+with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100` (section 7 says what else
+belongs to it).
+
+**The release that removes the wallet and pay on delivery (ADR-0038)** cannot finish what was begun in cash: riders are no
+longer told to collect any. On the old server first: Config page, "Most cash per package" 0 and "Pay on delivery" off; wait
+half an hour, so that unpaid orders expire; then finish or cancel every open order that is paid in cash or from a wallet,
+and every package with cash to collect. Move the traffic when there are none, no rider holds cash and no seller is owed money.
 
 The apps get their notifications through two Google services that also have to be on in the project (they are, seen on
 25 December): `gcloud services list --enabled --project yummy-chops-dev` shows `fcmregistrations.googleapis.com` and

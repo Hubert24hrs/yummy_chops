@@ -56,7 +56,7 @@ export function DeleteAccount() {
             <li>You will be signed out, and you cannot sign in to this account again.</li>
           </ul>
           <p className="text-muted">
-            Orders still on the way, or money in your wallet, must be settled first.{" "}
+            Orders still on the way must be finished first.{" "}
             <Link href="/delete-account" className="font-semibold text-primary">More about deleting your account</Link>
           </p>
           {error && <p role="alert" className="text-danger">{error}</p>}

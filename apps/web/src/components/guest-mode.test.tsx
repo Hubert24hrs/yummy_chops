@@ -35,7 +35,6 @@ const api = {
     deleteAddress: vi.fn(async () => undefined),
     updateProfile: vi.fn(),
   },
-  wallet: { get: vi.fn(async () => ({ enabled: true, balance_kobo: 0 })) },
   places: { reverse: vi.fn(async () => lookup) },
   whatsapp: { status: vi.fn(async () => ({ enabled: false, linked: false })) },
   orders: { list: vi.fn(async () => []), summary: vi.fn(async () => ({ completed_count: 0 })) },

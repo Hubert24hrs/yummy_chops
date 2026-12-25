@@ -12,7 +12,6 @@ import 'package:gud_meal_customer/features/plus/plus_screen.dart';
 import 'package:gud_meal_customer/features/rewards/rewards_screen.dart';
 import 'package:gud_meal_customer/features/security/app_lock.dart';
 import 'package:gud_meal_customer/features/support/support_screen.dart';
-import 'package:gud_meal_customer/features/wallet/wallet_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -139,13 +138,13 @@ void main() {
     expect(find.byType(OrderScreen), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
 
-    await go(tester, '/wallet');
+    await go(tester, '/plus');
     await tap(tester, _ready);
     expect(find.byType(OrderScreen), findsOneWidget);
     await tap(tester, _ready); // already there
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(WalletScreen), findsOneWidget);
+    expect(find.byType(PlusScreen), findsOneWidget);
     await close(tester);
   });
 
@@ -207,7 +206,6 @@ void main() {
     await open(tester);
     for (final (kind, data, page) in [
       (NoticeKind.groupOrder, {'group_order_id': 'g1'}, GroupScreen),
-      (NoticeKind.wallet, <String, String>{}, WalletScreen),
       (NoticeKind.plus, <String, String>{}, PlusScreen),
       (NoticeKind.rewards, <String, String>{}, RewardsScreen),
       (NoticeKind.support, {'ticket_id': 't1'}, SupportScreen),

@@ -4,8 +4,6 @@
       { "fieldPath": "customer_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "orders", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "vertical", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
-    { "collectionGroup": "memberships", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "auto_renew", "order": "ASCENDING" }, { "fieldPath": "paid_through", "order": "ASCENDING" } ] },
     { "collectionGroup": "orders", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "restaurant_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "orders", "queryScope": "COLLECTION", "fields": [

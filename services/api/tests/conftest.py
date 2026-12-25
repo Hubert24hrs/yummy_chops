@@ -65,6 +65,16 @@ def idem() -> dict[str, str]:
     return {"Idempotency-Key": f"test-{uuid.uuid4().hex}"}
 
 
+async def join_plus(client: httpx.AsyncClient, who: str = "customer") -> str:
+    """Join Yummy Chops Plus, or renew it, and pay for it. Returns the payment's reference."""
+    r = await client.post("/v1/plus/subscribe", json={}, headers={**auth(who), **idem()})
+    assert r.status_code == 201, r.text
+    ref = r.json()["payment"]["reference"]
+    paid = await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+    assert paid.status_code == 303, paid.text
+    return ref
+
+
 async def make_container(
     database_url: str = "sqlite+aiosqlite:///:memory:",
     db: Database | None = None,

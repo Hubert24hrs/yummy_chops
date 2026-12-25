@@ -10,6 +10,8 @@ from typing import Any, Literal, Protocol
 from ..errors import PaymentProviderError
 
 VerifyStatus = Literal["success", "failed", "abandoned", "pending", "reversed", "unknown"]
+# needs_attention: the provider cannot go on without the customer's bank details
+RefundStatus = Literal["pending", "processing", "processed", "failed", "needs_attention"]
 
 
 class ProviderOutcomeUnknown(PaymentProviderError):
@@ -50,14 +52,15 @@ class VerifyResult:
 @dataclass(frozen=True)
 class RefundResult:
     provider_refund_id: str | None
-    status: Literal["pending", "processing", "processed", "failed"]
+    status: RefundStatus
     raw: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class WebhookEvent:
     provider: str
-    event_type: str  # normalised: charge.success | charge.failed | refund.processed | refund.failed | other
+    # normalised: charge.success | charge.failed | refund.processed | refund.failed | refund.needs_attention | other
+    event_type: str
     dedupe_key: str
     reference: str | None
     raw_event: str

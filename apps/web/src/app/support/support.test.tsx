@@ -46,11 +46,11 @@ describe("a signed-in customer", () => {
   it("sees their tickets with the team's answer", async () => {
     const base = { order_id: null, category: "missing_item", created_at: "2026-12-24T10:00:00Z", updated_at: "2026-12-24T11:00:00Z" };
     tickets = [
-      { ...base, id: "t1", description: "The plantain was missing", status: "resolved", resolution: "Sorry! We have refunded ₦800 to your wallet." },
+      { ...base, id: "t1", description: "The plantain was missing", status: "resolved", resolution: "Sorry! We have refunded ₦800 to your card." },
       { ...base, id: "t2", description: "Nobody came", status: "open", resolution: null },
     ];
     show();
-    expect(await screen.findByText("Sorry! We have refunded ₦800 to your wallet.")).toBeTruthy();
+    expect(await screen.findByText("Sorry! We have refunded ₦800 to your card.")).toBeTruthy();
     expect(screen.getByText("Resolved")).toBeTruthy();
     expect(screen.getByText("Waiting for our team")).toBeTruthy();
   });

@@ -79,7 +79,6 @@ describe("service bubbles", () => {
 describe("Yummy navigation and store labels", () => {
   it("maps open_screen cards to website routes", () => {
     expect(routeForScreen("parcel")).toBe("/send");
-    expect(routeForScreen("wallet")).toBe("/wallet");
     expect(routeForScreen("food", { category: "local" })).toBe("/food?category=local");
     expect(routeForScreen("beauty", { category: "makeup" })).toBe("/beauty?category=makeup");
     expect(routeForScreen("grocery")).toBe("/groceries");

@@ -106,7 +106,7 @@ describe("payment return page", () => {
     auth.user = { uid: "cust-1" };
     verify.mockResolvedValue({ status: "succeeded", order_id: null, purpose: "plus" });
     show();
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Welcome to Yummy Chops Plus" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "You're a Yummy Chops Plus member" })).toBeTruthy());
     expect(replace).not.toHaveBeenCalled();
     cleanup();
 

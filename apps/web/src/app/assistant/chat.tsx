@@ -249,7 +249,7 @@ function boldParts(text: string): ReactNode[] {
 const SCREENS: Record<string, string> = {
   home: "/", food: "/food", grocery: "/groceries", pharmacy: "/pharmacy", market: "/foodstuff", beauty: "/beauty", parcel: "/send",
   discover: "/discover", orders: "/orders",
-  support: "/support", profile: "/account", wallet: "/wallet", waybill: "/send?mode=interstate",
+  support: "/support", profile: "/account", waybill: "/send?mode=interstate",
   plus: "/plus", rewards: "/rewards", group: "/group",
 };
 
@@ -284,18 +284,6 @@ function CardView({ card }: { card: ChatCard }) {
     const href = routeForScreen(String(card.screen), (card.params as Record<string, string>) ?? {});
     if (!href) return null;
     return <Link href={href} className="inline-flex rounded-full bg-primary-soft px-4 py-2 text-xs font-bold text-primary-strong">{String(card.label)} →</Link>;
-  }
-  if (card.type === "wallet") {
-    const recent = (card.recent as { what: string; amount: string }[]) ?? [];
-    return (
-      <Link href="/wallet" className="block rounded-md bg-gradient-to-b from-[#F25C22] to-primary p-3 text-white">
-        <p className="text-xs font-semibold">Yummy Chops wallet</p>
-        <p className="text-2xl font-black">{String(card.balance)}</p>
-        {recent.slice(0, 3).map((t, i) => <p key={i} className="text-xs">{t.what}: {t.amount}</p>)}
-        {card.cash_on_delivery_balance ? <p className="text-xs">Cash on delivery: {String(card.cash_on_delivery_balance)}</p> : null}
-        <p className="mt-1 text-xs font-bold underline">Open wallet</p>
-      </Link>
-    );
   }
   if (card.type === "plus") {
     const benefits = (card.benefits as string[]) ?? [];
@@ -356,19 +344,6 @@ function CardView({ card }: { card: ChatCard }) {
         {history.length > 0 && <p className="text-muted">{history.join(" → ")}</p>}
         <Link href={`/track/${String(card.tracking_code)}`} className="font-bold text-primary underline">Open tracking</Link>
       </div>
-    );
-  }
-  if (card.type === "payment_options") {
-    const methods = (card.methods as { method: string; available: boolean; why_not?: string }[]) ?? [];
-    return (
-      <ul className="space-y-1 rounded-md border border-border bg-background p-3 text-xs">
-        {methods.map((m) => (
-          <li key={m.method} className={cn("flex gap-2", !m.available && "text-muted")}>
-            <span aria-hidden="true">{m.available ? "✓" : "✗"}</span>
-            <span><strong>{m.method}</strong>{m.why_not ? ` · ${m.why_not}` : ""}</span>
-          </li>
-        ))}
-      </ul>
     );
   }
   if (card.type === "order_totals") {

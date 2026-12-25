@@ -15,7 +15,7 @@ It runs on this computer, for phones on the same Wi-Fi.
 
 ## Pay on the phone
 
-1. Order as usual and choose **Card, bank transfer or USSD**. Wallet top-ups and Plus use the same page.
+1. Order as usual and pay: every order is paid on this page (card, bank transfer or USSD), and so is Plus.
 2. Paystack's page opens with a **TEST** label. Under **Card**, pick an option and press **Pay**:
    - **Success**: the payment goes through.
    - **Bank Authentication**: Paystack first asks you to confirm with your bank. Press **Authenticate** and
@@ -34,7 +34,6 @@ All of these used real Paystack test-mode transactions, and Paystack's own recor
 |---|---|
 | Food order, ₦17,720 by test card | Paid, accepted and packed by the shop, delivered with the customer's code, completed; rider earnings recorded |
 | Declined card, then **Retry** with Success | Marked failed and left unpaid; the retry on the same page paid the order |
-| Wallet top-up, ₦5,000 | The wallet went up by exactly ₦5,000 |
 | Plus, ₦1,500 | The customer became a Plus member |
 | Package Delivery, ₦2,150 by test card | Paid, collected and delivered by the rider, completed |
 | Partial refund, ₦2,000 back to the card | Accepted by Paystack ("pending" there); "processing" in Yummy Chops (see below) |
@@ -53,8 +52,7 @@ and the **Transfer**, **Bank** and **USSD** tabs. Try those on the phone.
 
 - **Paystack's webhooks can't reach a laptop.** Payments still work, because the app and the return page ask
   Paystack directly. But a refund back to a card stays "processing" in Yummy Chops even after Paystack completes
-  it. The online test server receives the webhooks. Customers who switched on instant refunds to their wallet
-  get their refunds at once.
+  it. The online test server receives the webhooks.
 - **The automatic end-to-end check** (`services/api/scripts/e2e_local.py`) approves card payments on the pretend
   page, so run it against `phone-test`, not `phone-test-paystack`.
 - **Demo accounts end in `@yummychops.test`**, an address Paystack refuses. For these, and for customers without

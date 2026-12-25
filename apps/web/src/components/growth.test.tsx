@@ -65,11 +65,12 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     cleanup();
     render(<PlusSummary data={{
       plan, member: true,
-      membership: { status: "active", member_since: "2026-11-01", paid_through: "2026-12-15", paid_through_text: "Tue 15 Dec 2026", days_left: 29, auto_renew: true, can_renew: false, periods: 2, savings_kobo: 245_000 },
+      membership: { status: "active", member_since: "2026-11-01", paid_through: "2026-12-15", paid_through_text: "Tue 15 Dec 2026", days_left: 29, can_renew: false, periods: 2, savings_kobo: 245_000 },
     }} />);
     expect(screen.getByText(/until Tue 15 Dec 2026/)).toBeTruthy();
     expect(screen.getByText("₦2,450")).toBeTruthy();
-    expect(screen.getByText(/renews from your wallet/)).toBeTruthy();
+    expect(screen.getByText("29 days left · we remind you before it ends")).toBeTruthy();
+    expect(screen.getByText("VAT included · renews only when you pay again")).toBeTruthy();
   });
 
   it("offers voucher steps for the points you have, shows vouchers and the referral code", () => {

@@ -23,15 +23,13 @@ SERVICE_NAMES = {
 }
 #: Payment states in which money has been taken for the order (a refund later does not unmake the receipt).
 PAID_STATES = frozenset({"paid", "partially_refunded", "refunded"})
-PAID_WITH = {"wallet": "Yummy Chops wallet", "cash": "Cash on delivery"}
-PAID_ONLINE = "Card, bank transfer or USSD"
+PAID_WITH = "Card, bank transfer or USSD"
 #: The receipt's rows for fees and taxes, in the order they are printed: (breakdown field, label, sign).
 CHARGE_ROWS: tuple[tuple[str, str, int], ...] = (
     ("subtotal_kobo", "Subtotal", 1),
     ("delivery_fee_kobo", "Delivery fee", 1),
     ("linehaul_fee_kobo", "Transport between cities", 1),
     ("pickup_fee_kobo", "Pickup from your address", 1),
-    ("cod_fee_kobo", "Cash-on-delivery fee", 1),
     ("service_fee_kobo", "Service fee", 1),
     ("small_order_fee_kobo", "Small order fee", 1),
     ("vat_kobo", "VAT", 1),
@@ -92,14 +90,11 @@ def _word(value: object) -> str:
 def _summary(order: Order) -> list[str]:
     if order.parcel is not None:
         p = order.parcel
-        out = [
+        return [
             f"From {p.pickup.area or p.pickup.line1} to {p.dropoff.area or p.dropoff.line1}",
             f"{_word(p.size).capitalize()} package: {_word(p.category)}",
             f"To {p.dropoff.name}",
         ]
-        if p.cod_amount_kobo:
-            out.append("The rider also collects the item price for the sender")
-        return out
     if order.waybill is not None:
         w = order.waybill
         out = [
@@ -151,7 +146,7 @@ def build_receipt(order: Order, now: datetime) -> Receipt:
         total_kobo=order.breakdown.total_kobo,
         savings_kobo=order.breakdown.plus_savings_kobo,
         refunded_kobo=order.refund_total_kobo,
-        paid_with=PAID_WITH.get(order.payment.provider or "", PAID_ONLINE),
+        paid_with=PAID_WITH,
         payment_reference=order.payment.reference,
         paid_at=order.payment.paid_at,
         ordered_at=order.created_at,

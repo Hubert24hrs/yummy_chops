@@ -157,7 +157,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
           ],
         ]),
         actions: [
-          IconButton(tooltip: 'Earnings', onPressed: () => context.push('/earnings'), icon: const Icon(Icons.account_balance_wallet_rounded)),
+          IconButton(tooltip: 'Earnings', onPressed: () => context.push('/earnings'), icon: const Icon(Icons.payments_rounded)),
           PopupMenuButton<Future<void> Function()>(
             tooltip: 'Your account',
             icon: const Icon(Icons.account_circle_rounded),
@@ -202,7 +202,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
                     child: ListTile(
                       leading: const Icon(Icons.two_wheeler_rounded),
                       title: const Text('This account is not a rider yet'),
-                      subtitle: const Text('Sign up as a rider, then complete your KYC.'),
+                      subtitle: const Text('Sign up as a rider, then send a photo of your ID card.'),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => context.push('/sign-up'),
                     ),
@@ -216,12 +216,6 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
           if (p != null) const NoticesOffCard(),
           const SizedBox(height: 12),
           _Stats(earnings: earnings.value, profile: p),
-          if ((earnings.value?.cashHeldKobo ?? 0) > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('You are holding ${formatNaira(earnings.value!.cashHeldKobo)} in cash to hand in.',
-                  style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w700)),
-            ),
           if (offerList.isNotEmpty) ...[
             const SizedBox(height: 20),
             _SectionTitle('New offers', count: offerList.length),
@@ -499,11 +493,11 @@ class _StatusCard extends StatelessWidget {
                 Text(online ? "You're online" : "You're offline",
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: foreground)),
                 Text(
-                  profile.status != 'active'
-                      ? 'Your account is ${profile.status}. Contact support.'
-                      : online
-                          ? 'You get delivery offers near you'
-                          : 'Go online to get delivery offers',
+                  switch (profile.status) {
+                    'active' => online ? 'You get delivery offers near you' : 'Go online to get delivery offers',
+                    'pending' => 'You can go online once we have checked your ID card',
+                    _ => 'Your account is ${profile.status}. Contact support.',
+                  },
                   style: TextStyle(color: foreground),
                 ),
               ]),
@@ -544,7 +538,7 @@ class _Stats extends StatelessWidget {
       Row(children: [
         tile(Icons.payments_rounded, e == null ? '…' : formatNaira(e.earnedLast7DaysKobo), 'Earned in 7 days'),
         const SizedBox(width: 10),
-        tile(Icons.account_balance_wallet_rounded, e == null ? '…' : formatNaira(e.availableKobo), 'Ready to withdraw'),
+        tile(Icons.account_balance_rounded, e == null ? '…' : formatNaira(e.availableKobo), 'Ready to withdraw'),
       ]),
       const SizedBox(height: 10),
       Row(children: [

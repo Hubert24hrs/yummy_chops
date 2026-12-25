@@ -243,20 +243,6 @@ def complete_sandbox(resp: dict) -> None:
         call("POST", f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success", expect=303)
 
 
-def balance(who: str) -> int:
-    w = call("GET", "/v1/wallet", who)
-    for key in ("balance_kobo", "available_kobo", "available_balance_kobo"):
-        if key in w:
-            return int(w[key])
-    raise Fail(f"no balance in wallet response: {list(w)}")
-
-
-def payment_options(order_id: str, who: str = "customer") -> list[str]:
-    r = call("GET", f"/v1/orders/{order_id}/payment-options", who)
-    options = r if isinstance(r, list) else next((v for v in r.values() if isinstance(v, list)), [])
-    return [o.get("provider") or o.get("id") for o in options if o.get("available", True)]
-
-
 def quote(who: str = "customer", *, restaurant_id: str = JJ, lines: list | None = None, **extra: Any) -> dict:
     body: dict[str, Any] = {
         "restaurant_id": restaurant_id,
@@ -335,7 +321,6 @@ def deliver(
     staff: str = "kitchen",
     owner: str = "owner",
     has_shop: bool = True,
-    cash: bool = False,
     probe_wrong_code: bool = False,
 ) -> tuple[dict, str]:
     """Shop accepts, the offered rider accepts, shop marks ready, rider picks up, travels and delivers with the
@@ -376,10 +361,7 @@ def deliver(
             expect=(400, 403, 409, 422),
         )
         check("a wrong delivery code is refused", True)
-    body: dict[str, Any] = {"code": code}
-    if cash:
-        body["cash_collected"] = True
-    call("POST", f"/v1/rider/deliveries/{order_id}/deliver", rider, body)
+    call("POST", f"/v1/rider/deliveries/{order_id}/deliver", rider, {"code": code})
     final = get_order(order_id, who)
     check(
         "delivered with the right code",
@@ -448,33 +430,17 @@ def ensure_accounts(beauty_shop: str | None = None) -> None:
         auth.set_custom_user_claims(uid, {"roles": roles, "restaurant_roles": shops})
 
 
-# Tiny placeholder files for the KYC uploads (a JPEG and a PDF header): the API checks the kind, not the picture.
-KYC_PHOTO = base64.b64encode(bytes([0xFF, 0xD8, 0xFF, 0xE0]) + bytes(64)).decode()
-KYC_FORM = base64.b64encode(b"%PDF-1.4" + bytes(64)).decode()
+# A tiny placeholder for the photo of an ID card (only a JPEG's header): the API checks the kind, not the picture.
+ID_PHOTO = base64.b64encode(bytes([0xFF, 0xD8, 0xFF, 0xE0]) + bytes(64)).decode()
 
 
-def complete_rider_kyc(who: str, name: str) -> None:
-    """What a new rider does in the rider app after signing up (docs/adr/0027-rider-kyc.md): details, NIN, two
-    guarantors, every photo, then Submit. Placeholder files stand in for the photos."""
+def send_id_card(who: str) -> dict:
+    """What a new rider does in the rider app after signing up (docs/adr/0039-riders-one-id-card.md): says which ID
+    card it is, takes a photo of it, then Submit. A placeholder stands in for the photo."""
     TOKENS.pop(who, None)  # a fresh sign-in token carries the rider role given at sign-up
-    guarantor = {"email": "", "address": "1 Admiralty Way, Lekki", "occupation": "Trader"}
-    call(
-        "PUT",
-        "/v1/rider/kyc",
-        who,
-        {
-            "permanent_address": "1 Admiralty Way, Lekki",
-            "nin": "12345678901",
-            "guarantors": [
-                {**guarantor, "name": f"{name} guarantor 1", "phone": "+2348030000001"},
-                {**guarantor, "name": f"{name} guarantor 2", "phone": "+2348030000002"},
-            ],
-        },
-    )
-    for kind in call("GET", "/v1/rider/kyc", who)["documents"]:
-        data = KYC_FORM if kind.endswith("_form") else KYC_PHOTO
-        call("POST", f"/v1/rider/kyc/documents/{kind}", who, {"data": data})
-    call("POST", "/v1/rider/kyc/submit", who)
+    call("PUT", "/v1/rider/kyc", who, {"id_type": "national_id"})
+    call("POST", "/v1/rider/kyc/documents/id_card", who, {"data": ID_PHOTO})
+    return call("POST", "/v1/rider/kyc/submit", who)
 
 
 def riders_online() -> None:
@@ -584,6 +550,16 @@ def food_delivery_card() -> None:
         "POST", "/v1/orders", "customer", {"quote_id": q["id"], "channel": "web"}, expect=201, idem=True
     )
     check("order created as a draft", order["status"] == "draft", order["status"])
+    for old in ("wallet", "cash"):  # an app from before ADR-0038 still offers them
+        r = call(
+            "POST",
+            f"/v1/orders/{order['id']}/checkout",
+            "customer",
+            {"provider": old},
+            idem=True,
+            expect=422,
+        )
+        check(f"paying by {old} is refused in plain words", "update the app" in r["error"]["message"], r)
     co = pay_by_card(order["id"])
     check("checkout charges the quoted total", co["amount_kobo"] == b["total_kobo"], co)
     o = get_order(order["id"])
@@ -612,14 +588,9 @@ def food_delivery_card() -> None:
 
 @flow
 def scheduled_order() -> None:
-    """Food for later: paid now, waits for its time, no pay on delivery; one that must start now goes at once"""
+    """Food for later: paid now, waits for its time; one that must start now goes at once"""
     noon_tomorrow = time.strftime("%Y-%m-%dT11:00:00Z", time.gmtime(time.time() + 86400))
     order, q = place(scheduled_for=noon_tomorrow)
-    opts = payment_options(order["id"])
-    check("orders for later are paid online", opts and "cash" not in opts, opts)
-    call(
-        "POST", f"/v1/orders/{order['id']}/checkout", "customer", {"provider": "cash"}, idem=True, expect=422
-    )
     pay_by_card(order["id"])
     o = get_order(order["id"])
     check(
@@ -780,92 +751,6 @@ def food_pickup() -> None:
     final = get_order(o["id"])
     check("handed over and completed", final["status"] in ("completed", "delivered"), final["status"])
     ledger_balanced()
-
-
-@flow
-def wallet_topup_pay_and_refund() -> None:
-    """Wallet: top up by card, pay an order from the wallet, cancel it and get the money back"""
-    before = balance("customer")
-    t = call("POST", "/v1/wallet/topups", "customer", {"amount_kobo": 2_000_000}, idem=True)
-    complete_sandbox(t)
-    topped = balance("customer")
-    check("a NGN 20,000 top-up lands in the wallet", topped == before + 2_000_000, (before, topped, t))
-    order, q = place()
-    opts = payment_options(order["id"])
-    check("wallet offered at checkout", "wallet" in opts, opts)
-    call("POST", f"/v1/orders/{order['id']}/checkout", "customer", {"provider": "wallet"}, idem=True)
-    o = get_order(order["id"])
-    check(
-        "paid from the wallet, sent to the kitchen",
-        o["payment"]["status"] == "paid" and o["status"] == "submitted_to_restaurant",
-        (o["status"], o.get("payment")),
-    )
-    paid = balance("customer")
-    check("wallet charged the order total", paid == topped - q["breakdown"]["total_kobo"], (topped, paid))
-    call("POST", f"/v1/orders/{order['id']}/cancel", "customer", {"reason": "E2E check: changed my mind"})
-    o = get_order(order["id"])
-    check(
-        "customer cancels before the kitchen accepts", o["status"] in ("cancelled", "refunded"), o["status"]
-    )
-    refunded = balance("customer")
-    check("the refund goes back to the wallet", refunded == topped, (topped, refunded))
-    ledger_balanced()
-
-
-@flow
-def pay_on_delivery_cash() -> None:
-    """Pay on delivery: the rider collects cash, finance records the rider's remittance"""
-    call(
-        "PUT",
-        "/v1/admin/customers/demo-customer-1/pay-on-delivery",
-        "admin",
-        {"blocked": False, "reason": "E2E check"},
-    )
-    riders_online()
-    order, q = place()
-    opts = payment_options(order["id"])
-    pod = next((p for p in opts if p and ("delivery" in p or "cash" in p)), None)
-    check("pay on delivery offered", pod, opts)
-    call("POST", f"/v1/orders/{order['id']}/checkout", "customer", {"provider": pod}, idem=True)
-    o = get_order(order["id"])
-    check(
-        "cash order goes to the kitchen",
-        o["status"] == "submitted_to_restaurant",
-        (o["status"], o.get("payment")),
-    )
-    _, rider = deliver(order["id"], cash=True)
-    uid = RIDERS[rider]
-    owed = rider_cash(uid)
-    check(
-        "rider now holds the cash", owed >= q["breakdown"]["total_kobo"], (owed, q["breakdown"]["total_kobo"])
-    )
-    call(
-        "POST",
-        f"/v1/admin/riders/{uid}/cash-remittances",
-        "finance",
-        {"amount_kobo": owed, "method": "bank_transfer", "reference": f"E2E-{uuid.uuid4().hex[:8]}"},
-        idem=True,
-    )
-    check("remittance clears the rider's cash", rider_cash(uid) == 0, rider_cash(uid))
-    ledger_balanced()
-
-
-def rider_cash(uid: str) -> int:
-    data = call("GET", "/v1/admin/cash", "finance")
-    rows = next((v for v in data.values() if isinstance(v, list)), []) if isinstance(data, dict) else data
-    for row in rows:
-        if uid in (row.get("uid"), row.get("rider_uid"), row.get("rider_id")):
-            for key in (
-                "cash_on_hand_kobo",
-                "cash_held_kobo",
-                "owed_kobo",
-                "outstanding_kobo",
-                "balance_kobo",
-            ):
-                if key in row:
-                    return int(row[key])
-            raise Fail(f"no cash field in {row}")
-    return 0
 
 
 @flow
@@ -1571,8 +1456,7 @@ def partner_tools() -> None:
     )
     for path in ("analytics", "settlements"):
         call("GET", f"/v1/partner/restaurants/{JJ}/{path}", "owner")
-    call("GET", "/v1/seller/balance", "owner")
-    check("analytics, settlements and balance load", True)
+    check("analytics and settlements load", True)
 
 
 @flow
@@ -1660,11 +1544,8 @@ def onboarding_applications() -> None:
             "city": "lagos",
         },
     )
-    complete_rider_kyc("applicant", "E2E Applicant")
-    check(
-        "the new rider completes their KYC",
-        call("GET", "/v1/rider/kyc", "applicant")["status"] == "submitted",
-    )
+    sent = send_id_card("applicant")
+    check("the new rider sends one ID card", sent["status"] == "submitted" and not sent["missing"], sent)
     shop_app = call(
         "POST",
         "/v1/applications/restaurant",
@@ -1719,7 +1600,7 @@ def onboarding_applications() -> None:
 
 @flow
 def payouts_and_settlements() -> None:
-    """Money out: rider cash-out, shop payout request, settlements generated"""
+    """Money out: rider cash-out, settlements generated"""
     earnings = call("GET", "/v1/rider/earnings", "rider1")
     available = next((v for k, v in earnings.items() if "available" in k and isinstance(v, int)), None)
     check("rider sees an available balance", available is not None, earnings)
@@ -1751,30 +1632,6 @@ def payouts_and_settlements() -> None:
             {"approve": True, "bank_reference": "E2E-BANK-1"},
         )
         check("finance pays the rider's cash-out", True)
-    bal = call("GET", "/v1/seller/balance", "owner")
-    shop_available = next((v for k, v in bal.items() if "available" in k and isinstance(v, int)), None)
-    check("shop sees its balance", shop_available is not None, bal)
-    if shop_available and shop_available >= 100_000:
-        sp = call(
-            "POST",
-            "/v1/seller/payouts",
-            "owner",
-            {
-                "amount_kobo": 100_000,
-                "bank_name": "Test Bank",
-                "account_number": "0000000000",
-                "account_name": "Jollof Junction",
-            },
-            idem=True,
-        )
-        spid = sp.get("id") or (sp.get("payout") or {}).get("id")
-        call(
-            "POST",
-            f"/v1/admin/seller-payouts/{spid}/decision",
-            "finance",
-            {"approve": True, "bank_reference": "E2E-BANK-2"},
-        )
-        check("finance pays the shop's payout", True)
     [week_ago, now, tonight] = [
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + s)) for s in (-7 * 86400, 0, 3600)
     ]
@@ -1815,7 +1672,7 @@ def admin_console() -> None:
             "config/logistics",
             "maps/status",
         ],
-        "finance": ["ledger", "cash", "settlements", "payouts", "seller-payouts"],
+        "finance": ["ledger", "settlements", "payouts", "carriers/balances"],
         "support": ["support/tickets", "emergencies"],
     }
     failures = []
@@ -1834,7 +1691,7 @@ def admin_console() -> None:
 
 @flow
 def open_or_closed() -> None:
-    """The Command Centre's switches: closing pharmacies and wallet top-ups works at once, and so does opening them"""
+    """The Command Centre's switch for pharmacies: closing them works at once, and so does opening them"""
 
     def switch(key: str, on: bool, **kw: Any) -> Any:
         return call("PUT", f"/v1/admin/flags/{key}", "admin", {"enabled": on}, **kw)
@@ -1842,14 +1699,13 @@ def open_or_closed() -> None:
     flags = call("GET", "/v1/admin/flags", "admin")
     check(
         "every switch does something",
-        set(flags) == {"pay_on_delivery", "wallet_topups", "pharmacies"},
+        set(flags) == {"pharmacies"},
         list(flags),
     )
     switch("ai_concierge", False, expect=404)
     call("PUT", "/v1/admin/flags/pharmacies", "support", {"enabled": False}, expect=403)
     try:
         switch("pharmacies", False)
-        switch("wallet_topups", False)
         listed = call("GET", "/v1/restaurants", params={"vertical": "pharmacy", "city": "lagos"})
         pharmacy = next(s for s in call("GET", "/v1/services") if s["id"] == "pharmacy")
         check(
@@ -1871,14 +1727,9 @@ def open_or_closed() -> None:
             expect=409,
         )
         check("nor can anything be ordered from one", "not open" in str(refused), refused)
-        topup = {"amount_kobo": 200_000}
-        call("POST", "/v1/wallet/topups", "customer", topup, expect=422, idem=True)
-        check("nobody can add money to a wallet", call("GET", "/v1/wallet", "customer")["topups"] is False)
     finally:
         switch("pharmacies", True)
-        switch("wallet_topups", True)
-    call("GET", "/v1/restaurants/p-carefirst")
-    check("both are open again", call("GET", "/v1/wallet", "customer")["topups"] is True)
+    check("they are open again", call("GET", "/v1/restaurants/p-carefirst"))
 
 
 @flow

@@ -10,10 +10,9 @@ from sqlalchemy import text
 from ...domain import places
 from ...domain.cities import CITIES
 from ...domain.geo import GeoPoint
-from ...domain.pricing import cod_fee_in_words, cod_limit, fees_in_words
+from ...domain.pricing import fees_in_words
 from ...errors import NotFound, ServiceUnavailable, ValidationFailed
 from ...services.catalog import RestaurantCard, RestaurantDetail
-from ...services.switches import PAY_ON_DELIVERY
 from ..deps import Ctr
 
 router = APIRouter(prefix="/v1", tags=["public"])
@@ -182,20 +181,6 @@ async def public_config(c: Ctr) -> dict[str, Any]:
         ],
         "features": switches,
         "payment_providers": sorted(c.providers),
-        "wallet": {
-            "enabled": c.settings.wallet_enabled,
-            "topups": await c.wallet.topups_open(),
-            **c.wallet.limits(),
-        },
-        "pay_on_delivery": {
-            "enabled": c.settings.pay_on_delivery_enabled and switches[PAY_ON_DELIVERY],
-            "max_order_kobo": min(c.settings.pay_on_delivery_max_kobo, c.settings.rider_cash_limit_kobo),
-        },
-        "cash_on_delivery": {
-            "max_kobo": cod_limit(cfg, c.settings.rider_cash_limit_kobo),
-            "fee_bps": cfg.parcel.cod_fee_bps,
-            "fee_text": cod_fee_in_words(cfg),
-        },
         "fees_text": fees_in_words(cfg),
         # True on a server filled with the invented demo shops (never staging or production): the website keeps them
         # out of search engines, and a Google Play build for customers refuses such a server.

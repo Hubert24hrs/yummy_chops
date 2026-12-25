@@ -219,24 +219,6 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
                         : 'Start trip to recipient',
                   ),
                 ),
-              if (o.collectCashKobo > 0)
-                Card(
-                  key: const ValueKey('collect-cash'),
-                  color: const Color(0xFFFFF4D6),
-                  margin: const EdgeInsets.only(top: 16),
-                  child: ListTile(
-                    leading: const Icon(Icons.payments_rounded),
-                    title: Text(
-                      'Collect ${formatNaira(o.collectCashKobo)} in cash',
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    subtitle: Text(
-                      parcel?.codAmountKobo != null && o.paymentMethod != 'cash'
-                          ? 'Cash on delivery for ${parcel!.pickup.name}: collect it from ${parcel.dropoff.name} before handing over the package.'
-                          : 'The customer pays on delivery. Collect the cash before handing over the order.',
-                    ),
-                  ),
-                ),
               if (o.hubHandover && (o.status == 'picked_up' || o.status == 'in_transit'))
                 const Card(
                   key: ValueKey('hub-handover'),
@@ -251,10 +233,7 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
                 DeliveryCodeForm(
                   controller: _code,
                   busy: _busy,
-                  cashToCollectKobo: o.collectCashKobo,
-                  onSubmit: (code) => _act(
-                    (api) => api.deliver(o.id, code, cashCollected: o.collectCashKobo > 0),
-                  ),
+                  onSubmit: (code) => _act((api) => api.deliver(o.id, code)),
                 ),
               if (_error != null) ProblemNote(_error!),
             ],
@@ -313,12 +292,6 @@ class _CustomerCard extends StatelessWidget {
             _Detail(icon: Icons.home_rounded, text: where),
             if (note.isNotEmpty) _Detail(icon: Icons.sticky_note_2_rounded, text: 'Note: $note'),
             if (phone.isNotEmpty) _Detail(icon: Icons.phone_rounded, text: phone),
-            _Detail(
-              icon: Icons.payments_rounded,
-              text: order.collectCashKobo > 0
-                  ? 'Pays ${formatNaira(order.collectCashKobo)} in cash on delivery'
-                  : 'Paid online: nothing to collect',
-            ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -417,40 +390,21 @@ class _ProblemNoteState extends State<ProblemNote> {
 }
 
 /// 4-digit code the customer reads out on arrival. Validated locally, verified by the API (5 attempts max).
-/// When there is cash to collect, the rider must also confirm they took it (the amount comes from the server).
-class DeliveryCodeForm extends StatefulWidget {
+class DeliveryCodeForm extends StatelessWidget {
   const DeliveryCodeForm({
     super.key,
     required this.controller,
     required this.onSubmit,
     this.busy = false,
-    this.cashToCollectKobo = 0,
     this.label = 'Complete delivery',
   });
   final TextEditingController controller;
   final ValueChanged<String> onSubmit;
   final bool busy;
-  final int cashToCollectKobo;
   final String label;
 
   @override
-  State<DeliveryCodeForm> createState() => _DeliveryCodeFormState();
-}
-
-class _DeliveryCodeFormState extends State<DeliveryCodeForm> {
-  bool _cashTaken = false;
-
-  @override
-  void didUpdateWidget(DeliveryCodeForm old) {
-    super.didUpdateWidget(old);
-    // The amount changed (an order joined or left the trip): the rider confirms the new amount again.
-    if (old.cashToCollectKobo != widget.cashToCollectKobo) _cashTaken = false;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final controller = widget.controller;
-    final needsCash = widget.cashToCollectKobo > 0;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: ValueListenableBuilder<TextEditingValue>(
@@ -474,20 +428,10 @@ class _DeliveryCodeFormState extends State<DeliveryCodeForm> {
                 counterText: '',
               ),
             ),
-            if (needsCash)
-              CheckboxListTile(
-                key: const ValueKey('cash-taken'),
-                contentPadding: EdgeInsets.zero,
-                value: _cashTaken,
-                onChanged: (v) => setState(() => _cashTaken = v ?? false),
-                title: Text('I collected ${formatNaira(widget.cashToCollectKobo)} in cash'),
-              ),
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: widget.busy || value.text.length != 4 || (needsCash && !_cashTaken)
-                  ? null
-                  : () => widget.onSubmit(value.text),
-              child: Text(widget.label),
+              onPressed: busy || value.text.length != 4 ? null : () => onSubmit(value.text),
+              child: Text(label),
             ),
           ],
         ),

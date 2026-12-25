@@ -60,31 +60,28 @@ The six services and their names are in [ADR-0025](adr/0025-six-services.md). Sh
 | `POST /v1/orders/{id}/receipt` | the order's customer | PRINT was pressed: keeps the receipt under "My receipts" and counts the copy (`print_count`) |
 | `GET /v1/receipts?limit=` | customer | The receipts the customer has printed, newest first |
 
-## Wallet, pay on delivery and cash on delivery (phase 2)
+## Paying ([ADR-0038](adr/0038-everything-paid-in-the-app.md))
 
-| Method & path | Who | Purpose |
-|---|---|---|
-| `GET /v1/wallet` · `GET /v1/wallet/transactions` | customer | Balance, limits, refund setting, statement, seller COD summary |
-| `POST /v1/wallet/topups` (Idempotency-Key) | customer | Start a gateway checkout that credits the wallet once verified |
-| `PUT /v1/wallet/settings` | customer | `refund_to_wallet`: card refunds go instantly to the wallet |
-| `GET /v1/orders/{id}/payment-options` | customer | Card / wallet / pay on delivery, each with `available` and a `reason` |
-| `POST /v1/orders/{id}/checkout` `{"provider": "wallet" \| "cash"}` | customer | Pay from the wallet (instant) or choose pay on delivery (server checks eligibility) |
-| `GET /v1/seller/balance` | customer | Cash-on-delivery money collected for you, payouts, statement |
-| `POST /v1/seller/payouts` · `POST /v1/seller/move-to-wallet` (Idempotency-Key) | customer | Withdraw COD money to a bank account (finance pays) or move it to the wallet |
-| `POST /v1/rider/deliveries/{id}/deliver` `{"code", "cash_collected"}` | rider | `cash_collected: true` is required when the order has cash to collect |
-| `GET /v1/admin/cash` | finance | Cash held per rider, wallet and seller balances |
-| `POST /v1/admin/riders/{uid}/cash-remittances` (Idempotency-Key) | finance | Record a hand-in (bank transfer, cash deposit) or deduct from earnings |
-| `GET /v1/admin/seller-payouts` · `POST /v1/admin/seller-payouts/{id}/decision` | finance | Review seller withdrawals; paid needs the bank reference |
-| `PUT /v1/admin/customers/{uid}/pay-on-delivery` | support | Turn pay on delivery off/on for a customer (audited) |
+Everything is paid on the payment provider's page: card, bank transfer or USSD. `POST /v1/orders/{id}/checkout`,
+`POST /v1/checkouts` (a mixed cart), `POST /v1/plus/subscribe` and `POST /v1/group-orders/{id}/pay` answer with the
+page's address (`authorization_url`) and the payment's `reference`; `POST /v1/payments/verify` `{"reference"}` asks the
+provider how it ended. Nothing reaches a shop or a rider before that.
 
-Parcel quotes accept `cod_amount_kobo`; the breakdown then includes `cod_fee_kobo`. Rider order views include
-`payment_method` (`cash` | `prepaid`) and `collect_cash_kobo`. `GET /v1/config/public` adds `wallet`,
-`pay_on_delivery` and `cash_on_delivery` limits.
+- `provider` is optional and picks a gateway. Any other word (`wallet` and `cash`, from apps before ADR-0038) gets 422:
+  "Orders are paid by card, bank transfer or USSD now. Please update the app."
+- `cod_amount_kobo` above 0 in a package or waybill quote gets 422: riders do not collect money from the sender's
+  buyer.
+- `POST /v1/rider/deliveries/{id}/deliver` takes the customer's `code` and nothing else.
+- `GET /v1/admin/carriers/balances` (finance): what each carrier is owed for the long haul of waybills.
+- A refund goes back the way the customer paid. `needs_attention` is a refund the provider holds until it knows the
+  customer's bank account.
+
+## Package Delivery and what the apps ask first
 
 Parcel orders are ordinary orders with `vertical: "parcel"` and a `parcel` object (pickup/drop-off contacts,
 size, contents); they skip the merchant (`paid → ready_for_pickup`) and are cancellable with a full refund until a
 rider is assigned. `GET /v1/config/public` also returns `cities`, `fees_text` (how the fees work now, with the current rates, for the help
-pages and Yummy), `cash_on_delivery.fee_text`, `demo_shops` (the shops are invented: search engines are told to leave them
+pages and Yummy), `demo_shops` (the shops are invented: search engines are told to leave them
 out) and the `support` contacts (`whatsapp`, `phone`, `email`, `hours`). A contact that is not set up yet is an empty string, and the apps show it as "coming soon".
 `placeholders` is true while any of the three is missing, for app builds from before 2026-11-21 that read only that
 flag.
@@ -117,8 +114,8 @@ road distance when Google answered. The places endpoints share the `places` rate
 |---|---|---|
 | `GET /v1/waybill/origins` | public | Cities you can send from: home pickup yes/no, drop-off hubs |
 | `GET /v1/waybill/destinations?origin=` | public | Where a city sends to: from-price, transit days, door delivery or collection hubs, carrier |
-| `POST /v1/waybills/quotes` · `GET /v1/waybills/quotes/{id}` | customer | Price a waybill and get the expected dates. Inputs: route, pickup or drop-off, door or collection, sender, recipient, size, weight, category, declared value, cash on delivery |
-| `POST /v1/waybills` (Idempotency-Key) | customer | Book from a quote (re-priced; `price_changed` if it moved). Returns the order with `waybill.tracking_code`. Pay with `POST /v1/orders/{id}/checkout`, by card or wallet only |
+| `POST /v1/waybills/quotes` · `GET /v1/waybills/quotes/{id}` | customer | Price a waybill and get the expected dates. Inputs: route, pickup or drop-off, door or collection, sender, recipient, size, weight, category, declared value |
+| `POST /v1/waybills` (Idempotency-Key) | customer | Book from a quote (re-priced; `price_changed` if it moved). Returns the order with `waybill.tracking_code`. Pay with `POST /v1/orders/{id}/checkout` |
 | `GET /v1/track/{code}` | public, rate-limited per client address | Route, step, milestones, places, expected dates, collection point; **no names, phones or addresses** |
 | `GET /v1/admin/hubs` · `GET /v1/admin/hubs/{hub_id}/board` | `hubs:operate` (hub agents, operations) | Hubs; the board lists packages expected, in the hub, departed and arriving |
 | `POST /v1/admin/waybills/receive` · `…/depart` · `…/arrive` · `…/collect` | `hubs:operate` | Scan in at the origin hub, send a batch with a trip reference, mark arrival, hand over against the recipient's collection code |
@@ -132,16 +129,14 @@ Waybill fields in other responses:
 - The breakdown adds `linehaul_fee_kobo` and `pickup_fee_kobo`.
 - Rider views of waybill jobs carry `leg_kind` (`first_mile` | `last_mile`) and `hub_handover` (first-mile jobs end
   with hub staff, not with a code).
-- `GET /v1/admin/cash` adds `carriers` and `totals.carrier_balances_kobo`.
 - Customer order lists never include rider jobs. Rider jobs cannot be checked out, cancelled or disputed.
 
 ## Plus, rewards and group orders (phase 4, [ADR-0016](adr/0016-plus-rewards-group-orders.md))
 
 | Method & path | Who | Purpose |
 |---|---|---|
-| `GET /v1/plus` | customer | The plan (price, benefits) and my membership (until when, auto-renew, savings, `can_renew`) |
-| `POST /v1/plus/subscribe` (Idempotency-Key) `{"provider", "auto_renew"}` | customer | Join or renew. `provider: "wallet"` is instant; otherwise it returns a hosted checkout. Paying again works only in the last 7 days of a period |
-| `PUT /v1/plus/auto-renew` `{"auto_renew"}` | customer | Renew from the wallet each period, or cancel at the end of it |
+| `GET /v1/plus` | customer | The plan (price, benefits) and my membership (until when, savings, `can_renew`) |
+| `POST /v1/plus/subscribe` (Idempotency-Key) | customer | Join or renew: returns the payment page. Paying again works only in the last 7 days of a period. Nothing renews by itself |
 | `GET /v1/rewards` · `GET /v1/rewards/vouchers` | customer | Yummy points, redeem steps, personal vouchers, referral code, history |
 | `POST /v1/rewards/redeem` (Idempotency-Key) `{"points"}` | customer | Turn points into a personal voucher (in steps, e.g. 500 points = ₦500) |
 | `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
@@ -151,27 +146,25 @@ Waybill fields in other responses:
 | `PUT /v1/group-orders/{id}/lines` · `…/ready` · `…/settings` | members (settings: host) | Replace my items · I'm done · who pays |
 | `POST /v1/group-orders/{id}/lock` · `…/unlock` · `…/cancel` · `DELETE …/members/{uid}` | host (leave: the member) | Manage the cart; cancelling after ordering refunds every paid share |
 | `POST /v1/group-orders/{id}/checkout` (Idempotency-Key) | host | One quote and one order for everyone (host's address, voucher, Plus); shares from `split_bill` |
-| `POST /v1/group-orders/{id}/pay` (Idempotency-Key) `{"provider", "cover_rest"}` | members | Pay my share by card or wallet, or (host) pay everything still unpaid |
+| `POST /v1/group-orders/{id}/pay` (Idempotency-Key) `{"provider", "cover_rest"}` | members | Pay my share, or (host) pay everything still unpaid |
 | `GET /v1/admin/growth` | analytics (finance, operations, marketing, admin) | Plus members and revenue, points outstanding, referrals, reward vouchers |
 | `GET` · `PUT /v1/admin/config/growth` | `config:read` / `config:write` | Points, referral and group-order settings (versioned, audited); the Plus plan is part of `/v1/admin/config/pricing` |
-| `POST /internal/jobs/renew-plus` | Cloud Scheduler | Daily wallet renewals and low-balance reminders |
+| `POST /internal/jobs/renew-plus` | Cloud Scheduler | Daily: reminds members once, three days before Plus ends (`{"reminded"}`) |
 
 Related fields in other responses:
 
 - Quotes and orders carry `breakdown.plus_savings_kobo`.
 - Orders placed from a group carry `group_order_id`.
 - `GET /v1/config/public` adds `plus`.
-- Split-bill orders refuse `POST /v1/orders/{id}/checkout` and pay on delivery: each member pays through
-  `/group-orders/{id}/pay`.
+- Split-bill orders refuse `POST /v1/orders/{id}/checkout`: each member pays through `/group-orders/{id}/pay`.
 
 ## Rules since the platform audit (24–25 Dec 2026)
 
 **Orders**
 
-- An order from a shop with `scheduled_for` is paid online when it is placed and waits in `paid`; the shop gets it in
-  time to prepare it (its preparation time and the trip before the chosen time). If the timer is lost,
-  `POST /internal/jobs/sweep` sends it on (`orders_sent_on`). Pay on delivery is not offered for it, nor
-  for a cart above the rider's cash limit.
+- An order from a shop with `scheduled_for` is paid when it is placed and waits in `paid`; the shop gets it in time to
+  prepare it (its preparation time and the trip before the chosen time). If the timer is lost,
+  `POST /internal/jobs/sweep` sends it on (`orders_sent_on`).
 - Quotes carry `allergy_warnings`: `[{"item", "allergies"}]`, the dishes in the cart that list, or whose text names, an
   allergy saved in the customer's profile. It warns and never blocks.
 - A group order that is delivered needs a phone number in its address when it is started (422 without one). A package
@@ -180,7 +173,8 @@ Related fields in other responses:
 **Refunds**
 
 - Until the provider has paid a refund, the order stays `refund_pending`; the provider's answer (its webhook, or asked by
-  the sweep: `refunds_resumed`) settles it. `GET /v1/admin/overview` counts `failed_refunds`.
+  the sweep: `refunds_resumed`) settles it. `GET /v1/admin/overview` counts in `failed_refunds` those that failed or
+  that the provider cannot send without the customer's bank details (`needs_attention`).
 - `POST /v1/admin/refunds/{id}/outcome` `{"made", "note"}` (finance): how a refund the provider never settled turned out,
   as its dashboard shows it. A failed refund can be sent again from the Refunds page.
 
@@ -211,17 +205,18 @@ Related fields in other responses:
 - A rider sees a job's exact drop-off address and the customer's phone only from accepting it until it is done; an offer
   shows the area. A rider is never offered their own order. An offline rider with a delivery in hand still sends their
   position until it is done.
-- The rider's cash limit counts the cash held and the cash still to be collected on the jobs in hand.
 - An order whose shop is ready much later than the rest of its trip becomes an offer of its own.
 
-**Switches** ([ADR-0036](adr/0036-switches-and-audit-rules.md)): `GET /v1/admin/flags` lists `pay_on_delivery`,
-`wallet_topups` and `pharmacies` with their name, state and meaning; `PUT /v1/admin/flags/{key}` `{"enabled"}` opens or
-closes one (404 for any other name). `GET /v1/config/public` gives the states in `features`, and `wallet.topups`. The last
-two start closed on staging and production.
+**Switches** ([ADR-0036](adr/0036-switches-and-audit-rules.md)): `GET /v1/admin/flags` lists the switches with their name,
+state and meaning; `PUT /v1/admin/flags/{key}` `{"enabled"}` opens or closes one (404 for any other name).
+`GET /v1/config/public` gives the states in `features`. There is one, `pharmacies`, which starts closed on staging and
+production. Closed, pharmacies are in no list, search or category, `GET /v1/services` marks them `"coming_soon"`, a quote
+answers 409 and opening the shop for orders 422.
 
-- Pharmacies closed: they are in no list, search or category, `GET /v1/services` marks them `"coming_soon"`, a quote
-  answers 409 and opening the shop for orders 422.
-- Wallet top-ups closed: `POST /v1/wallet/topups` answers 422; what is in a wallet can still pay for orders.
+**Rider sign-up** ([ADR-0039](adr/0039-riders-one-id-card.md)): `PUT /v1/rider/kyc` `{"id_type"}` says which ID card it
+is (`national_id`, `drivers_licence`, `voters_card` or `passport`), `POST /v1/rider/kyc/documents/id_card` `{"data"}`
+sends its photo, `POST /v1/rider/kyc/submit` hands it to the team. `GET /v1/admin/rider-kyc` lists them for the team,
+and `POST /v1/admin/rider-kyc/{uid}/decision` `{"approve", "note"}` answers (a note is needed when it is not approved).
 
 **Prices, promo codes and commission**
 

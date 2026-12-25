@@ -135,18 +135,11 @@ async def test_a_package_delivery_has_a_receipt_too(client):
     assert any(c["label"] == "Delivery fee" for c in shown["charges"])
 
 
-async def test_receipt_wording_for_wallet_and_cash_and_rows_that_must_add_up(flow, container):
+async def test_receipt_rows_must_add_up(flow, container):
     paid = await flow.paid_order()
     order = await container.repos.orders.get(paid["id"])
     now = datetime.now(UTC)
-
-    def paid_with(provider: str) -> str:
-        payment = order.payment.model_copy(update={"provider": provider})
-        return build_receipt(order.model_copy(update={"payment": payment}), now).paid_with
-
-    assert paid_with("wallet") == "Yummy Chops wallet"
-    assert paid_with("cash") == "Cash on delivery"
-    assert paid_with("paystack") == "Card, bank transfer or USSD"
+    assert build_receipt(order, now).paid_with == "Card, bank transfer or USSD"
 
     # A discount is printed as a negative row.
     b = order.breakdown

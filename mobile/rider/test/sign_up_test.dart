@@ -9,20 +9,42 @@ import 'rider_test.dart' show FakeLocation;
 
 /// A new rider's first minutes in the real app, routes and all (audit of 24 December 2026).
 class _Api extends GudMealApi {
-  _Api() : super(baseUrl: 'http://fake', token: () async => 't');
+  _Api({this.rider = false}) : super(baseUrl: 'http://fake', token: () async => 't');
   final applications = <Map<String, dynamic>>[];
   Object? refuse;
+
+  /// Whether the account is a rider's: from the sign-up on.
+  bool rider;
 
   @override
   Future<void> applyAsRider(Map<String, dynamic> application) async {
     applications.add(application);
+    rider = true;
     if (refuse != null) throw refuse!;
   }
 
+  T _forRiders<T>(T answer) => rider ? answer : throw ApiException(403, 'permission_denied', 'This account is not a rider');
+
   @override
-  Future<Map<String, dynamic>> riderKyc() async => {'status': 'draft', 'missing': <String>[], 'documents': <String, dynamic>{}};
+  Future<Map<String, dynamic>> riderKyc() async => _forRiders({
+        'status': 'draft',
+        'editable': true,
+        'full_name': 'Bayo Rider',
+        'id_type': null,
+        'id_types': [
+          {'key': 'national_id', 'label': 'National ID card or NIN slip'},
+          {'key': 'passport', 'label': 'International passport'},
+        ],
+        'documents': {
+          'id_card': {'label': 'Photo of the ID', 'uploaded': false, 'content_type': null, 'uploaded_at': null},
+        },
+        'missing': ['the kind of ID', 'a photo of the ID'],
+      });
   @override
-  Future<RiderProfile> riderProfile() async => throw ApiException(403, 'permission_denied', 'This account is not a rider');
+  Future<RiderProfile> riderProfile() async => _forRiders(const RiderProfile(uid: 'r1', name: 'Bayo Rider', status: 'pending'));
+  @override
+  Future<Earnings> earnings() async => _forRiders(const Earnings(
+      balanceKobo: 0, pendingPayoutsKobo: 0, availableKobo: 0, deliveriesCompleted: 0, earnedLast7DaysKobo: 0));
   @override
   Future<List<DeliveryOffer>> offers() async => const [];
   @override
@@ -73,8 +95,10 @@ void main() {
     final auth = _SlowAuth();
     final api = _Api();
     await _open(tester, auth, api);
+    expect(find.textContaining('New riders sign up first, then send a photo of their ID card here.'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('become-a-rider')));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Sign up, then send a photo of one valid ID card:'), findsOneWidget);
     await _fillAndSignUp(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
@@ -82,6 +106,34 @@ void main() {
     expect(api.applications.single['full_name'], 'Bayo Rider');
     expect(auth.tokenRefreshes, 1);
     expect(find.text('Your KYC'), findsOneWidget);
+    expect(find.text('International passport'), findsOneWidget); // the ID card can be sent straight away
+    await tester.pageBack(); // or later: the dashboard is one step back
+    await tester.pumpAndSettle();
+    expect(find.text('Hi, Bayo'), findsOneWidget);
+    expect(find.text('You can go online once we have checked your ID card'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('signed in but not a rider yet: the dashboard leads to the sign-up', (tester) async {
+    await _open(tester, FakeAuthRepository(const GmUser(uid: 'c1', email: 'bayo@example.com')), _Api());
+    expect(find.byKey(const ValueKey('kyc-status')), findsNothing);
+    expect(find.text('Sign up as a rider, then send a photo of your ID card.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('not-a-rider')));
+    await tester.pumpAndSettle();
+    expect(find.text('Become our rider'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the dashboard says what the KYC still needs, and opens it', (tester) async {
+    await _open(tester, FakeAuthRepository(const GmUser(uid: 'r1')), _Api(rider: true));
+    expect(find.text('Complete your KYC'), findsOneWidget);
+    expect(find.text('2 things still to do: the kind of ID, a photo of the ID.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('kyc-status')));
+    await tester.pumpAndSettle();
+    expect(find.text('Your KYC'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Hi, Bayo'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

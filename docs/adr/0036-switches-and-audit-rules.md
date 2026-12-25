@@ -1,6 +1,7 @@
 # ADR-0036: Switches for what waits on a licence, and the rules settled by the platform audit
 
-- **Status:** Accepted; the owner can change any of the rules below
+- **Status:** Accepted; the owner can change any of the rules below. The switches for wallet top-ups and pay on delivery
+  went with [ADR-0038](0038-everything-paid-in-the-app.md); the one for pharmacies stays
 - **Date:** 2026-12-25
 - **Relates to:** ADR-0013 (wallet and cash), ADR-0018 and ADR-0025 (pharmacies), ADR-0027 (riders), ADR-0031 (trips)
 

@@ -105,13 +105,9 @@ class LedgerEntry(Base):
     )
 
 
-# Providers that are not payment gateways: the customer's Yummy Chops wallet and cash paid to the rider.
-INTERNAL_PROVIDERS = ("wallet", "cash")
-
-
 class PaymentRecord(Base):
-    """Money a customer pays: for an order (gateway, wallet or cash on delivery), a share of a group order,
-    a Yummy Chops Plus membership, to top up their wallet, or for several orders at once (a mixed cart).
+    """Money a customer pays through a payment gateway: for an order, a share of a group order, a Yummy Chops Plus
+    membership, or several orders at once (a mixed cart).
 
     A mixed-cart payment (purpose `basket`, ADR-0030) is one gateway charge for several orders, one per shop; its
     `covers` lists each order and its amount. When it succeeds, each order gets its own `order` payment with
@@ -120,7 +116,7 @@ class PaymentRecord(Base):
 
     __tablename__ = "payment_records"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    order_id: Mapped[str | None] = mapped_column(String(64), index=True)  # None: top-ups and Plus
+    order_id: Mapped[str | None] = mapped_column(String(64), index=True)  # None: Plus and baskets
     customer_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     purpose: Mapped[str] = mapped_column(String(16), nullable=False, default="order", server_default="order")
     provider: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -190,7 +186,7 @@ class RefundRecord(Base):
     decided_by: Mapped[str | None] = mapped_column(String(128))
     decision_note: Mapped[str | None] = mapped_column(Text)
     provider_refund_id: Mapped[str | None] = mapped_column(String(120))
-    # original = back to the card/bank/provider; wallet = instantly into the customer's Yummy Chops wallet
+    # original = back the way it was paid; wallet = into the wallet customers had before ADR-0038
     destination: Mapped[str] = mapped_column(
         String(16), nullable=False, default="original", server_default="original"
     )
@@ -202,7 +198,7 @@ class RefundRecord(Base):
         CheckConstraint("amount_kobo > 0", name="ck_refund_positive"),
         CheckConstraint("destination IN ('original','wallet')", name="ck_refund_destination"),
         CheckConstraint(
-            "status IN ('requested','approved','processing','succeeded','failed','rejected')",
+            "status IN ('requested','approved','processing','needs_attention','succeeded','failed','rejected')",
             name="ck_refund_status",
         ),
         CheckConstraint("liability IN ('restaurant','platform')", name="ck_refund_liability"),

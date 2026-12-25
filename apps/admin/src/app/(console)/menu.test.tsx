@@ -34,6 +34,12 @@ describe("the Command Centre's menu", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("shows finance what transport companies are owed", async () => {
+    signIn("finance_manager", ["orders:read_all", "payments:read", "ledger:read", "payouts:approve"]);
+    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Payments", "Finance", "Carrier payouts"]));
+    expect(screen.getByRole("link", { name: "Carrier payouts" }).getAttribute("href")).toBe("/carriers");
+  });
+
   it("does not take a hub agent away from the hub's own page", async () => {
     signIn("hub_agent", ["hubs:operate"], "/hubs");
     await waitFor(() => expect(menu()).toEqual(["Hubs"]));

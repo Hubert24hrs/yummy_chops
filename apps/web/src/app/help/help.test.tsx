@@ -12,6 +12,14 @@ vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; chil
 const { default: HelpPage } = await import("./page");
 afterEach(cleanup);
 
+it("says how to pay, and that refunds go back the same way", async () => {
+  publicConfig.mockResolvedValueOnce({});
+  render(await HelpPage());
+  expect(screen.getByText("How do I pay?")).toBeTruthy();
+  expect(screen.getByText(/^By card, bank transfer or USSD on a secure payment page\./)).toBeTruthy();
+  expect(screen.getByText(/Approved refunds go back the way you paid\.$/)).toBeTruthy();
+});
+
 it("explains the fees with the rates of the settings, not rates typed into the page", async () => {
   publicConfig.mockResolvedValueOnce({ fees_text: "A 4% service fee applies." });
   render(await HelpPage());

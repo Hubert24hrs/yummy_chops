@@ -1,4 +1,4 @@
-"""Group orders with split bill end to end: joining, everyone's items, one order, shares paid by card or wallet,
+"""Group orders with split bill end to end: joining, everyone's items, one order, shares paid by card,
 the host paying the rest, expiry refunds, refunds split between payers, host-pays mode and the rules."""
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ JOLLOF = {
     "selections": [{"group_id": "r-jollof-junction-protein", "choice_ids": ["chicken"]}],
 }
 DRINK = {"item_id": "r-jollof-junction-drink-0", "quantity": 2}
-FUNDS = 3_000_000  # ₦30,000 in a test wallet
 
 
 async def create(client, who: str = "customer", **body) -> dict:
@@ -65,17 +64,6 @@ async def card(client, response) -> None:
     ref = response.json()["payment"]["reference"]
     r = await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
     assert r.status_code == 303
-
-
-async def top_up(client, amount_kobo: int, who: str) -> None:
-    r = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": amount_kobo}, headers={**auth(who), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
-
-
-async def balance(client, who: str) -> int:
-    return (await client.get("/v1/wallet", headers=auth(who))).json()["balance_kobo"]
 
 
 async def three_friends(client) -> dict:
@@ -140,16 +128,11 @@ async def test_split_bill_end_to_end(flow, client, container):
         f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
     )
     assert r.status_code == 409 and "own share" in r.json()["error"]["message"]
-    options = (await client.get(f"/v1/orders/{order['id']}/payment-options", headers=auth("customer"))).json()
-    cash = next(m for m in options["methods"] if m["id"] == "cash")
-    assert cash["available"] is False and cash["reason"] == "Group orders are paid online"
-
-    await top_up(client, FUNDS, "customer2")
     r = await pay(client, g["id"], "customer2", "wallet")
-    assert r.status_code == 200, r.text
-    assert r.json()["group"]["my_share"]["status"] == "paid"
-    assert await balance(client, "customer2") == FUNDS - shares["Bayo"]["amount_kobo"]
-    r = await pay(client, g["id"], "customer2", "wallet")
+    assert r.status_code == 422 and "Please update the app" in r.json()["error"]["message"]
+    await card(client, await pay(client, g["id"], "customer2"))
+    assert (await view(client, g["id"], "customer2"))["my_share"]["status"] == "paid"
+    r = await pay(client, g["id"], "customer2")
     assert r.status_code == 422 and "already paid" in r.json()["error"]["message"]
 
     await card(client, await pay(client, g["id"], "customer3"))
@@ -180,15 +163,15 @@ async def test_unpaid_shares_expire_and_paid_shares_come_back(client, container)
     await add(client, g["id"], "customer2", DRINK)
     placed = await place(client, g["id"])
     order_id = placed["order"]["id"]
-    await top_up(client, FUNDS, "customer2")
-    assert (await pay(client, g["id"], "customer2", "wallet")).status_code == 200
+    await card(client, await pay(client, g["id"], "customer2"))
     started = await pay(client, g["id"], "customer")  # Ada opens the card page but doesn't finish in time
     assert started.status_code == 200
 
     await container.orders.expire_unpaid({"order_id": order_id})
     v = await view(client, g["id"])
     assert v["status"] == "cancelled" and v["order"]["status"] == "cancelled"
-    assert await balance(client, "customer2") == FUNDS  # Bayo's share is back in his wallet
+    bayo_share = next(s for s in placed["shares"] if s["name"] == "Bayo")["amount_kobo"]
+    assert [r["amount_kobo"] for r in container.sandbox.refunds] == [bayo_share]  # Bayo has his money back
     titles = [
         n.title
         for n in await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-2")], limit=50)
@@ -211,35 +194,31 @@ async def test_unpaid_shares_expire_and_paid_shares_come_back(client, container)
 async def test_host_pays_the_rest_and_a_late_share_payment_is_refunded(flow, client):
     g = await three_friends(client)
     placed = await place(client, g["id"])
-    bayo_card = await pay(client, g["id"], "customer2")  # Bayo starts paying by card...
-    await top_up(client, 5_000_000, "customer")
-    r = await pay(client, g["id"], "customer", "wallet", rest=True)  # ...but Ada pays everything first
-    assert r.status_code == 200, r.text
+    bayo_card = await pay(client, g["id"], "customer2")  # Bayo starts paying...
+    ada_card = await pay(client, g["id"], "customer", rest=True)  # ...but Ada pays everything first
+    assert ada_card.json()["payment"]["amount_kobo"] == placed["total_kobo"]
+    await card(client, ada_card)
     v = await view(client, g["id"], "customer2")
     assert v["remaining_kobo"] == 0 and v["order"]["status"] == "submitted_to_restaurant"
     assert {s["name"]: s["paid_by_host"] for s in v["shares"]} == {"Ada": False, "Bayo": True, "Chika": True}
-    assert await balance(client, "customer") == 5_000_000 - placed["total_kobo"]
-    r = await pay(client, g["id"], "customer3", "wallet")
+    r = await pay(client, g["id"], "customer3")
     assert r.status_code == 409 and "no longer waiting" in r.json()["error"]["message"]
 
     await card(client, bayo_card)  # Bayo finishes paying: his money goes straight back
     bayo_share = next(s for s in placed["shares"] if s["name"] == "Bayo")["amount_kobo"]
     refunds = (await client.get("/v1/admin/refunds", headers=auth("finance"))).json()
-    assert [(r["amount_kobo"], r["status"], r["destination"]) for r in refunds] == [
-        (bayo_share, "succeeded", "original")
-    ]
+    assert [(r["amount_kobo"], r["status"]) for r in refunds] == [(bayo_share, "succeeded")]
     assert (await flow.get(placed["order"]["id"]))["status"] == "submitted_to_restaurant"
 
 
-async def test_refunding_a_paid_group_order_pays_each_person_back(flow, client):
+async def test_refunding_a_paid_group_order_pays_each_person_back(flow, client, container):
     g = await create(client)
     await join(client, g["code"], "customer2")
     await add(client, g["id"], "customer", JOLLOF)
     await add(client, g["id"], "customer2", DRINK)
     placed = await place(client, g["id"])
     for who in ("customer", "customer2"):
-        await top_up(client, FUNDS, who)
-        assert (await pay(client, g["id"], who, "wallet")).status_code == 200
+        await card(client, await pay(client, g["id"], who))
     order_id = placed["order"]["id"]
     r = await client.post(
         f"/v1/partner/restaurants/r-jollof-junction/orders/{order_id}/reject",
@@ -249,7 +228,8 @@ async def test_refunding_a_paid_group_order_pays_each_person_back(flow, client):
     assert r.status_code == 200, r.text
     final = await flow.get(order_id)
     assert final["status"] == "refunded" and final["refund_total_kobo"] == placed["total_kobo"]
-    assert await balance(client, "customer") == FUNDS and await balance(client, "customer2") == FUNDS
+    back = sorted(r["amount_kobo"] for r in container.sandbox.refunds)
+    assert back == sorted(s["amount_kobo"] for s in placed["shares"])
     ledger = (await client.get("/v1/admin/ledger", headers=auth("finance"))).json()["trial_balance"]
     assert ledger["debits_kobo"] == ledger["credits_kobo"]
 
@@ -261,7 +241,7 @@ async def test_host_pays_mode(flow, client):
     await add(client, g["id"], "customer2", DRINK)
     placed = await place(client, g["id"])
     assert placed["order"]["status"] == "draft" and placed["can_pay"] is False
-    r = await pay(client, g["id"], "customer2", "wallet")
+    r = await pay(client, g["id"], "customer2")
     assert r.status_code == 409 and "Ada is paying" in r.json()["error"]["message"]
     r = await client.post(
         f"/v1/orders/{placed['order']['id']}/checkout", json={}, headers={**auth("customer"), **idem()}

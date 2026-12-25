@@ -113,7 +113,7 @@ class TestPaystack:
             "processed": "processed",
             "failed": "failed",
             "processing": "pending",
-            "needs-attention": "pending",
+            "needs-attention": "needs_attention",
         }
         for says, means in answers.items():
             routes = {("GET", "/refund/77"): (200, {"status": True, "data": {"id": 77, "status": says}})}

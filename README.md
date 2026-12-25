@@ -15,11 +15,11 @@ data (Firestore + PostgreSQL) and business rules.
 
 | Path | What | Stack |
 |---|---|---|
-| `services/api` | Core API: merchants (food, beauty), parcels, interstate waybills and hubs, Yummy Chops Plus, points and referrals, group orders with split bill, pricing, quotes, orders, payments (gateways with failover, wallet, pay on delivery, vendor COD), ledger, dispatch, admin | Python 3.13, FastAPI, SQLAlchemy, Firestore |
+| `services/api` | Core API: merchants (food, beauty), parcels, interstate waybills and hubs, Yummy Chops Plus, points and referrals, group orders with split bill, pricing, quotes, orders, payments (gateways with failover), ledger, dispatch, admin | Python 3.13, FastAPI, SQLAlchemy, Firestore |
 | `services/agents` | Yummy: LangGraph orchestrator + 8 specialist agents, 43 approval-gated tools, offline mode, WhatsApp channel | LangGraph, Gemini |
 | `apps/web` | Customer website (service bubbles, Food, Beauty, Send a package, interstate waybill and tracking, Plus, Rewards, group orders, Discover, Support, Yummy) | Next.js 16, Tailwind 4 |
 | `apps/partner` | Yummy Chops Partner — restaurant dashboard | Next.js 16 |
-| `apps/admin` | Yummy Chops Command Centre — super admin, hub console, cash and carrier payouts, growth | Next.js 16 |
+| `apps/admin` | Yummy Chops Command Centre — super admin, hub console, carrier payouts, growth | Next.js 16 |
 | `mobile/customer` · `mobile/rider` · `mobile/core` | Customer & rider apps + shared package | Flutter, Riverpod, GoRouter, Dio, Freezed |
 | `packages/*` | Design tokens (→ CSS/TS/Dart), typed API client, React UI kit | TypeScript |
 | `firebase/` | Firestore/Storage rules, indexes, emulator config, rules tests | Firebase |

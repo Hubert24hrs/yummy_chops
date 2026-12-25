@@ -13,7 +13,7 @@ import 'delivery_screen.dart';
 /// an old `/deliveries/{order_id}` link).
 typedef TripKey = ({String? tripId, String? orderId});
 
-/// What the trip screen needs: the planned trip and the rider's active orders (cash, address details, status).
+/// What the trip screen needs: the planned trip and the rider's active orders (address details, status).
 class TripView {
   const TripView(this.trip, this.orders, [this.trips = const []]);
   final RiderTrip? trip;
@@ -177,8 +177,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
             // Not required (the API delivers a picked-up order too), and the status shown may be out of date.
           }
         }
-        final cash = orders[id]?.collectCashKobo ?? dropoff.cashToCollectKobo;
-        await api.deliver(id, code, cashCollected: cash > 0);
+        await api.deliver(id, code);
         _deliveredIds.add(id);
       }
       finished = true;
@@ -451,7 +450,6 @@ class _StopCard extends StatelessWidget {
             .join(', ');
     final note = (stop.instructions ?? address?.instructions ?? '').trim();
     final phone = stop.phone ?? address?.contactPhone;
-    final cash = stop.cashToCollectKobo > 0 ? stop.cashToCollectKobo : known.fold<int>(0, (a, o) => a + o.collectCashKobo);
     final leg = _legText(stop.legKm, stop.legMinutes);
     final pickupsDone = trip.stops.where((s) => s.isPickup).every((s) => s.done);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -463,19 +461,6 @@ class _StopCard extends StatelessWidget {
       if (where.isNotEmpty) _Detail(icon: Icons.home_rounded, text: where),
       if (note.isNotEmpty) _Detail(icon: Icons.sticky_note_2_rounded, text: 'Note: $note'),
       if ((phone ?? '').trim().isNotEmpty) _Detail(icon: Icons.phone_rounded, text: phone!.trim()),
-      if (cash > 0)
-        Card(
-          key: const ValueKey('collect-cash'),
-          color: const Color(0xFFFFF4D6),
-          margin: const EdgeInsets.only(bottom: 6, right: 6),
-          child: ListTile(
-            leading: const Icon(Icons.payments_rounded),
-            title: Text('Collect ${formatNaira(cash)} in cash', style: const TextStyle(fontWeight: FontWeight.w800)),
-            subtitle: const Text('The customer pays on delivery. Collect the cash before handing over the order.'),
-          ),
-        )
-      else
-        const _Detail(icon: Icons.payments_rounded, text: 'Paid online: nothing to collect'),
       _contactButtons(phone, name),
       if (!stop.done)
         Padding(
@@ -484,7 +469,6 @@ class _StopCard extends StatelessWidget {
               ? DeliveryCodeForm(
                   controller: code,
                   busy: busy,
-                  cashToCollectKobo: cash,
                   label: 'Delivered',
                   onSubmit: onDelivered,
                 )

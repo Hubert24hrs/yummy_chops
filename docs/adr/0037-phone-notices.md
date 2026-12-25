@@ -1,6 +1,7 @@
 # ADR-0037: Notifications on phones
 
-- **Status:** Accepted. Built and covered by tests, and Google accepts the messages; not yet seen or heard on a phone
+- **Status:** Accepted. Online since 2026-12-25 and covered by tests; Google accepts the messages, and a phone's screen
+  is still to confirm them
 - **Date:** 2026-12-25
 - **Relates to:** ADR-0010 (tasks), ADR-0031 (rider trips), ADR-0032 (guest mode), ADR-0035 (privacy)
 
@@ -21,7 +22,7 @@ it sounds, how long it is worth delivering and which older one it replaces.
 |---|---|---|---|---|
 | `order` | customer | Your orders | 2 hours | the order |
 | `group_order` | customer | Your orders | 2 hours | the group order |
-| `wallet`, `plus`, `rewards` | customer | Your account | 1 day | that page |
+| `plus`, `rewards` | customer | Your account | 1 day | that page |
 | `support` | both | Your account | 1 day | customer: Support; rider: the answer |
 | `application` | both | Your account | 1 day | the text |
 | `job_offer` | rider | New jobs, with its own ring | until the offer ends | the offers |

@@ -8,11 +8,10 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from test_rider_kyc import DETAILS, JPEG, PDF, b64
+from test_rider_kyc import send_id_card
 
 from conftest import ADDRESS, LEKKI, _p, auth, idem, make_container
 from gudmeal_api.container import Container
-from gudmeal_api.domain.models import KYC_DOCUMENTS
 from gudmeal_api.main import create_app
 
 ENUGU = {"lat": 6.4402, "lng": 7.4943}
@@ -88,7 +87,7 @@ async def test_every_page_of_the_command_centre_opens(web):
         "admin": "overview analytics orders riders riders/live restaurants applications rider-kyc refunds payments "
         "businesses audit flags growth hubs vouchers config/pricing config/growth config/logistics maps/status "
         "support/tickets emergencies",
-        "finance": "ledger cash settlements payouts seller-payouts",
+        "finance": "ledger settlements payouts carriers/balances",
     }
     for who, names in pages.items():
         for name in names.split():
@@ -138,7 +137,7 @@ async def test_the_first_shop_the_first_rider_and_the_first_order(web, empty):
     [card] = await ok(await web.get("/v1/restaurants", params={"city": "enugu", "vertical": "food"}))
     assert card["id"] == shop and card["name"] == "Nkwobi Corner"
 
-    # A rider signs up, completes the KYC and is approved; a bank account, then online.
+    # A rider signs up, sends one ID card and is approved; a bank account, then online.
     rider = {
         "full_name": "Chika Rider",
         "phone": "+2348033333333",
@@ -149,11 +148,7 @@ async def test_the_first_shop_the_first_rider_and_the_first_order(web, empty):
         await web.post("/v1/applications/rider", json=rider, headers=auth("customer3")), 201
     )
     sign_in_again(empty, "chika", "cust-3", "rider", name="Chika Rider")
-    await ok(await web.put("/v1/rider/kyc", json=DETAILS, headers=auth("chika")))
-    for kind in KYC_DOCUMENTS:
-        photo = {"data": b64(PDF if kind.endswith("_form") else JPEG)}
-        await ok(await web.post(f"/v1/rider/kyc/documents/{kind}", json=photo, headers=auth("chika")))
-    await ok(await web.post("/v1/rider/kyc/submit", headers=auth("chika")))
+    await send_id_card(web, "chika")
     decide = f"/v1/admin/applications/{application['id']}/decision"
     await ok(await web.post(decide, json={"approve": True}, headers=auth("ops")))
     [bank, *_] = await ok(await web.get("/v1/rider/banks", headers=auth("chika")))

@@ -70,11 +70,6 @@ class ParcelFeeConfig(BaseModel):
     )
     max_distance_km: float = Field(default=40.0, gt=0)  # straight-line, within one city
     pickup_eta_minutes: int = Field(default=25, ge=0)  # typical time for a rider to reach the sender
-    # Vendor cash-on-delivery: the sender pays a collection fee with the booking; riders carry at most cod_max.
-    cod_fee_bps: int = Field(default=150, ge=0, le=2_000)  # 1.5% of the cash collected
-    cod_fee_min_kobo: int = Field(default=10_000, ge=0)  # ₦100
-    cod_fee_round_to_kobo: int = Field(default=1_000, ge=1)  # ₦10
-    cod_max_kobo: int = Field(default=10_000_000, ge=0)  # ₦100,000 per package
 
 
 class ZoneConfig(BaseModel):
@@ -292,14 +287,6 @@ def fees_in_words(cfg: PricingConfig) -> str:
     return " ".join(text)
 
 
-def cod_fee_in_words(cfg: PricingConfig) -> str:
-    """What collecting a sender's cash costs: "1.5% of the amount, at least ₦100". Empty when it is free."""
-    share, least = cfg.parcel.cod_fee_bps, cfg.parcel.cod_fee_min_kobo
-    if share <= 0:
-        return format_naira(least) if least > 0 else ""
-    return f"{_percent(share)} of the amount" + (f", at least {format_naira(least)}" if least > 0 else "")
-
-
 def service_fee(subtotal_kobo: int, cfg: PricingConfig) -> int:
     if subtotal_kobo <= 0:
         return 0
@@ -481,40 +468,13 @@ def parcel_rider_pay(
     )
 
 
-def cod_limit(cfg: PricingConfig, rider_cash_limit_kobo: int | None = None) -> int:
-    """The most a rider may collect for a sender: the cash-on-delivery limit, or what a rider may carry
-    (RIDER_CASH_LIMIT_KOBO) when that is lower. Dispatch never offers a job that would take a rider past what
-    they may carry, so a package above it would be paid for and never get a rider."""
-    limit = cfg.parcel.cod_max_kobo
-    return limit if rider_cash_limit_kobo is None else min(limit, rider_cash_limit_kobo)
-
-
-def cod_fee(
-    cod_amount_kobo: int | None, cfg: PricingConfig, *, rider_cash_limit_kobo: int | None = None
-) -> int:
-    """Fee for collecting cash from the recipient on the sender's behalf (0 when there is no COD)."""
-    if not cod_amount_kobo:
-        return 0
-    p = cfg.parcel
-    limit = cod_limit(cfg, rider_cash_limit_kobo)
-    if cod_amount_kobo > limit:
-        raise ValidationFailed(
-            "Cash-on-delivery amount is above the limit riders can carry",
-            details={"cod_amount_kobo": cod_amount_kobo, "max_kobo": limit},
-        )
-    fee = max(p.cod_fee_min_kobo, apply_bps(cod_amount_kobo, p.cod_fee_bps))
-    return round_to(fee, p.cod_fee_round_to_kobo)
-
-
 def compute_parcel_price(
     *,
     distance_km: float,
     size: ParcelSize,
     cfg: PricingConfig,
     surge_bps: int = 10_000,
-    cod_amount_kobo: int | None = None,
     measured_road_km: float | None = None,
-    rider_cash_limit_kobo: int | None = None,
 ) -> PricingResult:
     """Price a courier job. There is no merchant: the whole fee is platform revenue less rider pay."""
     if distance_km > cfg.parcel.max_distance_km:
@@ -524,15 +484,13 @@ def compute_parcel_price(
         )
     fee = parcel_fee(distance_km, size, cfg, surge_bps, measured_km=measured_road_km)
     s_fee = cfg.parcel.service_fee_kobo
-    c_fee = cod_fee(cod_amount_kobo, cfg, rider_cash_limit_kobo=rider_cash_limit_kobo)
-    vat = apply_bps(fee + s_fee + c_fee, cfg.vat_bps)
+    vat = apply_bps(fee + s_fee, cfg.vat_bps)
     breakdown = PriceBreakdown(
         subtotal_kobo=0,
         delivery_fee_kobo=fee,
         service_fee_kobo=s_fee,
-        cod_fee_kobo=c_fee,
         vat_kobo=vat,
-        total_kobo=fee + s_fee + c_fee + vat,
+        total_kobo=fee + s_fee + vat,
     )
     settlement = SettlementTerms(
         commission_bps=0,
@@ -573,13 +531,11 @@ def compute_waybill_price(
     service_fee_kobo: int,
     pickup_km: float | None,
     delivery_km: float | None,
-    cod_amount_kobo: int | None,
     cfg: PricingConfig,
-    rider_cash_limit_kobo: int | None = None,
 ) -> PricingResult:
-    """Price an interstate shipment: line haul + optional home pickup + optional door delivery + booking fee
-    + cash-on-delivery fee, with VAT on all of it. Home pickup and door delivery are priced like a same-city
-    package (`parcel_fee`), and the riders who do them are paid like package riders (`parcel_rider_pay`)."""
+    """Price an interstate shipment: line haul + optional home pickup + optional door delivery + booking fee, with
+    VAT on all of it. Home pickup and door delivery are priced like a same-city package (`parcel_fee`), and the
+    riders who do them are paid like package riders (`parcel_rider_pay`)."""
     if weight_kg > max_weight_kg:
         raise ValidationFailed(
             f"A {size.value} package can weigh up to {max_weight_kg:g} kg; choose a bigger size",
@@ -594,8 +550,7 @@ def compute_waybill_price(
     linehaul = waybill_linehaul_fee(lane, size, weight_kg)
     pickup = parcel_fee(pickup_km, size, cfg) if pickup_km is not None else 0
     delivery = parcel_fee(delivery_km, size, cfg) if delivery_km is not None else 0
-    c_fee = cod_fee(cod_amount_kobo, cfg, rider_cash_limit_kobo=rider_cash_limit_kobo)
-    taxable = linehaul + pickup + delivery + service_fee_kobo + c_fee
+    taxable = linehaul + pickup + delivery + service_fee_kobo
     vat = apply_bps(taxable, cfg.vat_bps)
     breakdown = PriceBreakdown(
         subtotal_kobo=0,
@@ -603,7 +558,6 @@ def compute_waybill_price(
         pickup_fee_kobo=pickup,
         delivery_fee_kobo=delivery,
         service_fee_kobo=service_fee_kobo,
-        cod_fee_kobo=c_fee,
         vat_kobo=vat,
         total_kobo=taxable + vat,
     )

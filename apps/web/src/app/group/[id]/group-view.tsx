@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CodeChip, GroupBill, GroupItems, groupStatusLabel, ShareButton } from "@/components/growth";
 import { ItemDialog } from "@/components/item-dialog";
-import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
+import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { useApi } from "@/lib/api";
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Please try again.");
@@ -35,9 +35,8 @@ export function GroupView({ id }: { id: string }) {
   });
   const [selected, setSelected] = useState<MenuItem | null>(null);
   const [voucher, setVoucher] = useState("");
-  const [method, setMethod] = useState<PayMethod>("card");
-  // One sender for each kind of payment. A request keeps its key only until the API answers it: another voucher or
-  // payment method, or trying again after a refusal, is a new request (see `idempotentCalls`).
+  // One sender for each kind of payment. A request keeps its key only until the API answers it: another voucher, or
+  // trying again after a refusal, is a new request (see `idempotentCalls`).
   const [send] = useState(() => ({
     checkout: idempotentCalls("group"), share: idempotentCalls("share"), rest: idempotentCalls("rest"), order: idempotentCalls("checkout"),
   }));
@@ -56,25 +55,17 @@ export function GroupView({ id }: { id: string }) {
   });
   const pay = useMutation({
     mutationFn: (rest: boolean) => {
-      const body = { provider: checkoutProvider(method), cover_rest: rest };
+      const body = { cover_rest: rest };
       return (rest ? send.rest : send.share)(body, (key) => api.groups.pay(id, key, body));
     },
-    onSuccess: (res) => {
-      if (res.payment.authorization_url) {
-        window.location.assign(res.payment.authorization_url);
-        return;
-      }
-      set(res.group);
-      qc.invalidateQueries({ queryKey: ["wallet"] });
-    },
+    onSuccess: (res) => goToPaymentPage(res.payment),
   });
   const hostPays = useMutation({
     mutationFn: () => {
       const order = g!.order!.id;
-      const provider = checkoutProvider(method);
-      return send.order({ order, provider }, (key) => api.orders.checkout(order, key, provider));
+      return send.order({ order }, (key) => api.orders.checkout(order, key));
     },
-    onSuccess: (res) => continueAfterCheckout(res, router.push),
+    onSuccess: goToPaymentPage,
   });
   const cancel = useMutation({ mutationFn: () => api.groups.cancel(id), onSuccess: set });
   const leave = useMutation({
@@ -199,8 +190,7 @@ export function GroupView({ id }: { id: string }) {
         <GroupBill group={g}>
           {(g.can_pay || g.can_cover_rest) && (
             <div className="space-y-3 border-t border-border pt-3">
-              <PaymentMethodPicker totalKobo={g.can_pay && g.my_share ? g.my_share.amount_kobo : g.remaining_kobo} value={method}
-                onChange={setMethod} cash={{ offered: false }} />
+              <HowToPay className="text-sm" />
               {g.can_pay && g.my_share && (
                 <Button block size="lg" loading={pay.isPending && pay.variables === false} onClick={() => pay.mutate(false)}>
                   Pay my share · {formatNaira(g.my_share.amount_kobo)}
@@ -218,7 +208,7 @@ export function GroupView({ id }: { id: string }) {
           )}
           {g.split_mode === "host" && g.is_host && g.order?.status === "draft" && (
             <div className="space-y-3 border-t border-border pt-3">
-              <PaymentMethodPicker totalKobo={g.total_kobo} value={method} onChange={setMethod} cash={{ offered: false }} />
+              <HowToPay className="text-sm" />
               <Button block size="lg" loading={hostPays.isPending} onClick={() => hostPays.mutate()}>Pay {formatNaira(g.total_kobo)}</Button>
             </div>
           )}

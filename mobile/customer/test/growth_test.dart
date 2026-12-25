@@ -51,19 +51,24 @@ GroupOrder _group({String myStatus = 'unpaid'}) => GroupOrder(
 class GrowthApi extends GudMealApi {
   GrowthApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
   bool member = false;
-  final subscribed = <(String?, bool)>[];
+
+  /// In the last days of the period.
+  bool canRenew = false;
   final redeemed = <int>[];
-  final shares = <(String?, bool)>[];
+
+  /// Shares asked for: true for "Pay the rest".
+  final shares = <bool>[];
   final created = <(String, String, String?)>[];
   GroupOrder groupState = _group();
   bool waLinked = false;
-  bool cardPage = false; // card payments open the provider's page
   final verified = <String>[];
 
+  /// The customer has paid on the page by the time the app asks.
   @override
   Future<String> verifyPayment(String reference) async {
     verified.add(reference);
-    member = true;
+    if (reference == 'YC-PLUS-1') member = true;
+    if (reference == 'YC-G1') groupState = _group(myStatus: 'paid');
     return 'succeeded';
   }
 
@@ -91,29 +96,19 @@ class GrowthApi extends GudMealApi {
   }
 
   @override
-  Future<WalletOverview> wallet() async => const WalletOverview(balanceKobo: 500000);
-
-  @override
   Future<PlusOverview> plus() async => PlusOverview(
         plan: plan,
         member: member,
         membership: member
-            ? PlusMembership(paidThrough: DateTime.utc(2026, 12, 15), paidThroughText: 'Tue 15 Dec 2026', daysLeft: 30, periods: 1)
+            ? PlusMembership(paidThrough: DateTime.utc(2026, 12, 15), paidThroughText: 'Tue 15 Dec 2026', daysLeft: 30, periods: 1, canRenew: canRenew)
             : null,
       );
 
   @override
-  Future<({TopUpResult payment, PlusOverview plus})> subscribePlus(String idempotencyKey, {String? provider, bool autoRenew = true}) async {
-    subscribed.add((provider, autoRenew));
-    if (cardPage) {
-      return (
-        payment: const TopUpResult(reference: 'YC-PLUS-C1', provider: 'paystack', authorizationUrl: 'https://pay.example.com/c1', amountKobo: 150000),
+  Future<({StartedPayment payment, PlusOverview plus})> subscribePlus(String idempotencyKey) async => (
+        payment: const StartedPayment(reference: 'YC-PLUS-1', provider: 'paystack', authorizationUrl: 'https://pay.example.com/plus', amountKobo: 150000),
         plus: await plus(),
       );
-    }
-    member = true;
-    return (payment: const TopUpResult(reference: 'YC-PLUS-W1', provider: 'wallet', amountKobo: 150000), plus: await plus());
-  }
 
   @override
   Future<RewardsOverview> rewards() async => const RewardsOverview(
@@ -138,10 +133,12 @@ class GrowthApi extends GudMealApi {
   Future<GroupOrder> group(String id) async => groupState;
 
   @override
-  Future<({TopUpResult payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {String? provider, bool coverRest = false}) async {
-    shares.add((provider, coverRest));
-    groupState = _group(myStatus: 'paid');
-    return (payment: const TopUpResult(reference: 'YC-G1', provider: 'wallet', amountKobo: 369231), group: groupState);
+  Future<({StartedPayment payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {bool coverRest = false}) async {
+    shares.add(coverRest);
+    return (
+      payment: const StartedPayment(reference: 'YC-G1', provider: 'paystack', authorizationUrl: 'https://pay.example.com/share', amountKobo: 369231),
+      group: groupState,
+    );
   }
 
   @override
@@ -167,45 +164,73 @@ Future<void> pump(WidgetTester tester, Widget home, GrowthApi api) async {
   await tester.pumpAndSettle();
 }
 
+/// The pages opened in the browser over the app, without a browser.
+List<Object?> _openedPages(WidgetTester tester) {
+  const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+  final opened = <Object?>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (call) async {
+    opened.add((call.arguments as Map)['url']);
+    return true;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
+  return opened;
+}
+
+/// Away on the payment page, and back.
+Future<void> _payAndComeBack(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpAndSettle();
+}
+
+final _howToPay = find.text('Card, bank transfer or USSD on a secure payment page');
+final _notAWayToPay = find.textContaining(RegExp('wallet|pay on delivery|cash|automatic', caseSensitive: false));
+
 void main() {
-  testWidgets('Plus: the price and benefits, then joining from the wallet with auto-renew', (tester) async {
-    final api = GrowthApi();
-    await pump(tester, const PlusScreen(), api);
+  testWidgets('Plus: the price, the benefits, how to pay and that it does not renew by itself', (tester) async {
+    await pump(tester, const PlusScreen(), GrowthApi());
     expect(find.text('Free delivery on Food and Beauty orders of ₦3,000 or more'), findsOneWidget);
+    expect(find.text('VAT included · renews only when you pay again'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('plus-join')));
     expect(find.text('Join for ₦1,500'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('plus-join')));
-    await tester.pumpAndSettle();
-    expect(api.subscribed, [('wallet', true)]);
-    expect(find.text('Member until Tue 15 Dec 2026'), findsOneWidget);
-    expect(find.byKey(const ValueKey('plus-join')), findsNothing);
+    expect(_howToPay, findsOneWidget);
+    expect(
+      find.text('Benefits start once the payment is confirmed and last 30 days. We remind you once before they end, and you renew by '
+          'paying again. Days already paid are not refunded.'),
+      findsOneWidget,
+    );
+    expect(_notAWayToPay, findsNothing);
   });
 
-  testWidgets('Plus by card: the payment is checked when the customer comes back from the payment page', (tester) async {
-    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
-    final opened = <Object?>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (call) async {
-      opened.add((call.arguments as Map)['url']);
-      return true;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
-    final api = GrowthApi()..cardPage = true;
+  testWidgets('joining Plus: the payment is checked when the customer comes back from the payment page', (tester) async {
+    final opened = _openedPages(tester);
+    final api = GrowthApi();
     await pump(tester, const PlusScreen(), api);
-    await tester.ensureVisible(find.text('Card, bank transfer or USSD'));
-    await tester.tap(find.text('Card, bank transfer or USSD'));
-    await tester.pump();
     await tester.ensureVisible(find.byKey(const ValueKey('plus-join')));
     await tester.tap(find.byKey(const ValueKey('plus-join')));
     await tester.pumpAndSettle();
-    expect(opened, ['https://pay.example.com/c1']);
+    expect(opened, ['https://pay.example.com/plus']);
     expect(api.verified, isEmpty, reason: 'nothing to check before the customer has paid');
     expect(find.byKey(const ValueKey('plus-join')), findsOneWidget);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused); // on the payment page
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed); // and back
-    await tester.pumpAndSettle();
-    expect(api.verified, ['YC-PLUS-C1']);
+    await _payAndComeBack(tester);
+    expect(api.verified, ['YC-PLUS-1']);
     expect(find.text('Member until Tue 15 Dec 2026'), findsOneWidget);
+    expect(find.text('We remind you before it ends.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plus-join')), findsNothing);
+  });
+
+  testWidgets('a member renews in the last days of the period, by paying again', (tester) async {
+    final opened = _openedPages(tester);
+    await pump(tester, const PlusScreen(), GrowthApi()..member = true..canRenew = true);
+    expect(find.text('Member until Tue 15 Dec 2026'), findsOneWidget);
+    expect(find.text('Renew early'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('plus-join')));
+    expect(find.text('Renew for ₦1,500'), findsOneWidget);
+    expect(find.textContaining('Your next 30 days start when the current ones end.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('plus-join')));
+    await tester.pumpAndSettle();
+    expect(opened, ['https://pay.example.com/plus']);
   });
 
   testWidgets('Rewards: points, voucher steps, vouchers and the referral code', (tester) async {
@@ -226,6 +251,7 @@ void main() {
   });
 
   testWidgets('Group order: the bill shows who has paid, and a member pays their share', (tester) async {
+    final opened = _openedPages(tester);
     final api = GrowthApi();
     await pump(tester, const GroupScreen(id: 'g1'), api);
     expect(find.text('Waiting for everyone to pay'), findsOneWidget);
@@ -233,9 +259,16 @@ void main() {
     expect(find.text('Not paid yet'), findsNWidgets(2));
     await tester.ensureVisible(find.byKey(const ValueKey('pay-share')));
     expect(find.text('Pay my share · ₦3,692.31'), findsOneWidget);
+    expect(_howToPay, findsOneWidget);
+    expect(_notAWayToPay, findsNothing);
     await tester.tap(find.byKey(const ValueKey('pay-share')));
     await tester.pumpAndSettle();
-    expect(api.shares, [(null, false)]);
+    expect(api.shares, [false]);
+    expect(opened, ['https://pay.example.com/share']);
+    expect(find.text('Not paid yet'), findsNWidgets(2), reason: 'opening the page pays nothing yet');
+
+    await _payAndComeBack(tester);
+    expect(api.verified, ['YC-G1']);
     expect(find.text('Paid'), findsOneWidget);
     expect(find.byKey(const ValueKey('pay-share')), findsNothing);
   });

@@ -326,11 +326,10 @@ def test_the_online_test_server_is_validated_too(monkeypatch):
     ("tool", "args"),
     [
         ("reorder", {"order_id": "abc123def/cancel#"}),
-        ("confirm_order", {"order_id": "../wallet/topups"}),
+        ("confirm_order", {"order_id": "../plus/subscribe"}),
         ("cancel_order", {"order_id": "abc123?x=1"}),
         ("get_order_status", {"order_id": "abc 123"}),
         ("get_delivery_tracking", {"order_id": "abc\\123"}),
-        ("get_payment_options", {"order_id": "abc/123"}),
         ("get_payment_status", {"order_id": "abc123/../x"}),
         ("get_restaurant_menu", {"restaurant_id": "r-jollof/../x"}),
         ("create_order_draft", {"restaurant_id": "r-one#", "items": [{"item_id": "it-1"}]}),

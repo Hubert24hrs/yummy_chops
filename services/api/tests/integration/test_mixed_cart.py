@@ -99,26 +99,6 @@ async def test_one_order_of_the_cart_is_refunded_on_its_own(flow, client, contai
     assert b["liability:customer_funds"] == meal["breakdown"]["total_kobo"]
 
 
-async def test_the_wallet_pays_the_whole_cart_at_once(flow, client):
-    meal, pills = await two_orders(flow)
-    total = meal["breakdown"]["total_kobo"] + pills["breakdown"]["total_kobo"]
-    r = await pay_all(client, [meal["id"], pills["id"]], "wallet")
-    assert r.status_code == 422 and "too low" in r.text  # nothing in the wallet yet: nothing is paid
-    assert (await flow.get(meal["id"]))["status"] == "pending_payment"
-
-    top = await client.post(
-        "/v1/wallet/topups", json={"amount_kobo": total + 100_000}, headers={**auth("customer"), **idem()}
-    )
-    await client.post(f"/v1/dev/sandbox-checkout/{top.json()['reference']}/complete?outcome=success")
-    r = await pay_all(client, [meal["id"], pills["id"]], "wallet")
-    assert r.status_code == 200, r.text
-    assert r.json()["payment_status"] == "succeeded" and r.json()["authorization_url"] is None
-    assert [o["status"] for o in r.json()["orders"]] == ["submitted_to_restaurant"] * 2
-    wallet = (await client.get("/v1/wallet", headers=auth("customer"))).json()
-    assert wallet["balance_kobo"] == 100_000
-    await balances(client)
-
-
 async def test_only_the_customers_own_unpaid_orders(flow, client):
     meal, pills = await two_orders(flow)
     other = await flow.order("customer2")

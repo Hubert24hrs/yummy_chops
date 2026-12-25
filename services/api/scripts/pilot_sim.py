@@ -1,15 +1,15 @@
 """Pilot simulation (owner, 2026-11-22: "simulate it"): a small Lekki pilot against a SEPARATE copy of the API.
 
 Five nearby shops (two restaurants, a supermarket, a pharmacy and a market shopper), five riders and twelve
-customers. Orders arrive at random for a few minutes and are paid by card, wallet or cash on delivery; about one in
-ten is a parcel (Package Delivery). Three riders are seeded demo riders; two sign up from scratch, apply to ride and
-are approved by an admin, as the pilot's real riders will be.
+customers. Orders arrive at random for a few minutes and are paid in the app; about one in ten is a parcel (Package
+Delivery). Three riders are seeded demo riders; two sign up from scratch, apply to ride and are approved by an admin,
+as the pilot's real riders will be.
 
 Business rules are the production defaults: an offer runs out after 45 s, a rider who missed one is asked again
-only after 5 minutes, the first search radius is 6 km, riders stop getting cash jobs at N50,000 held, and pay on
-delivery needs one completed prepaid order first. Two things stand in for people: the demo shops accept an order
-after about 12 s and pack it 30 s later (the local autopilot), and the simulated riders ride 30 times faster than
-real life and leave one offer in ten to run out. So the times measure the platform's own steps, not shops or traffic.
+only after 5 minutes, and the first search radius is 6 km. Two things stand in for people: the demo shops accept an
+order after about 12 s and pack it 30 s later (the local autopilot), and the simulated riders ride 30 times faster
+than real life and leave one offer in ten to run out. So the times measure the platform's own steps, not shops or
+traffic.
 
 At the end it writes docs/PILOT_SIMULATION.md (orders, step times, riders, shops, money, problems).
 
@@ -34,7 +34,6 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -54,7 +53,6 @@ IGNORE_SHARE = 0.1  # share of offers a rider leaves to run out
 PARCEL_SHARE = 0.1  # share of orders that are parcels (Package Delivery)
 SHOPS_WANTED = {"food": 2, "grocery": 1, "pharmacy": 1, "market": 1}
 SHOP_MIX = {"food": 0.6, "grocery": 0.15, "pharmacy": 0.15, "market": 0.1}  # shares of shop orders by kind
-PAYMENT_MIX = {"card": 0.5, "wallet": 0.2, "cash": 0.3}  # how customers want to pay
 DONE = {"delivered", "completed"}
 ENDED = DONE | {"cancelled", "refund_pending", "refunded", "rejected", "failed", "expired"}
 SEEDED_RIDERS = {"rider2": "demo-rider-2", "rider3": "demo-rider-3", "rider4": "demo-rider-4"}
@@ -133,7 +131,7 @@ def start_api(log: Path) -> subprocess.Popen[bytes]:
         "WHATSAPP_ENABLED": "false",
         "PYTHONUNBUFFERED": "1",
     }
-    for name in ("DISPATCH_PICKUP_RADIUS_KM", "DISPATCH_REOFFER_SECONDS", "RIDER_CASH_LIMIT_KOBO"):
+    for name in ("DISPATCH_PICKUP_RADIUS_KM", "DISPATCH_REOFFER_SECONDS"):
         env.pop(name, None)  # production defaults, not the phone test's shortcuts
     out = log.open("w", encoding="utf-8")
     proc = subprocess.Popen(  # noqa: S603  (our own API with fixed arguments)
@@ -208,7 +206,7 @@ def onboard_rider(n: int) -> tuple[str, str]:
             "city": "lagos",
         },
     )
-    e.complete_rider_kyc(name, f"Sim Rider {n}")  # the KYC the team checks before verifying a rider
+    e.send_id_card(name)  # the ID card the team checks before verifying a rider
     aid = application.get("id") or (application.get("application") or {}).get("id")
     e.call(
         "POST",
@@ -275,12 +273,9 @@ class Sim:
     customer: str
     kind: str
     shop: str
-    wanted: str
-    paid_with: str
     total_kobo: int
     subtotal_kobo: int
     placed: float
-    note: str | None = None
     rider: str | None = None
     rider_took: float | None = None
     waited_at_counter: float | None = None
@@ -323,29 +318,8 @@ def basket(detail: dict, minimum: int, rng: random.Random) -> list[dict]:
     return lines
 
 
-def pay(order_id: str, who: str, wanted: str) -> tuple[str, str | None]:
-    """Pays the way the customer wants to; returns how it was paid and, when that differs, why."""
-    methods = {m["id"]: m for m in e.call("GET", f"/v1/orders/{order_id}/payment-options", who)["methods"]}
-    note = None
-    if wanted == "cash":
-        if methods["cash"]["available"]:
-            e.call("POST", f"/v1/orders/{order_id}/checkout", who, {"provider": "cash"}, idem=True)
-            return "cash", None
-        note = methods["cash"].get("reason") or "pay on delivery was not offered"
-        wanted = "card"
-    if wanted == "wallet":
-        short = methods["wallet"].get("short_by_kobo") or 0
-        if short:
-            amount = -(-max(short, 2_000_000) // 100_000) * 100_000  # at least N20,000, in whole N1,000s
-            e.complete_sandbox(e.call("POST", "/v1/wallet/topups", who, {"amount_kobo": amount}, idem=True))
-        e.call("POST", f"/v1/orders/{order_id}/checkout", who, {"provider": "wallet"}, idem=True)
-        return "wallet", note
-    e.pay_by_card(order_id, who)
-    return "card", note
-
-
-def record(order: dict, quote: dict, who: str, kind: str, shop: str, wanted: str) -> None:
-    paid_with, note = pay(order["id"], who, wanted)
+def record(order: dict, quote: dict, who: str, kind: str, shop: str) -> None:
+    e.pay_by_card(order["id"], who)
     b = quote["breakdown"]
     sim = Sim(
         order_id=order["id"],
@@ -353,22 +327,19 @@ def record(order: dict, quote: dict, who: str, kind: str, shop: str, wanted: str
         customer=who,
         kind=kind,
         shop=shop,
-        wanted=wanted,
-        paid_with=paid_with,
         total_kobo=b["total_kobo"],
         subtotal_kobo=b.get("subtotal_kobo", 0),
         placed=time.time(),
-        note=note,
     )
     with LOCK:
         ORDERS[sim.order_id] = sim
     print(
-        f"  + {sim.short:<8} {KIND_NAMES[kind]:<17} {shop[:28]:<28} {paid_with:<6} {naira(sim.total_kobo)}",
+        f"  + {sim.short:<8} {KIND_NAMES[kind]:<17} {shop[:28]:<28} {naira(sim.total_kobo)}",
         flush=True,
     )
 
 
-def place_shop_order(who: str, shop: dict, detail: dict, wanted: str, rng: random.Random) -> None:
+def place_shop_order(who: str, shop: dict, detail: dict, rng: random.Random) -> None:
     address = {
         "label": "Home",
         "line1": f"{rng.randint(1, 60)} Admiralty Way",
@@ -387,10 +358,10 @@ def place_shop_order(who: str, shop: dict, detail: dict, wanted: str, rng: rando
     order = e.call(
         "POST", "/v1/orders", who, {"quote_id": quote["id"], "channel": "app"}, expect=201, idem=True
     )
-    record(order, quote, who, shop["vertical"], shop["name"], wanted)
+    record(order, quote, who, shop["vertical"], shop["name"])
 
 
-def place_parcel(who: str, wanted: str, rng: random.Random) -> None:
+def place_parcel(who: str, rng: random.Random) -> None:
     to_vi = rng.random() < 0.5
     body = {
         "pickup": {
@@ -413,7 +384,7 @@ def place_parcel(who: str, wanted: str, rng: random.Random) -> None:
     }
     quote = e.call("POST", "/v1/parcels/quotes", who, body, expect=201)
     order = e.call("POST", "/v1/parcels", who, {"quote_id": quote["id"]}, expect=201, idem=True)
-    record(order, quote, who, "parcel", "Package Delivery", wanted)
+    record(order, quote, who, "parcel", "Package Delivery")
 
 
 def run_orders(
@@ -427,14 +398,13 @@ def run_orders(
     for n in range(args.orders):
         time.sleep(rng.expovariate(1 / gap))
         who = rng.choice(customers)
-        wanted = rng.choices(list(PAYMENT_MIX), weights=list(PAYMENT_MIX.values()))[0]
         try:
             if rng.random() < PARCEL_SHARE:
-                place_parcel(who, wanted, rng)
+                place_parcel(who, rng)
             else:
                 kind = rng.choices(kinds, weights=[SHOP_MIX[k] for k in kinds])[0]
                 shop = rng.choice(by_kind[kind])
-                place_shop_order(who, shop, details[shop["id"]], wanted, rng)
+                place_shop_order(who, shop, details[shop["id"]], rng)
         except e.Fail as exc:
             problem(f"order {n + 1} could not be placed: {exc}")
 
@@ -556,16 +526,13 @@ class Rider(threading.Thread):
         if sim:
             sim.waited_at_counter = time.time() - arrived
         e.call("POST", f"/v1/rider/deliveries/{order_id}/in-transit", self.who)
-        self.ride(offer.get("dropoff") or (view.get("delivery_address") or {}).get("location") or LEKKI)
+        self.ride((view.get("delivery_address") or {}).get("location") or LEKKI)
         sim = sim or sim_for(order_id)
         if not sim:
             problem(f"{self.who}: no customer known for order {order_id[:8]}, so no delivery code")
             return
         code = e.call("GET", f"/v1/orders/{order_id}/codes", sim.customer).get("delivery_code")
-        body: dict[str, Any] = {"code": code}
-        if view.get("collect_cash_kobo"):
-            body["cash_collected"] = True
-        e.call("POST", f"/v1/rider/deliveries/{order_id}/deliver", self.who, body)
+        e.call("POST", f"/v1/rider/deliveries/{order_id}/deliver", self.who, {"code": code})
         print(f"  ✓ {self.who} delivered {sim.short}", flush=True)
 
 
@@ -596,29 +563,6 @@ def final_view(sim: Sim) -> dict:
         return e.call("GET", f"/v1/orders/{sim.order_id}", "admin")
     except e.Fail:
         return e.get_order(sim.order_id, sim.customer)
-
-
-def end_of_day_cash() -> tuple[dict[str, int], list[str]]:
-    """Each rider hands in the cash they collected; finance records it on the Cash page."""
-    held, notes = {}, []
-    for name, uid in RIDERS.items():
-        held[name] = e.rider_cash(uid)
-        if held[name]:
-            e.call(
-                "POST",
-                f"/v1/admin/riders/{uid}/cash-remittances",
-                "finance",
-                {
-                    "amount_kobo": held[name],
-                    "method": "bank_transfer",
-                    "reference": f"PILOT-{uuid.uuid4().hex[:8]}",
-                },
-                idem=True,
-            )
-            left = e.rider_cash(uid)
-            if left:
-                notes.append(f"{name} still holds {naira(left)} after handing in {naira(held[name])}")
-    return held, notes
 
 
 def trial_balance() -> tuple[int, int]:
@@ -688,11 +632,6 @@ def report(
     ]
     debits, credits = trial_balance()
     earnings = {name: e.call("GET", "/v1/rider/earnings", name) for name in RIDERS}
-    cash_held, cash_notes = end_of_day_cash()
-    debits_after, credits_after = trial_balance()
-    wanted_cash = [s for s in sims if s.wanted == "cash"]
-    switched = [s for s in wanted_cash if s.paid_with != "cash"]
-    reasons = sorted({s.note for s in switched if s.note})
     settle = {oid: (v.get("settlement") or {}) for oid, v in views.items()}
     api_errors = sum(
         1
@@ -715,11 +654,10 @@ def report(
         f"- **Riders:** {len(RIDERS)}. Demo riders 2 to 4, plus 2 new people who signed up, applied to ride and were "
         "approved by an admin at the start of the run.",
         f"- **Customers:** {len(customers)}, ordering at random: {len(sims)} orders in about {args.minutes:g} minutes "
-        f"(about one every {args.minutes * 60 / max(1, args.orders):.0f} s), about 1 in 10 a parcel. Customers "
-        "wanted to pay by card (50%), wallet (20%) or cash on delivery (30%).",
+        f"(about one every {args.minutes * 60 / max(1, args.orders):.0f} s), about 1 in 10 a parcel, all paid in the "
+        "app.",
         "- **Business rules:** the production defaults. Offers run out after 45 s; a rider who missed an offer is "
-        "asked again only after 5 minutes; dispatch first looks 6 km around the pickup; riders stop getting cash "
-        "jobs at ₦50,000 held; pay on delivery needs one completed prepaid order first and is capped at ₦25,000.",
+        "asked again only after 5 minutes; dispatch first looks 6 km around the pickup.",
         "- **Stand-ins for people:** the shops are the local autopilot (accepts after about 12 s, packed 30 s later), "
         "and the riders are simulated: they ride 30 times faster than real life and leave 1 offer in 10 to run out.",
         "",
@@ -727,11 +665,6 @@ def report(
         "",
         f"- **Delivered: {len(done)} of {len(sims)}.** Not delivered: "
         + (", ".join(f"{k} {v}" for k, v in sorted(other.items())) or "none")
-        + ".",
-        f"- **Paid by:** card {sum(s.paid_with == 'card' for s in sims)}, wallet "
-        f"{sum(s.paid_with == 'wallet' for s in sims)}, cash on delivery {sum(s.paid_with == 'cash' for s in sims)}.",
-        f"- **Wanted cash but paid by card:** {len(switched)} of {len(wanted_cash)}"
-        + (f" ({'; '.join(reasons)})" if reasons else "")
         + ".",
         f"- **Orders that could not be placed:** {sum('could not be placed' in p for p in PROBLEMS)}.",
         f"- **Server errors in the API log:** {api_errors}.",
@@ -760,14 +693,13 @@ def report(
         "",
         "## Riders",
         "",
-        "| Rider | Deliveries | Earned | Cash collected, handed in at the end |",
-        "|---|---|---|---|",
+        "| Rider | Deliveries | Earned |",
+        "|---|---|---|",
     ]
     for name, uid in RIDERS.items():
         earn = earnings[name]
         lines.append(
-            f"| {name} ({uid}) | {earn.get('deliveries_completed', 0)} | {naira(earn.get('balance_kobo', 0))} | "
-            f"{naira(cash_held.get(name, 0))} |"
+            f"| {name} ({uid}) | {earn.get('deliveries_completed', 0)} | {naira(earn.get('balance_kobo', 0))} |"
         )
     lines += [
         "",
@@ -787,7 +719,6 @@ def report(
             f"{naira(sum(settle[s.order_id].get('restaurant_earning_kobo', 0) for s in delivered))} | "
             f"{naira(sum(settle[s.order_id].get('commission_kobo', 0) for s in delivered))} |"
         )
-    collected = sum(cash_held.values())
     lines += [
         "",
         "## Money",
@@ -795,12 +726,8 @@ def report(
         f"- Customers paid {naira(sum(s.total_kobo for s in sims))} in all; delivered orders "
         f"{naira(sum(s.total_kobo for s in done))}.",
         f"- Riders earned {naira(sum(int(v.get('balance_kobo', 0)) for v in earnings.values()))}.",
-        f"- Riders collected {naira(collected)} in cash; finance recorded each rider handing it in"
-        + (": " + "; ".join(cash_notes) if cash_notes else ", and every rider now holds ₦0")
-        + ".",
-        f"- Ledger: debits {naira(debits)}, credits {naira(credits)} before the cash was handed in, debits "
-        f"{naira(debits_after)}, credits {naira(credits_after)} after: "
-        + ("**balanced**." if debits == credits and debits_after == credits_after else "**NOT balanced**."),
+        f"- Ledger: debits {naira(debits)}, credits {naira(credits)}: "
+        + ("**balanced**." if debits == credits else "**NOT balanced**."),
         "",
         "## Problems met",
         "",
@@ -808,13 +735,13 @@ def report(
         "",
         "## Every order",
         "",
-        "| Order | Service | Shop | Paid by | Rider | Paid to delivered | Status |",
-        "|---|---|---|---|---|---|---|",
+        "| Order | Service | Shop | Rider | Paid to delivered | Status |",
+        "|---|---|---|---|---|---|",
     ]
     for s in sorted(sims, key=lambda s: s.placed):
         took = gap(s.placed, t(s, "delivered_at"))
         lines.append(
-            f"| {s.short} | {KIND_NAMES[s.kind]} | {s.shop} | {s.paid_with} | {s.rider or '–'} | "
+            f"| {s.short} | {KIND_NAMES[s.kind]} | {s.shop} | {s.rider or '–'} | "
             f"{fmt(took) if took is not None else '–'} | {views[s.order_id]['status']} |"
         )
     lines += ["", f"The run took {fmt(time.time() - started)} on the clock.", ""]

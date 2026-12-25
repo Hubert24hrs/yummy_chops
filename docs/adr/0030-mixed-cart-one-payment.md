@@ -1,6 +1,7 @@
 # ADR-0030: One cart for every shop, one order per shop, one payment
 
-- **Status:** Accepted
+- **Status:** Accepted; one payment is one payment page since [ADR-0038](0038-everything-paid-in-the-app.md), no wallet or
+  cash
 - **Date:** 2026-11-25
 - **Context owner:** owner's phone test of 2026-11-25: adding a pharmacy item while the cart held a beauty shop's
   items showed "Start a new cart? Your cart has items from Shea Harbour Skin Bar. Keep cart / New cart". The owner

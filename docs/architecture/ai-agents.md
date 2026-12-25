@@ -96,10 +96,11 @@ flowchart TD
   (plan → draft → approval → payment link), including follow-ups such as “plan 2”, “yes” or “no”. Replies are
   templated: full English and Pidgin; Igbo, Yoruba and Hausa get a localised greeting/acknowledgement and English
   details. All numbers are copied from tool results. `/health` reports `ai_mode: offline | llm`.
-- **Money (phase 2).** `get_wallet` (balance, recent activity, seller COD balance; read-only) and
-  `get_payment_options` (card / wallet / pay on delivery with the server's reasons). Yummy can open the Wallet
-  screen but has no tool that tops up, moves or withdraws money. Offline mode answers wallet, pay-on-delivery
-  and seller cash-on-delivery questions in English and Pidgin.
+- **Paying ([ADR-0038](../adr/0038-everything-paid-in-the-app.md)).** Everything is paid by card, bank transfer or USSD
+  on the payment page, and that is Yummy's whole answer to questions about a wallet, topping up, cash or pay on
+  delivery. It has no tool that moves money. Offline mode answers these questions, and where a refund goes, in English
+  and Pidgin. For somebody who says they have paid it takes the order that still waits for its payment, asks the payment
+  provider, and says that the payment is confirmed, or not to pay again while it is being checked.
 - **Interstate waybill (phase 3).** Two read-only tools for the customer, delivery and support agents:
   - `get_waybill_options`: destinations from the customer's city, with from-prices, transit days, and door
     delivery or collection points.
@@ -108,8 +109,7 @@ flowchart TD
 
   Booking happens on the app or website screen that Yummy opens (`open_screen` → `waybill`), so no new
   approval-gated tool was needed. Offline mode recognises tracking numbers, “send to Abuja”-style
-  questions and “where is my waybill”. Yummy now has 40 tools; as before, every price it states is copied
-  from a tool result.
+  questions and “where is my waybill”. As before, every price it states is copied from a tool result.
 - **Plus, points and group orders (phase 4).** Three read-only tools for the customer, support and growth
   agents:
   - `get_plus_membership`: price, benefits, membership and savings

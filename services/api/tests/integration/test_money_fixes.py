@@ -3,7 +3,6 @@ reconciliation and limits."""
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import json
@@ -161,6 +160,35 @@ async def test_paystack_refund_events_finish_the_refund(flow, client, container)
     assert final["status"] == "refunded" and final["refund_total_kobo"] == total
 
 
+async def test_a_refund_paystack_cannot_send_without_bank_details_is_shown_to_finance(
+    flow, client, container
+):
+    """Paid by bank transfer, Paystack does not always know the account: it stops and asks for one. The customer is
+    told nothing of a refund that has not happened, and the amount cannot be refunded a second time meanwhile."""
+    order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
+    total = order["breakdown"]["total_kobo"]
+    await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    stopped = refund_event(ref, total, "needs-attention")
+    for _ in range(2):  # Paystack may say it twice
+        assert (await paystack_event(client, "refund.needs-attention", stopped)).status_code == 200
+    [row] = await refunds(container, order["id"])
+    assert row.status == "needs_attention" and "bank details" in row.decision_note
+    assert (await flow.get(order["id"]))["status"] == "refund_pending"
+    assert not [n for n in container.notifier.sent if n.title == "Refund sent"]
+    overview = (await client.get("/v1/admin/overview", headers=auth("finance"))).json()
+    assert overview["failed_refunds"] == 1  # on finance's list of things to act on
+    listed = (await client.get("/v1/admin/refunds?status=needs_attention", headers=auth("finance"))).json()
+    assert [(r["order_id"], r["amount_kobo"]) for r in listed] == [(order["id"], total)]
+    r = await client.post(f"/v1/admin/refunds/{row.id}/retry", json={}, headers=auth("finance"))
+    assert r.status_code == 422, r.text  # Paystack still holds it: sending it again could pay twice
+
+    # Somebody gives Paystack the account (on its dashboard, for now), and the money goes.
+    done = await paystack_event(client, "refund.processed", refund_event(ref, total, "processed"))
+    assert done.status_code == 200
+    final = await flow.get(order["id"])
+    assert final["status"] == "refunded" and final["refund_total_kobo"] == total
+
+
 async def test_a_refund_the_provider_did_not_answer_stays_processing(flow, client, container):
     fake = FakePaystack()
     order, ref = await paid_by_paystack(flow, client, container, fake)
@@ -241,17 +269,16 @@ async def test_a_refund_rejected_after_delivery_completes_the_order_again_and_te
 async def test_the_sweep_pays_out_an_approved_refund_that_was_interrupted(
     flow, client, container, monkeypatch
 ):
-    await client.put("/v1/wallet/settings", json={"refund_to_wallet": True}, headers=auth("customer"))
     order = await flow.paid_order()
-    real = container.payments.complete_refund
+    real = container.payments.process_refund
 
     async def interrupted(_refund_id: str):
         raise RuntimeError("the server stopped here")
 
-    monkeypatch.setattr(container.payments, "complete_refund", interrupted)
+    monkeypatch.setattr(container.payments, "process_refund", interrupted)
     await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
     assert [x.status for x in await refunds(container, order["id"])] == ["approved"]
-    monkeypatch.setattr(container.payments, "complete_refund", real)
+    monkeypatch.setattr(container.payments, "process_refund", real)
 
     sweep = {"url": "/internal/jobs/sweep", "headers": {"X-Internal-Token": "test-internal-secret"}}
     assert (await client.post(**sweep)).json()["refunds_resumed"] == 0  # it may still be on its way
@@ -278,6 +305,25 @@ async def test_the_sweep_asks_about_a_refund_whose_message_never_came(
     assert await container.payments.resume_refunds() == 1
     assert [x.status for x in await refunds(container, order["id"])] == [refund_is]
     assert (await flow.get(order["id"]))["status"] == order_is  # a failed one waits for finance to try again
+
+
+async def test_a_refund_tried_again_is_not_judged_by_the_first_attempt(flow, client, container):
+    """The second attempt got no answer. Asked about the first one, Paystack says "failed", and that is not about this one."""
+    fake = FakePaystack()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    (refund,) = await refunds(container, order["id"])
+    assert refund.provider_refund_id == "77"
+    total = order["breakdown"]["total_kobo"]
+    await paystack_event(client, "refund.failed", refund_event(ref, total, "failed"))
+    fake.refund, fake.refund_times_out = "failed", True
+    r = await client.post(f"/v1/admin/refunds/{refund.id}/retry", headers=auth("finance"))
+    assert r.json()["status"] == "processing"
+    await make_older(container, RefundRecord, "decided_at", timedelta(hours=2))
+    await container.payments.resume_refunds()
+    assert [x.status for x in await refunds(container, order["id"])] == ["processing"]
+    await paystack_event(client, "refund.processed", refund_event(ref, total, "processed"))
+    assert (await flow.get(order["id"]))["status"] == "refunded"
 
 
 async def test_finance_settles_a_refund_the_provider_never_answered(flow, client, container):
@@ -525,6 +571,25 @@ async def test_the_sweep_finds_completed_orders_that_were_not_settled(flow, clie
     assert [o.id for o in found] == [order["id"]]
 
 
+async def test_an_order_that_cannot_be_settled_stops_no_other_repair(flow, client, container):
+    """The books refuse an order whose parts do not add up. Every run of the job stopped at it, and with it the repairs of
+    everybody else's orders."""
+    odd, fine = await flow.paid_order(), await flow.paid_order()
+    stored = await container.repos.orders.get(odd["id"])
+    parts = stored.breakdown.model_dump(mode="json")
+    await container.repos.orders.update(
+        odd["id"], {"breakdown": parts | {"vat_kobo": parts["vat_kobo"] - 100}}
+    )
+    long_ago = datetime.now(UTC) - timedelta(minutes=30)
+    for order in (odd, fine):
+        await flow.deliver(order["id"])
+        await container.repos.orders.update(order["id"], {"settled_at": None, "completed_at": long_ago})
+    r = await client.post("/internal/jobs/sweep", headers={"X-Internal-Token": "test-internal-secret"})
+    assert r.status_code == 200, r.text
+    assert (await container.repos.orders.get(fine["id"])).settled_at is not None
+    assert (await container.repos.orders.get(odd["id"])).settled_at is None  # still to be looked at
+
+
 # ------------------------------------------------------------------------------------------- staff guards
 async def test_an_order_being_refunded_cannot_be_completed_or_settled(flow, client, container):
     order = await flow.paid_order()
@@ -537,49 +602,6 @@ async def test_an_order_being_refunded_cannot_be_completed_or_settled(flow, clie
     assert r.status_code == 409 and "never completed" in r.json()["error"]["message"]
     stored = await container.orders.get(order["id"])
     assert await container.payments.settle_completed_order(stored) is False
-
-
-async def test_staff_marking_a_cash_order_delivered_puts_the_cash_on_the_riders_books(
-    flow, client, container
-):
-    from test_wallet_and_cash import accept_and_assign, checkout, complete_prepaid_order, ledger
-
-    await complete_prepaid_order(flow, client, container)
-    order = await flow.order()
-    assert (await checkout(client, order["id"], "cash")).status_code == 200
-    rider = await accept_and_assign(client, container, order["id"])
-    await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth(rider))
-    r = await staff_move(client, order["id"], "delivered")
-    assert r.status_code == 200, r.text
-    done = await flow.get(order["id"])
-    assert done["status"] == "completed" and done["payment"]["status"] == "paid" and done["cash_collected_at"]
-    uid = PRINCIPALS[rider].uid
-    assert (await ledger(client))[f"receivable:rider_cash:{uid}"] == order["breakdown"]["total_kobo"]
-    assert (await container.repos.riders.get(uid)).cash_held_kobo == order["breakdown"]["total_kobo"]
-
-
-async def test_only_one_pay_on_delivery_order_even_if_two_are_placed_at_the_same_moment(
-    flow, client, container, monkeypatch
-):
-    from test_wallet_and_cash import checkout, complete_prepaid_order
-
-    await complete_prepaid_order(flow, client, container)
-    first, second = await flow.order(), await flow.order()
-
-    async def both_look_before_either_is_placed(*_, **__):
-        return True, None
-
-    monkeypatch.setattr(container.cash, "pay_on_delivery_status", both_look_before_either_is_placed)
-    if container.db.dialect == "postgresql":  # really at the same moment (the test SQLite has no locks)
-        placed = await asyncio.gather(*(checkout(client, o["id"], "cash") for o in (first, second)))
-    else:
-        placed = [await checkout(client, o["id"], "cash") for o in (first, second)]
-    assert sorted(r.status_code for r in placed) == [200, 422], [r.text for r in placed]
-    refused = next(r for r in placed if r.status_code == 422)
-    assert "already have a pay-on-delivery order" in refused.json()["error"]["message"]
-    waiting = second if placed[1] is refused else first
-    assert (await flow.get(waiting["id"]))["status"] == "pending_payment"
-    assert (await checkout(client, waiting["id"])).status_code == 200  # it can still be paid online
 
 
 # ------------------------------------------------------------------------------------------- limits
@@ -636,19 +658,6 @@ async def test_a_checkout_paystack_calls_abandoned_is_asked_about_again(flow, cl
     await make_older(container, PaymentRecord, "updated_at", timedelta(hours=2))
     await make_older(container, PaymentRecord, "created_at", timedelta(days=2))
     assert (await container.payments.reconcile_stale())["checked"] == 0
-
-
-async def test_top_ups_on_their_way_count_towards_the_wallet_limit(client):
-    async def start(amount: int):
-        return await client.post(
-            "/v1/wallet/topups", json={"amount_kobo": amount}, headers={**auth("customer"), **idem()}
-        )
-
-    for _ in range(3):
-        assert (await start(10_000_000)).status_code == 201
-    r = await start(50_000)
-    assert r.status_code == 422 and "top-up on the way" in r.json()["error"]["message"]
-    assert r.json()["error"]["details"]["max_topup_now_kobo"] == 0
 
 
 async def test_publishing_prices_from_a_stale_page_is_refused(client):

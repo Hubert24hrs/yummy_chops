@@ -87,8 +87,7 @@ See the table in the root README. Rules tests: `npm run test:rules` (starts the 
 
 **End-to-end check of a running stack** (auth, api and agents started as above): every journey over HTTP with
 real emulator accounts, from browsing to food (including one checkout paying food, delivery fee, service fee and VAT
-together, and how that payment is split), beauty, pickup, wallet, pay on delivery, bike packages, interstate
-waybills, group orders, Plus, rewards, support, partner tools, sign-up approvals, payouts, the Command Centre,
+together, and how that payment is split), beauty, pickup, bike packages, interstate waybills, group orders, Plus, rewards, support, partner tools, sign-up approvals, payouts, the Command Centre,
 access control and Yummy. It prints PASS/FAIL per step:
 
 ```bash
@@ -182,7 +181,6 @@ offline again at the end.
 | `DEMO_SHOP_AUTOPILOT=true` (only with `--lan`) | Nobody is at the shop's dashboard during a phone test, so a demo shop (restaurant, pharmacy, beauty shop, supermarket or market shopper) accepts an order left unanswered for about 12 seconds and marks it ready about 30 seconds later. Set it to `false` to play the shop yourself in the partner dashboard. Pickup orders are accepted but still handed over by a person, with the customer's code | off: the shop's staff accept |
 | `DISPATCH_PICKUP_RADIUS_KM=40` | Riders up to 40 km from the pickup get the offer at once | 6 km first, then 3 km further each round with nobody to ask, up to 30 km |
 | `DISPATCH_REOFFER_SECONDS=20` | A rider who missed an offer (it ran out) is asked again 20 seconds later | 300 (5 minutes); riders who declined are never asked again |
-| `RIDER_CASH_LIMIT_KOBO=100000000` | Riders keep getting cash jobs until they hold N1,000,000 | N50,000; cash is handed in on the Command Centre's Cash page |
 
 The rider app also runs in a browser (no GPS there, so pin a position):
 `flutter build web --dart-define=USE_FIREBASE_EMULATORS=true --dart-define=RIDER_TEST_LOCATION=6.4478,3.4723` in `mobile/rider`.
