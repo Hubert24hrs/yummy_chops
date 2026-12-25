@@ -292,6 +292,22 @@ online test server, for Play's internal testing only: their names end in `-TEST-
 through the `UPLOAD_KEY_PROPERTIES` environment variable, so the tester APKs keep the debug signature. Play App Signing
 re-signs the apps: after the first upload, add Play's app-signing SHA-1 (Play Console → Test and release → App
 integrity) to both Firebase Android apps and to the Maps Android key, or Google sign-in and maps fail in Play installs.
+If the Firebase key of the Android apps is restricted, allow Play's SHA-1 there too, and the FCM Registration API and the
+Firebase Installations API: without them the apps get no notifications ([ADR-0037](adr/0037-phone-notices.md)).
+
+**No notification came?** The API's log says where it stopped:
+
+```bash
+gcloud logging read "resource.labels.service_name=gudmeal-api AND jsonPayload.logger=gudmeal_api.services.notices" \
+  --project <project> --freshness 1d --limit 20 \
+  --format "table(timestamp.date(tz=LOCAL), jsonPayload.message, jsonPayload.phones, jsonPayload.reached, jsonPayload.failed, jsonPayload.reason)"
+```
+
+- "notice sent" has the number of phones and how many Google reached; `failed` says why not.
+- "phone cannot be told" is a phone that Google gave no address, with the reason. Google's library often says only "FCM
+  Registration failed!": then the traffic of the FCM Registration API in the Google Cloud console shows whether the phone
+  got as far as Google, and what Google answered.
+- Only "notification": nobody is signed in with that account on a phone, or notifications are off there.
 
 Requires an upload keystore (`android/key.properties` or `UPLOAD_KEY_PROPERTIES`, never committed) and Play Console setup; iOS needs an
 Apple Developer account, signing certificates and App Store Connect. The apps do not send App Check tokens yet,

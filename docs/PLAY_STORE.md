@@ -32,7 +32,7 @@ banners (`assets/store`).
 | # | What | Who |
 |---|---|---|
 | 6 | **App Check in both apps** (Play Integrity). The production server refuses apps that don't prove they are genuine, and the apps don't do it yet | Code |
-| 7 | **Notifications in both apps.** The server already sends about 30 kinds of messages (new job, rider at the door, refund). The apps don't register for them yet, so today a rider learns of a job only with the app open | Code |
+| 7 | **Notifications in both apps**: built on 25 December ([ADR-0037](adr/0037-phone-notices.md)). New jobs ring; order news, refunds and answers from customer care come to the phone. Left: put it online, then see and hear it on a real phone, also with the app closed | Code, then you |
 | 8 | **A production server** with an empty database, backups and alerts ([DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production"). Paid: about $430 to $820 a month at 300 orders a day, less at the start ([COST_ESTIMATE.md](COST_ESTIMATE.md)) | You approve the cost, then code |
 | 9 | Vercel Pro for the websites ($20 a month): the free plan is for non-commercial use only | You |
 | 10 | One online test payment, then one small real payment with a refund ([PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments") | You |
@@ -91,7 +91,8 @@ Every answer must be true on the day it is sent. The table is right for opening 
 |---|---|---|
 | Location | "Use my location" in the address search; asked when tapped, never in the background | To offer jobs nearby and show the customer where the order is; the app says so before the phone asks |
 | Foreground service (location) | – | Keeps sharing while Google Maps is in front, only while online |
-| Notifications | Order news (item 7); not asked for yet | The "You're online for deliveries" notice; asked when going online. New jobs with item 7 |
+| Notifications | Order news, refunds, answers from customer care; asked on the page of an order that is under way, once | New jobs (with a ring), changes to a delivery, payouts, and the "You're online for deliveries" notice; asked when going online |
+| Vibration | With a notification | With a notification; longer for a new job |
 | Microphone | Speaking to Yummy instead of typing; asked when the microphone is tapped | – |
 | Fingerprint | Locking the app, if the customer switches it on | – |
 
@@ -120,7 +121,8 @@ shop and the rider of an order.
 | Photos, Files and docs | Not collected | Collected: papers, bike, plate, a selfie, signed forms |
 | Other user-generated content | Collected: reviews; optional | Not collected |
 | Voice or sound recordings | Not collected: the phone turns speech into text | Not collected |
-| Device or other IDs | Collected once notifications work (item 7): the phone's notification address, kept with the account | the same |
+| Diagnostics | Collected: the error when a phone cannot register for notifications | the same |
+| Device or other IDs | Collected: the Firebase installation ID, the address notifications are sent to. Kept with the account until the person signs out, turns notifications off (noticed when the app is next opened) or deletes the account | the same |
 
 Yummy, the assistant, uses Google's Gemini on our own Google Cloud project; the chats don't train Google's products.
 Google's sign-in library sees the phone's internet address and app version to stop abuse, and Firebase keeps an

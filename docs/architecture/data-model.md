@@ -35,7 +35,8 @@ All money fields are integers in **kobo** and end with `_kobo`.
 | `promotions/{id}`, `vouchers/{code}` | — | API | staff (vouchers resolved via API) | |
 | `loyalty_accounts/{uid}` | uid | API | owner | points balance mirror |
 | `support_tickets/{id}` | auto | API | owner, support staff | |
-| `notifications/{id}` | auto | API | recipient | in-app inbox |
+| `notifications/{id}` | auto | API | recipient | what people were told: kind, text, and until when it is worth sending to their phones |
+| `push_devices/{fingerprint}` | hash of the Firebase installation ID | API | API only | one app on one phone, and who is signed in there ([ADR-0037](../adr/0037-phone-notices.md)) |
 | `agent_conversations/{threadId}` | thread | agents service | owner | titles & summaries only |
 | `agent_activity_logs/{id}` | auto | agents service | staff | tool invocations (redacted) |
 | `platform_configuration/{doc}` | fixed | API (admin) | staff; selected public fields | fees, commission, zones |

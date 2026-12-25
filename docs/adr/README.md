@@ -38,3 +38,4 @@
 | [0034](0034-menu-photos-and-spreadsheet-import.md) | The shop's own photo on every item; menus brought in from a spreadsheet | Accepted |
 | [0035](0035-account-deletion-and-privacy-policy.md) | Account deletion (`DELETE /v1/me`: refused while an order is unfinished, the wallet has money or the account works on the platform; personal data erased, orders and ledger kept without contact details, the sign-in account deleted last), chats with Yummy deleted, public `/delete-account` and `/privacy` pages | Accepted |
 | [0036](0036-switches-and-audit-rules.md) | Switches that work (pharmacies and wallet top-ups wait on a real server for a licence or a lawyer's answer) and the rules settled by the platform audit | Accepted |
+| [0037](0037-phone-notices.md) | Notifications on phones: a kind for every message, one record per signed-in phone, a ring of its own for new jobs, jobs for riders whose app went quiet | Accepted (not yet seen on a phone) |

@@ -10,7 +10,7 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ Alembic migration verified: upgrade → `alembic check` (no drift) → downgrade → upgrade
 - ✅ Transactional outbox, idempotent event handlers, sweeper job for lost events
 - ✅ Firestore adapter (contract tests pass against the Firestore emulator in CI)
-- 🟡 Pub/Sub event bus, Cloud Tasks timers, FCM notifications (code paths exist; need a GCP project)
+- 🟡 Pub/Sub event bus, Cloud Tasks timers (code paths exist; need a GCP project)
 - ⬜ Load testing (target: 50 orders/min, p95 < 500 ms on quote/checkout)
 
 ## Payments
@@ -60,8 +60,9 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   the tester apps run on the owner's phone
 - ✅ Every answer Yummy writes can be reported in the app and on the website (Google Play asks this of apps with AI answers)
 - 👤 Firebase app registration (`flutterfire configure` or dart-defines), Android signing keystore, iOS signing
-- ⬜ **Notifications in both apps** (new job, rider at the door, refund): the server sends them, the apps do not register
-  yet, so riders only learn of a job with the app open. Do this before opening
+- 🟡 **Notifications in both apps** (new jobs with a ring, order news, refunds, answers from customer care;
+  [ADR-0037](adr/0037-phone-notices.md)): covered by tests, and Google accepts the messages. Still to see and hear on a
+  real phone, also with the app closed
 - ⬜ Real food photography (restaurant uploads), offline caching in the apps
 - ⬜ Accessibility audit (screen readers, contrast in dark mode) and device testing on low-end Android
 

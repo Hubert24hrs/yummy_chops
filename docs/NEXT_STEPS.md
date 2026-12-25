@@ -31,6 +31,15 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
   payment page, start `phone-test-paystack` ([PAYSTACK_TEST_MODE.md](PAYSTACK_TEST_MODE.md); tested 23 Nov).
   QR code page: https://claude.ai/artifact/G8H3KNWTrxetV8iwS7z5Kg. To start the test servers again after a restart,
   see [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md), section 6.
+- [ ] **Try the notifications on your phone** once the tester apps with them are out
+  ([ADR-0037](adr/0037-phone-notices.md)). Rider app: go online, allow notifications and lock the phone. On the computer,
+  with another account, order at yummy247.com from a shop near the phone and pay with the test card. The demo shops accept
+  by themselves within about a minute, and then the phone should ring. Then once more with the rider app closed. If it
+  stays silent only then, look in the phone's battery settings first: some phones (Tecno, Infinix, itel, Xiaomi) stop a
+  closed app completely until it is allowed to start by itself. Customer app: place an order, press "Turn on" on its page
+  and close the app: the phone should say when the shop accepts it. A tap opens the order; when the phone had stopped the
+  app in the background, sometimes only the app's first page (known). If nothing comes at all, tell me roughly when you
+  tried: the server's log says where it stopped.
 - [ ] **Activate your Paystack business** (last known in November: not activated). Live payments need it, and so
   do businesses that want their share of each card payment straight away
   ([ADR-0028](adr/0028-business-branches-and-split-payments.md)): in test mode Paystack refused to add their accounts

@@ -26,7 +26,13 @@
 - Public test link for a tester elsewhere (ADR-0024): ngrok domain + tester password in the git-ignored `.env.remote-link`; preview server `remote-link` (`node scripts/dev.mjs gateway tunnel`) next to `phone-test`; build with `node scripts/build-test-apk.mjs --remote --arm64`; gateway rules: `node --test scripts/remote-gateway.test.mjs`
 - Brand files: `python scripts/make-brand-assets.py` (needs Pillow and numpy) makes the logo cut-outs, launch screens, app icons and favicons from `assets/brand/yummychops-logo.webp` (the logo) and `yummychops-app-icon.png` (the app icon; ADR-0022, ADR-0029). The platform is called **Yummy Chops** (renamed from GudMeals on 2026-11-19, ADR-0023; its domain is yummy247.com: websites on Vercel, mail on Zoho, docs/DEPLOYMENT.md §5a–5b); colours come from the logo via `packages/tokens/tokens.json`
 
+- Notifications (ADR-0037): kinds, channels and lifetimes in `services/api/.../domain/notices.py`, the same names in
+  `mobile/core/lib/src/notices.dart`; `services/api/tests/unit/test_notices.py` compares them and the Android manifests. The rider's
+  ring: `python scripts/make-notice-sound.py` (needs numpy). Google's messages only come from the online server, never from the local stack
+
 ## Gotchas
+- A phone keeps the sound and importance a notification channel was first made with: changing one needs a new channel id
+  (`jobs_v2`), on the server and in the apps.
 - `packages/ui/src/components.tsx` is a `"use client"` module: pure helpers that server components call
   (like `cn`) live in `packages/ui/src/utils.ts`.
 - On Windows, write files from Python with `encoding="utf-8"` (default cp1252 breaks on ₦).

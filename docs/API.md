@@ -241,6 +241,20 @@ jollof, "paracetamol" no longer finds "party".
 earned after a statement was made would be on no statement. The Command Centre offers whole days that are over. The list
 gives the shop's name and the bank account to pay into (last four digits).
 
+## Notifications on phones ([ADR-0037](adr/0037-phone-notices.md))
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /v1/me/devices` `{"installation_id", "app": "customer" \| "rider", "platform": "android" \| "ios"}` | signed in | This phone may be sent my notifications. The apps say so at every start and sign-in, and when they come back to the front; a phone belongs to whoever did last |
+| `POST /v1/me/devices/forget` `{"installation_id"}` | signed in | Signing out, or notifications switched off: no more to this phone |
+| `POST /v1/me/devices/problem` `{"app", "platform", "reason"}` | signed in | Google gives the app no address on this phone, so notifications cannot reach it: the reason goes to our log |
+
+- `installation_id` is what `FirebaseMessaging.onRegistered` gives the app: the Firebase installation ID. Only phones with
+  Google Play services from before March 2026 may give an old-style registration token there; it works too.
+- The message a phone gets carries `kind`, `note_id` and what it is about (`order_id`, `assignment_id`, `ticket_id`…) in
+  `data`. The kinds are in `domain/notices.py`.
+- `GET /v1/me/export` lists the phones; `DELETE /v1/me` erases them.
+
 ## Yummy on WhatsApp (phase 5, [ADR-0017](adr/0017-assistant-on-whatsapp.md))
 
 | Method & path | Who | Purpose |

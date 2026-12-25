@@ -148,9 +148,11 @@ closed and opened again (the notice has the button). The payment page follows th
 the old address: make it again (`node scripts/build-test-apk.mjs --page`) before installing on another phone.
 
 **Rider jobs:** locally only `rider@yummychops.test` is online among the demo riders (the API starts the others
-offline), so every job is offered to the rider app. Keep the app open and online: an offer lasts 45 seconds and
-the phone buzzes (the countdown comes from the server's `expires_in_seconds`, so it is right even when the
-phone's or this computer's clock is not). The app shares its position every minute even when standing still
+offline), so every job is offered to the rider app. Stay online: an offer lasts 45 seconds and the phone rings, also
+with another app in front (the countdown comes from the server's `expires_in_seconds`, so it is right even when the
+phone's or this computer's clock is not). That ring is the app's own. Google's notifications, which also reach a closed
+app, only come from the online test server: the sign-in emulator has no Google project
+([ADR-0037](adr/0037-phone-notices.md)). The app shares its position every minute even when standing still
 (dispatch ignores riders it has not heard from for 3 minutes). Running the end-to-end check puts demo riders 2-4 online while it runs and
 offline again at the end.
 

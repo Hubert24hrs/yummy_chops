@@ -54,6 +54,18 @@ documents. What changed for people:
 Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
 audit". Online since 25 December 2026: the test server, the three websites and the tester apps.
 
+## Notifications on phones (25 December 2026, [ADR-0037](adr/0037-phone-notices.md))
+
+- **Riders**: a new job rings with its own sound, also with the phone locked or the app closed (except on phones that stop
+  closed apps completely to save battery). A tap opens the offer. When nobody with the app open can take a job, an online
+  rider who closed it within the last hour is asked.
+- **Customers**: order news (accepted, on the way, delivered, refunds), group orders, the wallet, points and answers from
+  customer care. A tap opens the right page (only the app's first page when Android had stopped the app meanwhile). The app
+  asks on the page of the first order, and Profile has a switch.
+- **A phone belongs to whoever is signed in on it**: signing out stops the notifications and takes them off the phone.
+
+Built and tested; not online yet, and not yet seen on a real phone.
+
 ## What has been built
 
 | Area | Contents |
@@ -278,8 +290,9 @@ data protection documents.
 
 1. **App Check blocks production for the phone apps**: the production API refuses apps that do not prove they are
    genuine, and the apps do not send the proof yet (`firebase_app_check` with Play Integrity and App Attest).
-2. **No notifications on phones**: the server sends about 30 kinds of messages, but the apps do not register for them,
-   so a rider learns of a job only with the app open.
+2. **Notifications on phones** are built ([ADR-0037](adr/0037-phone-notices.md)) but not yet seen on a real phone:
+   the tests cover both sides and Google accepts the messages; sound, a closed app and phones that save battery hard
+   can only be tried on phones.
 3. The apps were tried on the owner's phone (the tester apps), not yet on several phones, cheap and old ones included.
 4. Shops without photos show drawings. Order tracking asks the server every few seconds.
 5. Rate limiting is per Cloud Run instance; refunds via Flutterwave need the transaction id.
@@ -316,7 +329,7 @@ $0–80 dev, including the three websites — excluding payment fees and SMS. De
 
 ## Recommended next steps
 
-1. App Check and notifications in both apps, tried on the online test server and the owner's phone.
+1. Notifications tried on the owner's phone with the online test server; App Check in both apps.
 2. The owner's facts: company, policy rules, prices, licences; Paystack activation.
 3. A production project with an empty database, backups and alerts, then the first real shops and riders.
 4. Google Play internal testing, a round on several phones, then the review ([PLAY_STORE.md](PLAY_STORE.md)).
