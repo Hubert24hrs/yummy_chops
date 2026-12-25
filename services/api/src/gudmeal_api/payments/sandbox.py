@@ -159,6 +159,8 @@ class LocalSandboxProvider:
         return self._refund_is(provider_refund_id, "processed", made)
 
     async def charges_between(self, since: datetime, until: datetime) -> list[ProviderCharge]:
+        if since < self.started_at:  # an empty list would say that nobody paid that day
+            raise PaymentProviderError("the sandbox forgets every payment when the server stops")
         return [
             ProviderCharge(c.reference, c.amount_kobo, c.currency, c.fee_kobo, c.paid_at)
             for c in self.charges.values()

@@ -73,8 +73,8 @@ provider how it ended. Nothing reaches a shop or a rider before that.
   buyer.
 - `POST /v1/rider/deliveries/{id}/deliver` takes the customer's `code` and nothing else.
 - `GET /v1/admin/carriers/balances` (finance): what each carrier is owed for the long haul of waybills.
-- A refund goes back the way the customer paid. `needs_attention` is a refund the provider holds until it knows the
-  customer's bank account.
+- A refund goes back the way the customer paid (more under "Refunds and the books"). `needs_attention` is a refund the
+  provider holds until it knows the customer's bank account.
 
 ## Reliable orders ([ADR-0040](adr/0040-reliable-orders.md))
 
@@ -103,6 +103,28 @@ do not repeat the rules.
 
 A rider who repeats a step gets the order as it is now. One who sends a step for an order that went to somebody else gets
 409 `not_your_delivery`, and the team gets an alert.
+
+## Refunds and the books ([ADR-0041](adr/0041-refund-rules-and-daily-check.md))
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /v1/orders/{id}/refunds` | whoever paid (each member of a split bill sees their own) | `amount_kobo`, `requested_at`, `completed_at`, `status` (`reviewing`, `on_the_way`, `needs_details`, `paid_back`, `declined`) and `text`: what happens next and by when, ready to show |
+| `POST /v1/orders/{id}/refunds/{refund}/bank-details` `{"bank_code", "account_number", "confirm"?}` | the same person, only while it `needs_details` | Without `confirm`: the name the bank has for this account. With it: the refund goes there. Answer `{"bank_name", "account_name", "sent"}` |
+| `GET /v1/banks` | signed in | Banks for that form: `[{"code", "name"}]` |
+| `GET /v1/admin/orders/{id}/refund-proposal?reason_code=&lines=0:1,2:1` | `refunds:request` | What the rules give back for a reason and for these items (`line:quantity`), what is left of each part and item, and the reasons to choose from with their words |
+| `POST /v1/admin/orders/{id}/transition` · `PATCH /v1/admin/support/tickets/{id}` | as before | Take `reason_code` and `lines`; `liability` follows the rule when it is left out |
+| `GET /v1/admin/refunds` · `POST /v1/admin/refunds/{id}/decision` · `…/retry` | finance (`refunds:approve`) | Rows carry `reason_code`, `reason_label`, `parts`, `lines`, who asked and who decided by name, our `decision_note` and the provider's own `provider_note`. The person who asked can't agree to it |
+| `POST /v1/admin/refunds/{id}/outcome` `{"made", "note", "provider_refund_id"?}` | finance | The provider is asked first, and its answer counts. 409 `still_running` while it is not finished |
+| `POST /v1/admin/refunds/{id}/bank-details` | finance | As the customer's form, for a customer who told us |
+| `POST /v1/admin/payments/{id}/resolve` `{"action": "accept"\|"refund", "note"}` | finance | A `flagged` payment: take it (only when it is exactly right) or give back what arrived (`received_kobo`) |
+| `GET /v1/admin/checks` · `POST /v1/admin/checks` `{"day"}` | `ledger:read` · finance | The daily comparison with the payment provider: what was checked, put right and found; check a day of the last 60 again |
+| `GET /v1/admin/reports/money?from=&to=` · `/v1/admin/reports/transactions.csv?from=&to=` | `ledger:read` | Income, costs, VAT, refunds and what is owed for a period; every line of the books as a file (366 days at most) |
+| `POST /internal/jobs/daily-check` | Cloud Scheduler | Every night, yesterday against the provider's lists (`{"days", "checked", "changed", "errors", "differences"}`) |
+
+- The refund rules are `refunds.rules` in `GET` and `PUT /v1/admin/config/pricing`: percent of food, delivery and fees per reason,
+  `liability`, `auto`, `pay_shop`, `pay_rider`. An order that never arrives always gives everything back (422 otherwise).
+- `POST /v1/orders/{id}/checkout` and `POST /v1/checkouts` get 409 `no_longer_available` with `details.items` when the shop has closed
+  or something is no longer sold.
 
 ## Package Delivery and what the apps ask first
 

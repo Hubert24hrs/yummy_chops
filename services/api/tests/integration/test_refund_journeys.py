@@ -519,6 +519,7 @@ async def test_a_refund_made_on_the_providers_pages_is_noticed(flow, client, con
 # ------------------------------------------------------------------------------------------- the daily check
 async def yesterday(container) -> None:
     """Everything that was paid and refunded so far happened yesterday, here and at the provider."""
+    container.sandbox.started_at -= timedelta(days=3)
     back = timedelta(days=1)
     async with container.db.transaction() as s:
         for payment in await s.scalars(select(PaymentRecord)):
@@ -589,6 +590,7 @@ async def test_a_check_that_could_not_be_finished_is_made_up_for(flow, client, c
     async def down(*_):
         raise PaymentProviderError("Paystack is unreachable")
 
+    await yesterday(container)
     with monkeypatch.context() as m:
         m.setattr(container.sandbox, "charges_between", down)
         assert (await check(client))["errors"] == 1
@@ -602,7 +604,14 @@ async def test_a_check_that_could_not_be_finished_is_made_up_for(flow, client, c
         return await real(day)
 
     monkeypatch.setattr(later, "_unfinished", spy)
-    assert (await check(client))["days"] == 1 and len(seen) == 2
+    result = await check(client)
+    assert (result["days"], result["errors"]) == (1, 0) and len(seen) == 2
+
+
+async def test_the_sandbox_does_not_call_a_day_empty_that_it_never_saw(flow, client, container):
+    """After a restart it knows no payments any more; our books do."""
+    await flow.paid_order()
+    assert (await check(client))["errors"] == 1
 
 
 # ------------------------------------------------------------------------------------------- the report

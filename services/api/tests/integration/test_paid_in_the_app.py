@@ -250,7 +250,7 @@ async def test_a_refund_of_an_order_paid_in_a_way_we_no_longer_have_is_shown_as_
         [refund] = (
             await s.execute(select(RefundRecord).where(RefundRecord.order_id == order["id"]))
         ).scalars()
-    assert refund.status == "failed" and "wallet" in refund.decision_note
+    assert refund.status == "failed" and "wallet" in refund.provider_note
 
 
 async def test_orders_and_settings_saved_before_can_still_be_read(flow, container):
