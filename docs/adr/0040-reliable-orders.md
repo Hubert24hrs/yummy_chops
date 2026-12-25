@@ -16,8 +16,8 @@ looking. Staff could set any allowed status by hand, also "delivered", without s
 
 **1. One expected time, kept up to date.** `services/arrivals.py` is the only code that writes
 `estimated_delivery_at`; the rules are in `domain/times.py`. It moves when the shop accepts, needs more time or is ready,
-when a rider takes or drops the order, and with every position. `promised_delivery_at` is what was promised first and never
-changes, so "late" means later than promised. The customer hears of a new time when it is 10 minutes or more later than
+when a rider takes or drops the order, and with every position. When a shop is past its own time it moves on by itself, so nobody reads
+a time that is over. `promised_delivery_at` is what was promised first and never changes, so "late" means later than promised. The customer hears of a new time when it is 10 minutes or more later than
 they were last told, and in every message that is sent anyway. One message per event, not two.
 
 **2. Riders are called so that they arrive as the food is ready:** 15 minutes before the time the shop gave, or at once
@@ -27,6 +27,10 @@ when it is ready earlier. For several shops with one rider: for the last one, bu
 assignment in one transaction. Offers are numbered per job (`{order or trip}-{n}`), so two searches in the same second make
 one offer. A finished delivery counts once.
 
+**3a. Who is asked** (`domain/dispatch.py`). One who never got to answer is asked again; one who said no, or had the job and gave it
+back, is not. A rider with an order in hand gets another only when both go together: nothing collected yet, the shops at most 1 km
+and the doors at most 2 km apart. One question at a time.
+
 **4. The shop says when it is ready.** A rider can collect an order only after the shop pressed Ready. The shop can ask for
 more time (60 minutes at most, the customer and the rider hear it) and can still say that it cannot fulfil an order until
 the rider has it: the customer gets everything back, and what is sold out is switched off on the menu in the same step. The
@@ -34,18 +38,21 @@ team can also have shops ask riders for a code (off at first).
 
 **5. Lost connections do no harm.** A rider who sends a step again gets the order as it is. A step tapped without a
 connection keeps its time (up to 30 minutes back, never before the step before it). A rider who says they have an order that
-is somebody else's now is told to stay where they are, and the team is told.
+is somebody else's now is told to stay where they are, and the team is told. A tap from before a rider had the job does not count. A shop, or
+somebody of our team, whose answer got lost and who taps again gets the order as it is, as long as nobody else has done anything since.
 
 **6. The order watch** (`domain/watch.py`, `services/watch.py`) looks at every active order each five minutes and at the exact
 times that matter. What is wrong becomes an alert for the team, a ticket of the category `operations`: no answer from the
-shop, not ready in time, no rider, a rider who does not come or is silent, a late delivery, a rider's report, a shop that
-turns down or delays many orders, a rider who gives many jobs back, a refund or payment that needs a person. An alert ends by
-itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It also helps by itself:
+shop, not ready in time, no rider, a rider who does not come or is silent, a late delivery, an order that nobody collects, a waybill
+past its day, a rider's report, a shop that turns down or delays many orders, a rider who gives many jobs back, a refund or payment that
+needs a person. An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
+also helps by itself:
 
 - no answer in time: the order is called off and refunded, with the reason (as before);
 - no rider for 10 minutes: the customer hears that we keep looking; after 30 they may cancel and get everything back;
 - a rider who took a job and does not come closer is asked, and 10 minutes later another one is called. Only when fresh
-  positions show it; when we do not know where they are, a person decides.
+  positions show it; when we do not know where they are, a person decides. The clock starts when the food was ready, not before, and a
+  rider who stands at a shop of their trip, or around the corner, is left alone.
 
 **7. What an order allows is decided once,** in `domain/order_rules.py`, and sent as `actions`. Websites and apps show buttons
 from it instead of repeating the rules. Words for customers and shops are in `domain/wording.py`; the staff's own notes no

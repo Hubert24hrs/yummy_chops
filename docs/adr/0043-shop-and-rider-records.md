@@ -49,7 +49,8 @@ a rider who waits, a complaint. It goes to everybody of the shop who allowed it.
 (`NEXT_PUBLIC_FIREBASE_VAPID_KEY`); without it the site rings only while it is open.
 
 **7. A rider's figures** (`domain/rider_record.py`): offers, taken, declined, missed, given back, delivered, on time, minutes to the
-shop and waiting there, complaints, stars. An offer that ran out while the app was closed is not "missed". **On time** is measured from what
+shop and waiting there, complaints, stars. An offer that ran out while the app was closed is not "missed", and a trip of several orders
+that is given back at once is one job. **On time** is measured from what
 was in the rider's hands: at the door by the promised time or, when the food was ready late or nobody was found for a while, as soon as they
 could have been there from then on. The rider sees the same figures as our team. There is no score for riders, and no penalty.
 

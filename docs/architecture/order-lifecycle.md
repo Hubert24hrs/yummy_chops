@@ -110,6 +110,8 @@ The exhaustive table — including which actor may perform each transition and i
   - If the unpaid-order expiry or the host cancels it first, it goes `pending_payment → cancelled` and
     every paid share is refunded.
   - Split-bill orders refuse direct checkout.
+- **The same step again** by the same person, with nobody else's step in between, is not refused: they get the order as it is. Their
+  first answer may have been lost on the way.
 - **rider transitions** require `order.rider_id == actor.uid`.
 - **restaurant transitions** require the actor to hold a restaurant role for `order.restaurant_id`.
 - Every transition is a compare-and-set on the current status (Firestore transaction) and appends an
