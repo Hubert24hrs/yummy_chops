@@ -7,12 +7,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.hours import OpeningHours
 from ..domain.meal_planner import PlannerRequest, PlannerResult, plan_meals
 from ..domain.models import (
+    REQUESTS,
     Application,
     CustomerProfile,
     DeliveryAddress,
@@ -657,6 +658,13 @@ class TicketInput(BaseModel):
     missing_item_ids: list[str] = Field(default_factory=list, max_length=20)
     channel: Literal["app", "web", "ai_agent", "whatsapp"] = "app"
 
+    @field_validator("category")
+    @classmethod
+    def _a_request(cls, value: str) -> str:
+        if value not in REQUESTS:
+            raise ValueError("Choose what your request is about")
+        return value
+
 
 class AnswerReport(BaseModel):
     """A customer flags something Yummy, the AI assistant, wrote, from the chat itself. Google Play asks every app with
@@ -888,7 +896,7 @@ class SupportService:
     async def mine(self, principal: Principal) -> list[dict[str, Any]]:
         tickets = await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=50)
         newest_first = sorted(tickets, key=lambda t: t.created_at, reverse=True)
-        return [t.model_dump(mode="json", include=OWN_TICKET) for t in newest_first]
+        return [t.model_dump(mode="json", include=OWN_TICKET) for t in newest_first if t.category in REQUESTS]
 
     async def _tell_opener(self, before: SupportTicket, ticket: SupportTicket) -> None:
         news = TICKET_NEWS.get(ticket.status)
@@ -902,9 +910,13 @@ class SupportService:
 
     async def list(self, principal: Principal, status: str | None = None) -> list[SupportTicket]:
         require(principal, Permission.SUPPORT_MANAGE)
-        where: list[Any] = [("status", "==", status)] if status else []
-        if status == "active":
-            where = [("status", "in", list(ACTIVE_TICKETS))]
+        where: list[Any] = [
+            ("category", "in", list(REQUESTS))
+        ]  # alerts have their own page (services/watch.py)
+        if status:
+            where.append(
+                ("status", "in", list(ACTIVE_TICKETS)) if status == "active" else ("status", "==", status)
+            )
         tickets = await self.repos.tickets.find(where=where, limit=300)
         order = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
         return sorted(tickets, key=lambda t: (order[t.priority], t.created_at))
@@ -912,7 +924,7 @@ class SupportService:
     async def resolve(self, principal: Principal, ticket_id: str, data: TicketResolution) -> SupportTicket:
         require(principal, Permission.SUPPORT_MANAGE)
         ticket = await self.repos.tickets.get(ticket_id)
-        if ticket is None:
+        if ticket is None or ticket.category not in REQUESTS:
             raise NotFound("Ticket not found")
         changes: dict[str, Any] = {
             "status": data.status,

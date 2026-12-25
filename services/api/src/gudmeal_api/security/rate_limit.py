@@ -74,6 +74,7 @@ LIMITS: dict[str, tuple[int, float]] = {
     "meal_plan": (10, 0.2),
     "support": (10, 0.05),
     "emergency": (20, 0.2),  # a rider in trouble: its own allowance, so earlier tickets never block it
+    "rider_report": (15, 0.05),  # "the customer does not answer": each one tells people about it
     "application": (5, 0.01),
     "account_delete": (3, 0.01),  # deleting one's own account: a few tries (a refusal, then again later)
     "kyc_upload": (20, 0.2),

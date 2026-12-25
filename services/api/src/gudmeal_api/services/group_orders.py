@@ -523,7 +523,11 @@ class GroupOrderService:
         ]
         if g.split_mode == "each":
             order = await self.orders.transition(
-                order.id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid
+                order.id,
+                S.PENDING_PAYMENT,
+                actor_type=A.CUSTOMER,
+                actor_id=principal.uid,
+                patch={"paid_by_shares": True},
             )
 
         def place(current: GroupOrder) -> GroupOrder:
@@ -616,7 +620,11 @@ class GroupOrderService:
                     actor_type=A.CUSTOMER,
                     actor_id=principal.uid,
                     reason="Group order cancelled by the host",
-                    patch={"cancelled_at": utcnow(), "cancellation_reason": "group_cancelled"},
+                    patch={
+                        "cancelled_at": utcnow(),
+                        "cancelled_by": "customer",
+                        "cancellation_reason": "group_cancelled",
+                    },
                 )  # → order.cancelled → every paid share is refunded
                 return await self.view(await self._get(g.id), principal.uid)
             raise InvalidTransition("The order is already with the store; cancel it from the order page")

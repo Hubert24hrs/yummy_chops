@@ -13,6 +13,8 @@ from .order_state import OrderStatus
 from .times import COOKING, ready_by
 
 S = OrderStatus
+#: Looks at one order at the moment that counts; the sweep looks at all of them every few minutes.
+TASK_WATCH_ORDER = "/internal/tasks/watch-order"
 Rule = Literal[
     "not_accepted",
     "prep_late",
@@ -36,6 +38,8 @@ MONEY_RULES: frozenset[str] = frozenset({"refund_waiting", "payment_check"})
 ORDER_RULES: frozenset[str] = frozenset(
     {"not_accepted", "prep_late", "no_rider", "rider_not_at_shop", "rider_silent", "delivery_late"}
 )
+#: One alert for all orders of a mixed cart: they wait for, or are with, the same rider.
+TRIP_RULES: frozenset[str] = frozenset({"no_rider", "rider_silent", "delivery_late"})
 WAITING_FOR_RIDER = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.READY_FOR_PICKUP})
 ON_THE_WAY = frozenset({S.RIDER_ASSIGNED, S.PICKED_UP, S.IN_TRANSIT})
 #: Statuses in which something can go wrong while people wait.
@@ -64,6 +68,24 @@ def priority_after(open_for: timedelta) -> Priority:
     if open_for >= URGENT_AFTER:
         return "urgent"
     return "high" if open_for >= HIGH_AFTER else "normal"
+
+
+def over_because(rule: str, order: Order) -> str:
+    """Why an alert about this order is over, for its notes."""
+    if order.cancelled_at is not None and order.completed_at is None:
+        return "the order was called off"
+    if order.status in (S.DELIVERED, S.COMPLETED, S.PARTIALLY_REFUNDED, S.REFUNDED):
+        return "it was delivered"
+    if order.status == S.DISPUTED:
+        return "the team is looking into the order"
+    rider = order.rider_name if order.rider_id else None
+    return {
+        "not_accepted": f"{order.restaurant_name} accepted it",
+        "prep_late": "it is ready" if order.ready_at is not None else "the shop got more time",
+        "no_rider": f"{rider} took it" if rider else "it is not time to call a rider yet",
+        "rider_not_at_shop": f"{rider} is at the pickup" if rider else "another rider is looked for",
+        "rider_silent": "we can see the rider again" if rider else "another rider is looked for",
+    }.get(rule, "its reason is gone")
 
 
 def order_findings(

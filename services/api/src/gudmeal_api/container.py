@@ -13,6 +13,7 @@ import httpx
 
 from .config import Settings
 from .domain.dispatch import DispatchConfig
+from .domain.watch import TASK_WATCH_ORDER
 from .lan import reachable_base_url
 from .ledger.audit import AuditLog
 from .ledger.db import Database
@@ -31,6 +32,7 @@ from .security.rate_limit import RateLimiter
 from .services import dispatch as dispatch_mod
 from .services import orders as orders_mod
 from .services.admin import AdminService, AnalyticsService
+from .services.arrivals import Arrivals
 from .services.business import BusinessService
 from .services.carriers import CarrierService
 from .services.catalog import CatalogService
@@ -68,6 +70,7 @@ from .services.receipts import ReceiptService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
 from .services.switches import Switches
+from .services.watch import OrderWatch
 from .services.waybills import WaybillService
 from .services.whatsapp import (
     TASK_WHATSAPP_MESSAGE,
@@ -103,6 +106,7 @@ class Container:
     http: httpx.AsyncClient
     switches: Switches
     limits: OperationsLimits
+    arrivals: Arrivals
     catalog: CatalogService
     quotes: QuoteService
     parcels: ParcelService
@@ -116,6 +120,7 @@ class Container:
     whatsapp: WhatsAppService
     orders: OrderService
     dispatch: DispatchService
+    watch: OrderWatch
     profiles: ProfileService
     applications: ApplicationService
     kyc: RiderKycService
@@ -309,6 +314,7 @@ async def build_container(
         split_exposure_limit_kobo=settings.split_exposure_limit_kobo,
         failover_provider=settings.payment_failover_provider,
     )
+    arrivals = Arrivals(repos, limits, maps, notifier)
     orders = OrderService(
         repos,
         quotes,
@@ -316,7 +322,9 @@ async def build_container(
         notifier=notifier,
         tasks=tasks,
         payments=payments,
-        restaurant_accept_timeout_seconds=settings.restaurant_accept_timeout_seconds,
+        limits=limits,
+        arrivals=arrivals,
+        audit=audit,
         unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
         code_max_attempts=settings.delivery_code_max_attempts,
     )
@@ -326,11 +334,15 @@ async def build_container(
         tasks=tasks,
         notifier=notifier,
         emitter=emitter,
+        limits=limits,
+        arrivals=arrivals,
+        audit=audit,
         offer_timeout_seconds=settings.dispatch_offer_timeout_seconds,
         reoffer_after_seconds=settings.dispatch_reoffer_seconds,
         config=DispatchConfig(max_pickup_radius_km=settings.dispatch_pickup_radius_km),
         maps=maps,
     )
+    watch = OrderWatch(repos, db, limits, orders, dispatch, arrivals, notifier, audit)
     analytics = AnalyticsService(repos)
     rate_limiter = RateLimiter()
     wa_sender: CloudApiSender | SandboxSender = SandboxSender()
@@ -372,6 +384,7 @@ async def build_container(
         http=http,
         switches=switches,
         limits=limits,
+        arrivals=arrivals,
         catalog=catalog,
         quotes=quotes,
         parcels=ParcelService(repos, maps=maps),
@@ -408,6 +421,7 @@ async def build_container(
         ),
         orders=orders,
         dispatch=dispatch,
+        watch=watch,
         profiles=ProfileService(repos, identity=identity, audit=audit, notifier=notifier),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
@@ -427,6 +441,8 @@ async def build_container(
             businesses=businesses,
             notifier=notifier,
             switches=switches,
+            dispatch=dispatch,
+            watch=watch,
         ),
         maps=maps,
         sandbox=sandbox,
@@ -457,6 +473,9 @@ def register_handlers(c: Container) -> None:
     async def dispatch_start(payload: dict[str, Any]) -> None:
         if payload.get("fulfillment") == "delivery":
             await c.dispatch.start(str(payload["order_id"]))
+
+    async def search_later(payload: dict[str, Any]) -> None:
+        await c.dispatch.start(str(payload["order_id"]))  # which plans the search for when it is due now
 
     async def settle(payload: dict[str, Any]) -> None:
         order = await c.repos.orders.get(str(payload["order_id"]))
@@ -489,9 +508,17 @@ def register_handlers(c: Container) -> None:
     h.on("order.restaurant_accepted", dispatch_start)
     h.on("order.preparing", dispatch_start)
     h.on("order.ready_for_pickup", dispatch_start)
+    h.on("order.more_time", search_later)
     h.on("order.delivered", c.dispatch.on_order_delivered)
     h.on("order.delivered", c.orders.complete_after_delivery)
     h.on("order.completed", settle)
+    # What the team has to know (ADR-0040): shops that turn orders down or are late, riders who give jobs back.
+    h.on("order.cancelled", c.watch.on_called_off)
+    h.on("order.refund_pending", c.watch.on_called_off)
+    h.on("order.completed", c.watch.on_completed)
+    h.on("order.preparing", c.watch.on_rider_gone)
+    h.on("order.ready_for_pickup", c.watch.on_rider_gone)
+    h.on("rider.claims_order", c.watch.on_claim)
 
     r = c.task_router
     r.route(orders_mod.TASK_RESTAURANT_TIMEOUT, c.orders.restaurant_timeout)
@@ -500,5 +527,6 @@ def register_handlers(c: Container) -> None:
     r.route(orders_mod.TASK_SCHEDULED_RELEASE, c.orders.release_scheduled)
     r.route(dispatch_mod.TASK_OFFER_TIMEOUT, c.dispatch.handle_offer_timeout)
     r.route(dispatch_mod.TASK_DISPATCH_RETRY, c.dispatch.retry)
+    r.route(TASK_WATCH_ORDER, c.watch.check)
     r.route(TASK_WHATSAPP_MESSAGE, c.whatsapp.handle)
     r.route(TASK_SEND_NOTICE, c.notifier.deliver)

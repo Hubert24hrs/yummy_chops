@@ -1,34 +1,58 @@
-"""Rider dispatch: offers with timeouts, acceptance, decline, manual assignment, rider availability & location."""
+"""Rider dispatch: offers with timeouts, acceptance, decline, manual assignment, rider availability & location. A rider gets
+an order, or loses it, in one transaction with their own record and the assignment (ADR-0040)."""
 
 from __future__ import annotations
 
 import logging
 import math
 import uuid
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from ..domain.dispatch import DispatchConfig, RankedRider, acceptance_rate, rank_riders
+from ..domain.dispatch import (
+    IN_WORDS,
+    DispatchConfig,
+    RankedRider,
+    acceptance_rate,
+    ineligibility_reasons,
+    rank_riders,
+)
 from ..domain.geo import GeoPoint, geohash_decode, geohash_encode, haversine_km
 from ..domain.models import (
     AssignmentStatus,
     DeliveryAssignment,
     Fulfillment,
     Order,
+    OrderEvent,
     RiderProfile,
     RiderStatus,
     Vertical,
 )
 from ..domain.notices import Notice, PhoneApp
+from ..domain.order_rules import needs_ready
 from ..domain.order_state import ActorType, OrderStatus
+from ..domain.times import call_rider_at, ready_by
 from ..domain.trips import navigation_url, quickest_order
-from ..errors import InvalidTransition, NotFound, PermissionDenied, ValidationFailed
+from ..domain.watch import TASK_WATCH_ORDER
+from ..domain.wording import almost_there
+from ..errors import (
+    Conflict,
+    InvalidTransition,
+    NotFound,
+    PermissionDenied,
+    RiderNotSuitable,
+    ValidationFailed,
+)
+from ..ledger.audit import AuditLog
 from ..logging_setup import log_event
 from ..maps import MapsService
 from ..repositories import Repositories, Transaction, to_doc, valid_doc_id
 from ..security.rbac import Permission, Principal, require, require_rider
+from .arrivals import Arrivals
 from .infra import Emitter, TaskQueue
+from .limits import OperationsLimits
 from .notices import Notifier
 from .orders import OrderService
 
@@ -61,7 +85,12 @@ NO_LOCATION: dict[str, Any] = {"last_location": None, "last_location_at": None, 
 #: How long an online rider whose app went quiet (closed, or stopped by the phone to save battery) may still be told
 #: about a job by a notice on their phone, going by where they last were.
 ASLEEP_FOR = timedelta(hours=1)
-#: How often a live delivery's road ETA is re-measured (Routes calls cost money; pings arrive every few seconds).
+#: This close to the shop the rider is there, when the phone knows its position well enough.
+AT_THE_SHOP_KM = 0.15
+GOOD_ACCURACY_M = 100.0
+#: Not worth a timer: the search may begin now.
+SOON = timedelta(seconds=30)
+EndedBy = Literal["rider", "staff", "watch", "system"]
 
 
 def utcnow() -> datetime:
@@ -94,6 +123,9 @@ class DispatchService:
         tasks: TaskQueue,
         notifier: Notifier,
         emitter: Emitter,
+        limits: OperationsLimits,
+        arrivals: Arrivals,
+        audit: AuditLog,
         offer_timeout_seconds: int = 45,
         reoffer_after_seconds: int | None = None,
         config: DispatchConfig | None = None,
@@ -104,13 +136,15 @@ class DispatchService:
         self.tasks = tasks
         self.notifier = notifier
         self.emitter = emitter
+        self.limits = limits
+        self.arrivals = arrivals
+        self.audit = audit
         self.offer_timeout = offer_timeout_seconds
         self.reoffer_after = (
             REOFFER_AFTER if reoffer_after_seconds is None else timedelta(seconds=reoffer_after_seconds)
         )
         self.cfg = config or DispatchConfig()
         self.maps = maps or MapsService(None)
-        self._route_refresh = timedelta(seconds=self.maps.live_refresh_seconds)
 
     # ============================================================================ rider self-service
     async def rider_profile(self, principal: Principal) -> RiderProfile:
@@ -170,63 +204,77 @@ class DispatchService:
                 "geohash": geohash_encode(stored.lat, stored.lng, precision),
             },
         )
-        for order in active:
-            await self._track(order, point, accuracy_m, now)
+        for trip in _trips(active):
+            await self._follow(principal, trip, point, accuracy_m, now)
         if was_stale and not active:
             await self.sweep()  # the rider just became visible to dispatch again
 
-    async def _track(self, order: Order, point: GeoPoint, accuracy_m: float | None, now: datetime) -> None:
-        """Live tracking for the customer. Road ETAs are re-measured at most every few minutes (cost)."""
-        prev = await self.repos.get_tracking(order.id) or {}
-        target = (
-            order.restaurant_location
-            if order.status == S.RIDER_ASSIGNED
-            else (order.delivery_address.location if order.delivery_address else None)
-        )
-        eta: int | None = None
-        source: str | None = None
-        polyline: str | None = None
-        route_at = prev.get("route_at")
-        if isinstance(route_at, str):
-            route_at = datetime.fromisoformat(route_at)
-        fresh = (
-            route_at is not None
-            and prev.get("leg") == order.status.value
-            and now - route_at < self._route_refresh
-            and prev.get("eta_minutes") is not None
-        )
-        if target is not None and fresh:
-            elapsed = int((now - route_at).total_seconds() // 60)
-            eta, source, polyline = (
-                max(1, int(prev["eta_minutes"]) - elapsed),
-                prev.get("eta_source"),
-                prev.get("route_polyline"),
+    async def _follow(
+        self,
+        principal: Principal,
+        orders: list[Order],
+        point: GeoPoint,
+        accuracy_m: float | None,
+        now: datetime,
+    ) -> None:
+        """Live tracking of one trip for its customer: where the rider is and when they arrive. The position also tells us
+        that they are at a shop, or close to the door."""
+        way = await self.arrivals.with_rider(orders, point, now, live=principal.uid)
+        minutes = way.minutes(now)
+        target = f"{way.heading_for.lat:.5f},{way.heading_for.lng:.5f}"
+        for order in orders:
+            prev = await self.repos.get_tracking(order.id) or {}
+            coming = "at_shop" if order.arrived_at_shop_at else "to_shop"
+            await self.repos.set_tracking(
+                order.id,
+                {
+                    "rider_location": to_doc(point),
+                    "updated_at": now,
+                    "status": order.status.value,
+                    "phase": coming if order.status == S.RIDER_ASSIGNED else "to_you",
+                    "arrives_at": way.arrives_at,
+                    "eta_minutes": minutes,
+                    "eta_source": way.leg.source,
+                    # The way is measured every few minutes (Routes calls cost money, positions arrive every few
+                    # seconds); in between the last one still shows, as long as it leads to the same place.
+                    "route_polyline": way.leg.polyline
+                    or (prev.get("route_polyline") if prev.get("target") == target else None),
+                    "target": target,
+                    "accuracy_m": accuracy_m,
+                    "customer_id": order.customer_id,
+                    "active": True,
+                },
             )
-        elif target is not None:
-            cfg = await self.repos.get_pricing_config()
-            leg = await self.maps.route(point, target, cfg)
-            eta, source, polyline, route_at = leg.duration_minutes, leg.source, leg.polyline, now
-            if order.status == S.RIDER_ASSIGNED and order.delivery_address and order.restaurant_location:
-                onward = await self.maps.route(
-                    order.restaurant_location, order.delivery_address.location, cfg
-                )
-                eta += onward.duration_minutes  # to the kitchen, then on to the door
-        await self.repos.set_tracking(
-            order.id,
-            {
-                "rider_location": to_doc(point),
-                "updated_at": now,
-                "status": order.status.value,
-                "leg": order.status.value,
-                "eta_minutes": eta,
-                "eta_source": source,
-                "route_polyline": polyline,
-                "route_at": route_at,
-                "accuracy_m": accuracy_m,
-                "customer_id": order.customer_id,
-                "active": True,
-            },
-        )
+        await self.arrivals.apply(orders, way.arrives_at, now)
+        if accuracy_m is None or accuracy_m <= GOOD_ACCURACY_M:
+            for order in orders:
+                if order.status != S.RIDER_ASSIGNED or order.arrived_at_shop_at is not None:
+                    continue
+                if haversine_km(point, order.restaurant_location) <= AT_THE_SHOP_KM:
+                    try:
+                        await self.orders.rider_arrived(principal, order.id, "shop", noticed=True)
+                    except (
+                        InvalidTransition,
+                        NotFound,
+                        PermissionDenied,
+                    ):  # collected, or given away, just now
+                        logger.info("order moved on", extra={"extra_fields": {"order_id": order.id}})
+        close = (await self.limits.get()).delivery.almost_there_minutes
+        first = orders[0]
+        if (
+            minutes <= close
+            and not first.is_leg
+            and all(o.status != S.RIDER_ASSIGNED and o.near_told_at is None for o in orders)
+        ):
+            for order in orders:
+                await self.repos.orders.update(order.id, {"near_told_at": now})
+            await self.notifier.notify_user(
+                first.customer_id,
+                *almost_there(first),
+                {"order_id": first.id, "status": first.status.value},
+                kind=Notice.ORDER,
+                once=f"{first.id}:near",
+            )
 
     async def pending_offers(self, principal: Principal) -> list[DeliveryAssignment]:
         require_rider(principal)
@@ -238,23 +286,34 @@ class DispatchService:
         return sorted((o for o in offers if o.expires_at > now), key=lambda o: o.expires_at)
 
     # ============================================================================ dispatch engine
-    async def start(
-        self, order_id: str, *, exclude: set[str] | None = None, count_round: bool = True
-    ) -> DeliveryAssignment | None:
-        """Offer the job to the best available rider. With nobody to ask, a counted round schedules the next try;
-        an opportunistic look (`count_round=False`, from `sweep`) changes nothing: the scheduled try is still due."""
+    async def start(self, order_id: str, *, count_round: bool = True) -> DeliveryAssignment | None:
+        """Offer the job to the best available rider, once it is time to call one (domain/times.py). With nobody to ask, a
+        counted round schedules the next try; an opportunistic look (`count_round=False`, from `sweep`) changes nothing:
+        the scheduled try is still due."""
         order = await self.repos.orders.get(order_id)
         if order is None or order.fulfillment != Fulfillment.DELIVERY or order.status not in DISPATCHABLE:
             return None
         if order.rider_id:
             return None
         trip = await self.orders.trip_orders(order)
-        previous = await self.repos.assignments.find(where=[("order_id", "==", order_id)])
+        # Every offer and job there ever was for the orders of this trip.
+        made = await self.repos.assignments.find(where=[("order_id", "in", [o.id for o in trip])])
+        # A trip offer is recorded on one of its orders: a rider who declined it (or let it run out) declined this
+        # order too.
+        previous = [
+            a
+            for a in made
+            if a.order_id == order_id
+            or (
+                order_id in a.trip_order_ids
+                and a.status in (AssignmentStatus.DECLINED, AssignmentStatus.EXPIRED)
+            )
+        ]
         if len(trip) > 1:
             # One rider collects a mixed cart's orders (ADR-0031): the rider already on this trip takes this one too,
             # unless that rider had this order and handed it back (or can no longer take it): then it is offered as
             # usual.
-            gave_back = (exclude or set()) | {
+            gave_back = {
                 a.rider_id
                 for a in previous
                 if a.status not in (AssignmentStatus.OFFERED, AssignmentStatus.EXPIRED)
@@ -274,25 +333,21 @@ class DispatchService:
             )
             if on_trip is not None and not left and await self.join_trip(order, str(on_trip.rider_id)):
                 return None
-        open_offers = []
-        for o in trip:  # an open offer for any order of the trip stands for the whole trip
-            open_offers += await self.repos.assignments.find(
-                where=[("order_id", "==", o.id), ("status", "==", AssignmentStatus.OFFERED.value)]
-            )
         now = utcnow()
-        if any(o.expires_at > now for o in open_offers):
-            return None  # an offer is already outstanding
-        if len(trip) > 1:
-            # A trip offer is recorded on one of its orders: a rider who declined it (or let it run out) declined
-            # this order too.
-            known = {a.id for a in previous}
-            previous += [
-                a
-                for a in await self.repos.assignments.find(
-                    where=[("trip_order_ids", "array_contains", order_id)]
-                )
-                if a.id not in known and a.status in (AssignmentStatus.DECLINED, AssignmentStatus.EXPIRED)
-            ]
+        if any(a.status == AssignmentStatus.OFFERED and a.expires_at > now for a in made):
+            return None  # an offer is already outstanding: one for any order of the trip stands for all of it
+        # A rider is called so that they arrive as the food is ready, not to stand and wait for it.
+        waiting = [o for o in trip if o.rider_id is None and o.status in DISPATCHABLE]
+        due = call_rider_at(waiting, (await self.limits.get()).riders.call_lead_minutes or 0, now)
+        if due - now > SOON:
+            if count_round:
+                seconds = math.ceil((due - now).total_seconds())
+                await self._plan(order_id, TASK_DISPATCH_RETRY, {"order_id": order_id}, seconds)
+                for o in waiting:
+                    if o.search_since is not None:  # the shop asked for more time: nobody is looking for now
+                        await self.repos.orders.update(o.id, {"search_since": None})
+            return None
+        await self._begin_search(waiting, now)
         # Riders who declined or handed the job back are not asked again; a rider whose offer just ran out is
         # skipped for a while (they may be away from the phone), then asked again. One whose app was closed at the
         # time waits for nothing: `_asleep` keeps them from being asked twice, and once the app is back it is theirs.
@@ -303,11 +358,9 @@ class DispatchService:
             and not a.unseen
             and now - a.expires_at < self.reoffer_after
         ]
-        excluded = (
-            (exclude or set())
-            | {a.rider_id for a in previous if a.status != AssignmentStatus.EXPIRED}
-            | {a.rider_id for a in resting}
-        )
+        excluded = {a.rider_id for a in previous if a.status != AssignmentStatus.EXPIRED} | {
+            a.rider_id for a in resting
+        }
         excluded.add(order.customer_id)  # they hold the delivery code: nobody delivers to themselves
         riders = await self.repos.riders.find(
             where=[("is_online", "==", True), ("status", "==", RiderStatus.ACTIVE.value)], limit=500
@@ -337,16 +390,12 @@ class DispatchService:
                 exclude=excluded,
                 by_notice=True,
             )
-        attempt = len(previous) + 1
         if best is None:
             if not count_round:
                 return None
             attempts = order.dispatch_attempts + 1
             await self.repos.orders.update(order_id, {"dispatch_attempts": attempts})
-            if attempts == MAX_ATTEMPTS:  # alert ops once, but keep looking for a rider
-                await self.emitter.emit(
-                    "dispatch.unassigned", {"order_id": order_id, "attempts": attempts_label(order)}
-                )
+            if attempts == MAX_ATTEMPTS:  # the order watch tells the team; dispatch keeps looking, less often
                 log_event(logger, "dispatch exhausted", logging.WARNING, order_id=order_id)
             delay = RETRY_SECONDS if attempts < MAX_ATTEMPTS else SLOW_RETRY_SECONDS
             # A rider who missed the offer can be asked again soon: come back as soon as that wait is over.
@@ -365,38 +414,40 @@ class DispatchService:
             job = f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer"
         else:  # a package's place says what is to be done by itself, and so does a waybill's
             job = place if order.vertical == Vertical.PARCEL else f"Pickup at {place}"
-        assignment = DeliveryAssignment(
-            id=uuid.uuid4().hex,
-            order_id=order_id,
-            rider_id=best.rider_id,
-            status=AssignmentStatus.OFFERED,
-            attempt=attempt,
-            score=best.score,
-            distance_to_restaurant_km=best.distance_to_restaurant_km,
-            restaurant_name=place,
-            job=job,
-            pickup=near,
-            dropoff_area=order.delivery_address.area if order.delivery_address else None,
-            payout_kobo=sum(o.settlement.rider_pay_kobo for o in jobs),
-            offered_at=now,
-            expires_at=now + timedelta(seconds=self.offer_timeout),
-            by_notice=asleep,
-            trip_order_ids=[o.id for o in jobs] if len(jobs) > 1 else [],
-            pickups=[
-                {
-                    "order_id": o.id,
-                    "name": o.restaurant_name,
-                    "address": o.restaurant_address,
-                    "location": to_doc(o.restaurant_location),
-                }
-                for o in planned
-            ]
-            if len(jobs) > 1
-            else [],
+        assignment = await self._make_offer(
+            DeliveryAssignment(
+                id=f"{order.trip_id or order.id}-{len(made) + 1}",
+                order_id=order_id,
+                rider_id=best.rider_id,
+                status=AssignmentStatus.OFFERED,
+                attempt=len(previous) + 1,
+                score=best.score,
+                distance_to_restaurant_km=best.distance_to_restaurant_km,
+                restaurant_name=place,
+                job=job,
+                pickup=near,
+                dropoff_area=order.delivery_address.area if order.delivery_address else None,
+                payout_kobo=sum(o.settlement.rider_pay_kobo for o in jobs),
+                offered_at=now,
+                expires_at=now + timedelta(seconds=self.offer_timeout),
+                by_notice=asleep,
+                trip_order_ids=[o.id for o in jobs] if len(jobs) > 1 else [],
+                pickups=[
+                    {
+                        "order_id": o.id,
+                        "name": o.restaurant_name,
+                        "address": o.restaurant_address,
+                        "location": to_doc(o.restaurant_location),
+                    }
+                    for o in planned
+                ]
+                if len(jobs) > 1
+                else [],
+            ),
+            len(made) + 1,
         )
-        # The timer first: an offer without one stays open for ever, and its rider is never asked for this order again.
-        await self._plan(order_id, TASK_OFFER_TIMEOUT, {"assignment_id": assignment.id}, self.offer_timeout)
-        await self.repos.assignments.create(assignment)
+        if assignment is None:
+            return None
         try:
             await self._count_offers(rider.uid, 1)
         except Exception:  # only a note about the rider: the offer stands, and they must hear of it
@@ -414,6 +465,52 @@ class DispatchService:
             until=assignment.expires_at,
         )
         return assignment
+
+    async def _make_offer(self, offer: DeliveryAssignment, number: int) -> DeliveryAssignment | None:
+        """Offers of a job are numbered: two searches at the same moment want the same number, and only one gets it. None
+        for the other: that offer stands for both."""
+        job = offer.id.rsplit("-", 1)[0]
+        while True:
+            offer = offer.model_copy(update={"id": f"{job}-{number}"})
+            # The timer first: an offer without one stays open for ever, and its rider is never asked for this order
+            # again.
+            await self._plan(
+                offer.order_id, TASK_OFFER_TIMEOUT, {"assignment_id": offer.id}, self.offer_timeout
+            )
+            try:
+                await self.repos.assignments.create(offer)
+                return offer
+            except Conflict:
+                there = await self.repos.assignments.get(offer.id)
+                if there is None:
+                    return None
+                if there.rider_id == offer.rider_id and there.offered_at == offer.offered_at:
+                    return offer  # our own: the database repeated the write by itself
+                if there.status == AssignmentStatus.OFFERED:
+                    return None
+                number += 1  # one that is over, while an older one was deleted
+
+    async def _begin_search(self, orders: Iterable[Order], now: datetime) -> None:
+        """Since when these wait for a rider: the customer, the shop and the team can see it."""
+        limits = await self.limits.get()
+
+        for order in orders:
+            path = f"orders/{order.id}"
+            if order.search_since is not None:
+                continue
+
+            async def fn(tx: Transaction, path: str = path) -> bool:
+                doc = await tx.get(path)
+                if doc is None or doc.get("rider_id") or doc.get("search_since"):
+                    return False  # somebody took it in the meantime
+                tx.update(path, {"search_since": now})
+                return True
+
+            if await self.repos.store.run_transaction(fn):
+                for minutes in (limits.riders.no_rider_minutes, limits.delivery.no_rider_choice_minutes):
+                    await self.tasks.enqueue(
+                        TASK_WATCH_ORDER, {"order_id": order.id}, delay_seconds=minutes * 60 + 1
+                    )
 
     async def _plan(self, order_id: str, task: str, payload: dict[str, Any], seconds: int) -> None:
         """Set the timer for the next step of an order's search, and note on the order when it is due. An order has one
@@ -478,96 +575,243 @@ class DispatchService:
 
         await self.repos.store.run_transaction(fn)
 
+    # ============================================================================ who has the job
     async def accept_offer(self, principal: Principal, assignment_id: str) -> Order:
         require_rider(principal)
-        if not valid_doc_id(assignment_id):
+        offer = await self.repos.assignments.get(assignment_id) if valid_doc_id(assignment_id) else None
+        if offer is None or offer.rider_id != principal.uid:
             raise NotFound("Offer not found")
-        now = utcnow()
-        captured: dict[str, Any] = {}
+        if offer.status == AssignmentStatus.ACCEPTED:
+            order = await self.orders.get(offer.order_id)
+            if order.rider_id == principal.uid:
+                return order  # the answer to their first tap was lost
+        # The offer was for the whole trip: its other orders that are waiting for a rider are theirs now too (the rest
+        # join when their shops accept them).
+        ids = dict.fromkeys([offer.order_id, *offer.trip_order_ids])
+        return (await self._give(principal.uid, list(ids), offer_id=assignment_id, who=principal.uid))[0]
 
-        async def fn(tx: Transaction) -> Order:
-            adoc = await tx.get(f"delivery_assignments/{assignment_id}")
-            if adoc is None:
-                raise NotFound("Offer not found")
-            assignment = DeliveryAssignment.model_validate(adoc)
-            if assignment.rider_id != principal.uid:
-                raise NotFound("Offer not found")
-            odoc = await tx.get(f"orders/{assignment.order_id}")
-            rdoc = await tx.get(f"rider_profiles/{principal.uid}")
-            if odoc is None or rdoc is None:
-                raise NotFound("Order not found")
-            order = Order.model_validate(odoc)
-            rider = RiderProfile.model_validate(rdoc)
+    async def _give(
+        self,
+        rider_uid: str,
+        order_ids: Sequence[str],
+        *,
+        who: str,
+        offer_id: str | None = None,
+        by_team: bool = False,
+        reason: str | None = None,
+    ) -> list[Order]:
+        """These orders are this rider's now: the first one (or it fails and nothing happens) and those of its trip that
+        wait for a rider. One step with the rider's list and the assignments, so that nobody else can take one in the same
+        moment. The team may also give what another rider has and did not collect yet."""
+        now = utcnow()
+        actor = ActorType.STAFF if by_team else ActorType.SYSTEM
+        actor_id = who if by_team else "dispatch"
+        free = {*DISPATCHABLE, S.RIDER_ASSIGNED} if by_team else DISPATCHABLE
+
+        async def fn(tx: Transaction) -> tuple[list[tuple[Order, OrderStatus, OrderEvent]], dict[str, str]]:
+            offer = None
+            if offer_id is not None:
+                doc = await tx.get(f"delivery_assignments/{offer_id}")
+                if doc is None:
+                    raise NotFound("Offer not found")
+                offer = DeliveryAssignment.model_validate(doc)
+            doc = await tx.get(f"rider_profiles/{rider_uid}")
+            if doc is None:
+                raise NotFound("Rider profile not found")
+            rider = RiderProfile.model_validate(doc)
             if rider.status != RiderStatus.ACTIVE:
                 # Suspended (or turned down) after the offer went out: the same test going online uses.
                 raise PermissionDenied(
                     "Your rider account is not active, so you cannot take deliveries. Please contact support."
                 )
-            if assignment.status != AssignmentStatus.OFFERED or assignment.expires_at <= now:
+            if offer is not None and (offer.status != AssignmentStatus.OFFERED or offer.expires_at <= now):
                 raise InvalidTransition("This offer is no longer available")
-            if order.rider_id:
+            docs = [await tx.get(f"orders/{oid}") for oid in order_ids]
+            if docs[0] is None:
+                raise NotFound("Order not found")
+            first, *rest = [Order.model_validate(d) for d in docs if d is not None]
+            if first.rider_id and not by_team:
                 raise InvalidTransition("This order already has a rider")
-            others = [o for o in rider.active_order_ids if o not in assignment.trip_order_ids]
-            if len(others) >= self.cfg.max_active_deliveries:
+            if first.status not in free:
+                raise InvalidTransition(f"Order is {first.status.value}")
+            others = [i for i in rider.active_order_ids if i not in order_ids]
+            if not by_team and offer is not None and len(others) >= self.cfg.max_active_deliveries:
                 raise InvalidTransition("You have reached the maximum number of active deliveries")
-            updates, event = OrderService.build_transition(
-                order,
-                S.RIDER_ASSIGNED,
-                actor_type=ActorType.SYSTEM,
-                actor_id="dispatch",
-                patch={"rider_id": rider.uid, "rider_name": rider.name, "assignment_id": assignment.id},
-                metadata={"rider_id": rider.uid, "assignment_id": assignment.id},
-                now=now,
-            )
-            OrderService.write_transition(tx, order.id, updates, event)
-            tx.update(
-                f"delivery_assignments/{assignment.id}",
-                {"status": AssignmentStatus.ACCEPTED.value, "responded_at": now},
-            )
-            accepted = rider.offers_accepted + 1
-            tx.update(
-                f"rider_profiles/{rider.uid}",
-                {
-                    "active_order_ids": [*rider.active_order_ids, order.id],
-                    "offers_accepted": accepted,
-                    "acceptance_rate": acceptance_rate(accepted, rider.offers_received),
-                },
-            )
-            captured.update(
-                previous=order.status,
-                event=event,
-                trip=[i for i in assignment.trip_order_ids if i != order.id],
-            )
-            return Order.model_validate({**order.model_dump(), **updates})
+            orders = [first] + [
+                o
+                for o in rest
+                if o.status in free and o.rider_id != rider_uid and (by_team or o.rider_id is None)
+            ]
+            former = {o.id: o.rider_id for o in orders if o.rider_id}
+            before = {uid: await tx.get(f"rider_profiles/{uid}") for uid in set(former.values())}
+            # --- everything is read: now the writes
+            given = []
+            for order in orders:
+                at = now
+                if order.rider_id:
+                    updates, event = self._without_rider(
+                        order, actor, actor_id, reason or "Another rider", now, by="staff"
+                    )
+                    OrderService.write_transition(tx, order.id, updates, event)
+                    if order.assignment_id:
+                        ended = {"status": AssignmentStatus.CANCELLED.value, "ended_by": "staff"}
+                        tx.update(
+                            f"delivery_assignments/{order.assignment_id}",
+                            {**ended, "decline_reason": reason, "responded_at": now},
+                        )
+                    order = Order.model_validate({**order.model_dump(), **updates})
+                    at = now + timedelta(milliseconds=1)  # the history shows it after the other one left
+                if offer is not None and order.id == first.id:
+                    job_id = offer.id
+                    tx.update(
+                        f"delivery_assignments/{job_id}",
+                        {"status": AssignmentStatus.ACCEPTED.value, "responded_at": now},
+                    )
+                else:
+                    job = _job_for(rider, order, now)
+                    job_id = job.id
+                    tx.create(f"delivery_assignments/{job_id}", to_doc(job))
+                updates, event = OrderService.build_transition(
+                    order,
+                    S.RIDER_ASSIGNED,
+                    actor_type=actor,
+                    actor_id=actor_id,
+                    reason=reason,
+                    patch={
+                        "rider_id": rider.uid,
+                        "rider_name": rider.name,
+                        "rider_phone": rider.phone,
+                        "rider_vehicle": rider.vehicle.value,
+                        "rider_assigned_at": now,
+                        "assignment_id": job_id,
+                        "wait_told_at": None,
+                        "cancel_offered_at": None,
+                    },
+                    metadata={
+                        "rider_id": rider.uid,
+                        "rider_name": rider.name,
+                        "assignment_id": job_id,
+                        **({"changed_rider": True} if order.rider_changes else {}),
+                        **({"manual": True} if by_team else {}),
+                    },
+                    now=at,
+                )
+                OrderService.write_transition(tx, order.id, updates, event)
+                given.append((Order.model_validate({**order.model_dump(), **updates}), order.status, event))
+            for uid, doc in before.items():
+                if doc is not None:
+                    left = _without(
+                        RiderProfile.model_validate(doc), [i for i, r in former.items() if r == uid]
+                    )
+                    tx.update(f"rider_profiles/{uid}", left)
+            new = [o.id for o in orders if o.id not in rider.active_order_ids]
+            changes: dict[str, Any] = {"active_order_ids": [*rider.active_order_ids, *new]}
+            if offer is not None:
+                accepted = rider.offers_accepted + 1
+                changes["offers_accepted"] = accepted
+                changes["acceptance_rate"] = acceptance_rate(accepted, rider.offers_received)
+            tx.update(f"rider_profiles/{rider.uid}", changes)
+            return given, former
 
-        order = await self.repos.store.run_transaction(fn)
-        await self.orders.after_transition(order, captured["previous"], captured["event"])
-        await self.notifier.notify_restaurant(
-            order.restaurant_id,
-            "Rider assigned",
-            f"{order.rider_name} is coming for order {order.short_code}",
-            {"order_id": order.id},
+        given, former = await self.repos.store.run_transaction(fn)
+        for oid in former:
+            await self._stop_tracking(oid)
+        for i, (order, previous, event) in enumerate(given):
+            # The customer hears of the rider once, not for every shop of a mixed cart.
+            await self.orders.after_transition(order, previous, event, tell_customer=i == 0)
+            await self.notifier.notify_restaurant(
+                order.restaurant_id,
+                "Rider assigned",
+                f"{order.rider_name} is coming for order {order.short_code}",
+                {"order_id": order.id},
+            )
+            await self._on_record("rider_assigned", order, who, reason, rider_id=rider_uid, offer_id=offer_id)
+        for uid in set(former.values()):
+            theirs = [o for o, _, _ in given if former.get(o.id) == uid]
+            await self.notifier.notify_user(
+                uid,
+                "Delivery given to another rider",
+                f"You do not need to collect order {', '.join(o.short_code for o in theirs)} any more",
+                {"order_id": theirs[0].id},
+                kind=Notice.JOB,
+            )
+        orders = [o for o, _, _ in given]
+        await self.arrivals.renew(orders[0])
+        return orders
+
+    def _without_rider(
+        self,
+        order: Order,
+        actor: ActorType,
+        actor_id: str,
+        reason: str,
+        now: datetime,
+        *,
+        by: EndedBy,
+        **facts: Any,
+    ) -> tuple[dict[str, Any], OrderEvent]:
+        """The order goes back to where it was before its rider: with the shop, ready or not."""
+        return OrderService.build_transition(
+            order,
+            S.READY_FOR_PICKUP if order.ready_at else S.PREPARING,
+            actor_type=actor,
+            actor_id=actor_id,
+            reason=reason,
+            patch={
+                "rider_id": None,
+                "rider_name": None,
+                "rider_phone": None,
+                "rider_vehicle": None,
+                "rider_assigned_at": None,
+                "assignment_id": None,
+                "arrived_at_shop_at": None,
+                "rider_changes": order.rider_changes + 1,
+                "search_since": None,
+                "wait_told_at": now,
+            },
+            metadata={
+                "unassigned_rider": order.rider_id,
+                "rider_name": order.rider_name,
+                "by": by,
+                **facts,
+            },
+            now=now,
         )
-        # The offer was for the whole trip: the trip's other orders that are ready for a rider are theirs now
-        # (the rest join when their shops accept them).
-        for other_id in captured["trip"]:
-            other = await self.repos.orders.get(other_id)
-            if other is not None and other.rider_id is None and other.status in DISPATCHABLE:
-                await self.join_trip(other, principal.uid, notify=False)
-        return order
 
-    async def decline_offer(self, principal: Principal, assignment_id: str, reason: str | None) -> None:
+    async def join_trip(self, order: Order, rider_uid: str) -> Order | None:
+        """Give an order of a mixed cart to the rider already doing its trip (ADR-0031): they agreed to every shop
+        of the trip when they took the offer. Nothing happens if the rider can no longer take it."""
+        try:
+            [updated] = await self._give(rider_uid, [order.id], who="dispatch")
+        except (InvalidTransition, NotFound, PermissionDenied):
+            return None
+        await self.notifier.notify_user(
+            rider_uid,
+            "Another pickup on your trip",
+            f"Collect order {order.short_code} at {order.restaurant_name} too",
+            {"order_id": order.id},
+            kind=Notice.JOB,
+        )
+        return updated
+
+    async def decline_offer(
+        self, principal: Principal, assignment_id: str, reason: str | None, code: str | None = None
+    ) -> None:
         require_rider(principal)
         assignment = await self.repos.assignments.get(assignment_id)
         if assignment is None or assignment.rider_id != principal.uid:
             raise NotFound("Offer not found")
-        if not await self._close_offer(assignment_id, AssignmentStatus.DECLINED, reason):
+        if not await self._close_offer(assignment_id, AssignmentStatus.DECLINED, reason, code):
             return
         await self._restart(assignment)
         await self._count_offers(principal.uid, answered=True)
 
     async def _close_offer(
-        self, assignment_id: str, status: AssignmentStatus, reason: str | None = None
+        self,
+        assignment_id: str,
+        status: AssignmentStatus,
+        reason: str | None = None,
+        code: str | None = None,
     ) -> bool:
         now = utcnow()
 
@@ -575,18 +819,299 @@ class DispatchService:
             doc = await tx.get(f"delivery_assignments/{assignment_id}")
             if doc is None or doc.get("status") != AssignmentStatus.OFFERED.value:
                 return False
-            tx.update(
-                f"delivery_assignments/{assignment_id}",
-                {"status": status.value, "responded_at": now, "decline_reason": reason},
-            )
+            closed: dict[str, Any] = {"status": status.value, "responded_at": now, "decline_reason": reason}
+            if code is not None:
+                closed["reason_code"] = code
+            if status == AssignmentStatus.CANCELLED:
+                closed["ended_by"] = "system"
+            tx.update(f"delivery_assignments/{assignment_id}", closed)
             return True
 
         return await self.repos.store.run_transaction(fn)
+
+    async def manual_assign(
+        self,
+        principal: Principal,
+        order_id: str,
+        rider_uid: str,
+        reason: str | None = None,
+        *,
+        override: bool = False,
+    ) -> Order:
+        """The team chooses the rider, also instead of one who has not collected the order yet. In a mixed cart's trip
+        they get every order of it that is still at its shop."""
+        require(principal, Permission.DISPATCH_MANUAL)
+        rider = await self.repos.riders.get(rider_uid)
+        if rider is None or rider.status != RiderStatus.ACTIVE:
+            raise ValidationFailed("Rider is not active")
+        order = await self.orders.get(order_id)
+        if order.customer_id == rider_uid:
+            raise ValidationFailed("This is the rider's own order: someone else must deliver it")
+        if order.rider_id == rider_uid:
+            return order
+        if order.fulfillment != Fulfillment.DELIVERY or order.status not in {*DISPATCHABLE, S.RIDER_ASSIGNED}:
+            raise InvalidTransition(
+                "A rider can be chosen from when the shop accepts the order until it is collected"
+            )
+        against = ineligibility_reasons(
+            rider,
+            restaurant_location=order.restaurant_location,
+            delivery_distance_km=order.distance_km or 0.0,
+            now=utcnow(),
+            cfg=self.cfg,
+        )
+        if against and not override:
+            problems = [IN_WORDS[code] for code in against]
+            raise RiderNotSuitable(
+                f"{rider.name} may not be right for this delivery", details={"problems": problems}
+            )
+        trip = [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
+        for oid in (order_id, *trip):
+            await self._withdraw_offers(oid, look_again=False)
+        updated, *more = await self._give(
+            rider_uid,
+            [order_id, *trip],
+            who=principal.uid,
+            by_team=True,
+            reason=reason or "Chosen by our team",
+        )
+        places = ", ".join(dict.fromkeys(o.restaurant_name for o in (updated, *more)))
+        await self.notifier.notify_user(
+            rider_uid, "Delivery assigned", f"Pickup at {places}", {"order_id": order_id}, kind=Notice.JOB
+        )
+        return updated
+
+    async def unassign(
+        self, principal: Principal, order_id: str, reason: str, code: str | None = None
+    ) -> Order:
+        """The rider cannot bring it, or the team takes them off: before it is collected. In a trip: everything of it that
+        this rider has not collected yet."""
+        order = await self.orders.get(order_id)
+        if order.rider_id is None or order.status != S.RIDER_ASSIGNED:
+            raise InvalidTransition("Order has no rider to unassign before pickup")
+        theirs = principal.uid == order.rider_id
+        if not theirs:
+            require(principal, Permission.DISPATCH_MANUAL)
+        trip = [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
+        taken = await self.take_off(
+            order.rider_id,
+            [order_id, *trip],
+            by="rider" if theirs else "staff",
+            who=principal.uid,
+            reason=reason,
+            code=code,
+        )
+        return next(o for o in taken if o.id == order_id)
+
+    async def take_off(
+        self,
+        rider_uid: str,
+        order_ids: Sequence[str],
+        *,
+        by: EndedBy,
+        who: str,
+        reason: str,
+        code: str | None = None,
+    ) -> list[Order]:
+        """This rider does not bring these orders after all (those that they have not collected). One step with their list
+        and the assignments; the customer and the shops hear of it, and another rider is looked for."""
+        now = utcnow()
+        actor = ActorType.STAFF if by == "staff" else ActorType.SYSTEM
+
+        async def fn(tx: Transaction) -> list[tuple[Order, OrderStatus, OrderEvent]]:
+            rdoc = await tx.get(f"rider_profiles/{rider_uid}")
+            docs = [await tx.get(f"orders/{oid}") for oid in order_ids]
+            orders = [Order.model_validate(d) for d in docs if d is not None]
+            orders = [o for o in orders if o.rider_id == rider_uid and o.status == S.RIDER_ASSIGNED]
+            if not orders:
+                raise InvalidTransition("Order has no rider to unassign before pickup")
+            taken = []
+            for order in orders:
+                updates, event = self._without_rider(
+                    order, actor, who, reason, now, by=by, **({"reason_code": code} if code else {})
+                )
+                OrderService.write_transition(tx, order.id, updates, event)
+                if order.assignment_id:
+                    tx.update(
+                        f"delivery_assignments/{order.assignment_id}",
+                        {
+                            "status": AssignmentStatus.CANCELLED.value,
+                            "decline_reason": reason,
+                            "reason_code": code,
+                            "ended_by": by,
+                            "responded_at": now,
+                        },
+                    )
+                taken.append((Order.model_validate({**order.model_dump(), **updates}), order.status, event))
+            if rdoc is not None:
+                rider = RiderProfile.model_validate(rdoc)
+                tx.update(f"rider_profiles/{rider_uid}", _without(rider, [o.id for o in orders]))
+            return taken
+
+        taken = await self.repos.store.run_transaction(fn)
+        for i, (order, previous, event) in enumerate(taken):
+            await self._stop_tracking(order.id)
+            await self.orders.after_transition(order, previous, event, tell_customer=i == 0)
+            await self.notifier.notify_restaurant(
+                order.restaurant_id,
+                "Another rider is coming",
+                f"{event.metadata.get('rider_name') or 'The rider'} cannot collect order {order.short_code}. "
+                "We are finding another one",
+                {"order_id": order.id},
+            )
+            await self._on_record("rider_removed", order, who, reason, rider_id=rider_uid, by=by, code=code)
+        if by in ("staff", "watch"):
+            codes = ", ".join(o.short_code for o, _, _ in taken)
+            await self.notifier.notify_user(
+                rider_uid,
+                "Delivery given to another rider",
+                f"You do not need to collect order {codes} any more",
+                {"order_id": taken[0][0].id},
+                kind=Notice.JOB,
+            )
+        for order, _, _ in taken:
+            await self.start(order.id)
+        return [o for o, _, _ in taken]
+
+    async def stop_rider(self, rider_uid: str, *, who: str, reason: str) -> list[Order]:
+        """The rider may not work any more: their open offers go, and what they have not collected goes to another rider.
+        Returns what they still carry; the team has to decide about it."""
+        offers = await self.repos.assignments.find(
+            where=[("rider_id", "==", rider_uid), ("status", "==", AssignmentStatus.OFFERED.value)]
+        )
+        for offer in offers:
+            if await self._close_offer(offer.id, AssignmentStatus.CANCELLED, reason):
+                await self._restart(offer)
+        orders = await self.orders.list_for_rider(rider_uid, list(ACTIVE_DELIVERY), limit=100)
+        waiting = [o.id for o in orders if o.status == S.RIDER_ASSIGNED]
+        if waiting:
+            try:
+                await self.take_off(rider_uid, waiting, by="staff", who=who, reason=reason)
+            except InvalidTransition:  # collected, or given away, just now
+                logger.info("orders moved on", extra={"extra_fields": {"rider_id": rider_uid}})
+        return await self.orders.list_for_rider(rider_uid, [S.PICKED_UP, S.IN_TRANSIT], limit=100)
+
+    async def _on_record(self, action: str, order: Order, who: str, reason: str | None, **facts: Any) -> None:
+        """Who got the job, and who lost it and why. The order must move on also when this cannot be written now: its own
+        history says the same."""
+        try:
+            await self.audit.record(
+                actor_id=who,
+                actor_roles=None,
+                action=f"order.{action}",
+                resource_type="order",
+                resource_id=order.id,
+                details={
+                    "code": order.short_code,
+                    "reason": reason,
+                    **{k: v for k, v in facts.items() if v is not None},
+                },
+            )
+        except Exception:
+            logger.exception("audit row not written", extra={"extra_fields": {"order_id": order.id}})
+
+    async def _end_job(self, order: Order, status: AssignmentStatus, reason: str | None = None) -> None:
+        """The rider's work on this order is over: delivered, or called off. Events arrive at least once: a delivery that
+        is over already does not count again."""
+
+        async def fn(tx: Transaction) -> None:
+            path = f"rider_profiles/{order.rider_id}"
+            doc = await tx.get(path)
+            job_path = f"delivery_assignments/{order.assignment_id}"
+            job = await tx.get(job_path) if order.assignment_id else None
+            first = job is None or job.get("status") == AssignmentStatus.ACCEPTED.value
+            if job is not None and first:
+                ended = {"status": status.value}
+                if reason is not None:
+                    ended.update(decline_reason=reason, ended_by="system")
+                tx.update(job_path, ended)
+            if doc is None:
+                return
+            rider = RiderProfile.model_validate(doc)
+            changes = _without(rider, [order.id])
+            if status == AssignmentStatus.COMPLETED and first:
+                changes["completed_deliveries"] = rider.completed_deliveries + 1
+            tx.update(path, changes)
+
+        await self.repos.store.run_transaction(fn)
+        await self._stop_tracking(order.id)
+
+    async def _stop_tracking(self, order_id: str) -> None:
+        """The delivery session is over: stop showing where the rider is."""
+        prev = await self.repos.get_tracking(order_id)
+        if prev:
+            gone = ("rider_location", "route_polyline", "target", "eta_minutes", "arrives_at", "phase")
+            await self.repos.set_tracking(
+                order_id,
+                {
+                    **{k: v for k, v in prev.items() if k != "order_id"},
+                    **dict.fromkeys(gone),
+                    "active": False,
+                    "updated_at": utcnow(),
+                },
+            )
+
+    async def _withdraw_offers(self, order_id: str, *, look_again: bool = True) -> None:
+        """The order was called off before any rider took it, or the team chose one: its open offer goes, and the rest of
+        its trip (which waited for that offer) is offered again."""
+        offers = await self.repos.assignments.find(
+            where=[("order_id", "==", order_id), ("status", "==", AssignmentStatus.OFFERED.value)]
+        )
+        offers += [
+            a
+            for a in await self.repos.assignments.find(where=[("trip_order_ids", "array_contains", order_id)])
+            if a.order_id != order_id and a.status == AssignmentStatus.OFFERED
+        ]
+        for offer in offers:
+            if await self._close_offer(offer.id, AssignmentStatus.CANCELLED, "order called off"):
+                for other_id in dict.fromkeys([offer.order_id, *offer.trip_order_ids]) if look_again else ():
+                    if other_id != order_id:
+                        await self.start(other_id)
+
+    async def on_order_called_off(self, payload: dict[str, Any]) -> None:
+        """Cancelled or refunded before delivery, or put under review by staff on the way (a dispute): free the
+        rider, who could otherwise take no more jobs, and tell them."""
+        if payload.get("from") not in (S.RIDER_ASSIGNED.value, S.PICKED_UP.value, S.IN_TRANSIT.value):
+            await self._withdraw_offers(str(payload["order_id"]))
+            return
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None or not order.rider_id:
+            return
+        disputed = payload.get("to") == S.DISPUTED.value
+        await self._end_job(
+            order, AssignmentStatus.CANCELLED, "order under review" if disputed else "order called off"
+        )
+        if disputed:
+            title = "Delivery stopped"
+            body = f"Order {order.short_code} is being reviewed by support. Please contact support about what you are carrying."
+        elif payload.get("from") == S.RIDER_ASSIGNED.value:
+            title = "Delivery cancelled"
+            body = f"Order {order.short_code} was cancelled. You do not need to collect it."
+        else:
+            title = "Delivery cancelled"
+            body = f"Order {order.short_code} was cancelled. Please contact support if you collected it."
+        await self.notifier.notify_user(
+            order.rider_id,
+            title,
+            body,
+            {"order_id": order.id},
+            kind=Notice.JOB,
+            once=f"{order.id}:{'stopped' if disputed else 'off'}:{order.rider_id}",
+        )
+
+    async def on_order_delivered(self, payload: dict[str, Any]) -> None:
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order and order.rider_id:
+            await self._end_job(order, AssignmentStatus.COMPLETED)
+            await self.sweep()  # the rider is free again: offer anything that is still waiting
 
     async def handle_offer_timeout(self, payload: dict[str, Any]) -> None:
         assignment = await self.repos.assignments.get(str(payload["assignment_id"]))
         if assignment is None or assignment.status != AssignmentStatus.OFFERED:
             return
+        due = payload.get("due")
+        if due and datetime.fromisoformat(str(due)) < assignment.expires_at:
+            return  # the timer of another search at the same moment: this offer has its own
         if await self._close_offer(assignment.id, AssignmentStatus.EXPIRED):
             try:
                 rider = await self.repos.riders.get(assignment.rider_id)
@@ -613,18 +1138,6 @@ class DispatchService:
         (cancelled while the offer was out); `start` makes one offer for the trip and skips the rest."""
         for order_id in dict.fromkeys([assignment.order_id, *assignment.trip_order_ids]):
             await self.start(order_id)
-
-    async def _withdraw_offers(self, order_id: str) -> None:
-        """The order was called off before any rider took it: its open offer goes, and the rest of its trip (which
-        waited for that offer) is offered again."""
-        offers = await self.repos.assignments.find(
-            where=[("order_id", "==", order_id), ("status", "==", AssignmentStatus.OFFERED.value)]
-        )
-        for offer in offers:
-            if await self._close_offer(offer.id, AssignmentStatus.CANCELLED, "order called off"):
-                for other_id in offer.trip_order_ids:
-                    if other_id != order_id:
-                        await self.start(other_id)
 
     async def retry(self, payload: dict[str, Any]) -> None:
         order_id = str(payload["order_id"])
@@ -702,7 +1215,9 @@ class DispatchService:
                             for ln in o.lines
                         ],
                         "status": o.status.value,
-                        "ready": o.ready_at is not None,
+                        "ready": o.ready_at is not None or not needs_ready(o),
+                        "ready_by": ready_by(o),
+                        "arrived": o.arrived_at_shop_at is not None,
                         "done": o.status != S.RIDER_ASSIGNED,
                     }
                 )
@@ -718,6 +1233,7 @@ class DispatchService:
                     "location": to_doc(dropoff),
                     "phone": (address.contact_phone if address else None) or first.customer_phone,
                     "instructions": address.instructions if address else None,
+                    "arrived": any(o.arrived_at_door_at is not None for o in orders),
                     "done": False,
                 }
             )
@@ -759,243 +1275,80 @@ class DispatchService:
             )
         return trips
 
+    async def offers_for(self, order: Order) -> list[dict[str, Any]]:
+        """For the team: who was asked to bring this order, what they said and how it ended. The newest first."""
+        made = await self.repos.assignments.find(where=[("order_id", "==", order.id)], limit=100)
+        if order.trip_id:
+            made += [
+                a
+                for a in await self.repos.assignments.find(
+                    where=[("trip_order_ids", "array_contains", order.id)], limit=100
+                )
+                if a.order_id != order.id
+            ]
+        riders = await self.repos.riders.get_many([a.rider_id for a in made])
+        return [
+            {
+                "id": a.id,
+                "rider_id": a.rider_id,
+                "rider_name": riders[a.rider_id].name if a.rider_id in riders else None,
+                "status": a.status.value,
+                "offered_at": a.offered_at,
+                "responded_at": a.responded_at,
+                "distance_km": a.distance_to_restaurant_km,
+                "reason": a.decline_reason,
+                "by": a.ended_by,
+            }
+            for a in sorted(made, key=lambda a: a.offered_at, reverse=True)
+        ]
+
     def _leg_cost(self, a: GeoPoint, b: GeoPoint) -> float:
         """Minutes for a leg by road estimate (to put a trip's stops in order)."""
         return haversine_km(a, b) * ROAD_FACTOR / AVG_KMH * 60
 
-    async def join_trip(self, order: Order, rider_uid: str, *, notify: bool = True) -> Order | None:
-        """Give an order of a mixed cart to the rider already doing its trip (ADR-0031): they agreed to every shop
-        of the trip when they took the offer. Nothing happens if the rider can no longer take it."""
-        rider = await self.repos.riders.get(rider_uid)
-        if (
-            rider is None
-            or rider.status != RiderStatus.ACTIVE
-            or order.rider_id
-            or order.status not in DISPATCHABLE
-        ):
-            return None
-        now = utcnow()
-        assignment = DeliveryAssignment(
-            id=uuid.uuid4().hex,
-            order_id=order.id,
-            rider_id=rider_uid,
-            status=AssignmentStatus.ACCEPTED,
-            attempt=0,
-            score=0.0,
-            distance_to_restaurant_km=round(haversine_km(rider.last_location, order.restaurant_location), 2)
-            if rider.last_location
-            else 0.0,
-            restaurant_name=order.restaurant_name,
-            pickup=order.restaurant_location,
-            dropoff_area=order.delivery_address.area if order.delivery_address else None,
-            payout_kobo=order.settlement.rider_pay_kobo,
-            offered_at=now,
-            expires_at=now,
-            responded_at=now,
-        )
-        await self.repos.assignments.create(assignment)
 
-        def still_free(current: Order) -> None:
-            if current.rider_id:
-                raise InvalidTransition("This order already has a rider")
+def _trips(orders: Iterable[Order]) -> list[list[Order]]:
+    """What a rider has, by the customer it goes to."""
+    trips: dict[str, list[Order]] = {}
+    for order in orders:
+        trips.setdefault(order.trip_id or order.id, []).append(order)
+    return list(trips.values())
 
-        try:
-            updated = await self.orders.transition(
-                order.id,
-                S.RIDER_ASSIGNED,
-                actor_type=ActorType.SYSTEM,
-                actor_id="dispatch",
-                patch={"rider_id": rider_uid, "rider_name": rider.name, "assignment_id": assignment.id},
-                metadata={"rider_id": rider_uid, "trip_id": order.trip_id},
-                check=still_free,
-            )
-        except InvalidTransition:
-            await self.repos.assignments.update(assignment.id, {"status": AssignmentStatus.CANCELLED.value})
-            return None
 
-        await self._add_job(rider_uid, order.id)
-        await self.notifier.notify_restaurant(
-            order.restaurant_id,
-            "Rider assigned",
-            f"{rider.name} is coming for order {order.short_code}",
-            {"order_id": order.id},
-        )
-        if notify:
-            await self.notifier.notify_user(
-                rider_uid,
-                "Another pickup on your trip",
-                f"Collect order {order.short_code} at {order.restaurant_name} too",
-                {"order_id": order.id},
-                kind=Notice.JOB,
-            )
-        return updated
-
-    async def _add_job(self, rider_uid: str, order_id: str) -> None:
-        async def fn(tx: Transaction) -> None:
-            # In a transaction: a delivery finishing (or another job arriving) at the same moment must not write
-            # the list back without this one.
-            doc = await tx.get(f"rider_profiles/{rider_uid}")
-            active = list((doc or {}).get("active_order_ids") or [])
-            if doc is not None and order_id not in active:
-                tx.update(f"rider_profiles/{rider_uid}", {"active_order_ids": [*active, order_id]})
-
-        await self.repos.store.run_transaction(fn)
-
-    async def manual_assign(self, principal: Principal, order_id: str, rider_uid: str, reason: str) -> Order:
-        require(principal, Permission.DISPATCH_MANUAL)
-        rider = await self.repos.riders.get(rider_uid)
-        if rider is None or rider.status != RiderStatus.ACTIVE:
-            raise ValidationFailed("Rider is not active")
-        order = await self.orders.get(order_id)
-        if order.customer_id == rider_uid:
-            raise ValidationFailed("This is the rider's own order: someone else must deliver it")
-        if order.rider_id:
-            raise InvalidTransition("Order already has a rider; unassign first")
-        now = utcnow()
-        assignment = DeliveryAssignment(
-            id=uuid.uuid4().hex,
-            order_id=order_id,
-            rider_id=rider_uid,
-            status=AssignmentStatus.ACCEPTED,
-            attempt=0,
-            score=0.0,
-            distance_to_restaurant_km=round(haversine_km(rider.last_location, order.restaurant_location), 2)
-            if rider.last_location
-            else 0.0,
-            restaurant_name=order.restaurant_name,
-            pickup=order.restaurant_location,
-            dropoff_area=order.delivery_address.area if order.delivery_address else None,
-            payout_kobo=order.settlement.rider_pay_kobo,
-            offered_at=now,
-            expires_at=now,
-            responded_at=now,
-        )
-        await self.repos.assignments.create(assignment)
-        updated = await self.orders.transition(
-            order_id,
-            S.RIDER_ASSIGNED,
-            actor_type=ActorType.STAFF,
-            actor_id=principal.uid,
-            reason=reason,
-            patch={"rider_id": rider_uid, "rider_name": rider.name, "assignment_id": assignment.id},
-            metadata={"manual": True, "rider_id": rider_uid},
-        )
-        await self._add_job(rider_uid, order_id)
-        await self.notifier.notify_user(
-            rider_uid,
-            "Delivery assigned",
-            f"Pickup at {order.restaurant_name}",
-            {"order_id": order_id},
-            kind=Notice.JOB,
-        )
-        return updated
-
-    async def unassign(self, principal: Principal, order_id: str, reason: str) -> Order:
-        """Rider can't complete (or ops reassigns): restore kitchen state and re-dispatch."""
-        order = await self.orders.get(order_id)
-        if order.rider_id is None or order.status != S.RIDER_ASSIGNED:
-            raise InvalidTransition("Order has no rider to unassign before pickup")
-        is_assigned_rider = principal.uid == order.rider_id
-        if not is_assigned_rider:
-            require(principal, Permission.DISPATCH_MANUAL)
-        rider_id = order.rider_id
-        target = S.READY_FOR_PICKUP if order.ready_at else S.PREPARING
-        actor = ActorType.SYSTEM if is_assigned_rider else ActorType.STAFF
-        updated = await self.orders.transition(
-            order_id,
-            target,
-            actor_type=actor,
-            actor_id=principal.uid,
-            reason=reason,
-            patch={"rider_id": None, "rider_name": None, "assignment_id": None},
-            metadata={"unassigned_rider": rider_id},
-        )
-        if order.assignment_id:
-            await self.repos.assignments.update(
-                order.assignment_id, {"status": AssignmentStatus.CANCELLED.value, "decline_reason": reason}
-            )
-        await self.release_rider(rider_id, order_id, completed=False)
-        await self.start(order_id, exclude={rider_id})
-        return updated
-
-    async def release_rider(self, rider_id: str, order_id: str, *, completed: bool) -> None:
-        async def fn(tx: Transaction) -> None:
-            doc = await tx.get(f"rider_profiles/{rider_id}")
-            if doc is None:
-                return
-            rider = RiderProfile.model_validate(doc)
-            remaining = [o for o in rider.active_order_ids if o != order_id]
-            changes: dict[str, Any] = {"active_order_ids": remaining}
-            if completed:
-                changes["completed_deliveries"] = rider.completed_deliveries + 1
-            if not remaining and rider.last_location is not None:
-                # No delivery left: the exact position goes. An online rider keeps the coarse cell dispatch needs;
-                # one who switched to offline on the way keeps nothing.
-                if rider.is_online:
-                    cell = coarse_cell(rider.last_location)
-                    changes["last_location"] = to_doc(cell)
-                    changes["geohash"] = geohash_encode(cell.lat, cell.lng, COARSE_GEOHASH)
-                else:
-                    changes.update(NO_LOCATION)
-            tx.update(f"rider_profiles/{rider_id}", changes)
-
-        await self.repos.store.run_transaction(fn)
-        # The delivery session is over: stop showing where the rider is.
-        prev = await self.repos.get_tracking(order_id)
-        if prev:
-            await self.repos.set_tracking(
-                order_id,
-                {
-                    **{
-                        k: v
-                        for k, v in prev.items()
-                        if k not in ("order_id", "rider_location", "route_polyline")
-                    },
-                    "rider_location": None,
-                    "route_polyline": None,
-                    "eta_minutes": None,
-                    "active": False,
-                    "updated_at": utcnow(),
-                },
-            )
-
-    async def on_order_called_off(self, payload: dict[str, Any]) -> None:
-        """Cancelled or refunded before delivery, or put under review by staff on the way (a dispute): free the
-        rider, who could otherwise take no more jobs, and tell them."""
-        if payload.get("from") not in (S.RIDER_ASSIGNED.value, S.PICKED_UP.value, S.IN_TRANSIT.value):
-            await self._withdraw_offers(str(payload["order_id"]))
-            return
-        order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None or not order.rider_id:
-            return
-        disputed = payload.get("to") == S.DISPUTED.value
-        await self.release_rider(order.rider_id, order.id, completed=False)
-        if order.assignment_id:
-            await self.repos.assignments.update(
-                order.assignment_id,
-                {
-                    "status": AssignmentStatus.CANCELLED.value,
-                    "decline_reason": "order under review" if disputed else "order called off",
-                },
-            )
-        if disputed:
-            title = "Delivery stopped"
-            body = f"Order {order.short_code} is being reviewed by support. Please contact support about what you are carrying."
+def _without(rider: RiderProfile, order_ids: Iterable[str]) -> dict[str, Any]:
+    """Changes to a rider's record once these orders are no longer theirs."""
+    gone = set(order_ids)
+    remaining = [o for o in rider.active_order_ids if o not in gone]
+    changes: dict[str, Any] = {"active_order_ids": remaining}
+    if not remaining and rider.last_location is not None:
+        # No delivery left: the exact position goes. An online rider keeps the coarse cell dispatch needs; one who
+        # switched to offline on the way keeps nothing.
+        if rider.is_online:
+            cell = coarse_cell(rider.last_location)
+            changes["last_location"] = to_doc(cell)
+            changes["geohash"] = geohash_encode(cell.lat, cell.lng, COARSE_GEOHASH)
         else:
-            title = "Delivery cancelled"
-            body = f"Order {order.short_code} was cancelled. Please contact support if you collected it."
-        await self.notifier.notify_user(order.rider_id, title, body, {"order_id": order.id}, kind=Notice.JOB)
-
-    async def on_order_delivered(self, payload: dict[str, Any]) -> None:
-        order = await self.repos.orders.get(str(payload["order_id"]))
-        if order and order.rider_id:
-            await self.release_rider(order.rider_id, order.id, completed=True)
-            if order.assignment_id:
-                await self.repos.assignments.update(
-                    order.assignment_id, {"status": AssignmentStatus.COMPLETED.value}
-                )
-            await self.sweep()  # the rider is free again: offer anything that is still waiting
+            changes.update(NO_LOCATION)
+    return changes
 
 
-def attempts_label(order: Order) -> int:
-    return order.dispatch_attempts + 1
+def _job_for(rider: RiderProfile, order: Order, now: datetime) -> DeliveryAssignment:
+    """The record of a job that a rider got without an offer of its own: chosen by the team, or one more shop of their
+    trip."""
+    away = haversine_km(rider.last_location, order.restaurant_location) if rider.last_location else 0.0
+    return DeliveryAssignment(
+        id=uuid.uuid4().hex,
+        order_id=order.id,
+        rider_id=rider.uid,
+        status=AssignmentStatus.ACCEPTED,
+        attempt=0,
+        score=0.0,
+        distance_to_restaurant_km=round(away, 2),
+        restaurant_name=order.restaurant_name,
+        pickup=order.restaurant_location,
+        dropoff_area=order.delivery_address.area if order.delivery_address else None,
+        payout_kobo=order.settlement.rider_pay_kobo,
+        offered_at=now,
+        expires_at=now,
+        responded_at=now,
+    )

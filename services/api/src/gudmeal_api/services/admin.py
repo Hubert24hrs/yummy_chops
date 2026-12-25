@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import and_, func, select
 
 from ..domain.models import (
+    REQUESTS,
     VOUCHER_CODE_PATTERN,
     Order,
     Restaurant,
@@ -24,6 +25,7 @@ from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.order_state import OrderStatus
 from ..domain.pricing import PricingConfig, check_prices
+from ..domain.watch import WAITING_FOR_RIDER, WATCHED
 from ..errors import Conflict, NotFound, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.audit import AuditLog
@@ -42,9 +44,11 @@ from ..ledger.tables import (
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require, require_restaurant, require_rider
 from .business import BankInput, BusinessService, suspend_branches_selling
+from .dispatch import DispatchService
 from .infra import IdentityAdmin
 from .notices import Notifier
 from .switches import Switches
+from .watch import OrderWatch
 
 S = OrderStatus
 LAGOS_OFFSET = timedelta(hours=1)
@@ -179,6 +183,23 @@ def _bank_view(bank: RiderBank | None) -> dict[str, Any] | None:
     }
 
 
+def _averages(orders: list[Order]) -> dict[str, float | None]:
+    """How long the steps took today, in minutes; None when no order went through that step yet."""
+
+    def mean(spans: list[tuple[datetime | None, datetime | None]]) -> float | None:
+        minutes = [
+            (b - a).total_seconds() / 60 for a, b in spans if a is not None and b is not None and b >= a
+        ]
+        return round(sum(minutes) / len(minutes), 1) if minutes else None
+
+    return {
+        "accept_minutes": mean([(o.submitted_at, o.accepted_at) for o in orders]),
+        "prep_minutes": mean([(o.accepted_at, o.ready_at) for o in orders]),
+        "find_rider_minutes": mean([(o.search_since, o.rider_assigned_at) for o in orders]),
+        "delivery_minutes": mean([(o.submitted_at or o.created_at, o.delivered_at) for o in orders]),
+    }
+
+
 class AdminService:
     def __init__(
         self,
@@ -192,7 +213,11 @@ class AdminService:
         businesses: BusinessService,
         notifier: Notifier,
         switches: Switches,
+        dispatch: DispatchService,
+        watch: OrderWatch,
     ) -> None:
+        self.dispatch = dispatch
+        self.watch = watch
         self.notifier = notifier
         self.switches = switches
         self.repos = repos
@@ -215,22 +240,26 @@ class AdminService:
         riders_online = await self.repos.riders.find(where=[("is_online", "==", True)], limit=5000)
         pending_apps = await self.repos.applications.find(where=[("status", "==", "submitted")], limit=500)
         open_tickets = await self.repos.tickets.find(
-            where=[("status", "in", ["open", "escalated"])], limit=1000
+            where=[("category", "in", list(REQUESTS)), ("status", "in", ["open", "escalated"])], limit=1000
         )
+        # Whatever day they were placed: an order from last night that is still open is the one to look at.
         active = [
             o
-            for o in today
-            if o.status
-            in (
-                S.SUBMITTED_TO_RESTAURANT,
-                S.RESTAURANT_ACCEPTED,
-                S.PREPARING,
-                S.READY_FOR_PICKUP,
-                S.RIDER_ASSIGNED,
-                S.PICKED_UP,
-                S.IN_TRANSIT,
+            for o in await self.repos.orders.find(
+                where=[("status", "in", [s.value for s in WATCHED])], limit=2000
             )
+            if not o.is_leg
         ]
+        waiting = sorted(
+            (
+                o
+                for o in active
+                if o.search_since is not None and o.rider_id is None and o.status in WAITING_FOR_RIDER
+            ),
+            key=lambda o: o.search_since or now,
+        )
+        sees_alerts = principal.can(Permission.SUPPORT_MANAGE) or principal.can(Permission.PAYMENTS_READ)
+        alerts = await self.watch.alerts(principal) if sees_alerts else {"items": [], "counts": {}}
         stuck = [o for o in active if now - o.updated_at > timedelta(minutes=30)]
         async with self.db.session() as s:
             pending_refunds = await s.scalar(
@@ -254,6 +283,20 @@ class AdminService:
                 for o in completed
             ),
             "active_orders": len(active),
+            "active_by_status": dict(Counter(o.status.value for o in active)),
+            "alerts": alerts["items"][:20],
+            "alert_counts": alerts["counts"],
+            "waiting_for_rider": [
+                {
+                    "order_id": o.id,
+                    "code": o.short_code,
+                    "shop": o.restaurant_name,
+                    "since": o.search_since,
+                    "rounds": o.dispatch_attempts,
+                }
+                for o in waiting[:20]
+            ],
+            "averages_today": _averages(today),
             "stuck_orders": [
                 {
                     "id": o.id,
@@ -376,6 +419,9 @@ class AdminService:
             resource_id=uid,
             details={"status": status.value, "reason": reason},
         )
+        if status != RiderStatus.ACTIVE:
+            carries = await self.dispatch.stop_rider(uid, who=principal.uid, reason="The rider was suspended")
+            await self.watch.rider_stopped(rider, carries)
 
     async def set_roles(self, principal: Principal, uid: str, data: RolesInput) -> dict[str, Any]:
         require(principal, Permission.USERS_MANAGE_ROLES)

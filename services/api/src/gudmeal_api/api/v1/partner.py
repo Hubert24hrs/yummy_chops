@@ -13,7 +13,7 @@ from ...services.business import BankInput, BranchInput, BranchUpdate
 from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput
 from ...services.menu_tools import TEMPLATE, MenuImportInput, PhotoInput
 from ..deps import Ctr, CurrentPrincipal, limit
-from ..serializers import order_view
+from ..serializers import shop_view
 
 router = APIRouter(prefix="/v1/partner", tags=["partner"])
 
@@ -61,6 +61,16 @@ class AcceptInput(BaseModel):
 
 class RejectInput(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
+    sold_out_item_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class MoreTimeInput(BaseModel):
+    minutes: int = Field(ge=1, le=60)
+
+
+class ReadyInput(BaseModel):
+    # Positions in `lines` of the items somebody ticked while they packed the order.
+    checked_lines: list[Annotated[int, Field(ge=0, le=500)]] | None = Field(default=None, max_length=200)
 
 
 class CodeInput(BaseModel):
@@ -185,7 +195,8 @@ async def restaurant_orders(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[dict[str, Any]]:
     orders = await c.orders.list_for_restaurant(principal, restaurant_id, status, limit)
-    views = [order_view(o, principal) for o in orders]
+    codes = await c.orders.pickup_codes(orders)
+    views = [{**shop_view(o), "pickup_code": codes.get(o.id)} for o in orders]
     # The rider coming for the order or carrying it: who, their number and, while they are coming, about how many
     # minutes away (docs/adr/0028-business-branches-and-split-payments.md).
     riding = {o.rider_id for o in orders if o.rider_id and o.status in RIDER_ON_THE_WAY}
@@ -218,6 +229,10 @@ async def restaurant_orders(
 RIDER_ON_THE_WAY = (OrderStatus.RIDER_ASSIGNED, OrderStatus.PICKED_UP, OrderStatus.IN_TRANSIT)
 
 
+async def _answer(c: Any, order: Any) -> dict[str, Any]:
+    return {**shop_view(order), "pickup_code": (await c.orders.pickup_codes([order])).get(order.id)}
+
+
 async def _restaurant_order(c: Any, principal: Any, restaurant_id: str, order_id: str) -> None:
     order = await c.orders.get_for(principal, order_id)
     if order.restaurant_id != restaurant_id:
@@ -231,27 +246,48 @@ async def accept(
     restaurant_id: str, order_id: str, data: AcceptInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
     await _restaurant_order(c, principal, restaurant_id, order_id)
-    return order_view(await c.orders.accept(principal, order_id, data.prep_minutes), principal)
+    return await _answer(c, await c.orders.accept(principal, order_id, data.prep_minutes))
+
+
+@router.post("/restaurants/{restaurant_id}/orders/{order_id}/more-time")
+async def more_time(
+    restaurant_id: str, order_id: str, data: MoreTimeInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """The order takes longer than the shop said: its customer and its rider hear of the new time."""
+    await _restaurant_order(c, principal, restaurant_id, order_id)
+    return await _answer(c, await c.orders.more_time(principal, order_id, data.minutes))
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/reject")
 async def reject(
     restaurant_id: str, order_id: str, data: RejectInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
+    """The shop can't fulfil it: when it arrives, or later on until a rider collected it. The customer gets all their money
+    back. `sold_out_item_ids`: what it has no more of; those items are switched off on the menu."""
     await _restaurant_order(c, principal, restaurant_id, order_id)
-    return order_view(await c.orders.reject(principal, order_id, data.reason), principal)
+    return await _answer(
+        c,
+        await c.orders.reject(principal, order_id, data.reason, sold_out_item_ids=data.sold_out_item_ids),
+    )
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/preparing")
 async def preparing(restaurant_id: str, order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
     await _restaurant_order(c, principal, restaurant_id, order_id)
-    return order_view(await c.orders.mark_preparing(principal, order_id), principal)
+    return await _answer(c, await c.orders.mark_preparing(principal, order_id))
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/ready")
-async def ready(restaurant_id: str, order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+async def ready(
+    restaurant_id: str,
+    order_id: str,
+    c: Ctr,
+    principal: CurrentPrincipal,
+    data: ReadyInput | None = None,
+) -> Any:
     await _restaurant_order(c, principal, restaurant_id, order_id)
-    return order_view(await c.orders.mark_ready(principal, order_id), principal)
+    checked = data.checked_lines if data else None
+    return await _answer(c, await c.orders.mark_ready(principal, order_id, checked_lines=checked))
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/handover")
@@ -260,7 +296,7 @@ async def handover(
 ) -> Any:
     await _restaurant_order(c, principal, restaurant_id, order_id)
     c.rate_limiter.check(f"code:{principal.uid}", capacity=5, refill_per_second=0.02)
-    return order_view(await c.orders.complete_pickup(principal, order_id, data.code), principal)
+    return await _answer(c, await c.orders.complete_pickup(principal, order_id, data.code))
 
 
 @router.get("/restaurants/{restaurant_id}/analytics")

@@ -38,29 +38,39 @@ class RankedRider:
     eta_to_restaurant_minutes: int
 
 
-def ineligibility_reason(
+def ineligibility_reasons(
     rider: RiderProfile,
     *,
     restaurant_location: GeoPoint,
     delivery_distance_km: float,
     now: datetime,
     cfg: DispatchConfig,
-) -> str | None:
-    if rider.status != RiderStatus.ACTIVE:
-        return "not_active"
-    if not rider.is_online:
-        return "offline"
-    if rider.last_location is None or rider.last_location_at is None:
-        return "no_location"
-    if (now - rider.last_location_at).total_seconds() > cfg.max_location_age_seconds:
-        return "stale_location"
-    if len(rider.active_order_ids) >= cfg.max_active_deliveries:
-        return "at_capacity"
-    if delivery_distance_km > cfg.vehicle_max_delivery_km.get(rider.vehicle, 0):
-        return "vehicle_unsuitable"
-    if haversine_km(rider.last_location, restaurant_location) > cfg.max_pickup_radius_km:
-        return "too_far"
-    return None
+) -> list[str]:
+    """Everything that speaks against this rider for the job; empty when they can take it."""
+    away = haversine_km(rider.last_location, restaurant_location) if rider.last_location else 0.0
+    seen = rider.last_location_at if rider.last_location is not None else None
+    against = {
+        "not_active": rider.status != RiderStatus.ACTIVE,
+        "offline": not rider.is_online,
+        "no_location": seen is None,
+        "stale_location": seen is not None and (now - seen).total_seconds() > cfg.max_location_age_seconds,
+        "at_capacity": len(rider.active_order_ids) >= cfg.max_active_deliveries,
+        "vehicle_unsuitable": delivery_distance_km > cfg.vehicle_max_delivery_km.get(rider.vehicle, 0),
+        "too_far": away > cfg.max_pickup_radius_km,
+    }
+    return [reason for reason, applies in against.items() if applies]
+
+
+#: The same for the team, who may still choose this rider.
+IN_WORDS = {
+    "not_active": "Their account is not active",
+    "offline": "They are offline",
+    "no_location": "We do not know where they are",
+    "stale_location": "We have not heard from their phone for some minutes",
+    "at_capacity": "They are on other deliveries already",
+    "vehicle_unsuitable": "The way is too long for their vehicle",
+    "too_far": "They are far from the pickup",
+}
 
 
 def score_rider(rider: RiderProfile, restaurant_location: GeoPoint, cfg: DispatchConfig) -> float:
@@ -97,7 +107,7 @@ def rank_riders(
     for rider in riders:
         if rider.uid in exclude:
             continue
-        if ineligibility_reason(
+        if ineligibility_reasons(
             rider,
             restaurant_location=restaurant_location,
             delivery_distance_km=delivery_distance_km,

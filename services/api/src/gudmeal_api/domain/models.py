@@ -5,9 +5,10 @@ Conventions: money fields are integer kobo and end in `_kobo`; datetimes are tim
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -536,9 +537,10 @@ class Order(Model):
     rider_vehicle: str | None = None
     rider_assigned_at: datetime | None = None
     assignment_id: str | None = None
+    rider_changes: int = 0  # riders who had it and did not bring it
     dispatch_attempts: int = 0
     dispatch_due_at: datetime | None = None  # when the next step of the search for a rider is due
-    search_since: datetime | None = None  # looking for a rider since then; None once there is one
+    search_since: datetime | None = None  # looked for a rider since then (when there is one: for this one)
     submitted_at: datetime | None = None  # when the shop got it
     accept_by: datetime | None = None  # without an answer by then it is refunded
     prep_minutes: int | None = None
@@ -577,6 +579,7 @@ class Order(Model):
     # Internal rider job that moves a waybill between an address and a hub (no payment of its own).
     leg_of: str | None = None
     group_order_id: str | None = None  # placed by the host of a group order (split bill)
+    paid_by_shares: bool = False  # everybody of the group pays their own part, on the group's page
     # Orders of one mixed cart paid together (ADR-0030): one rider collects them all and delivers them in one trip.
     trip_id: str | None = None
     leg_kind: WaybillLegKind | None = None
@@ -607,6 +610,22 @@ class OrderEvent(Model):
     reason: str | None = None
     at: datetime
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def note(
+        cls, order: Order, what: str, *, actor_type: ActorType, actor_id: str, at: datetime, **facts: Any
+    ) -> OrderEvent:
+        """Something that happened without a new status: the rider arrived, the shop needs longer."""
+        return cls(
+            id=uuid.uuid4().hex,
+            order_id=order.id,
+            from_status=order.status,
+            to_status=order.status,
+            actor_type=actor_type,
+            actor_id=actor_id,
+            at=at,
+            metadata={"note": what, **facts},
+        )
 
 
 # ----------------------------------------------------------------------------------------------
@@ -821,6 +840,8 @@ TicketCategory = Literal[
     "operations",  # an alert of the order watch, or an incident the team opened (never a customer's own request)
     "other",
 ]
+#: What people ask the team about; the alerts have their own page.
+REQUESTS: tuple[str, ...] = tuple(c for c in get_args(TicketCategory) if c != "operations")
 
 
 class SupportTicket(Model):

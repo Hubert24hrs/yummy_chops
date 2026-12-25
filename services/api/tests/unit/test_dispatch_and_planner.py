@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from gudmeal_api.domain.dispatch import DispatchConfig, ineligibility_reason, rank_riders
+from gudmeal_api.domain.dispatch import IN_WORDS, DispatchConfig, ineligibility_reasons, rank_riders
 from gudmeal_api.domain.geo import GeoPoint
 from gudmeal_api.domain.meal_planner import PlannerRequest, plan_meals
 from gudmeal_api.domain.models import RiderProfile, RiderStatus, VehicleType
@@ -37,12 +37,11 @@ class TestDispatch:
             "vehicle_unsuitable": rider("f", 6.448, 3.472, vehicle=VehicleType.BICYCLE),
         }
         for expected, r in cases.items():
-            assert (
-                ineligibility_reason(
-                    r, restaurant_location=RESTAURANT, delivery_distance_km=8, now=NOW, cfg=cfg
-                )
-                == expected
+            against = ineligibility_reasons(
+                r, restaurant_location=RESTAURANT, delivery_distance_km=8, now=NOW, cfg=cfg
             )
+            assert against == [expected]
+            assert IN_WORDS[expected]  # what the team reads before it assigns this rider anyway
 
     def test_ranking_prefers_close_idle_reliable_riders(self):
         riders = [

@@ -130,13 +130,19 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     repaired = await c.orders.repair_lost_events()
     resumed = await c.payments.resume_refunds()
     sent_on = await c.orders.send_on_overdue()
+    stopped = await c.orders.finish_what_stopped()
     offers = await c.dispatch.sweep()  # orders waiting for a rider whose next try got lost
+    watched = await c.watch.run()  # what is stuck, late or waiting for the team (ADR-0040)
+    notices = await c.notifier.send_forgotten()
     return {
         "settled": settled,
         "idempotency_purged": purged,
         "orders_sent_on": sent_on,
         "refunds_resumed": resumed,
         "jobs_offered": offers,
+        "notices_sent": notices,
+        **stopped,
+        **watched,
         **repaired,
     }
 

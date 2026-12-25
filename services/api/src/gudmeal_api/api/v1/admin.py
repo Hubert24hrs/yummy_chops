@@ -11,14 +11,17 @@ from pydantic import BaseModel, Field
 
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
 from ...domain.operations import OperationsConfig
+from ...domain.order_rules import staff_moves
 from ...domain.order_state import OrderStatus
 from ...domain.pricing import PricingConfig
 from ...security.rbac import Permission, require
 from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.engagement import TicketResolution
+from ...services.orders import Confirmation
 from ...services.rider_kyc import KycDecisionInput
+from ...services.watch import AlertUpdate, IncidentInput
 from ..deps import Ctr, CurrentPrincipal
-from ..serializers import order_view
+from ..serializers import staff_view
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
@@ -28,11 +31,13 @@ class TransitionInput(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
     refund_amount_kobo: int | None = Field(default=None, gt=0)
     liability: Literal["restaurant", "platform"] = "platform"
+    confirmation: Confirmation | None = None  # how we know that the customer has it, for "delivered"
 
 
 class AssignInput(BaseModel):
     rider_uid: str
-    reason: str = Field(min_length=3, max_length=300)
+    reason: str | None = Field(default=None, min_length=3, max_length=300)
+    override: bool = False  # also a rider who does not fit: offline, far away, busy
 
 
 class DecisionInput(BaseModel):
@@ -99,7 +104,7 @@ async def orders(
     status: OrderStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[dict[str, Any]]:
-    return [order_view(o, principal) for o in await c.orders.list_all(principal, status, limit)]
+    return [staff_view(o) for o in await c.orders.list_all(principal, status, limit)]
 
 
 @router.get("/orders/{order_id}")
@@ -107,8 +112,12 @@ async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> di
     require(principal, Permission.ORDERS_READ_ALL)
     order = await c.orders.get(order_id)
     detail: dict[str, Any] = {
-        "order": order_view(order, principal),
+        "order": staff_view(order),
         "events": await c.orders.events(principal, order_id),
+        "moves": [m.view() for m in staff_moves(order)] if principal.can(Permission.ORDERS_INTERVENE) else [],
+        "offers": await c.dispatch.offers_for(order),
+        "alerts": await c.watch.for_order(principal, order_id),
+        "notices": await c.notifier.about_order(order.customer_id, order_id),
     }
     if principal.can(Permission.PAYMENTS_READ):
         detail["payments"] = await c.payments.payments_for_order(order_id)
@@ -120,16 +129,33 @@ async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> di
 @router.post("/orders/{order_id}/transition")
 async def transition(order_id: str, data: TransitionInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     order = await c.orders.intervene(
-        principal, order_id, data.to, data.reason, data.refund_amount_kobo, data.liability
+        principal,
+        order_id,
+        data.to,
+        data.reason,
+        data.refund_amount_kobo,
+        data.liability,
+        data.confirmation,
     )
-    return order_view(order, principal)
+    return staff_view(order)
 
 
 @router.post("/orders/{order_id}/assign-rider")
 async def assign_rider(order_id: str, data: AssignInput, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return order_view(
-        await c.dispatch.manual_assign(principal, order_id, data.rider_uid, data.reason), principal
+    """The team chooses the rider, also instead of one who has not collected the order yet. When the rider does not fit:
+    409 `rider_not_suitable`, and `details.problems` says why; `override` gives it to them anyway."""
+    return staff_view(
+        await c.dispatch.manual_assign(
+            principal, order_id, data.rider_uid, data.reason, override=data.override
+        )
     )
+
+
+@router.post("/orders/{order_id}/unassign-rider")
+async def unassign_rider(order_id: str, data: StatusInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Take the rider off an order they have not collected; another one is looked for at once."""
+    require(principal, Permission.DISPATCH_MANUAL)
+    return staff_view(await c.dispatch.unassign(principal, order_id, data.reason))
 
 
 @router.get("/applications")
@@ -330,6 +356,23 @@ async def audit(
 @router.get("/support/tickets")
 async def tickets(c: Ctr, principal: CurrentPrincipal, status: str | None = None) -> Any:
     return await c.support.list(principal, status)
+
+
+@router.get("/alerts")
+async def alerts(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """What needs somebody now: orders that are stuck or late, riders who need help, refunds that wait."""
+    return await c.watch.alerts(principal)
+
+
+@router.post("/alerts/{alert_id}")
+async def update_alert(alert_id: str, data: AlertUpdate, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.watch.update(principal, alert_id, data)
+
+
+@router.post("/incidents", status_code=201)
+async def open_incident(data: IncidentInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Something the watch cannot see by itself, for the whole team to know about."""
+    return await c.watch.open_incident(principal, data)
 
 
 @router.get("/emergencies")

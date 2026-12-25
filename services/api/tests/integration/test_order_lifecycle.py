@@ -145,7 +145,7 @@ async def test_full_delivery_flow(flow, client, container):
     assert restaurant.rating_count == 1241
 
     events = (await client.get(f"/v1/orders/{order['id']}/events", headers=auth("customer"))).json()
-    assert [e["to_status"] for e in events] == [
+    assert [e["to_status"] for e in events if e["kind"] == "step"] == [
         "draft",
         "pending_payment",
         "paid",
@@ -287,6 +287,7 @@ async def test_the_rider_can_reach_the_customer_only_while_delivering(flow, clie
 
     # Once delivered, the job in the rider's history no longer shows the customer's number.
     await container.repos.orders.update(order["id"], {"delivery_address": ADDRESS})
+    await flow.ready(order["id"])
     assert (
         await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth(rider))
     ).status_code == 200

@@ -606,7 +606,11 @@ class WaybillService:
                     actor_type=A.SYSTEM,
                     actor_id="waybills",
                     reason="Waybill called off",
-                    patch={"cancelled_at": utcnow(), "cancellation_reason": "waybill_called_off"},
+                    patch={
+                        "cancelled_at": utcnow(),
+                        "cancelled_by": "system",
+                        "cancellation_reason": "waybill_called_off",
+                    },
                 )
             except InvalidTransition:
                 logger.warning("could not cancel waybill leg", extra={"extra_fields": {"leg_id": leg.id}})
@@ -681,7 +685,11 @@ class WaybillService:
                 actor_type=A.STAFF,
                 actor_id=principal.uid,
                 reason="Sender brought the package to the hub",
-                patch={"cancelled_at": now, "cancellation_reason": "dropped_at_hub"},
+                patch={
+                    "cancelled_at": now,
+                    "cancelled_by": "staff",
+                    "cancellation_reason": "dropped_at_hub",
+                },
             )
         updated = await self.orders.transition(
             parent.id,

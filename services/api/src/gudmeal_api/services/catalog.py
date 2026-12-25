@@ -645,11 +645,7 @@ class CatalogService:
     async def set_item_availability(
         self, principal: Principal, restaurant_id: str, item_id: str, available: bool
     ) -> MenuItem:
-        if not (
-            principal.can_on_restaurant(restaurant_id, "menu")
-            or principal.can_on_restaurant(restaurant_id, "menu_availability")
-        ):
-            require_restaurant(principal, restaurant_id, "menu")
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
         item = await self._owned_item(restaurant_id, item_id)
         await self.repos.items.update(item_id, {"is_available": available})
         return item.model_copy(update={"is_available": available})

@@ -27,6 +27,7 @@ from ..domain.pricing import (
     estimate_minutes,
     menu_fingerprint,
     price_line,
+    ride_minutes,
 )
 from ..errors import (
     ItemUnavailable,
@@ -55,6 +56,13 @@ def quoted_route(quote: Quote) -> RouteEstimate | None:
         duration_minutes=0,
         source=quote.route_source or "estimate",  # quotes from before Maps were estimates
     )
+
+
+def measured_ride(route: RouteEstimate | None) -> int | None:
+    """The minutes of a way that was measured on the road (a quote's own way, used again, has none)."""
+    if route is None or route.source != "google" or not route.duration_minutes:
+        return None
+    return route.duration_minutes
 
 
 class QuoteService:
@@ -199,7 +207,7 @@ class QuoteService:
             plus=plus,
         )
         prep = max([restaurant.avg_prep_minutes] + [items[i].prep_minutes or 0 for i in item_ids])
-        travel = route.duration_minutes if measured and route and route.duration_minutes else None
+        travel = measured_ride(route)
         eta = (
             estimate_minutes(prep, distance, cfg, travel_minutes=travel)
             if req.fulfillment == Fulfillment.DELIVERY
@@ -232,6 +240,9 @@ class QuoteService:
             road_distance_km=route.distance_km if route else None,
             route_source=route.source if route else None,
             eta_minutes=eta,
+            travel_minutes=None
+            if distance is None
+            else ride_minutes(distance, cfg, measured=measured_ride(route)),
             estimated_delivery_at=max(target, start + lead),
             scheduled_for=req.scheduled_for,
             pricing_version=cfg.version,

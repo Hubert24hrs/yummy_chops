@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..domain.logistics import WAYBILL_STEPS, stage_label, stage_step
-from ..domain.models import DeliveryAssignment, Order, Quote
-from ..domain.order_state import OrderStatus, progress_label
+from ..domain.models import DeliveryAssignment, Order, OrderEvent, Quote
+from ..domain.order_rules import MOVING, UNDERWAY, customer_actions, may_hand_back, needs_ready, shop_actions
+from ..domain.order_state import ActorType, OrderStatus, progress_label
+from ..domain.times import is_late, ready_by
+from ..domain.wording import cancel_note, cancellation, event_text, is_note, progress, waiting
 from ..security.rbac import Permission, Principal
 
 
@@ -25,9 +28,7 @@ def _progress(order: Order) -> dict[str, Any]:
             "label": progress_label(order.status, "waybill")[1] if called_off else stage_label(order.waybill),
             "steps": list(WAYBILL_STEPS),
         }
-    step, label = progress_label(order.status, order.vertical.value)
-    if order.status == OrderStatus.PAID and order.release_at is not None:
-        label = "Scheduled"  # a paid shop order that waits for its time
+    step, label = progress(order)
     return {"step": step, "total_steps": 5, "label": label}
 
 
@@ -43,30 +44,150 @@ def _area_only(place: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: How the server runs an order: not for the people it is for. The words made from it are (`cancellation`, `waiting`).
+INTERNAL = (
+    "assignment_id",
+    "cancel_offered_at",
+    "cancel_until",
+    "cancellation_reason",
+    "cancelled_by",
+    "dispatch_attempts",
+    "dispatch_due_at",
+    "near_told_at",
+    "paid_by_shares",
+    "rider_changes",
+    "rider_phone",
+    "rider_vehicle",
+    "search_since",
+    "told_delivery_at",
+    "travel_minutes",
+    "wait_told_at",
+)
+#: A delay that is worth showing next to the time that was promised.
+LATE = timedelta(minutes=5)
+ALLERGIES = "Allergies:"  # how the apps and Yummy start the note of a line when the customer has any
+
+
 def order_view(order: Order, principal: Principal) -> dict[str, Any]:
-    data = order.model_dump(mode="json")
-    data["progress"] = _progress(order)
-    if principal.can(Permission.ORDERS_READ_ALL):
-        data["audience"] = "staff"
-        return data
-    data.pop("dispatch_due_at", None)
+    """The order as this person may see it, on the pages that several kinds of people open. The shops' and the team's own
+    pages use `shop_view` and `staff_view`: somebody there may have ordered it themselves."""
     if order.customer_id == principal.uid:
-        data.pop("settlement", None)
-        data["audience"] = "customer"
-        return data
+        return customer_view(order)
+    if principal.can(Permission.ORDERS_READ_ALL):
+        return staff_view(order)
     if principal.can_on_restaurant(order.restaurant_id, "orders"):
-        settlement = data.pop("settlement")
-        data.pop("customer_phone", None)
-        addr = data.get("delivery_address")
-        if addr:
-            data["delivery_address"] = {"area": addr.get("area"), "city": addr.get("city")}
-        data["restaurant_earning_kobo"] = settlement["restaurant_earning_kobo"]
-        data["commission_kobo"] = settlement["commission_kobo"]
-        data["audience"] = "restaurant"
-        return data
+        return shop_view(order)
     if order.rider_id == principal.uid:
         return rider_view(order)
     raise PermissionError("no view")  # callers must check access first
+
+
+def customer_view(order: Order) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "checked_lines"})
+    return {
+        **data,
+        "progress": _progress(order),
+        "actions": customer_actions(order, now),
+        "cancel_note": cancel_note(order, now),
+        "cancellation": cancellation(order, "customer"),
+        "rider": rider_of(order),
+        "waiting": _dates(waiting(order)),
+        "late": _is_late(order),
+        "audience": "customer",
+    }
+
+
+def rider_of(order: Order) -> dict[str, Any] | None:
+    """Who brings it. Their number only while they have the order."""
+    if order.rider_id is None:
+        return None
+    return {
+        "name": order.rider_name,
+        "phone": order.rider_phone if order.status in MOVING else None,
+        "vehicle": order.rider_vehicle,
+    }
+
+
+def _is_late(order: Order) -> bool:
+    """It is on its way, or being made, and will arrive clearly later than promised."""
+    if order.promised_delivery_at is None or order.estimated_delivery_at is None:
+        return False
+    underway = order.status in UNDERWAY and order.delivered_at is None
+    return underway and order.estimated_delivery_at - order.promised_delivery_at >= LATE
+
+
+def _dates(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in value.items()}
+
+
+def shop_view(order: Order) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "customer_phone"})
+    address = data.get("delivery_address")
+    if address:
+        data["delivery_address"] = {"area": address.get("area"), "city": address.get("city")}
+    due = ready_by(order)
+    left = None
+    if order.status == OrderStatus.SUBMITTED_TO_RESTAURANT and order.accept_by is not None:
+        left = max(0, int((order.accept_by - now).total_seconds()))
+    return {
+        **data,
+        "progress": _progress(order),
+        "actions": shop_actions(order),
+        "accept_seconds_left": left,  # by the server's clock: a till's own may be wrong
+        "ready_by": due.isoformat() if due else None,
+        "late": is_late(order, now),
+        "allergy_notes": allergy_notes(order),
+        "cancellation": cancellation(order, "shop"),
+        "restaurant_earning_kobo": order.settlement.restaurant_earning_kobo,
+        "commission_kobo": order.settlement.commission_kobo,
+        "audience": "restaurant",
+    }
+
+
+def allergy_notes(order: Order) -> list[str]:
+    """What the kitchen must not miss. The apps write a customer's allergies in front of each line's own note."""
+    found = []
+    for line in order.lines:
+        for part in (line.notes or "").split(" · "):
+            if part.strip().startswith(ALLERGIES):
+                found.append(part.strip().removeprefix(ALLERGIES).strip())
+    return [note for note in dict.fromkeys(found) if note]
+
+
+def staff_view(order: Order) -> dict[str, Any]:
+    due = ready_by(order)
+    return {
+        **order.model_dump(mode="json"),
+        "progress": _progress(order),
+        "cancellation": cancellation(order, "team"),
+        "ready_by": due.isoformat() if due else None,
+        "late": _is_late(order),
+        "allergy_notes": allergy_notes(order),
+        "audience": "staff",
+    }
+
+
+def event_view(event: OrderEvent, order: Order) -> dict[str, Any] | None:
+    """A line of the history in the customer's words. Who on the team did it, their notes and the internal details stay with
+    the team; None for what only they need to see."""
+    text = event_text(event, order)
+    if text is None:
+        return None
+    return {
+        "id": event.id,
+        "order_id": event.order_id,
+        "from_status": event.from_status,
+        "to_status": event.to_status,
+        "actor_type": event.actor_type,
+        "reason": event.reason if event.actor_type in (ActorType.CUSTOMER, ActorType.RESTAURANT) else None,
+        "at": event.at,
+        "kind": "note" if is_note(event) else "step",
+        "text": text,
+    }
 
 
 def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
@@ -81,6 +202,8 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
                 "by_notice",
                 "unseen",
                 "decline_reason",
+                "reason_code",
+                "ended_by",
                 "responded_at",
             },
         ),
@@ -88,8 +211,8 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
     }
 
 
-def rider_view(order: Order) -> dict[str, Any]:
-    """What the rider of an order needs. The rider endpoints always answer with this one: a rider may also be the
+def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
+    """What the rider of an order needs (`pickup_code`: the shop reads them a code before they may take it). The rider endpoints always answer with this one: a rider may also be the
     customer, on the shop's staff or on ours, and `order_view` would show them the order as that person."""
     data = order.model_dump(mode="json")
     data["progress"] = _progress(order)
@@ -120,6 +243,7 @@ def rider_view(order: Order) -> dict[str, Any]:
             "restaurant_address": start["line1"],
             "restaurant_location": start["location"],
         }
+    due = ready_by(order)
     return {
         "id": order.id,
         "short_code": order.short_code,
@@ -138,8 +262,14 @@ def rider_view(order: Order) -> dict[str, Any]:
         # Waybill rider jobs: first mile ends at a hub (staff confirm the hand-over), last mile at the door.
         "leg_kind": order.leg_kind,
         "hub_handover": order.leg_kind == "first_mile",
+        "ready": order.ready_at is not None or not needs_ready(order),
+        "ready_by": due.isoformat() if due else None,  # when the shop said it would be
         "ready_at": data["ready_at"],
+        "arrived_at_shop_at": data["arrived_at_shop_at"],
         "picked_up_at": data["picked_up_at"],
+        "arrived_at_door_at": data["arrived_at_door_at"],
+        "can_hand_back": may_hand_back(order),
+        "pickup_code_required": pickup_code and needs_ready(order) and on_the_job,
         "estimated_delivery_at": data["estimated_delivery_at"],
         # Parcels: the rider needs both contacts and what they are carrying (no prices or declared value).
         "parcel": None

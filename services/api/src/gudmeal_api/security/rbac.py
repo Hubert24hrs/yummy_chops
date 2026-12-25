@@ -165,8 +165,9 @@ def require(principal: Principal, permission: Permission) -> None:
         )
 
 
-def require_restaurant(principal: Principal, restaurant_id: str, ability: str = "orders") -> None:
-    if principal.can_on_restaurant(restaurant_id, ability):
+def require_restaurant(principal: Principal, restaurant_id: str, *abilities: str) -> None:
+    """Somebody of the shop who has one of `abilities` ("orders" unless said otherwise), or our team."""
+    if any(principal.can_on_restaurant(restaurant_id, a) for a in abilities or ("orders",)):
         return
     if principal.can(Permission.RESTAURANTS_MANAGE) or principal.can(Permission.ORDERS_INTERVENE):
         return

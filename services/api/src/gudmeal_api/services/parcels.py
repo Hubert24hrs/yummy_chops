@@ -13,7 +13,13 @@ from zoneinfo import ZoneInfo
 
 from ..domain.geo import haversine_km
 from ..domain.models import ParcelDetails, ParcelQuote, ParcelQuoteRequest, ParcelStop
-from ..domain.pricing import PricingConfig, PricingResult, compute_parcel_price, parcel_minutes
+from ..domain.pricing import (
+    PricingConfig,
+    PricingResult,
+    compute_parcel_price,
+    parcel_minutes,
+    ride_minutes,
+)
 from ..errors import NotFound, OutOfDeliveryArea, ValidationFailed
 from ..maps import MapsService, RouteEstimate
 from ..repositories import Repositories
@@ -112,8 +118,8 @@ class ParcelService:
         refuse_cash_on_delivery(req.cod_amount_kobo)
         now = datetime.now(UTC)
         result, details, distance, sched, cfg, route = await self.price(req, now=now)
-        measured = route.source == "google"
-        eta = parcel_minutes(distance, cfg, travel_minutes=route.duration_minutes if measured else None)
+        measured = route.duration_minutes if route.source == "google" else None
+        eta = parcel_minutes(distance, cfg, travel_minutes=measured)
         quote = ParcelQuote(
             id=uuid.uuid4().hex,
             customer_id=principal.uid,
@@ -124,6 +130,7 @@ class ParcelService:
             road_distance_km=route.distance_km,
             route_source=route.source,
             eta_minutes=eta,
+            travel_minutes=ride_minutes(distance, cfg, measured=measured),
             estimated_delivery_at=(sched or now) + timedelta(minutes=eta),
             scheduled_for=sched,
             pricing_version=cfg.version,

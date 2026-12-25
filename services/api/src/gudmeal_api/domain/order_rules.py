@@ -81,8 +81,7 @@ def customer_actions(order: Order, now: datetime) -> dict[str, bool]:
     shop_order = not (order.is_parcel or order.is_waybill)
     over = order.status not in NOT_PAID and order.status not in UNDERWAY
     return {
-        # Everybody pays their own share of a group order on its own page.
-        "pay": order.status in NOT_PAID and order.group_order_id is None,
+        "pay": order.status in NOT_PAID and not order.paid_by_shares,
         "cancel": customer_may_cancel(order, now),
         "edit_instructions": may_edit_instructions(order),
         "reorder": shop_order and over and bool(order.lines),
@@ -147,6 +146,11 @@ REVIEW = Move(S.DISPUTED, "Stop it and look into it")
 REFUND = Move(S.REFUND_PENDING, "Refund the customer", needs_refund_amount=True)
 
 
+def _never_arrived(order: Order) -> bool:
+    """It was stopped on the way: completing it says that it did arrive."""
+    return order.delivered_at is None and order.completed_at is None
+
+
 def staff_moves(order: Order) -> list[Move]:
     """The steps the team can take for somebody else, only those that make sense now. Riders are put on an order and
     taken off it with their own buttons."""
@@ -158,7 +162,7 @@ def staff_moves(order: Order) -> list[Move]:
             S.IN_TRANSIT: [REVIEW],
             S.DELIVERED: [Move(S.COMPLETED, "Complete it"), REVIEW],
             S.COMPLETED: [REVIEW, REFUND],
-            S.DISPUTED: [Move(S.COMPLETED, "Complete it"), REFUND],
+            S.DISPUTED: [Move(S.COMPLETED, "Complete it", needs_confirmation=_never_arrived(order)), REFUND],
             S.PARTIALLY_REFUNDED: [REVIEW, REFUND],
         }.get(order.status, [])
     call_off = Move(S.CANCELLED, "Cancel this rider job") if order.is_leg else CALL_OFF
@@ -195,7 +199,11 @@ def staff_moves(order: Order) -> list[Move]:
         return [REVIEW, REFUND]
     if status == S.DISPUTED:
         return [
-            Move(S.COMPLETED, "It is settled: complete the order"),
+            Move(
+                S.COMPLETED,
+                "It is settled: complete the order",
+                needs_confirmation=_never_arrived(order),
+            ),
             Move(
                 S.REFUND_PENDING,
                 "Refund the customer",

@@ -207,6 +207,7 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
     return {
         "looking_for_rider_told": "We are still looking for a rider",
         "cancel_offered": "No rider yet. You may cancel and get all your money back",
+        "ready": "Your order is ready",
         "instructions_changed": "The delivery instructions were changed",
         "problem_reported": "The rider reported a problem. Our team is looking into it",
     }.get(note)
@@ -398,7 +399,17 @@ def rider_outside(order: Order) -> Words:
     )
 
 
+def rider_at_sender(order: Order) -> Words:
+    rider = order.rider_name or "Your rider"
+    return "Your rider is here", f"{rider} is here to collect your package"
+
+
 # ---- notices to the shop --------------------------------------------------------------------------------------
+
+
+def rider_at_shop(order: Order) -> Words:
+    rider = order.rider_name or "The rider"
+    return "The rider is here", f"{rider} is here for order {order.short_code}"
 
 
 def news_for_shop(order: Order, previous: OrderStatus) -> Words | None:

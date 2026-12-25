@@ -188,6 +188,7 @@ class Notifier:
         `once`: what the notice is about, for a sender that may run twice (events arrive at least once): a person is
         told of it a single time, also when the first run stopped half-way."""
         now = utcnow()
+        for_phones = self.sender is not None and self.tasks is not None and bool(RULES[kind].apps)
         note = Notification(
             id=hashlib.sha256(f"{uid}:{once}".encode()).hexdigest()[:32] if once else uuid.uuid4().hex,
             recipient_uid=uid,
@@ -198,18 +199,43 @@ class Notifier:
             tag=tag_for(kind, data or {}),
             created_at=now,
             push_until=until or now + RULES[kind].lifetime,
+            queued_at=None if for_phones else now,  # it is in the inbox: nothing is left to do
         )
         try:
             if not await self._save(note, once):
                 return  # told already
             self.sent.append(note)
-            if self.sender is not None and self.tasks is not None and RULES[kind].apps:
-                await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note.id})
-            if once:
-                await self.repos.notifications.update(note.id, {"queued_at": utcnow()})
+            if for_phones:
+                await self._hand_over(note.id)
         except Exception:
             logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
         log_event(logger, "notification", uid=uid, title=title)
+
+    async def _hand_over(self, note_id: str) -> None:
+        assert self.tasks is not None
+        await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note_id})
+        await self.repos.notifications.update(note_id, {"queued_at": utcnow()})
+
+    async def send_forgotten(self) -> int:
+        """Repair (sweep job): notices that were written down but never handed over for sending, because the server
+        stopped in between or the queue could not be reached. Old news is not sent any more (`push_until`)."""
+        if self.sender is None or self.tasks is None:
+            return 0
+        now = utcnow()
+        left = await self.repos.notifications.find(
+            where=[
+                ("queued_at", "==", None),
+                ("created_at", ">=", now - timedelta(hours=1)),
+                ("created_at", "<=", now - timedelta(minutes=2)),
+            ],
+            limit=200,
+        )
+        sent = 0
+        for note in left:
+            if note.push_until is not None and note.push_until > now:
+                await self._hand_over(note.id)
+                sent += 1
+        return sent
 
     async def _save(self, note: Notification, once: str | None) -> bool:
         """Whether the notice still has to be sent."""
@@ -223,7 +249,13 @@ class Notifier:
             return saved is not None and saved.queued_at is None
 
     async def notify_restaurant(
-        self, restaurant_id: str, title: str, body: str, data: dict[str, str] | None = None
+        self,
+        restaurant_id: str,
+        title: str,
+        body: str,
+        data: dict[str, str] | None = None,
+        *,
+        once: str | None = None,
     ) -> None:
         restaurant = await self.repos.restaurants.get(restaurant_id)
         if restaurant and restaurant.owner_uid:
@@ -233,7 +265,19 @@ class Notifier:
                 body,
                 {**(data or {}), "restaurant_id": restaurant_id},
                 kind=Notice.SHOP,
+                once=once,
             )
+
+    async def about_order(self, uid: str, order_id: str) -> list[dict[str, Any]]:
+        """For the team: what this person was told about an order. The newest first."""
+        latest = await self.repos.notifications.find(
+            where=[("recipient_uid", "==", uid)], order_by=[("created_at", "desc")], limit=200
+        )
+        told = [n for n in latest if n.data.get("order_id") == order_id]
+        return [
+            n.model_dump(mode="json", include={"id", "title", "body", "created_at", "queued_at", "read_at"})
+            for n in told
+        ]
 
     # --- phones -------------------------------------------------------------------------------
     async def phones(self, uid: str, apps: Iterable[PhoneApp]) -> list[PushDevice]:

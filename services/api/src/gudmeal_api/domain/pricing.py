@@ -325,16 +325,22 @@ def voucher_discount(
     return max(0, min(amount, base))
 
 
+def ride_minutes(distance_km: float, cfg: PricingConfig, *, measured: int | None = None) -> int:
+    """The ride alone: as Routes measured it, else estimated."""
+    if measured is not None:
+        return int(measured)
+    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
+    return int(travel.to_integral_value()) + 1
+
+
 def estimate_minutes(
     prep_minutes: int, distance_km: float | None, cfg: PricingConfig, *, travel_minutes: int | None = None
 ) -> int:
     """Minutes to the door: prep + dispatch buffer + travel (measured by Routes when given, else estimated)."""
     if distance_km is None:
         return prep_minutes
-    if travel_minutes is not None:
-        return int(prep_minutes + cfg.dispatch_buffer_minutes + travel_minutes)
-    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
-    return int(prep_minutes + cfg.dispatch_buffer_minutes + int(travel.to_integral_value()) + 1)
+    ride = ride_minutes(distance_km, cfg, measured=travel_minutes)
+    return int(prep_minutes + cfg.dispatch_buffer_minutes + ride)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -503,10 +509,7 @@ def compute_parcel_price(
 
 def parcel_minutes(distance_km: float, cfg: PricingConfig, *, travel_minutes: int | None = None) -> int:
     """Minutes from booking to drop-off for an on-demand parcel (rider reaches sender, then rides)."""
-    if travel_minutes is not None:
-        return int(cfg.parcel.pickup_eta_minutes + travel_minutes)
-    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
-    return int(cfg.parcel.pickup_eta_minutes + int(travel.to_integral_value()) + 1)
+    return int(cfg.parcel.pickup_eta_minutes + ride_minutes(distance_km, cfg, measured=travel_minutes))
 
 
 # ---------------------------------------------------------------------------------------------

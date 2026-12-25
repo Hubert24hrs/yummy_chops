@@ -1,0 +1,281 @@
+"""The order watch: orders that are stuck or late are noticed, people are told, and the team gets an alert that ends by
+itself (ADR-0040)."""
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import update
+
+from conftest import PRINCIPALS, auth, who_is
+from gudmeal_api.ledger.tables import PaymentRecord
+
+SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
+WATCH = "/internal/tasks/watch-order"
+
+
+async def nobody_online(container) -> None:
+    for name, p in PRINCIPALS.items():
+        if name.startswith("rider"):
+            await container.repos.riders.update(p.uid, {"is_online": False, "last_location_at": None})
+
+
+async def online(container, uid: str) -> None:
+    await container.repos.riders.update(uid, {"is_online": True, "last_location_at": datetime.now(UTC)})
+
+
+async def test_a_shop_that_does_not_answer(flow, container):
+    order = await flow.paid_order()
+    _, about, delay = next(t for t in container.tasks.tasks if t[0] == WATCH)
+    assert about == {"order_id": order["id"]}
+    assert 300 <= delay <= 302  # half of the time to answer
+    await container.tasks.run_all(WATCH)
+    assert await flow.alerts() == {}  # nothing is wrong yet
+    await flow.later(order["id"], minutes=6)
+    assert (await flow.sweep())["alerts_opened"] == 1
+    alert = (await flow.alerts())["not_accepted"]
+    assert alert["title"] == "A shop has not answered" and alert["order_code"] == order["short_code"]
+    assert alert["shop"]["name"] == "Jollof Junction" and alert["priority"] == "normal"
+    assert flow.told("owner").count("An order is waiting for you") == 1
+    await flow.sweep()
+    assert flow.told("owner").count("An order is waiting for you") == 1  # once
+    # The shop accepts: the alert ends by itself, and says why.
+    await flow.accept(order["id"])
+    assert (await flow.sweep())["alerts_ended"] == 1
+    assert "not_accepted" not in await flow.alerts()
+    detail = (await flow.client.get(f"/v1/admin/orders/{order['id']}", headers=auth("support"))).json()
+    old = next(a for a in detail["alerts"] if a["rule"] == "not_accepted")
+    assert old["resolution"] == "Ended by itself: Jollof Junction accepted it"
+
+
+async def test_no_rider_is_found(flow, client, container):
+    """The customer hears that we keep looking, then that they may cancel; the team can choose a rider."""
+    await nobody_online(container)
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    await flow.sweep()
+    assert "no_rider" not in await flow.alerts()
+    await flow.later(order["id"], minutes=11)
+    await flow.sweep()
+    alert = (await flow.alerts())["no_rider"]
+    assert "Choose a rider" in alert["text"]
+    assert flow.told("customer").count("Still looking for a rider") == 1
+    seen = await flow.get(order["id"])
+    assert seen["waiting"]["text"] == "We are still looking for a rider." and not seen["actions"]["cancel"]
+    await flow.later(order["id"], minutes=20)
+    for _ in range(2):
+        await flow.sweep()
+    seen = await flow.get(order["id"])
+    assert "cancel and get all your money back" in seen["waiting"]["text"]
+    assert seen["actions"]["cancel"] and flow.told("customer").count("Still no rider") == 1
+    assert (await flow.alerts())["no_rider"]["priority"] == "urgent"  # nobody looked at it for 20 minutes
+    overview = (await client.get("/v1/admin/overview", headers=auth("ops"))).json()
+    assert overview["waiting_for_rider"][0]["code"] == order["short_code"]
+    assert overview["alert_counts"]["urgent"] >= 1 and overview["active_by_status"]
+    r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    assert container.sandbox.refunds  # everything back
+    await flow.sweep()
+    assert "no_rider" not in await flow.alerts()
+
+
+async def test_a_rider_is_found_after_all(flow, container):
+    await nobody_online(container)
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    await flow.later(order["id"], minutes=31)
+    await flow.sweep()
+    assert (await flow.get(order["id"]))["actions"]["cancel"]
+    await online(container, "demo-rider-1")
+    await container.dispatch.sweep()
+    await flow.take(order["id"])
+    seen = await flow.get(order["id"])
+    assert seen["waiting"] is None and not seen["actions"]["cancel"]
+    await flow.sweep()
+    assert "no_rider" not in await flow.alerts()
+
+
+async def test_a_rider_who_does_not_come_is_replaced(flow, client, container):
+    """They took the job and stay where they are: they are asked, and after some time another rider gets it."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"], minutes=60)
+    offer = await flow.offer(order["id"])
+    away = {"lat": 6.4900, "lng": 3.4000}  # some kilometres from the shop
+    await container.repos.assignments.update(offer.id, {"distance_to_restaurant_km": 6.0})
+    first = await flow.take(order["id"])
+    uid = PRINCIPALS[first].uid
+    await container.repos.riders.update(uid, {"last_location": away, "last_location_at": datetime.now(UTC)})
+    await flow.later(order["id"], minutes=26)
+    await flow.sweep()
+    assert (await flow.alerts())["rider_not_at_shop"]["rider"]["name"]
+    assert flow.told(first).count("Are you on the way?") == 1
+    assert (await flow.doc(order["id"])).rider_id == uid  # asked first
+    await flow.later(order["id"], minutes=10)
+    await container.repos.riders.update(uid, {"last_location": away, "last_location_at": datetime.now(UTC)})
+    await flow.sweep()
+    doc = await flow.doc(order["id"])
+    assert doc.rider_id is None and (await container.repos.riders.get(uid)).active_order_ids == []
+    assert flow.told(first)[-1] == "Delivery given to another rider"
+    assert "Finding another rider" in flow.told("customer")
+    offer = await flow.offer(order["id"])
+    assert offer is not None and offer.rider_id != uid
+
+
+async def test_a_silent_rider_is_not_replaced_without_a_person(flow, container):
+    """We do not know where they are: they may be at the shop with a dead phone. The team decides."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"], minutes=60)
+    rider = await flow.take(order["id"])
+    uid = PRINCIPALS[rider].uid
+    await container.repos.riders.update(uid, {"last_location_at": datetime.now(UTC) - timedelta(minutes=40)})
+    await flow.later(order["id"], minutes=40)
+    await flow.sweep()
+    alerts = await flow.alerts()
+    assert "rider_silent" in alerts and "rider_not_at_shop" in alerts
+    assert "We can't see where you are" in flow.told(rider)
+    assert (await flow.doc(order["id"])).rider_id == uid
+
+
+async def test_late_food_and_a_late_delivery(flow, client):
+    order = await flow.paid_order()
+    await flow.accept(order["id"], minutes=10)
+    promised = (await flow.get(order["id"]))["promised_delivery_at"]
+    await flow.later(order["id"], minutes=25)
+    await flow.sweep()
+    alerts = await flow.alerts()
+    assert alerts["prep_late"]["title"] == "An order is not ready in time"
+    seen = await flow.get(order["id"])
+    assert seen["estimated_delivery_at"] > promised or seen["late"]
+    assert "It takes longer" in flow.told("customer")
+    r = await client.get(f"{SHOP}?status=restaurant_accepted", headers=auth("kitchen"))
+    assert all(o["late"] for o in r.json() if o["id"] == order["id"])
+    await flow.later(order["id"], minutes=60)
+    await flow.sweep()
+    assert "delivery_late" in await flow.alerts()
+
+
+async def test_somebody_takes_care_of_an_alert(flow, client):
+    order = await flow.paid_order()
+    await flow.later(order["id"], minutes=6)
+    await flow.sweep()
+    alert = (await flow.alerts())["not_accepted"]
+    url = f"/v1/admin/alerts/{alert['id']}"
+    r = await client.post(
+        url, json={"status": "in_progress", "note": "Calling the shop"}, headers=auth("support")
+    )
+    assert r.status_code == 200 and r.json()["status"] == "in_progress"
+    assert r.json()["notes"][-1]["text"] == "I'm on it. Calling the shop"
+    r = await client.post(
+        url, json={"status": "resolved", "note": "They have it now"}, headers=auth("support")
+    )
+    assert r.status_code == 200 and r.json()["resolution"] == "They have it now"
+    await flow.sweep()  # still not accepted, but a person has dealt with it
+    assert "not_accepted" not in await flow.alerts()
+    assert (await client.post(url, json={"status": "resolved"}, headers=auth("support"))).status_code == 409
+
+
+async def test_the_team_opens_an_incident(flow, client):
+    r = await client.post(
+        "/v1/admin/incidents",
+        json={"title": "Flood in Lekki", "description": "Admiralty Way is closed", "priority": "high"},
+        headers=auth("support"),
+    )
+    assert r.status_code == 201, r.text
+    assert (await flow.alerts("ops"))["manual"]["title"] == "Flood in Lekki"
+    await flow.sweep()
+    assert "manual" in await flow.alerts()  # only a person closes it
+
+
+async def test_alerts_are_for_those_who_can_act(flow, client):
+    order = await flow.paid_order()
+    await flow.later(order["id"], minutes=6)
+    async with flow.c.db.session() as s, s.begin():
+        await s.execute(update(PaymentRecord).values(status="flagged"))
+    await flow.sweep()
+    assert set(await flow.alerts("support")) == {"not_accepted"}
+    assert set(await flow.alerts("finance")) == {"payment_check"}
+    assert set(await flow.alerts("admin")) == {"not_accepted", "payment_check"}
+    for who in ("customer", "owner", "rider1", "marketing"):
+        assert (await client.get("/v1/admin/alerts", headers=auth(who))).status_code == 403, who
+    money = (await flow.alerts("finance"))["payment_check"]
+    r = await client.post(
+        f"/v1/admin/alerts/{money['id']}", json={"status": "resolved"}, headers=auth("support")
+    )
+    assert r.status_code == 403
+
+
+async def test_alerts_do_not_mix_with_customers_requests(flow, client):
+    order = await flow.paid_order()
+    await flow.later(order["id"], minutes=6)
+    await flow.sweep()
+    tickets = (await client.get("/v1/admin/support/tickets", headers=auth("support"))).json()
+    assert tickets == []
+    alert = (await flow.alerts())["not_accepted"]
+    r = await client.patch(
+        f"/v1/admin/support/tickets/{alert['id']}", json={"status": "resolved"}, headers=auth("support")
+    )
+    assert r.status_code == 404
+    r = await client.post(
+        "/v1/support/tickets",
+        json={"category": "operations", "description": "Let me in please"},
+        headers=auth("customer"),
+    )
+    assert r.status_code == 422  # not a thing customers can open
+
+
+async def test_a_shop_that_turns_orders_down_again_and_again(flow, client):
+    for _ in range(3):
+        order = await flow.paid_order()
+        r = await client.post(
+            f"{SHOP}/{order['id']}/reject", json={"reason": "Too busy"}, headers=auth("kitchen")
+        )
+        assert r.status_code == 200, r.text
+    alert = (await flow.alerts())["shop_rejections"]
+    assert "did not take 3 orders" in alert["text"] and alert["shop"]["id"] == "r-jollof-junction"
+    await flow.sweep()
+    assert "shop_rejections" in await flow.alerts()  # until somebody has talked to them
+
+
+async def test_a_rider_who_gives_every_job_back(flow, client, container):
+    await nobody_online(container)
+    await online(container, "demo-rider-1")
+    for _ in range(3):
+        order = await flow.paid_order()
+        await flow.accept(order["id"])
+        rider = await flow.take(order["id"])
+        r = await client.post(
+            f"/v1/rider/deliveries/{order['id']}/unassign",
+            json={"reason_code": "personal"},
+            headers=auth(rider),
+        )
+        assert r.status_code == 200, r.text
+        assert who_is("demo-rider-1") == rider
+    alert = (await flow.alerts())["rider_drops"]
+    assert "3 deliveries" in alert["text"] and alert["rider"]["id"] == "demo-rider-1"
+
+
+async def test_a_delivery_whose_event_was_lost_is_finished(flow, container):
+    """The server stopped right after the rider delivered: the order must not stay open, nor the rider busy."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], rider)
+    dispatch = container.handlers.dispatch
+
+    async def lost(topic, payload):
+        if topic != "order.delivered":
+            await dispatch(topic, payload)
+
+    container.handlers.dispatch = lost
+    try:
+        code = (await flow.codes(order["id"]))["delivery_code"]
+        r = await flow.client.post(
+            f"/v1/rider/deliveries/{order['id']}/deliver", json={"code": code}, headers=auth(rider)
+        )
+        assert r.json()["status"] == "delivered"
+    finally:
+        container.handlers.dispatch = dispatch
+    await flow.later(order["id"], minutes=6)
+    assert (await flow.sweep())["deliveries"] == 1
+    doc = await flow.doc(order["id"])
+    assert doc.status == "completed" and doc.settled_at
+    assert (await container.repos.riders.get(doc.rider_id)).active_order_ids == []

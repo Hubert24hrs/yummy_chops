@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -12,6 +12,7 @@ import pytest
 from gudmeal_api.config import Settings
 from gudmeal_api.container import Container, build_container
 from gudmeal_api.domain.hours import OpeningHours
+from gudmeal_api.domain.models import DeliveryAssignment, Order
 from gudmeal_api.ledger.db import Database
 from gudmeal_api.main import create_app
 from gudmeal_api.repositories import MemoryDocumentStore
@@ -90,6 +91,8 @@ async def make_container(
         "public_base_url": "http://test",
         "payment_callback_url": "http://web.test/checkout/callback",
         "file_store": "memory",
+        # Riders are called at once; tests/integration/test_calling_riders.py checks when they are called really.
+        "dispatch_call_lead_minutes": 999,
     }
     settings = Settings(**(options | overrides))
     if db is not None:
@@ -196,30 +199,102 @@ class Flow:
         assert r.status_code == 200, r.text
         return r.json()
 
+    async def ready(self, order_id: str, shop: str = "r-jollof-junction", who: str = "kitchen") -> None:
+        """The shop has packed it: from now on a rider can collect it."""
+        r = await self.client.post(
+            f"/v1/partner/restaurants/{shop}/orders/{order_id}/ready", headers=auth(who)
+        )
+        assert r.status_code == 200, r.text
+
     async def deliver(self, order_id: str, who: str = "customer") -> dict[str, Any]:
         """The kitchen accepts a paid Jollof Junction order, the offered rider picks it up and delivers it with
         the customer's code; the order is then completed and settled."""
-        r = await self.client.post(
-            f"/v1/partner/restaurants/r-jollof-junction/orders/{order_id}/accept",
-            json={"prep_minutes": 10},
-            headers=auth("kitchen"),
-        )
-        assert r.status_code == 200, r.text
-        offers = await self.c.repos.assignments.find(where=[("order_id", "==", order_id)])
-        offer = next(o for o in offers if o.status == "offered")
-        rider = next(name for name, p in PRINCIPALS.items() if p.uid == offer.rider_id)
-        r = await self.client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
-        assert r.status_code == 200, r.text
-        r = await self.client.post(f"/v1/rider/deliveries/{order_id}/pickup", headers=auth(rider))
-        assert r.status_code == 200, r.text
-        codes = (await self.client.get(f"/v1/orders/{order_id}/codes", headers=auth(who))).json()
+        await self.accept(order_id)
+        rider = await self.take(order_id)
+        await self.ready(order_id)
+        await self.collect(order_id, rider)
         r = await self.client.post(
             f"/v1/rider/deliveries/{order_id}/deliver",
-            json={"code": codes["delivery_code"]},
+            json={"code": (await self.codes(order_id, who))["delivery_code"]},
             headers=auth(rider),
         )
         assert r.status_code == 200, r.text
         return await self.get(order_id, who)
+
+    async def accept(
+        self, order_id: str, minutes: int = 10, shop: str = "r-jollof-junction", who: str = "kitchen"
+    ) -> dict[str, Any]:
+        r = await self.client.post(
+            f"/v1/partner/restaurants/{shop}/orders/{order_id}/accept",
+            json={"prep_minutes": minutes},
+            headers=auth(who),
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def offer(self, order_id: str) -> DeliveryAssignment | None:
+        """The offer that is out for this order, or for its trip."""
+        found = await self.c.repos.assignments.find(where=[("status", "==", "offered")])
+        return next((a for a in found if order_id in (a.order_id, *a.trip_order_ids)), None)
+
+    async def take(self, order_id: str) -> str:
+        """The rider who was asked says yes. Their name in PRINCIPALS."""
+        offer = await self.offer(order_id)
+        assert offer is not None
+        rider = who_is(offer.rider_id)
+        r = await self.client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
+        assert r.status_code == 200, r.text
+        return rider
+
+    async def collect(self, order_id: str, rider: str) -> None:
+        r = await self.client.post(f"/v1/rider/deliveries/{order_id}/pickup", headers=auth(rider))
+        assert r.status_code == 200, r.text
+
+    async def codes(self, order_id: str, who: str = "customer") -> dict[str, str]:
+        return (await self.client.get(f"/v1/orders/{order_id}/codes", headers=auth(who))).json()
+
+    async def doc(self, order_id: str) -> Order:
+        """The order as it is stored."""
+        order = await self.c.repos.orders.get(order_id)
+        assert order is not None
+        return order
+
+    async def later(self, order_id: str, **by: float) -> None:
+        """Time passes for this order: everything that happened to it happened this much earlier."""
+        back = timedelta(**by)
+        order = await self.doc(order_id)
+        moved = {k: v - back for k, v in order.model_dump().items() if isinstance(v, datetime)}
+        await self.c.repos.orders.update(order_id, moved)
+
+    async def sweep(self) -> dict[str, int]:
+        r = await self.client.post(
+            "/internal/jobs/sweep", headers={"X-Internal-Token": "test-internal-secret"}
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def alerts(self, who: str = "support") -> dict[str, dict[str, Any]]:
+        """The open alerts that this person of the team sees, by rule."""
+        r = await self.client.get("/v1/admin/alerts", headers=auth(who))
+        assert r.status_code == 200, r.text
+        return {a["rule"]: a for a in r.json()["items"]}
+
+    async def limits(self, **parts: dict[str, Any]) -> None:
+        """The team changes its limits: `limits(riders={"pickup_code": True})`."""
+        url = "/v1/admin/config/operations"
+        doc = (await self.client.get(url, headers=auth("admin"))).json()
+        for part, values in parts.items():
+            doc[part] |= values
+        r = await self.client.put(url, json=doc, headers=auth("admin"))
+        assert r.status_code == 200, r.text
+
+    def told(self, who: str) -> list[str]:
+        """Titles of the notices this person got, the newest last."""
+        return [n.title for n in self.c.notifier.sent if n.recipient_uid == PRINCIPALS[who].uid]
+
+
+def who_is(uid: str) -> str:
+    return next(name for name, p in PRINCIPALS.items() if p.uid == uid)
 
 
 @pytest.fixture

@@ -1,0 +1,145 @@
+"""What the customer's app and website read: buttons, words and times come from the server (ADR-0040)."""
+
+from conftest import ADDRESS, PRINCIPALS, auth, idem
+
+SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
+HIDDEN = (
+    "settlement",
+    "assignment_id",
+    "dispatch_attempts",
+    "search_since",
+    "cancellation_reason",
+    "cancelled_by",
+    "rider_phone",
+    "told_delivery_at",
+    "paid_by_shares",
+)
+
+
+async def test_the_buttons_follow_the_order(flow, client):
+    order = await flow.order()
+    assert order["actions"]["pay"] and order["actions"]["cancel"] and not order["actions"]["report_problem"]
+    paid = await flow.paid_order()
+    assert not paid["actions"]["pay"] and paid["actions"]["cancel"] and paid["actions"]["edit_instructions"]
+    assert paid["cancel_note"] == "Free until the restaurant accepts."
+    await flow.accept(paid["id"])
+    seen = await flow.get(paid["id"])
+    assert not seen["actions"]["cancel"] and "has started on it" in seen["cancel_note"]
+    r = await client.post(f"/v1/orders/{paid['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 409  # the server says the same as the button
+    for field in HIDDEN:
+        assert field not in seen, field
+
+
+async def test_a_short_time_to_change_your_mind(flow, client):
+    await flow.limits(cancellations={"free_minutes_after_accept": 5})
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    seen = await flow.get(order["id"])
+    assert seen["actions"]["cancel"] and seen["cancel_note"].startswith("Free until ")
+    await flow.later(order["id"], minutes=6)
+    assert not (await flow.get(order["id"]))["actions"]["cancel"]
+    r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 409
+
+
+async def test_the_riders_number_only_while_they_have_the_order(flow, client):
+    order = await flow.paid_order()
+    assert (await flow.get(order["id"]))["rider"] is None
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    seen = await flow.get(order["id"])
+    assert seen["rider"]["phone"] and seen["rider"]["vehicle"]
+    assert seen["progress"] == {"step": 2, "total_steps": 5, "label": "Preparing your food, rider on the way"}
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], rider)
+    code = (await flow.codes(order["id"]))["delivery_code"]
+    await client.post(f"/v1/rider/deliveries/{order['id']}/deliver", json={"code": code}, headers=auth(rider))
+    seen = await flow.get(order["id"])
+    assert seen["status"] == "completed"
+    assert seen["rider"]["name"] and seen["rider"]["phone"] is None
+    assert seen["actions"]["review"] and seen["actions"]["reorder"] and seen["actions"]["not_received"]
+
+
+async def test_instructions_can_change_until_it_arrives(flow, client, container):
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    path = f"/v1/orders/{order['id']}/instructions"
+    r = await client.patch(
+        path, json={"instructions": "Blue gate, call from the junction"}, headers=auth("customer")
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["delivery_address"]["instructions"] == "Blue gate, call from the junction"
+    assert r.json()["delivery_address"]["contact_phone"] == ADDRESS["contact_phone"]  # left out: unchanged
+    assert flow.told(rider)[-1] == "New delivery instructions"
+    job = (await client.get("/v1/rider/deliveries", headers=auth(rider))).json()[0]
+    assert job["delivery_address"]["instructions"] == "Blue gate, call from the junction"
+    r = await client.patch(path, json={"contact_phone": "123"}, headers=auth("customer"))
+    assert r.status_code == 422
+    assert (
+        await client.patch(path, json={"instructions": "x"}, headers=auth("customer2"))
+    ).status_code == 404
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], rider)
+    code = (await flow.codes(order["id"]))["delivery_code"]
+    await client.post(f"/v1/rider/deliveries/{order['id']}/deliver", json={"code": code}, headers=auth(rider))
+    r = await client.patch(path, json={"instructions": "Too late"}, headers=auth("customer"))
+    assert r.status_code == 409
+
+
+async def test_the_history_is_in_plain_words(flow, client):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    events = (await client.get(f"/v1/orders/{order['id']}/events", headers=auth("customer"))).json()
+    texts = [e["text"] for e in events]
+    assert texts[:5] == [
+        "You placed the order",
+        "Waiting for your payment",
+        "Payment received",
+        "Sent to Jollof Junction",
+        "Jollof Junction accepted your order",
+    ]
+    assert "Your order is ready" in texts and texts[-1] == "Completed"
+    assert all(set(e) >= {"id", "at", "kind", "text", "to_status"} for e in events)
+    assert "metadata" not in events[0] and "actor_id" not in events[0]
+
+
+async def test_somebody_on_the_team_orders_like_everybody_else(flow, client, container):
+    """The owner tries the app with their own account: their order shows the customer's buttons there, and everything in
+    the Command Centre."""
+    order = await flow.order("customer2")
+    await container.repos.orders.update(order["id"], {"customer_id": PRINCIPALS["admin"].uid})
+    seen = (await client.get(f"/v1/orders/{order['id']}", headers=auth("admin"))).json()
+    assert seen["audience"] == "customer" and "actions" in seen and "settlement" not in seen
+    full = (await client.get(f"/v1/admin/orders/{order['id']}", headers=auth("admin"))).json()["order"]
+    assert full["audience"] == "staff" and "settlement" in full
+
+
+async def test_who_pays_a_group_order(client, container):
+    """The host pays the whole order on its own page; when everybody pays their share, nobody pays it there."""
+    for split, pays in (("host", True), ("each", False)):
+        r = await client.post(
+            "/v1/group-orders",
+            json={
+                "restaurant_id": "r-jollof-junction",
+                "fulfillment": "delivery",
+                "delivery_address": ADDRESS,
+                "split_mode": split,
+            },
+            headers={**auth("customer"), **idem()},
+        )
+        assert r.status_code == 201, r.text
+        group = r.json()
+        r = await client.put(
+            f"/v1/group-orders/{group['id']}/lines",
+            json={"lines": [{"item_id": "jj-dodo", "quantity": 2}]},
+            headers=auth("customer"),
+        )
+        assert r.status_code == 200, r.text
+        r = await client.post(
+            f"/v1/group-orders/{group['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
+        )
+        assert r.status_code in (200, 201), r.text
+        order = await client.get(f"/v1/orders/{r.json()['order_id']}", headers=auth("customer"))
+        assert order.json()["actions"]["pay"] is pays, split

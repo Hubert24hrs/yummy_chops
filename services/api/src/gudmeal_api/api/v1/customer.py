@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -23,7 +24,7 @@ from ...services.engagement import (
 )
 from ...services.payments import GatewayName
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
-from ..serializers import order_view, quote_view
+from ..serializers import event_view, order_view, quote_view, rider_of
 
 router = APIRouter(prefix="/v1", tags=["customer"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -53,6 +54,13 @@ class CheckoutInput(BaseModel):
 class MultiCheckoutInput(CheckoutInput):
     # A mixed cart: the customer's orders, one per shop, paid with one payment (ADR-0030).
     order_ids: list[str] = Field(min_length=1, max_length=10)
+
+
+class InstructionsInput(BaseModel):
+    """What is left out stays as it is; an empty text clears the instructions."""
+
+    instructions: str | None = Field(default=None, max_length=300)
+    contact_phone: str | None = Field(default=None, max_length=20)
 
 
 class ReasonInput(BaseModel):
@@ -268,23 +276,11 @@ async def get_order(order_id: str, c: Ctr, principal: CurrentPrincipal) -> dict[
 
 @router.get("/orders/{order_id}/events")
 async def order_events(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    order = await c.orders.get_for(principal, order_id)
     events = await c.orders.events(principal, order_id)
-    if principal.is_staff:
+    if principal.is_staff and order.customer_id != principal.uid:
         return events
-    # Customers, shops and riders see what happened and when; who on the team did it, their notes and the
-    # internal details stay with staff.
-    return [
-        {
-            "id": e.id,
-            "order_id": e.order_id,
-            "from_status": e.from_status,
-            "to_status": e.to_status,
-            "actor_type": e.actor_type,
-            "reason": None if e.actor_type == "staff" else e.reason,
-            "at": e.at,
-        }
-        for e in events
-    ]
+    return [view for e in events if (view := event_view(e, order)) is not None]
 
 
 @router.get("/orders/{order_id}/codes")
@@ -300,20 +296,26 @@ async def order_tracking(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
     """Live delivery map data. The rider's position is only shared while they are on this delivery."""
     order = await c.orders.get_for(principal, order_id)
     tracking = await c.repos.get_tracking(order_id) or {}
+    underway = order.status.value in LIVE_STATUSES
+    # Counted down between two positions, so that it says the same as the time of arrival.
+    arrives_at = tracking.get("arrives_at") if underway else None
+    minutes = tracking.get("eta_minutes") if underway else None
+    if arrives_at is not None:
+        minutes = max(1, round((arrives_at - datetime.now(UTC)).total_seconds() / 60))
     # A shop sees how the delivery is going, but not where the rider is or the customer's exact pin (ADR-0028).
     sees_map = principal.uid in (order.customer_id, order.rider_id) or principal.can(
         Permission.ORDERS_READ_ALL
     )
-    live = sees_map and order.status.value in LIVE_STATUSES and tracking.get("active", True)
+    live = sees_map and underway and tracking.get("active", True)
     return {
         "order_id": order.id,
         "status": order.status.value,
         "rider_name": order.rider_name,
+        "rider": rider_of(order),
+        "phase": tracking.get("phase") if underway else None,  # to_shop, at_shop, to_you
         "rider_location": tracking.get("rider_location") if live else None,
-        "eta_minutes": tracking.get("eta_minutes") if order.status.value in LIVE_STATUSES else None,
-        "eta_source": tracking.get("eta_source")  # "google" (measured) or "estimate"
-        if order.status.value in LIVE_STATUSES
-        else None,
+        "eta_minutes": minutes,
+        "eta_source": tracking.get("eta_source") if underway else None,  # "google" (measured) or "estimate"
         "route_polyline": tracking.get("route_polyline") if live else None,  # current leg, Google format
         "updated_at": tracking.get("updated_at"),
         "estimated_delivery_at": order.estimated_delivery_at,
@@ -354,6 +356,17 @@ async def checkout_many(
         payload=data.model_dump(),
         fn=run,
     )
+
+
+@router.patch("/orders/{order_id}/instructions")
+async def edit_instructions(
+    order_id: str, data: InstructionsInput, c: Ctr, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """How the rider finds the customer, until the order is delivered. The rider who has it is told."""
+    order = await c.orders.edit_instructions(
+        principal, order_id, instructions=data.instructions, contact_phone=data.contact_phone
+    )
+    return order_view(order, principal)
 
 
 @router.post("/orders/{order_id}/cancel")
