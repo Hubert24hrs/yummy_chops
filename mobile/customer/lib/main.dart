@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +9,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import 'app.dart';
 import 'features/cart/contact_phone.dart';
+import 'features/notices/notices.dart';
 import 'features/security/app_lock.dart';
 import 'maps_loader.dart';
 import 'providers.dart';
@@ -43,6 +46,10 @@ Future<void> main() async {
   final contactPhone = await SharedPrefsContactPhoneStore.open();
   // The delivery area chosen last: the app opens with the shops around it.
   final area = await SharedPrefsAreaStore.open();
+  // Whether they were asked for notices before.
+  final noticesAsked = await NoticesAskedStore.open();
+  final notices = PhoneNotices.of(PhoneApp.customer, auth: auth, config: config);
+  unawaited(notices.start());
   // What the app keeps in memory belongs to the signed-in customer: it all starts afresh when they sign out.
   runApp(PerUserScope(
     auth: auth,
@@ -53,6 +60,8 @@ Future<void> main() async {
         appLockStoreProvider.overrideWithValue(appLock),
         contactPhoneStoreProvider.overrideWithValue(contactPhone),
         areaStoreProvider.overrideWithValue(area),
+        noticesAskedStoreProvider.overrideWithValue(noticesAsked),
+        phoneNoticesProvider.overrideWithValue(notices),
       ],
       child: const GudMealApp(),
     ),

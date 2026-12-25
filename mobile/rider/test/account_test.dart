@@ -34,6 +34,18 @@ class _Phone implements LocationSource {
   Future<(GeoPoint, double)?> current() async => null;
 }
 
+/// Notes when the phone's question about notices comes, next to what the location does.
+class _NoticePhone extends FakeNoticePhone {
+  _NoticePhone(this._events) : super(on: false);
+  final List<String>? _events;
+
+  @override
+  Future<bool> ask() {
+    _events?.add('asks for notices');
+    return super.ask();
+  }
+}
+
 class _Api extends GudMealApi {
   _Api({this.online = false}) : super(baseUrl: 'http://fake', token: () async => 't');
   bool online;
@@ -68,12 +80,16 @@ class _Api extends GudMealApi {
 }
 
 Future<void> _open(WidgetTester tester, _Api api, {_Phone? phone, List<Uri>? opened, Widget home = const RiderHomeScreen()}) async {
+  final auth = FakeAuthRepository(const GmUser(uid: 'r1'));
+  final notices = PhoneNotices(app: PhoneApp.rider, auth: auth, api: api, phone: _NoticePhone(phone?.events));
+  addTearDown(notices.dispose);
+  await notices.start();
   await tester.pumpWidget(ProviderScope(
     overrides: [
-      authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'r1'))),
+      authRepositoryProvider.overrideWithValue(auth),
       apiProvider.overrideWithValue(api),
       locationSourceProvider.overrideWithValue(phone ?? _Phone()),
-      askForNoticesProvider.overrideWithValue(() async => phone?.events.add('asks for notices')),
+      phoneNoticesProvider.overrideWithValue(notices),
       urlOpenerProvider.overrideWithValue((uri) async {
         opened?.add(uri);
         return true;

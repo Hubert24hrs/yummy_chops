@@ -136,6 +136,14 @@ void customerTests() {
   });
 }
 
+/// Waits for it rather than for a fixed time: timers run late on a busy computer (tests in parallel).
+Future<void> _until(bool Function() there) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 2));
+  while (!there() && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   parcelTests();
   cashTests();
@@ -251,11 +259,7 @@ void main() {
         heartbeat: const Duration(milliseconds: 30),
       );
       await reporter.start();
-      // Wait for the pings rather than a fixed time: timers run late when the machine is busy (tests in parallel).
-      final deadline = DateTime.now().add(const Duration(seconds: 2));
-      while (api.sent.length < 3 && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await _until(() => api.sent.length >= 3);
       expect(api.sent.length, greaterThanOrEqualTo(3));
       await reporter.stop();
       final after = api.sent.length;
@@ -269,7 +273,7 @@ void main() {
       final reporter = LocationReporter(api, source, heartbeat: const Duration(milliseconds: 30));
       await reporter.start();
       source.controller.add((const GeoPoint(lat: 6.44, lng: 3.46), 8.0));
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await _until(() => api.sent.length >= 2);
       expect(api.sent.length, greaterThanOrEqualTo(2));
       expect(api.sent.every((p) => p.lat == 6.44), isTrue);
       await reporter.stop();

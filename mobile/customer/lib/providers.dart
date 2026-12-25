@@ -10,6 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 final configProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
 final authRepositoryProvider = Provider<AuthRepository>((ref) => throw UnimplementedError('override in main'));
 
+/// The notices on this phone. None in tests that are about something else, nor in browser builds.
+final phoneNoticesProvider = Provider<PhoneNotices>((ref) => PhoneNotices.none(PhoneApp.customer));
+
 final authStateProvider = StreamProvider<GmUser?>((ref) => ref.watch(authRepositoryProvider).authStateChanges());
 
 /// Who is signed in (null for a visitor). Until the first sign-in news arrives, it is who the app already knows.

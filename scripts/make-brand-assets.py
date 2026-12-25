@@ -13,7 +13,8 @@ Each place uses what reads at its size:
   - the emblem beside the name: website headers;
   - the emblem beside the name also on Google Play's banners, the app icon as Play's store icon (assets/store);
   - the app icon: both apps' launcher icons (the rider app's on chocolate brown instead of red, so the two tell
-    apart on one phone), the websites' browser-tab and home-screen icons, the apps' browser builds.
+    apart on one phone), the websites' browser-tab and home-screen icons, the apps' browser builds;
+  - the chef's hat of the app icon in plain white: the small icon of both apps' notifications.
 Everything is cut from the two pictures; nothing is redrawn. The cut-outs keep the logo's own white where it is part
 of the drawing and lose the white around them, so they sit on any light background; the name loses all its white
 (also inside the letters), so it sits on dark backgrounds too. The icon's red is lifted off its drawing the same way,
@@ -168,6 +169,16 @@ def fit(art: Image.Image, size: int, box: float, ground=None, shape: str = "squa
     return out
 
 
+def notice_icon(icon: Image.Image, size: int) -> Image.Image:
+    """The chef's hat of the app icon in white with its "yc" cut out: Android draws the small icon of a notification
+    from the transparency alone, in one colour. An eleventh of the side stays free around it."""
+    lightest = np.asarray(icon.convert("RGB"), dtype=np.float64).min(axis=2) / 255
+    alpha = np.clip((lightest - 0.25) / 0.6, 0, 1)  # only the hat is white: red, green and yellow each miss a colour
+    layers = np.dstack([np.full(alpha.shape + (3,), 255.0), alpha * 255]).round().astype(np.uint8)
+    hat = Image.fromarray(layers, "RGBA")
+    return fit(hat.crop(hat.getbbox()), size, 10 / 11)
+
+
 def reach(art: Image.Image) -> float:
     """How far the drawing reaches from the middle of `art`, as a share of its side (the icon's sparkle, near a
     corner, reaches about 0.48)."""
@@ -274,6 +285,7 @@ def main() -> None:
             save(inside(round(108 * k), 33 / 108), res / f"mipmap-{density}" / "ic_launcher_foreground.png")
             # Older launchers (Android 7 and before) show this one as it is.
             save(as_drawn(round(48 * k), ground, "rounded"), res / f"mipmap-{density}" / "ic_launcher.png")
+            save(notice_icon(icon, round(24 * k)), res / f"drawable-{density}" / "ic_notice.png")
         hex_ground = "#{:02X}{:02X}{:02X}".format(*ground[:3])
         write_text(res / "values" / "ic_launcher_background.xml",
                    '<?xml version="1.0" encoding="utf-8"?>\n'

@@ -23,6 +23,7 @@ from ..domain.models import (
     Order,
     OrderEvent,
     ParcelQuote,
+    PushDevice,
     Quote,
     Restaurant,
     Review,
@@ -132,6 +133,7 @@ class Repositories:
         self.rider_banks = TypedCollection(store, "rider_banks", RiderBank, key="uid")
         self.businesses = TypedCollection(store, "businesses", Business)
         self.notifications = TypedCollection(store, "notifications", Notification)
+        self.push_devices = TypedCollection(store, "push_devices", PushDevice)
         # Growth (ADR-0016): Plus memberships, Yummy points and referrals, group orders.
         self.memberships = TypedCollection(store, "memberships", Membership, key="uid")
         self.rewards = TypedCollection(store, "loyalty_accounts", RewardsAccount, key="uid")
@@ -174,7 +176,7 @@ class Repositories:
     def codes_path(self, order_id: str) -> str:
         return f"orders/{order_id}/customer_private/codes"
 
-    # --- users & devices -----------------------------------------------------------------------
+    # --- users ---------------------------------------------------------------------------------
     async def get_user(self, uid: str) -> dict[str, Any] | None:
         return await self.store.get(f"users/{uid}")
 

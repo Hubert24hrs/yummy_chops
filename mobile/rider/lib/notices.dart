@@ -1,0 +1,204 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Refreshable;
+import 'package:go_router/go_router.dart';
+import 'package:gud_meal_core/gud_meal_core.dart';
+
+import 'providers.dart';
+import 'screens/kyc_screen.dart' show riderKycProvider;
+
+/// Rings once for each job offer (docs/adr/0037-phone-notices.md).
+///
+/// With the app on the screen the phone shows nothing of what Google delivers, so the ring is the app's own. In the
+/// background Google's message rings; the app, which goes on looking for offers while the rider is online, only rings
+/// when that did not come: a phone without Google's services, or the local test server.
+class OfferBell {
+  OfferBell(this._notices, {this.googleHas = const Duration(seconds: 3)});
+  final PhoneNotices _notices;
+
+  /// How long Google's message may take before the app rings by itself.
+  final Duration googleHas;
+
+  final _known = <String>{}; // rung for, or opened by the rider
+  final _opened = <String>{};
+  Set<String> _open = const {};
+  String? _rangFor; // the offer in the notice this app showed
+  int _empty = 0;
+
+  /// What the server offers this rider now; called after every look.
+  Future<void> look(List<DeliveryOffer> offers) async {
+    _open = {for (final offer in offers) offer.id};
+    if (_rangFor != null && !_open.contains(_rangFor)) await silence();
+    // Nothing twice in a row: an answer may have left the server just before an offer was made whose notice is
+    // already here.
+    _empty = offers.isEmpty ? _empty + 1 : 0;
+    if (_empty >= 2) await silence();
+    final fresh = offers.where((offer) => _known.add(offer.id)).toList();
+    if (fresh.isEmpty) return;
+    final offer = fresh.first;
+    final seen = Stopwatch()..start();
+    if (!_notices.inFront) await Future<void>.delayed(googleHas);
+    if (!_open.contains(offer.id) || _opened.contains(offer.id)) return;
+    if (_notices.allowed.value != true && _notices.inFront) unawaited(HapticFeedback.vibrate());
+    if (_rangFor == null && await _notices.isShowing(offerTag)) return; // Google's
+    _rangFor = offer.id;
+    final left = (offer.expiresInSeconds ?? 45) - seen.elapsed.inSeconds;
+    await _notices.show(offerNotice(offer, left), goesAfter: Duration(seconds: left < 1 ? 1 : left));
+  }
+
+  /// The rider tapped the notice of this offer: they know.
+  void opened(String? offerId) {
+    if (offerId == null) return;
+    _known.add(offerId);
+    _opened.add(offerId);
+  }
+
+  /// Stops ringing: the rider answered, or the offer is gone.
+  Future<void> silence() {
+    _rangFor = null;
+    return _notices.clear(offerTag);
+  }
+}
+
+/// In the server's words (`DispatchService.dispatch`), so the notice reads the same whoever rings.
+Notice offerNotice(DeliveryOffer offer, int secondsLeft) => Notice(
+      kind: NoticeKind.jobOffer,
+      title: 'New delivery offer',
+      body: [
+        if (offer.pickups.length > 1)
+          '${offer.pickups.length} pickups (${offer.pickups.map((p) => p.name).join(', ')}) · one customer'
+        else
+          'Pickup at ${offer.restaurantName} · ${offer.distanceToRestaurantKm} km away',
+        '$secondsLeft seconds to answer',
+      ].join(' · '),
+      data: {'assignment_id': offer.id, 'order_id': offer.orderId},
+      channel: jobsChannel.id,
+      tag: offerTag,
+    );
+
+final offerBellProvider = Provider<OfferBell>((ref) => OfferBell(ref.watch(phoneNoticesProvider)));
+
+/// Which page of the rider app a notice is about.
+class RiderNoticeDesk extends NoticeDesk {
+  RiderNoticeDesk(this._ref, this._router) : super(_ref.read(phoneNoticesProvider), _ref.read(authRepositoryProvider));
+
+  final Ref _ref;
+  final GoRouter _router;
+
+  BuildContext? get _context => _router.routerDelegate.navigatorKey.currentContext;
+
+  @override
+  void refresh(Notice notice) {
+    switch (notice.kind) {
+      case NoticeKind.jobOffer:
+        _ref.invalidate(offersProvider);
+      case NoticeKind.job:
+        _ref.invalidate(activeDeliveriesProvider);
+        _ref.invalidate(riderTripsProvider);
+      case NoticeKind.riderBank || NoticeKind.riderPayout:
+        _ref.invalidate(earningsProvider);
+      case NoticeKind.riderKyc || NoticeKind.application:
+        _ref.invalidate(riderKycProvider);
+        _ref.invalidate(riderProfileProvider);
+      default:
+    }
+  }
+
+  /// An offer rings by itself, once the list has it ([OfferBell]).
+  @override
+  bool shows(Notice notice) => notice.kind != NoticeKind.jobOffer;
+
+  @override
+  Future<void> open(Notice notice) async {
+    switch (notice.kind) {
+      case NoticeKind.jobOffer:
+        _ref.read(offerBellProvider).opened(notice.assignmentId);
+        _router.go('/');
+        final offers = await _latest(offersProvider.future);
+        if (offers != null && !offers.any((offer) => offer.id == notice.assignmentId)) {
+          _say('That job is no longer available.');
+        }
+      case NoticeKind.job:
+        final active = await _latest(activeDeliveriesProvider.future);
+        if (gone) return;
+        if (active?.any((order) => order.id == notice.orderId) ?? false) return _show('/deliveries/${notice.orderId}');
+        await _home(); // over, or not to be known without a connection
+        await tell(_context, notice);
+      case NoticeKind.riderBank || NoticeKind.riderPayout:
+        await _show('/earnings');
+      case NoticeKind.riderKyc:
+        await _show('/kyc');
+      default:
+        await tell(_context, notice);
+    }
+  }
+
+  /// The newest answer of the server, or null when it cannot be had now.
+  Future<T?> _latest<T>(Refreshable<Future<T>> data) async {
+    try {
+      return await _ref.read(data).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _home() {
+    _router.go('/');
+    return WidgetsBinding.instance.endOfFrame;
+  }
+
+  /// Opens a page on top of the dashboard, which looks for offers and shares the position for as long as it is there.
+  Future<void> _show(String page) async {
+    if (_router.routerDelegate.currentConfiguration.lastOrNull?.matchedLocation == page) return;
+    await _home();
+    if (!gone) unawaited(_router.push(page));
+  }
+
+  void _say(String text) {
+    final context = gone ? null : _context;
+    if (context != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+}
+
+/// Asks the rider to let the phone show notices; nothing while they are on, or where there are none.
+class NoticesOffCard extends ConsumerWidget {
+  const NoticesOffCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notices = ref.watch(phoneNoticesProvider);
+    return ValueListenableBuilder(
+      valueListenable: notices.allowed,
+      builder: (context, allowed, _) => allowed != false
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Card(
+                key: const ValueKey('notices-off'),
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      Icon(Icons.notifications_off_rounded, color: Theme.of(context).colorScheme.error),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text('Notifications for new jobs are off', style: TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
+                    const SizedBox(height: 4),
+                    const Text('Turn them on to hear of a job when your phone is locked or you are in another app.'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(onPressed: notices.turnOn, child: const Text('Turn on')),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+    );
+  }
+}

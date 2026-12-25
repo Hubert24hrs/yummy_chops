@@ -23,6 +23,7 @@ from ..domain.models import (
     WaybillStage,
 )
 from ..domain.money import format_naira
+from ..domain.notices import Notice
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus, assert_transition
 from ..errors import (
     IncorrectCode,
@@ -37,7 +38,8 @@ from ..errors import (
 from ..maps import RouteEstimate
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require, require_restaurant
-from .infra import Emitter, Notifier, TaskQueue
+from .infra import Emitter, TaskQueue
+from .notices import Notifier
 from .quotes import QuoteService, quoted_route
 
 logger = logging.getLogger(__name__)
@@ -239,6 +241,7 @@ class OrderService:
                 title,
                 body.format(restaurant=order.restaurant_name, rider=order.rider_name or "Your rider"),
                 {"order_id": order.id, "status": order.status.value},
+                kind=Notice.ORDER,
             )
 
     # ============================================================================ reads
@@ -946,6 +949,7 @@ class OrderService:
                     f"We looked into order {order.short_code} and could not approve the refund. "
                     "Message us from Help if you have questions.",
                     {"order_id": order.id, "status": S.COMPLETED.value},
+                    kind=Notice.ORDER,
                 )
 
     async def expire_unpaid(self, payload: dict[str, Any]) -> None:
@@ -1205,6 +1209,7 @@ class OrderService:
                     "Order ready",
                     f"Order {order.short_code} is ready",
                     {"order_id": order_id},
+                    kind=Notice.JOB,
                 )
             return order.model_copy(update={"ready_at": now})
         return await self.transition(

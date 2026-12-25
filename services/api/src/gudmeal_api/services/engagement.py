@@ -29,6 +29,7 @@ from ..domain.models import (
     VehicleType,
     Vertical,
 )
+from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -37,7 +38,8 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require
 from .business import BranchInput, BusinessService
 from .catalog import slugify
-from .infra import IdentityAdmin, Notifier
+from .infra import IdentityAdmin
+from .notices import Notifier
 from .orders import OrderService, refund_meta
 from .rider_kyc import RiderKycService
 
@@ -126,11 +128,13 @@ class ProfileService:
         identity: IdentityAdmin | None = None,
         audit: AuditLog | None = None,
         wallet: WalletService | None = None,
+        notifier: Notifier | None = None,
     ) -> None:
         self.repos = repos
         self.identity = identity
         self.audit = audit
         self.wallet = wallet
+        self.notifier = notifier or Notifier(repos)
 
     async def get(self, principal: Principal) -> CustomerProfile:
         profile = await self.repos.customers.get(principal.uid)
@@ -184,18 +188,15 @@ class ProfileService:
     async def delete_address(self, principal: Principal, address_id: str) -> None:
         await self.repos.delete_address(principal.uid, address_id)
 
-    async def register_device(self, principal: Principal, token: str, platform: str) -> None:
-        user = await self.repos.get_user(principal.uid) or {}
-        tokens = [t for t in user.get("device_tokens", []) if t != token]
-        await self.repos.upsert_user(
-            principal.uid, {"device_tokens": [token, *tokens][:10], "last_platform": platform}
-        )
-
     async def export(self, principal: Principal, orders: OrderService) -> dict[str, Any]:
         """NDPA data-subject access: everything we hold about the customer in the app database."""
         return {
             "profile": await self.get(principal),
             "addresses": await self.addresses(principal),
+            "phones": [
+                p.model_dump(mode="json", exclude={"id", "uid"})
+                for p in await self.notifier.phones(principal.uid, PhoneApp)
+            ],
             "orders": await orders.list_for_customer(principal.uid, limit=100),
             "tickets": [
                 t.model_dump(mode="json", include=OWN_TICKET)
@@ -226,7 +227,8 @@ class ProfileService:
         notes = await self.repos.notifications.find(where=[("recipient_uid", "==", uid)])
         for note in notes:
             await self.repos.notifications.delete(note.id)
-        # Profile (name, phone, email, favourites, diet) and the users doc (push tokens, devices).
+        phones = await self.notifier.forget_phones(uid)
+        # Profile (name, phone, email, favourites, diet) and the users doc (roles).
         await self.repos.customers.delete(uid)
         await self.repos.store.delete(f"users/{uid}")
 
@@ -236,6 +238,7 @@ class ProfileService:
             "addresses_deleted": len(addresses),
             "receipts_deleted": len(receipts),
             "notifications_deleted": len(notes),
+            "phones_deleted": phones,
         }
         if self.audit is not None:
             await self.audit.record(
@@ -513,6 +516,7 @@ class ApplicationService:
             "Application update",
             f"Your {app.type} application was {'approved' if approve else 'not approved'}",
             {"application_id": app.id},
+            kind=Notice.APPLICATION,
         )
         return decided
 
@@ -902,7 +906,9 @@ class SupportService:
             return
         title, otherwise = news
         data = {"ticket_id": ticket.id, **({"order_id": ticket.order_id} if ticket.order_id else {})}
-        await self.notifier.notify_user(ticket.opened_by, title, (ticket.resolution or otherwise)[:300], data)
+        await self.notifier.notify_user(
+            ticket.opened_by, title, (ticket.resolution or otherwise)[:300], data, kind=Notice.SUPPORT
+        )
 
     async def list(self, principal: Principal, status: str | None = None) -> list[SupportTicket]:
         require(principal, Permission.SUPPORT_MANAGE)

@@ -41,7 +41,8 @@ gcloud services enable run.googleapis.com artifactregistry.googleapis.com cloudb
   secretmanager.googleapis.com pubsub.googleapis.com cloudtasks.googleapis.com cloudscheduler.googleapis.com \
   firestore.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sqladmin.googleapis.com \
   monitoring.googleapis.com logging.googleapis.com firebase.googleapis.com identitytoolkit.googleapis.com \
-  fcm.googleapis.com firebaseappcheck.googleapis.com aiplatform.googleapis.com
+  fcm.googleapis.com fcmregistrations.googleapis.com firebaseinstallations.googleapis.com \
+  firebaseappcheck.googleapis.com aiplatform.googleapis.com
 
 say "Artifact Registry"
 exists gcloud artifacts repositories describe gudmeal --location "$REGION" ||

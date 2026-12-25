@@ -109,6 +109,14 @@ Future<void> _raise(WidgetTester tester, [Finder? button]) async {
   await tester.pump(const Duration(milliseconds: 400));
 }
 
+/// Waits for it rather than for a fixed time: timers run late on a busy computer (tests in parallel).
+Future<void> _until(bool Function() there) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 2));
+  while (!there() && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   group('an emergency', () {
     testWidgets('goes out at once, and where the rider is now follows as soon as the phone knows', (tester) async {
@@ -219,16 +227,16 @@ void main() {
       final reporter = LocationReporter(api, phone, heartbeat: const Duration(milliseconds: 20), now: () => DateTime.now().add(later));
       await reporter.start();
       phone.moves.add((_junction, 8));
-      await Future<void>.delayed(const Duration(milliseconds: 70));
+      await _until(() => api.pings.length > 1);
       expect(api.pings.length, greaterThan(1)); // waiting in one place: still there
       expect(reporter.lost, isFalse);
 
       later = const Duration(minutes: 20); // no position for 20 minutes: they could be anywhere
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await _until(() => reporter.lost);
+      expect(reporter.lost, isTrue);
       final sent = api.pings.length;
       await Future<void>.delayed(const Duration(milliseconds: 70));
       expect(api.pings.length, sent);
-      expect(reporter.lost, isTrue);
       await reporter.stop();
       expect(reporter.last, isNull);
     });

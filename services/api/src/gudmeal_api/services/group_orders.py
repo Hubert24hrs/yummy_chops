@@ -43,6 +43,7 @@ from ..domain.models import (
     Vertical,
 )
 from ..domain.money import format_naira
+from ..domain.notices import Notice
 from ..domain.order_state import ActorType
 from ..domain.pricing import price_line, split_bill
 from ..errors import (
@@ -55,7 +56,7 @@ from ..errors import (
 )
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal
-from .infra import Notifier
+from .notices import Notifier
 from .orders import OrderService
 from .payments import PaymentService
 from .quotes import QuoteService
@@ -402,7 +403,8 @@ class GroupOrderService:
             g.host_uid,
             "Someone joined your group order",
             f"{name} joined your {g.restaurant_name} order.",
-            {"screen": "group", "group_order_id": g.id},
+            {"group_order_id": g.id},
+            kind=Notice.GROUP_ORDER,
         )
         return await self.view(g, principal.uid)
 
@@ -552,7 +554,7 @@ class GroupOrderService:
                 title = "Group order placed"
                 body = f"{g.host_name} is paying for the {g.restaurant_name} order (your part: {format_naira(share.amount_kobo)})."
             await self.notifier.notify_user(
-                share.uid, title, body, {"screen": "group", "group_order_id": g.id}
+                share.uid, title, body, {"group_order_id": g.id}, kind=Notice.GROUP_ORDER
             )
         return await self.view(g, principal.uid)
 
@@ -604,7 +606,8 @@ class GroupOrderService:
                         m.uid,
                         "Group order cancelled",
                         f"{g.host_name} cancelled the {g.restaurant_name} order.",
-                        {"screen": "group", "group_order_id": g.id},
+                        {"group_order_id": g.id},
+                        kind=Notice.GROUP_ORDER,
                     )
             return await self.view(g, principal.uid)
         if g.status == "ordered" and g.order_id:
@@ -696,7 +699,8 @@ class GroupOrderService:
                         m.uid,
                         "Everyone has paid",
                         f"Your group order is on its way to {g.restaurant_name}.",
-                        {"screen": "group", "group_order_id": g.id},
+                        {"group_order_id": g.id},
+                        kind=Notice.GROUP_ORDER,
                     )
 
     async def on_order_called_off(self, payload: dict[str, Any]) -> None:
@@ -732,7 +736,8 @@ class GroupOrderService:
                 share.paid_by or share.uid,
                 "Group order cancelled",
                 f"The {g.restaurant_name} group order was cancelled. {note}",
-                {"screen": "group", "group_order_id": g.id},
+                {"group_order_id": g.id},
+                kind=Notice.GROUP_ORDER,
             )
 
     async def _refund_payment(

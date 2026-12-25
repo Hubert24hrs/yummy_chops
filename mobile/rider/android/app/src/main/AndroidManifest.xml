@@ -41,6 +41,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Notices from Google (docs/adr/0037-phone-notices.md). With the app closed Android shows them by itself, with
+             this icon and colour, in the channel the server names (or this one, when the app has not made that yet).
+             The phone gets an address only when lib/ asks for one: once someone is signed in and wants notices. -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notice" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notice_colour" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="deliveries_v1" />
+        <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

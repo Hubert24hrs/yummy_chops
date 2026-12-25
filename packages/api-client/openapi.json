@@ -775,27 +775,58 @@
       },
       "DeviceInput": {
         "properties": {
+          "app": {
+            "$ref": "#/components/schemas/PhoneApp"
+          },
+          "installation_id": {
+            "maxLength": 4096,
+            "minLength": 10,
+            "title": "Installation Id",
+            "type": "string"
+          },
           "platform": {
             "enum": [
               "android",
-              "ios",
-              "web"
+              "ios"
             ],
             "title": "Platform",
-            "type": "string"
-          },
-          "token": {
-            "maxLength": 4096,
-            "minLength": 10,
-            "title": "Token",
             "type": "string"
           }
         },
         "required": [
-          "token",
+          "installation_id",
+          "app",
           "platform"
         ],
         "title": "DeviceInput",
+        "type": "object"
+      },
+      "DeviceProblemInput": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/PhoneApp"
+          },
+          "platform": {
+            "enum": [
+              "android",
+              "ios"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "platform",
+          "reason"
+        ],
+        "title": "DeviceProblemInput",
         "type": "object"
       },
       "DiscoverDish": {
@@ -1162,6 +1193,21 @@
           "favourite"
         ],
         "title": "FavouriteInput",
+        "type": "object"
+      },
+      "ForgetDeviceInput": {
+        "properties": {
+          "installation_id": {
+            "maxLength": 4096,
+            "minLength": 10,
+            "title": "Installation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id"
+        ],
+        "title": "ForgetDeviceInput",
         "type": "object"
       },
       "Fulfillment": {
@@ -2752,6 +2798,14 @@
         ],
         "title": "PayoutInput",
         "type": "object"
+      },
+      "PhoneApp": {
+        "enum": [
+          "customer",
+          "rider"
+        ],
+        "title": "PhoneApp",
+        "type": "string"
       },
       "PhotoInput": {
         "description": "A photo, base64-encoded or as a browser data URL (at most 5 MB once decoded).",
@@ -12351,6 +12405,7 @@
     },
     "/v1/me/devices": {
       "post": {
+        "description": "This phone may be sent the signed-in person's notices (ADR-0037). The apps say so at every start, and again when\nthey come back to the front.",
         "operationId": "register_device_v1_me_devices_post",
         "parameters": [
           {
@@ -12412,6 +12467,144 @@
           }
         },
         "summary": "Register Device",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/me/devices/forget": {
+      "post": {
+        "description": "Signing out: no more notices to this phone. (The ID travels in the body because addresses are logged.)",
+        "operationId": "forget_device_v1_me_devices_forget_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgetDeviceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget Device",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/me/devices/problem": {
+      "post": {
+        "description": "Google gives the app no address on this phone, so notices cannot reach it. Our log is where we see why.",
+        "operationId": "device_problem_v1_me_devices_problem_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceProblemInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Device Problem",
         "tags": [
           "customer"
         ]

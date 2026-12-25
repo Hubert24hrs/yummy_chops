@@ -518,7 +518,7 @@ def public_browsing() -> None:
 
 @flow
 def customer_account() -> None:
-    """Customer account: profile, saved addresses, favourites, notifications"""
+    """Customer account: profile, saved addresses, favourites, notifications and the phones they go to"""
     me = call("GET", "/v1/me", "customer")
     check("signed-in customer profile", me.get("uid") or me.get("id"), me)
     addr = call("POST", "/v1/me/addresses", "customer", ADDRESS | {"label": "E2E Office"}, expect=(200, 201))
@@ -531,6 +531,14 @@ def customer_account() -> None:
     call("PUT", f"/v1/me/favourites/{JJ}", "customer", {"favourite": True}, expect=(200, 204, 422))
     call("GET", "/v1/me/notifications", "customer")
     check("notifications load", True)
+    phones = len(call("GET", "/v1/me/export", "customer")["phones"])
+    phone = {"installation_id": f"e2e-{uuid.uuid4().hex}"}
+    where = {"app": "customer", "platform": "android"}
+    call("POST", "/v1/me/devices", "customer", phone | where, expect=204)
+    check("a phone gets notifications", len(call("GET", "/v1/me/export", "customer")["phones"]) == phones + 1)
+    call("POST", "/v1/me/devices/forget", "customer", phone, expect=204)
+    check("signing out ends that", len(call("GET", "/v1/me/export", "customer")["phones"]) == phones)
+    call("POST", "/v1/me/devices/problem", "customer", where | {"reason": "end-to-end check"}, expect=204)
     call("GET", "/v1/me/deletion-check", "customer", expect=(204, 409))
     refused = call("GET", "/v1/me/deletion-check", "rider1", expect=409)
     check("a rider's account is closed by customer care", "customercare@" in str(refused), refused)

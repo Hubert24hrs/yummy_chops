@@ -1,0 +1,97 @@
+"""Notices: what the platform tells people on their phones, and how (docs/adr/0037-phone-notices.md).
+
+Each kind says which app shows it, how it sounds, how long it is worth delivering and which older notice it replaces.
+The apps know the same kinds and channels (mobile/core/lib/src/notices.dart); tests/unit/test_notices.py compares the
+two sides."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from enum import StrEnum
+
+
+class PhoneApp(StrEnum):
+    CUSTOMER = "customer"
+    RIDER = "rider"
+
+
+class Notice(StrEnum):
+    """What a notice is about. The app opens the page that belongs to it."""
+
+    ORDER = "order"  # news about a customer's order
+    GROUP_ORDER = "group_order"
+    WALLET = "wallet"
+    PLUS = "plus"
+    REWARDS = "rewards"
+    SUPPORT = "support"  # an answer to a support request
+    APPLICATION = "application"  # to ride or to sell on Yummy Chops
+    JOB_OFFER = "job_offer"  # a delivery offered to a rider, for some seconds
+    JOB = "job"  # news about a delivery the rider has
+    RIDER_BANK = "rider_bank"
+    RIDER_PAYOUT = "rider_payout"
+    RIDER_KYC = "rider_kyc"
+    SHOP = "shop"  # there is no shop app; the partner website shows new orders, and rings, by itself
+
+
+# A phone keeps the sound and importance a channel was first made with, so a change needs a new name (`…_v2`).
+ORDERS_CHANNEL = "orders_v1"  # customer app
+JOBS_CHANNEL = "jobs_v1"  # rider app: new jobs, with their own ring
+DELIVERIES_CHANNEL = "deliveries_v1"  # rider app
+ACCOUNT_CHANNEL = "account_v1"  # both apps
+JOB_SOUND = "new_job"  # res/raw/new_job in the rider app
+
+
+@dataclass(frozen=True)
+class NoticeRule:
+    apps: tuple[PhoneApp, ...]
+    channel: str
+    #: How long a phone without a connection may still be told. Without a limit Google keeps trying for four weeks, and
+    #: by then somebody else may be signed in on that phone.
+    lifetime: timedelta
+    #: Wakes a sleeping phone. For news people wait for; Google slows down apps that use it for anything else.
+    urgent: bool = False
+    #: A newer notice with the same tag takes the older one's place on the phone.
+    tag: str | None = None
+    #: Android 7 only; from Android 8 on the channel decides.
+    sound: str = "default"
+
+
+_CUSTOMER = (PhoneApp.CUSTOMER,)
+_RIDER = (PhoneApp.RIDER,)
+_BOTH = (PhoneApp.CUSTOMER, PhoneApp.RIDER)
+_NEWS = timedelta(hours=2)
+_DAY = timedelta(days=1)
+
+RULES: dict[Notice, NoticeRule] = {
+    Notice.ORDER: NoticeRule(_CUSTOMER, ORDERS_CHANNEL, _NEWS, urgent=True, tag="order-{order_id}"),
+    Notice.GROUP_ORDER: NoticeRule(
+        _CUSTOMER, ORDERS_CHANNEL, _NEWS, urgent=True, tag="group-{group_order_id}"
+    ),
+    Notice.WALLET: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
+    Notice.PLUS: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
+    Notice.REWARDS: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
+    Notice.SUPPORT: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY, urgent=True, tag="ticket-{ticket_id}"),
+    Notice.APPLICATION: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY),
+    # An offer lasts seconds (its own `expires_at`); the lifetime here is only the most it could ever be.
+    Notice.JOB_OFFER: NoticeRule(
+        _RIDER, JOBS_CHANNEL, timedelta(minutes=5), urgent=True, tag="offer", sound=JOB_SOUND
+    ),
+    Notice.JOB: NoticeRule(_RIDER, DELIVERIES_CHANNEL, _NEWS, urgent=True, tag="job-{order_id}"),
+    Notice.RIDER_BANK: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
+    Notice.RIDER_PAYOUT: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
+    Notice.RIDER_KYC: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
+    Notice.SHOP: NoticeRule((), ACCOUNT_CHANNEL, _DAY),
+}
+
+
+def tag_for(kind: Notice, data: Mapping[str, str]) -> str | None:
+    """The tag of a notice with this data; none when the kind has no tag or the data misses what it is made of."""
+    template = RULES[kind].tag
+    if template is None:
+        return None
+    try:
+        return template.format_map(data)
+    except KeyError:
+        return None

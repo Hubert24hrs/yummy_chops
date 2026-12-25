@@ -45,7 +45,7 @@ export default function PrivacyPage() {
         <p><strong className="text-text">Delivery addresses and location.</strong> The addresses you save or type at checkout, the contact phone number for the rider, delivery instructions, and the map pin of where to deliver. If you press &ldquo;Use my location&rdquo;, your device&apos;s GPS position is used to find your address; we only ask for it when you press the button.</p>
         <p><strong className="text-text">Orders.</strong> What you ordered, from which shop, prices, fees, the delivery address, the rider who delivered it, the times of each step, reviews you leave and support tickets you open. For packages and waybills we also keep the sender&apos;s and recipient&apos;s names, phone numbers and addresses you give us.</p>
         <p><strong className="text-text">Payments.</strong> Card, bank transfer and USSD payments are made on the secure page of our payment providers, Paystack (and Flutterwave if Paystack is unavailable). We never see or store your card number, PIN or one-time codes. We keep the payment reference, amount, status and method, your Yummy Chops wallet balance and its transactions, and refunds.</p>
-        <p><strong className="text-text">Your devices.</strong> A push notification token for each phone or browser you use, so we can tell you about your orders, and the in-app notifications we send you.</p>
+        <p><strong className="text-text">Your devices.</strong> If you allow notifications, the installation ID that Firebase gives our app on your phone. It is the address your push notifications are sent to. We forget it when you sign out or delete your account, and when you open the app after turning notifications off. We also keep the notifications we sent you.</p>
         <p><strong className="text-text">Chats with Yummy.</strong> When you chat with Yummy, our AI assistant, we keep your messages, its replies and the actions it took (such as searching menus or placing an order you approved) so the conversation can continue. Yummy runs on Google&apos;s Gemini models through Google Cloud Vertex AI. If you link WhatsApp, messages you send us there are handled the same way. If you report one of Yummy&apos;s answers, our team reads that answer and the question before it.</p>
         <p><strong className="text-text">Riders.</strong> If you ride with Yummy Chops, we also collect your identity and vehicle details and documents for checks (KYC): your address, NIN, photos of your plate number, permit and licence or rider&apos;s card, your bike, a selfie for the face check, and your guarantors&apos; details and signed forms. While you are online and on a delivery, the rider app shares your live location with us, including when the app is in the background, so we can offer you jobs nearby and show the customer where their delivery is. If you press Emergency, your location goes to our team so they can send help. We also keep your earnings, the cash you collect, your withdrawals and the bank account they are paid into.</p>
         <p><strong className="text-text">Shops.</strong> If you run a shop on Yummy Chops, we collect the business&apos;s name, address, phone and email, the owner&apos;s and staff&apos;s accounts, menus and the photos you upload, and the bank account for payouts (we show only the last four digits back).</p>
@@ -56,7 +56,7 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-1 pl-5">
           <li>To take, pay for, prepare and deliver your orders, and to give refunds (this is needed to provide the service you asked for).</li>
           <li>To show you shops that deliver to you, delivery fees and arrival times, using Google Maps Platform.</li>
-          <li>To keep you updated about your orders by notification, and to answer support requests.</li>
+          <li>To keep you updated about your orders by notification (riders: about jobs and payouts), and to answer support requests.</li>
           <li>To keep the food you told us you are allergic to out of the meals we suggest, and to warn you when it is in your cart.</li>
           <li>To prevent fraud and abuse, keep accounts safe and check riders&apos; identity (our legitimate interest and our legal duties).</li>
           <li>To keep accounting and tax records (a legal obligation).</li>
@@ -78,7 +78,8 @@ export default function PrivacyPage() {
 
       <Section id="retention" title="How long we keep it">
         <ul className="list-disc space-y-1 pl-5">
-          <li>Your profile, saved addresses, favourites, devices and notifications: until you delete your account.</li>
+          <li>Your profile, saved addresses, favourites and the notifications we sent you: until you delete your account.</li>
+          <li>Your phone&apos;s address for push notifications: until you sign out or delete your account, or open the app after turning notifications off.</li>
           <li>Chats with Yummy: until you delete the conversation or your account.</li>
           <li>Orders, payments, refunds, wallet transactions and our accounting records: for as long as Nigerian tax and accounting law requires (usually six years). When you delete your account we remove your name, phone number and street address from these records.</li>
           <li>Riders&apos; KYC documents: while the rider works with us and afterwards only as long as needed for legal claims and checks.</li>

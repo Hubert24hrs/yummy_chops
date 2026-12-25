@@ -1,4 +1,4 @@
-"""Infrastructure ports and adapters: event bus, task queue, notifications, identity administration."""
+"""Infrastructure ports and adapters: event bus, task queue, identity administration."""
 
 from __future__ import annotations
 
@@ -6,15 +6,10 @@ import asyncio
 import base64
 import json
 import logging
-import uuid
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
-
-from ..domain.models import Notification
-from ..logging_setup import log_event
-from ..repositories import Repositories
 
 logger = logging.getLogger(__name__)
 
@@ -191,77 +186,6 @@ class CloudTasksQueue:
             "schedule_time": schedule,
         }
         await self._client.create_task(parent=self._parent, task=task)
-
-
-# ------------------------------------------------------------------------------------------------
-# Notifications
-# ------------------------------------------------------------------------------------------------
-
-
-class Notifier:
-    """Writes an in-app inbox notification and (optionally) pushes it via FCM."""
-
-    def __init__(self, repos: Repositories, *, use_fcm: bool = False) -> None:
-        self.repos = repos
-        self.use_fcm = use_fcm
-        self.sent: list[Notification] = []
-
-    async def notify_user(self, uid: str, title: str, body: str, data: dict[str, str] | None = None) -> None:
-        note = Notification(
-            id=uuid.uuid4().hex,
-            recipient_uid=uid,
-            title=title,
-            body=body,
-            data=data or {},
-            created_at=datetime.now(UTC),
-        )
-        self.sent.append(note)
-        try:
-            await self.repos.notifications.create(note)
-            if self.use_fcm:
-                await self._push(uid, note)
-        except Exception:
-            logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
-        log_event(logger, "notification", uid=uid, title=title)
-
-    async def notify_restaurant(
-        self, restaurant_id: str, title: str, body: str, data: dict[str, str] | None = None
-    ) -> None:
-        restaurant = await self.repos.restaurants.get(restaurant_id)
-        if restaurant and restaurant.owner_uid:
-            await self.notify_user(
-                restaurant.owner_uid, title, body, {**(data or {}), "restaurant_id": restaurant_id}
-            )
-        if self.use_fcm:
-            await self._push_topic(f"restaurant-{restaurant_id}", title, body, data or {})
-
-    async def _push(self, uid: str, note: Notification) -> None:
-        from firebase_admin import messaging
-
-        user = await self.repos.get_user(uid) or {}
-        tokens = [t for t in user.get("device_tokens", []) if isinstance(t, str)][:20]
-        if not tokens:
-            return
-        message = messaging.MulticastMessage(
-            tokens=tokens,
-            notification=messaging.Notification(title=note.title, body=note.body),
-            data={k: str(v) for k, v in note.data.items()},
-        )
-        response = await asyncio.to_thread(messaging.send_each_for_multicast, message)
-        invalid = [tokens[i] for i, r in enumerate(response.responses) if not r.success]
-        if invalid:
-            await self.repos.upsert_user(uid, {"device_tokens": [t for t in tokens if t not in invalid]})
-
-    async def _push_topic(self, topic: str, title: str, body: str, data: dict[str, str]) -> None:
-        from firebase_admin import messaging
-
-        message = messaging.Message(
-            topic=topic, notification=messaging.Notification(title=title, body=body), data=data
-        )
-        try:
-            await asyncio.to_thread(messaging.send, message)
-        except Exception:
-            logger.exception("topic push failed", extra={"extra_fields": {"topic": topic}})
 
 
 # ------------------------------------------------------------------------------------------------

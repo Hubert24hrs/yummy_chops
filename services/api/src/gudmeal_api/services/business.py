@@ -28,12 +28,14 @@ from pydantic import BaseModel, Field
 
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.models import Business, OptionalPlainText, PlainText, Restaurant, RestaurantStatus
+from ..domain.notices import Notice
 from ..errors import Conflict, NotFound, PaymentProviderError, PermissionDenied, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, Role
 from .catalog import slugify
-from .infra import IdentityAdmin, Notifier
+from .infra import IdentityAdmin
+from .notices import Notifier
 
 ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # no 0/O or 1/I: read out over the phone without mistakes
 #: Shops per business, the main one included. Every shop is one entry in the owner's sign-in roles, and Firebase
@@ -321,7 +323,8 @@ class BusinessService:
                 "Bank account changed" if changed else "Bank account connected",
                 f"{business.name} is now paid into {bank_name}, account ending {last4} ({account_name}). "
                 "If you did not do this, contact support straight away.",
-                {"kind": "business_bank", "business_id": business.id},
+                {"business_id": business.id},
+                kind=Notice.SHOP,
             )
         return await self.view(await self._owned(principal, business_id))
 

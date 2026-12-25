@@ -14,6 +14,7 @@ import httpx
 from .config import Settings
 from .domain.dispatch import DispatchConfig
 from .domain.money import format_naira
+from .domain.notices import Notice
 from .lan import reachable_base_url
 from .ledger.audit import AuditLog
 from .ledger.db import Database
@@ -53,13 +54,13 @@ from .services.infra import (
     IdentityAdmin,
     InProcessEventBus,
     InProcessTaskQueue,
-    Notifier,
     PubSubEventBus,
     TaskQueue,
     TaskRouter,
 )
 from .services.membership import MembershipService
 from .services.menu_tools import MenuToolsService
+from .services.notices import TASK_SEND_NOTICE, FcmSender, Notifier
 from .services.orders import OrderService
 from .services.parcels import ParcelService
 from .services.payments import PaymentService
@@ -283,7 +284,7 @@ async def build_container(
     audit = AuditLog(db)
     relay = OutboxRelay(db, bus)
     emitter = Emitter(bus)
-    notifier = Notifier(repos, use_fcm=settings.notifier == "fcm")
+    notifier = Notifier(repos, tasks=tasks, sender=FcmSender() if settings.notifier == "fcm" else None)
 
     # --- services ----------------------------------------------------------------------------------
     switches = Switches(repos, real=settings.environment in ("staging", "production"))
@@ -431,7 +432,7 @@ async def build_container(
         ),
         orders=orders,
         dispatch=dispatch,
-        profiles=ProfileService(repos, identity=identity, audit=audit, wallet=wallet),
+        profiles=ProfileService(repos, identity=identity, audit=audit, wallet=wallet, notifier=notifier),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
         kyc=kyc,
@@ -482,7 +483,7 @@ def register_handlers(c: Container) -> None:
             str(payload["customer_id"]),
             "Wallet topped up",
             f"{format_naira(int(payload['amount_kobo']))} was added to your Yummy Chops wallet",
-            {"screen": "wallet"},
+            kind=Notice.WALLET,
         )
 
     async def refund_in_wallet(payload: dict[str, Any]) -> None:
@@ -491,7 +492,8 @@ def register_handlers(c: Container) -> None:
                 str(payload["customer_id"]),
                 "Refund in your wallet",
                 f"{format_naira(int(payload['amount_kobo']))} is back in your Yummy Chops wallet",
-                {"order_id": str(payload["order_id"]), "screen": "wallet"},
+                {"order_id": str(payload["order_id"])},
+                kind=Notice.WALLET,
             )
 
     async def dispatch_start(payload: dict[str, Any]) -> None:
@@ -543,3 +545,4 @@ def register_handlers(c: Container) -> None:
     r.route(dispatch_mod.TASK_OFFER_TIMEOUT, c.dispatch.handle_offer_timeout)
     r.route(dispatch_mod.TASK_DISPATCH_RETRY, c.dispatch.retry)
     r.route(TASK_WHATSAPP_MESSAGE, c.whatsapp.handle)
+    r.route(TASK_SEND_NOTICE, c.notifier.deliver)

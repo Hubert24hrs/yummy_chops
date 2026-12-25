@@ -1,18 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../account.dart';
+import '../notices.dart';
 import '../providers.dart';
 import '../safety.dart';
 import 'kyc_screen.dart';
 import 'trip_screen.dart';
 
-/// The rider's dashboard: online switch with location status, today's numbers, new offers (with a buzz), the
+/// The rider's dashboard: online switch with location status, today's numbers, new offers (with a ring), the
 /// deliveries in hand, and what to do while waiting.
 class RiderHomeScreen extends ConsumerStatefulWidget {
   const RiderHomeScreen({super.key});
@@ -24,13 +24,12 @@ class RiderHomeScreen extends ConsumerStatefulWidget {
 class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   Timer? _poll;
   String? _message;
-  final _seenOffers = <String>{};
   int? _activeCount;
 
   @override
   void initState() {
     super.initState();
-    // Offers expire in ~45 s, so poll quickly. FCM push wakes the app in the background.
+    // Offers expire in ~45 s, so look often. A phone that is told by Google looks at once (see `RiderNoticeDesk`).
     _poll = Timer.periodic(const Duration(seconds: 5), (_) {
       ref.invalidate(offersProvider);
       ref.invalidate(activeDeliveriesProvider);
@@ -41,11 +40,10 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       final reporter = ref.read(locationReporterProvider);
       if (next.value?.isOnline == true && !reporter.active && !reporter.stoppedByServer) unawaited(_share());
     }, fireImmediately: true);
-    // An offer only lasts ~45 s: buzz when a new one arrives so the rider notices it.
+    // Also with another page on top, and in the background while the rider is online.
     ref.listenManual(offersProvider, (_, next) {
-      final fresh = (next.value ?? const <DeliveryOffer>[]).where((o) => _seenOffers.add(o.id)).toList();
-      if (fresh.isNotEmpty) HapticFeedback.vibrate();
-    });
+      if (next case AsyncData(:final value, isLoading: false)) unawaited(ref.read(offerBellProvider).look(value));
+    }, fireImmediately: true);
     // A delivery finished or started: refresh the numbers.
     ref.listenManual(activeDeliveriesProvider, (_, next) {
       final count = next.value?.length;
@@ -82,7 +80,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   Future<void> _askForNotices() async {
     if (_noticesAsked || !mounted) return;
     _noticesAsked = true;
-    await ref.read(askForNoticesProvider)();
+    await ref.read(phoneNoticesProvider).ask();
   }
 
   /// Shares the position for a rider who is already online or has a delivery (the app was reopened).
@@ -215,6 +213,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
           ),
           if (_message != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!, style: TextStyle(color: theme.colorScheme.error))),
+          if (p != null) const NoticesOffCard(),
           const SizedBox(height: 12),
           _Stats(earnings: earnings.value, profile: p),
           if ((earnings.value?.cashHeldKobo ?? 0) > 0)
@@ -250,7 +249,11 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
                 ),
           if (offerList.isEmpty) ...[
             const SizedBox(height: 16),
-            _WaitingCard(online: p?.isOnline ?? false, busy: activeList.isNotEmpty),
+            ValueListenableBuilder(
+              valueListenable: ref.watch(phoneNoticesProvider).allowed,
+              builder: (_, rings, _) =>
+                  _WaitingCard(online: p?.isOnline ?? false, busy: activeList.isNotEmpty, rings: rings ?? false),
+            ),
           ],
         ]),
       ),
@@ -363,6 +366,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
                         final router = GoRouter.of(context);
                         final messenger = ScaffoldMessenger.of(context);
                         setState(() => _busy = true);
+                        unawaited(container.read(offerBellProvider).silence());
                         try {
                           final order = await container.read(apiProvider).acceptOffer(o.id);
                           container.invalidate(offersProvider);
@@ -385,6 +389,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
                   : () async {
                       final messenger = ScaffoldMessenger.of(context);
                       setState(() => _busy = true);
+                      unawaited(ref.read(offerBellProvider).silence());
                       try {
                         await ref.read(apiProvider).declineOffer(o.id, 'Declined in app');
                       } on ApiException catch (e) {
@@ -604,11 +609,12 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-/// What the rider sees while there is no offer: keep the app open when online, or how to start.
+/// What the rider sees while there is no offer: how they will hear of one when online, or how to start.
 class _WaitingCard extends StatelessWidget {
-  const _WaitingCard({required this.online, required this.busy});
+  const _WaitingCard({required this.online, required this.busy, required this.rings});
   final bool online;
   final bool busy;
+  final bool rings; // the phone shows this app's notices
 
   @override
   Widget build(BuildContext context) {
@@ -617,8 +623,9 @@ class _WaitingCard extends StatelessWidget {
         ? (Icons.power_settings_new_rounded, 'Go online to start', 'Switch on above when you are ready to ride.')
         : busy
             ? (Icons.route_rounded, 'Finish your delivery', 'New offers appear here while you can still take one.')
-            : (Icons.radar_rounded, 'Waiting for orders near you…',
-                'Keep this app open. Each offer lasts 45 seconds and your phone buzzes when one arrives.');
+            : (Icons.radar_rounded, 'Waiting for orders near you…', rings
+                ? 'Your phone rings when a job comes in, also when it is locked or you are in another app. You have 45 seconds to answer.'
+                : 'Keep this app open. Each offer lasts 45 seconds and your phone buzzes when one arrives.');
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),

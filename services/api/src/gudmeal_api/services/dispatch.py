@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ..domain.dispatch import DispatchConfig, rank_riders
+from ..domain.dispatch import DispatchConfig, RankedRider, rank_riders
 from ..domain.geo import GeoPoint, geohash_decode, geohash_encode, haversine_km
 from ..domain.models import (
     AssignmentStatus,
@@ -20,6 +20,7 @@ from ..domain.models import (
     RiderStatus,
 )
 from ..domain.money import format_naira
+from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.trips import navigation_url, quickest_order
 from ..errors import InvalidTransition, NotFound, PermissionDenied, ValidationFailed
@@ -27,7 +28,8 @@ from ..logging_setup import log_event
 from ..maps import MapsService
 from ..repositories import Repositories, Transaction, to_doc, valid_doc_id
 from ..security.rbac import Permission, Principal, require, require_rider
-from .infra import Emitter, Notifier, TaskQueue
+from .infra import Emitter, TaskQueue
+from .notices import Notifier
 from .orders import OrderService
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,9 @@ MAX_PICKUP_RADIUS_KM = 30.0
 COARSE_GEOHASH = 6
 #: What is kept of where an offline rider with no delivery is: nothing (no tracking outside active deliveries).
 NO_LOCATION: dict[str, Any] = {"last_location": None, "last_location_at": None, "geohash": None}
+#: How long an online rider whose app went quiet (closed, or stopped by the phone to save battery) may still be told
+#: about a job by a notice on their phone, going by where they last were.
+ASLEEP_FOR = timedelta(hours=1)
 #: How often a live delivery's road ETA is re-measured (Routes calls cost money; pings arrive every few seconds).
 
 
@@ -297,21 +302,30 @@ class DispatchService:
         # Nobody close enough last round (a small fleet, or a pickup far from every rider): look further each time.
         # Found on a phone test: a package picked up in Ajah never reached the only rider, 11.5 km away in Ikate.
         base = self.cfg.max_pickup_radius_km
-        radius = min(base + RADIUS_STEP_KM * order.dispatch_attempts, max(base, MAX_PICKUP_RADIUS_KM))
-        ranked = rank_riders(
+        farthest = max(base, MAX_PICKUP_RADIUS_KM)
+        radius = min(base + RADIUS_STEP_KM * order.dispatch_attempts, farthest)
+        cfg = replace(self.cfg, max_pickup_radius_km=radius)
+        best = await self._best_rider(order, riders, cfg=cfg, exclude=excluded, cash_due=cash_due)
+        # Someone with the app running further away goes first: the next rounds look that far.
+        asleep = best is None and not await self._best_rider(
+            order,
             riders,
-            restaurant_location=order.restaurant_location,
-            delivery_distance_km=order.distance_km or 0.0,
-            now=now,
-            cfg=replace(self.cfg, max_pickup_radius_km=radius),
+            cfg=replace(cfg, max_pickup_radius_km=farthest),
             exclude=excluded,
+            cash_due=cash_due,
         )
-        if cash_due:  # don't send riders out with more cash than they may carry (the whole trip's)
-            by_uid = {r.uid: r for r in riders}
-            while ranked and not await self._can_carry(by_uid[ranked[0].rider_id], cash_due):
-                ranked = ranked[1:]
+        if asleep:
+            # Nobody with the app running can take it: ask someone whose phone can still be told.
+            best = await self._best_rider(
+                order,
+                [r for r in riders if self._asleep(r, now)],
+                cfg=replace(cfg, max_location_age_seconds=int(ASLEEP_FOR.total_seconds())),
+                exclude=excluded,
+                cash_due=cash_due,
+                by_notice=True,
+            )
         attempt = len(previous) + 1
-        if not ranked:
+        if best is None:
             if not count_round:
                 return None
             attempts = order.dispatch_attempts + 1
@@ -332,7 +346,6 @@ class DispatchService:
                 delay = max(1, min(delay, math.ceil(min(waits))))
             await self.tasks.enqueue(TASK_DISPATCH_RETRY, {"order_id": order_id}, delay_seconds=delay)
             return None
-        best = ranked[0]
         rider = next(r for r in riders if r.uid == best.rider_id)
         dropoff = order.delivery_address.location if order.delivery_address else order.restaurant_location
         planned = quickest_order(
@@ -371,15 +384,57 @@ class DispatchService:
         await self.tasks.enqueue(
             TASK_OFFER_TIMEOUT, {"assignment_id": assignment.id}, delay_seconds=self.offer_timeout
         )
+        away = "from where you last were" if asleep else "away"
+        job = (
+            f"Pickup at {order.restaurant_name} · {best.distance_to_restaurant_km} km {away}"
+            if len(jobs) == 1
+            else f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer"
+        )
         await self.notifier.notify_user(
             best.rider_id,
             "New delivery offer",
-            f"Pickup at {order.restaurant_name} · {best.distance_to_restaurant_km} km away"
-            if len(jobs) == 1
-            else f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer",
+            f"{job} · {self.offer_timeout} seconds to answer",
             {"assignment_id": assignment.id, "order_id": order_id},
+            kind=Notice.JOB_OFFER,
+            until=assignment.expires_at,
         )
         return assignment
+
+    async def _best_rider(
+        self,
+        order: Order,
+        riders: list[RiderProfile],
+        *,
+        cfg: DispatchConfig,
+        exclude: set[str],
+        cash_due: int,
+        by_notice: bool = False,
+    ) -> RankedRider | None:
+        """The best of these riders for the job, leaving out those who would carry more cash than they may (the whole
+        trip's) and, with `by_notice`, those whose phone cannot be told."""
+        by_uid = {r.uid: r for r in riders}
+        for candidate in rank_riders(
+            riders,
+            restaurant_location=order.restaurant_location,
+            delivery_distance_km=order.distance_km or 0.0,
+            now=utcnow(),
+            cfg=cfg,
+            exclude=exclude,
+        ):
+            if cash_due and not await self._can_carry(by_uid[candidate.rider_id], cash_due):
+                continue
+            if by_notice and not await self.notifier.can_reach(candidate.rider_id, PhoneApp.RIDER):
+                continue
+            return candidate
+        return None
+
+    def _asleep(self, rider: RiderProfile, now: datetime) -> bool:
+        """Online, but the app has not been heard from for a few minutes. Asked once: after an offer they did not
+        answer, not again until the app is back."""
+        seen = rider.last_location_at
+        if seen is None or (now - seen).total_seconds() <= self.cfg.max_location_age_seconds:
+            return False
+        return rider.missed_offer_at is None or rider.missed_offer_at < seen
 
     async def _cash_jobs(self, rider: RiderProfile, *, offers: bool) -> dict[str, Order]:
         """The orders this rider is going to collect cash for: the deliveries they have (with the rest of a trip they
@@ -547,6 +602,13 @@ class DispatchService:
         if assignment is None or assignment.status != AssignmentStatus.OFFERED:
             return
         if await self._close_offer(assignment.id, AssignmentStatus.EXPIRED):
+            rider = await self.repos.riders.get(assignment.rider_id)
+            if rider is not None:
+                missed: dict[str, Any] = {"missed_offer_at": utcnow()}
+                if self._asleep(rider, assignment.offered_at):
+                    # Told by a notice, which their phone may never have shown: not held against them.
+                    missed["offers_received"] = max(0, rider.offers_received - 1)
+                await self.repos.riders.update(rider.uid, missed)
             await self._restart(assignment)
 
     async def _restart(self, assignment: DeliveryAssignment) -> None:
@@ -765,6 +827,7 @@ class DispatchService:
                 "Another pickup on your trip",
                 f"Collect order {order.short_code} at {order.restaurant_name} too",
                 {"order_id": order.id},
+                kind=Notice.JOB,
             )
         return updated
 
@@ -820,7 +883,11 @@ class DispatchService:
         )
         await self._add_job(rider_uid, order_id)
         await self.notifier.notify_user(
-            rider_uid, "Delivery assigned", f"Pickup at {order.restaurant_name}", {"order_id": order_id}
+            rider_uid,
+            "Delivery assigned",
+            f"Pickup at {order.restaurant_name}",
+            {"order_id": order_id},
+            kind=Notice.JOB,
         )
         return updated
 
@@ -918,7 +985,7 @@ class DispatchService:
         else:
             title = "Delivery cancelled"
             body = f"Order {order.short_code} was cancelled. Please contact support if you collected it."
-        await self.notifier.notify_user(order.rider_id, title, body, {"order_id": order.id})
+        await self.notifier.notify_user(order.rider_id, title, body, {"order_id": order.id}, kind=Notice.JOB)
 
     async def on_order_delivered(self, payload: dict[str, Any]) -> None:
         order = await self.repos.orders.get(str(payload["order_id"]))

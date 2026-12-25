@@ -48,7 +48,7 @@ export default function DeleteAccountPage() {
           <li>Your sign-in account (phone, email, Google or Apple sign-in), so you cannot sign in to it again.</li>
           <li>Your profile: name, phone number, email, food preferences, allergies and favourite shops.</li>
           <li>Your saved delivery addresses.</li>
-          <li>Your devices and push notification tokens, and the notifications we sent you.</li>
+          <li>Your phones&apos; addresses for push notifications, and the notifications we sent you.</li>
           <li>Receipts you saved under &ldquo;My receipts&rdquo;.</li>
           <li>Your conversations with Yummy, our AI assistant.</li>
           <li>Your name, phone number and street address on your past orders and group orders.</li>

@@ -16,6 +16,7 @@ import 'features/home/home_screen.dart';
 import 'features/info/info_screens.dart';
 import 'features/location/delivery_location.dart';
 import 'features/location/nearby_map_screen.dart';
+import 'features/notices/notices.dart';
 import 'features/orders/order_screen.dart';
 import 'features/orders/orders_screen.dart';
 import 'features/receipts/receipt_screen.dart';
@@ -143,6 +144,12 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
+final noticeDeskProvider = Provider<NoticeDesk>((ref) {
+  final desk = CustomerNoticeDesk(ref, ref.watch(routerProvider));
+  ref.onDispose(desk.dispose);
+  return desk;
+});
+
 class GudMealApp extends ConsumerWidget {
   const GudMealApp({super.key});
 
@@ -150,6 +157,7 @@ class GudMealApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Notices a fresh sign-in, so the customer is asked where to deliver (features/location/delivery_location.dart).
     ref.listen(askWhereToDeliverProvider, (_, _) {});
+    ref.watch(noticeDeskProvider); // opens the page of a notice that is tapped
     return MaterialApp.router(
       title: 'Yummy Chops',
       debugShowCheckedModeBanner: false,

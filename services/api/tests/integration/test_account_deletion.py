@@ -23,7 +23,9 @@ async def test_deleting_an_account_erases_personal_data_and_keeps_the_books(flow
     ).status_code == 200
     assert (await client.post("/v1/me/addresses", json=ADDRESS, headers=auth("customer"))).status_code == 201
     r = await client.post(
-        "/v1/me/devices", json={"token": "push-token-123456", "platform": "android"}, headers=auth("customer")
+        "/v1/me/devices",
+        json={"installation_id": "phone-of-ada-1", "app": "customer", "platform": "android"},
+        headers=auth("customer"),
     )
     assert r.status_code == 204
     r = await client.put(
@@ -40,7 +42,8 @@ async def test_deleting_an_account_erases_personal_data_and_keeps_the_books(flow
 
     # Personal data is gone ...
     assert await container.repos.customers.get("cust-1") is None
-    assert await container.repos.get_user("cust-1") is None  # push tokens
+    assert await container.repos.get_user("cust-1") is None
+    assert await container.repos.push_devices.find(where=[("uid", "==", "cust-1")]) == []
     assert await container.repos.list_addresses("cust-1") == []
     assert await container.repos.store.query("customer_profiles/cust-1/receipts") == []
     assert await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-1")]) == []

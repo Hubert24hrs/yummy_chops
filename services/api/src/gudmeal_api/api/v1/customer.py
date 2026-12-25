@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ...domain.models import CartLine, DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
+from ...domain.notices import PhoneApp
 from ...errors import NotFound
 from ...security.rbac import Permission
 from ...services.engagement import (
@@ -67,9 +68,20 @@ class FavouriteInput(BaseModel):
     favourite: bool
 
 
-class DeviceInput(BaseModel):
-    token: str = Field(min_length=10, max_length=4096)
-    platform: Literal["android", "ios", "web"]
+class ForgetDeviceInput(BaseModel):
+    # Google's name for one installed app: any text it likes, so its form is not checked.
+    installation_id: str = Field(min_length=10, max_length=4096)
+
+
+class DeviceInput(ForgetDeviceInput):
+    app: PhoneApp
+    platform: Literal["android", "ios"]
+
+
+class DeviceProblemInput(BaseModel):
+    app: PhoneApp
+    platform: Literal["android", "ios"]
+    reason: str = Field(min_length=1, max_length=300)
 
 
 class ReorderInput(BaseModel):
@@ -127,7 +139,21 @@ async def set_favourite(restaurant_id: str, data: FavouriteInput, c: Ctr, princi
 
 @router.post("/me/devices", status_code=204)
 async def register_device(data: DeviceInput, c: Ctr, principal: CurrentPrincipal) -> None:
-    await c.profiles.register_device(principal, data.token, data.platform)
+    """This phone may be sent the signed-in person's notices (ADR-0037). The apps say so at every start, and again when
+    they come back to the front."""
+    await c.notifier.register_phone(principal.uid, data.app, data.platform, data.installation_id)
+
+
+@router.post("/me/devices/forget", status_code=204)
+async def forget_device(data: ForgetDeviceInput, c: Ctr, principal: CurrentPrincipal) -> None:
+    """Signing out: no more notices to this phone. (The ID travels in the body because addresses are logged.)"""
+    await c.notifier.forget_phone(principal.uid, data.installation_id)
+
+
+@router.post("/me/devices/problem", status_code=204)
+async def device_problem(data: DeviceProblemInput, c: Ctr, principal: CurrentPrincipal) -> None:
+    """Google gives the app no address on this phone, so notices cannot reach it. Our log is where we see why."""
+    c.notifier.phone_problem(principal.uid, data.app, data.platform, data.reason)
 
 
 @router.get("/me/export")

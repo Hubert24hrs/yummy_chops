@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -132,19 +131,12 @@ final locationSourceProvider = Provider<LocationSource>((ref) {
   return testLocation.isNotEmpty ? FixedLocationSource.parse(testLocation) : GeolocatorSource();
 });
 
-/// Asks the phone to let the app show notices. Android 13 and later hide them all until an app has asked, also the
-/// "You're online for deliveries" one that says the location is shared. The phone puts the question to the rider twice
-/// at most, and a no keeps nobody offline: the notice then shows only in the phone's list of active apps.
-Future<void> askForNotices() async {
-  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-  try {
-    await FirebaseMessaging.instance.requestPermission().timeout(const Duration(minutes: 1));
-  } catch (_) {
-    // Not answered, or the question could not be shown.
-  }
-}
-
-final askForNoticesProvider = Provider<Future<void> Function()>((ref) => askForNotices);
+/// The notices on this phone; `main()` gives the real ones. None in tests that are about something else, nor in browser
+/// builds.
+///
+/// Android 13 and later hide all notices until an app has asked, also the "You're online for deliveries" one that says
+/// the location is shared, so going online asks first ([PhoneNotices.ask]). A no keeps nobody offline.
+final phoneNoticesProvider = Provider<PhoneNotices>((ref) => PhoneNotices.none(PhoneApp.rider));
 
 final riderProfileProvider = FutureProvider<RiderProfile>((ref) => ref.watch(apiProvider).riderProfile());
 final offersProvider = FutureProvider<List<DeliveryOffer>>((ref) => ref.watch(apiProvider).offers());

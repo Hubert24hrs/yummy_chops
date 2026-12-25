@@ -616,8 +616,18 @@ class GudMealApi {
   Future<void> saveAddress(DeliveryAddress a) => _call(() => _dio.post('/v1/me/addresses', data: a.toJson()), (_) {});
   /// Changes an address already in the address book (for example the phone number the rider calls).
   Future<void> updateAddress(String id, DeliveryAddress a) => _call(() => _dio.put('/v1/me/addresses/$id', data: a.toJson()), (_) {});
-  Future<void> registerDevice(String token, String platform) =>
-      _call(() => _dio.post('/v1/me/devices', data: {'token': token, 'platform': platform}), (_) {});
+
+  /// This phone may be sent the signed-in person's notices ([address]: see `NoticePhone.addresses`), and no longer.
+  Future<void> registerPhone(String address, String app) => _call(
+      () => _dio.post('/v1/me/devices', data: {'installation_id': address, 'app': app, 'platform': 'android'}), (_) {});
+  Future<void> forgetPhone(String address) =>
+      _call(() => _dio.post('/v1/me/devices/forget', data: {'installation_id': address}), (_) {});
+
+  /// Why notices cannot reach this phone, for our log.
+  Future<void> phoneProblem(String app, String reason) => _call(
+      () => _dio.post('/v1/me/devices/problem',
+          data: {'app': app, 'platform': 'android', 'reason': reason.length > 300 ? reason.substring(0, 300) : reason}),
+      (_) {});
 
   // ------------------------------------------------------------------- rider
   Future<RiderProfile> riderProfile() => _call(() => _dio.get('/v1/rider/profile'), (d) => RiderProfile.fromJson(_map(d)));

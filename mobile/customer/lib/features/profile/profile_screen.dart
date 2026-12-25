@@ -124,6 +124,19 @@ class ProfileScreen extends ConsumerWidget {
                       onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const WhatsAppSheet()),
                     ),
                     _tile(context, Icons.settings_outlined, 'App settings', onTap: () => _settings(context, ref)),
+                    // Nothing in browser builds, which have no notices.
+                    ValueListenableBuilder(
+                      valueListenable: ref.watch(phoneNoticesProvider).allowed,
+                      builder: (context, on, _) => on == null
+                          ? const SizedBox.shrink()
+                          : _tile(
+                              context,
+                              Icons.notifications_outlined,
+                              'Notifications',
+                              badge: on ? 'On' : 'Off',
+                              onTap: on ? ref.read(phoneNoticesProvider).openSettings : ref.read(phoneNoticesProvider).turnOn,
+                            ),
+                    ),
                     _tile(context, Icons.local_shipping_outlined, 'Track a package', onTap: () => context.push('/track')),
                     _tile(context, Icons.storefront_outlined, 'Register your business', onTap: () => context.push('/partner-with-us')),
                     _tile(context, Icons.pedal_bike_rounded, 'Ride with Yummy Chops', onTap: () => context.push('/ride')),

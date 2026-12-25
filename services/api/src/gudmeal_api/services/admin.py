@@ -21,6 +21,7 @@ from ..domain.models import (
     Voucher,
 )
 from ..domain.money import format_naira
+from ..domain.notices import Notice
 from ..domain.order_state import OrderStatus
 from ..domain.pricing import PricingConfig, check_prices
 from ..errors import Conflict, NotFound, ValidationFailed
@@ -41,7 +42,8 @@ from ..ledger.tables import (
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require, require_restaurant, require_rider
 from .business import BankInput, BusinessService, suspend_branches_selling
-from .infra import IdentityAdmin, Notifier
+from .infra import IdentityAdmin
+from .notices import Notifier
 from .switches import Switches
 
 S = OrderStatus
@@ -783,7 +785,7 @@ class AdminService:
             "Bank account changed" if before else "Bank account added",
             f"Your withdrawals are now paid into {bank_name}, account ending {last4} ({account_name}). "
             "If you did not do this, contact support straight away.",
-            {"kind": "rider_bank"},
+            kind=Notice.RIDER_BANK,
         )
         return _bank_view(bank) or {}
 
@@ -919,5 +921,6 @@ class AdminService:
             else f"Your withdrawal of {amount} was not approved, and the money is back in your balance. "
             "Contact support to find out why.",
             {"payout_id": payout_id},
+            kind=Notice.RIDER_PAYOUT,
         )
         return {"id": payout_id, "status": status}

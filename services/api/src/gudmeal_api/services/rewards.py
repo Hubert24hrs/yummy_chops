@@ -27,11 +27,12 @@ from ..domain.growth import (
 )
 from ..domain.models import Order, OrderStatus, Voucher
 from ..domain.money import format_naira
+from ..domain.notices import Notice
 from ..errors import Conflict, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
-from .infra import Notifier
+from .notices import Notifier
 
 logger = logging.getLogger(__name__)
 GROWTH_PATH = "platform_configuration/growth"  # the document Repositories.get_growth_config reads
@@ -212,7 +213,7 @@ class RewardsService:
             friend,
             "Someone used your referral code",
             f"You'll get {format_naira(cfg.referrer_reward_kobo)} off when they complete their first order.",
-            {"screen": "rewards"},
+            kind=Notice.REWARDS,
         )
         return {
             "applied": True,
@@ -281,7 +282,7 @@ class RewardsService:
                 friend_uid,
                 "Your friend's first order is done",
                 f"Here's {format_naira(cfg.referrer_reward_kobo)} off your next order. Thanks for sharing Yummy Chops!",
-                {"screen": "rewards"},
+                kind=Notice.REWARDS,
             )
 
     # ------------------------------------------------------------------------------------------- points

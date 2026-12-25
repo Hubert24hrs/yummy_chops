@@ -14,13 +14,14 @@ from typing import Any
 from ..domain.growth import Membership, PlusConfig, membership_active
 from ..domain.models import MERCHANT_VERTICALS, OrderStatus
 from ..domain.money import format_naira
+from ..domain.notices import Notice
 from ..domain.pricing import vat_inclusive_split
 from ..errors import NotFound, ValidationFailed
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
-from .infra import Notifier
+from .notices import Notifier
 from .payments import PaymentService
 from .switches import WALLET_TOPUPS, Switches
 
@@ -245,14 +246,14 @@ class MembershipService:
                     uid,
                     "Welcome to Yummy Chops Plus",
                     f"Your benefits are on until {lagos_day(updated.paid_through)}.",
-                    {"screen": "plus"},
+                    kind=Notice.PLUS,
                 )
             else:
                 await self.notifier.notify_user(
                     uid,
                     "Yummy Chops Plus renewed",
                     f"Your membership now runs until {lagos_day(updated.paid_through)}.",
-                    {"screen": "plus"},
+                    kind=Notice.PLUS,
                 )
         return updated
 
@@ -306,7 +307,7 @@ class MembershipService:
                     m.uid,
                     "Keep Yummy Chops Plus",
                     f"{keep} Your benefits end on {lagos_day(m.paid_through)}.",
-                    {"screen": "plus"},
+                    kind=Notice.PLUS,
                 )
                 reminded += 1
         return {"renewed": renewed, "reminded": reminded}

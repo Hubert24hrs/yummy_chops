@@ -50,6 +50,7 @@ from ..domain.models import (
     WaybillQuoteRequest,
     WaybillStage,
 )
+from ..domain.notices import Notice
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.pricing import PricingConfig, PricingResult, compute_waybill_price, parcel_rider_pay
 from ..errors import (
@@ -63,7 +64,8 @@ from ..errors import (
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
-from .infra import Notifier, TaskQueue
+from .infra import TaskQueue
+from .notices import Notifier
 from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
 
 logger = logging.getLogger(__name__)
@@ -1123,5 +1125,5 @@ class WaybillService:
 
     async def _notify(self, order: Order, title: str, body: str) -> None:
         await self.notifier.notify_user(
-            order.customer_id, title, body, {"order_id": order.id, "screen": "order"}
+            order.customer_id, title, body, {"order_id": order.id}, kind=Notice.ORDER
         )

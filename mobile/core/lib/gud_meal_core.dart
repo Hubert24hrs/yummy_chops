@@ -8,6 +8,8 @@ export 'src/config.dart';
 export 'src/discover.dart';
 export 'src/format.dart';
 export 'src/models.dart';
+export 'src/notice_desk.dart';
+export 'src/notices.dart';
 export 'src/places.dart';
 export 'src/services.dart';
 export 'src/test_server.dart';

@@ -1,0 +1,343 @@
+"""Telling people: a note in their inbox and a notice on the phones signed in to their account (ADR-0037).
+
+`Notifier.notify_user` writes the note and leaves the sending to a task, so Google being slow or down never holds up
+the order (or whatever the notice is about). The task sends it to the phones of that account, tries again only the ones
+that could not be reached for a passing reason, and forgets a phone only when Google says it is gone."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import uuid
+from collections import deque
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import Any, NamedTuple, Protocol
+
+from ..domain.models import AssignmentStatus, Notification, PushDevice
+from ..domain.notices import RULES, Notice, PhoneApp, tag_for
+from ..logging_setup import log_event
+from ..repositories import Repositories
+from .infra import TaskQueue
+
+logger = logging.getLogger(__name__)
+
+TASK_SEND_NOTICE = "/internal/tasks/send-notice"
+#: Seconds until phones that could not be reached are tried again. (Google's library has already tried a few times by
+#: then, and after "too many messages" Google asks for a minute at least.)
+RETRY_AFTER = (60, 300)
+#: Phones kept for one account in one app; past it the one not seen for longest goes.
+MAX_PHONES = 5
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def phone_key(installation_id: str) -> str:
+    """The id of a phone's record. The installation ID itself is any text Google likes, so it cannot name a document."""
+    return hashlib.sha256(installation_id.encode()).hexdigest()[:40]
+
+
+# ------------------------------------------------------------------------------------------------
+# The way to the phone
+# ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PushMessage:
+    title: str
+    body: str
+    data: dict[str, str]
+    channel: str
+    urgent: bool
+    lifetime: timedelta
+    tag: str | None = None
+    sound: str = "default"
+
+
+class PushOutcome(StrEnum):
+    SENT = "sent"
+    GONE = "gone"  # the app was removed, or signed out: this phone is not coming back under this ID
+    BUSY = "busy"  # Google could not take it now: worth another try
+    REFUSED = "refused"  # wrong in itself: trying again changes nothing
+
+
+class PushResult(NamedTuple):
+    outcome: PushOutcome
+    reason: str = ""
+
+
+class PushSender(Protocol):
+    async def send(self, message: PushMessage, installation_ids: Sequence[str]) -> list[PushResult]:
+        """One result for each installation, in the same order."""
+        ...
+
+
+class FcmSender:
+    """Firebase Cloud Messaging, addressed by installation ID (Google is retiring registration tokens)."""
+
+    INSTALLATION_ID = re.compile(r"[\w-]{22}", re.ASCII)
+
+    async def send(self, message: PushMessage, installation_ids: Sequence[str]) -> list[PushResult]:
+        from firebase_admin import messaging
+
+        batch = await asyncio.to_thread(
+            messaging.send_each, [self.envelope(message, address) for address in installation_ids]
+        )
+        return [
+            PushResult(PushOutcome.SENT) if r.success else self.reason_for(r.exception)
+            for r in batch.responses
+        ]
+
+    @classmethod
+    def envelope(cls, message: PushMessage, address: str) -> Any:
+        from firebase_admin import messaging
+
+        # On a phone whose Google Play services are from before March 2026, Google's library may give the app an
+        # old-style token instead. `fid` refuses those; `token` takes both kinds until Google removes it.
+        kind = "fid" if cls.INSTALLATION_ID.fullmatch(address) else "token"
+        return messaging.Message(
+            **{kind: address},
+            # With a notification in it the phone shows the notice itself, also when the app is closed.
+            notification=messaging.Notification(title=message.title, body=message.body),
+            data=message.data,
+            android=messaging.AndroidConfig(
+                priority="high" if message.urgent else "normal",
+                ttl=message.lifetime,
+                notification=messaging.AndroidNotification(
+                    channel_id=message.channel,
+                    tag=message.tag,
+                    priority="high" if message.urgent else "default",  # Android 7, which has no channels
+                    sound=message.sound,
+                ),
+            ),
+        )
+
+    @staticmethod
+    def reason_for(error: Exception | None) -> PushResult:
+        from firebase_admin import exceptions, messaging
+
+        name = type(error).__name__
+        # A sender mismatch is an app of another Firebase project: this server can never reach it.
+        if isinstance(error, messaging.UnregisteredError | messaging.SenderIdMismatchError):
+            return PushResult(PushOutcome.GONE, name)
+        passing = (
+            exceptions.UnavailableError,
+            exceptions.InternalError,
+            exceptions.ResourceExhaustedError,
+            exceptions.DeadlineExceededError,
+            exceptions.UnknownError,
+        )
+        return PushResult(PushOutcome.BUSY if isinstance(error, passing) else PushOutcome.REFUSED, name)
+
+
+# ------------------------------------------------------------------------------------------------
+# Notifier
+# ------------------------------------------------------------------------------------------------
+
+
+class Notifier:
+    """Without a `sender` (local and test servers) notices only go to the inbox."""
+
+    def __init__(
+        self, repos: Repositories, *, tasks: TaskQueue | None = None, sender: PushSender | None = None
+    ) -> None:
+        self.repos = repos
+        self.tasks = tasks
+        self.sender = sender
+        self.sent: deque[Notification] = deque(maxlen=500)  # the latest, for tests
+
+    async def notify_user(
+        self,
+        uid: str,
+        title: str,
+        body: str,
+        data: dict[str, str] | None = None,
+        *,
+        kind: Notice,
+        until: datetime | None = None,
+    ) -> None:
+        """`until`: when the news is out of date (a delivery offer); otherwise as long as its kind is worth sending."""
+        now = utcnow()
+        note = Notification(
+            id=uuid.uuid4().hex,
+            recipient_uid=uid,
+            kind=kind,
+            title=title,
+            body=body,
+            data=data or {},
+            tag=tag_for(kind, data or {}),
+            created_at=now,
+            push_until=until or now + RULES[kind].lifetime,
+        )
+        self.sent.append(note)
+        try:
+            await self.repos.notifications.create(note)
+            if self.sender is not None and self.tasks is not None and RULES[kind].apps:
+                await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note.id})
+        except Exception:
+            logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
+        log_event(logger, "notification", uid=uid, title=title)
+
+    async def notify_restaurant(
+        self, restaurant_id: str, title: str, body: str, data: dict[str, str] | None = None
+    ) -> None:
+        restaurant = await self.repos.restaurants.get(restaurant_id)
+        if restaurant and restaurant.owner_uid:
+            await self.notify_user(
+                restaurant.owner_uid,
+                title,
+                body,
+                {**(data or {}), "restaurant_id": restaurant_id},
+                kind=Notice.SHOP,
+            )
+
+    # --- phones -------------------------------------------------------------------------------
+    async def phones(self, uid: str, apps: Iterable[PhoneApp]) -> list[PushDevice]:
+        wanted = set(apps)
+        return [p for p in await self.repos.push_devices.find(where=[("uid", "==", uid)]) if p.app in wanted]
+
+    async def can_reach(self, uid: str, app: PhoneApp) -> bool:
+        """Whether a notice can get to this person while the app is closed."""
+        return self.sender is not None and bool(await self.phones(uid, (app,)))
+
+    async def register_phone(self, uid: str, app: PhoneApp, platform: str, installation_id: str) -> None:
+        """The app says so at every start and sign-in, and when it comes back to the front. A phone belongs to whoever
+        signed in on it last."""
+        key, now = phone_key(installation_id), utcnow()
+        known = await self.repos.push_devices.get(key)
+        await self.repos.push_devices.save(
+            PushDevice(
+                id=key,
+                uid=uid,
+                app=app,
+                platform=platform,
+                installation_id=installation_id,
+                created_at=known.created_at if known is not None and known.uid == uid else now,
+                seen_at=now,
+            )
+        )
+        mine = sorted(await self.phones(uid, (app,)), key=lambda p: p.seen_at, reverse=True)
+        for old in mine[MAX_PHONES:]:
+            await self.repos.push_devices.delete(old.id)
+
+    async def forget_phone(self, uid: str, installation_id: str) -> None:
+        """Signing out. By then somebody else may have signed in on the phone: their record stays."""
+        await self._forget(phone_key(installation_id), uid)
+
+    async def _forget(self, phone_id: str, uid: str, seen_at: datetime | None = None) -> None:
+        """Only while the phone is this person's and, with `seen_at`, its app has not been back since then."""
+        path = self.repos.push_devices.path(phone_id)
+
+        async def fn(tx: Any) -> None:
+            doc = await tx.get(path)
+            if doc is None:
+                return
+            phone = self.repos.push_devices.parse(doc)
+            if phone.uid == uid and seen_at in (None, phone.seen_at):
+                tx.delete(path)
+
+        await self.repos.store.run_transaction(fn)
+
+    def phone_problem(self, uid: str, app: PhoneApp, platform: str, reason: str) -> None:
+        """Only the phone knows why Google gives it no address, and people do not notice what does not come."""
+        log_event(
+            logger,
+            "phone cannot be told",
+            logging.WARNING,
+            uid=uid,
+            app=app.value,
+            platform=platform,
+            reason=reason,
+        )
+
+    async def forget_phones(self, uid: str) -> int:
+        """The account is being deleted."""
+        mine = await self.repos.push_devices.find(where=[("uid", "==", uid)])
+        for phone in mine:
+            await self.repos.push_devices.delete(phone.id)
+        return len(mine)
+
+    # --- sending ------------------------------------------------------------------------------
+    async def deliver(self, payload: dict[str, Any]) -> None:
+        """The task behind a notice: {"note_id"} the first time; {"phones", "attempt"} too for the ones left."""
+        note = await self.repos.notifications.get(str(payload["note_id"]))
+        if self.sender is None or note is None or note.kind is None or note.push_until is None:
+            return  # nothing to send with, or the account was deleted meanwhile
+        kind, now = Notice(note.kind), utcnow()
+        if note.push_until <= now or await self._overtaken(note, kind):
+            log_event(logger, "notice skipped", note_id=note.id, kind=kind.value)
+            return
+        rule = RULES[kind]
+        phones = await self.phones(note.recipient_uid, rule.apps)
+        if (left := payload.get("phones")) is not None:
+            phones = [p for p in phones if p.id in left]
+        if not phones:
+            return
+        message = PushMessage(
+            title=note.title,
+            body=note.body,
+            data={**note.data, "kind": kind.value, "note_id": note.id},
+            channel=rule.channel,
+            urgent=rule.urgent,
+            lifetime=note.push_until - now,
+            tag=note.tag,
+            sound=rule.sound,
+        )
+        try:
+            results = await self.sender.send(message, [p.installation_id for p in phones])
+        except Exception:
+            logger.exception("push failed", extra={"extra_fields": {"note_id": note.id}})
+            results = [PushResult(PushOutcome.BUSY, "error")] * len(phones)
+        try:  # from here on a mistake must not make the queue send the whole notice again
+            await self._after(note, phones, results, int(payload.get("attempt") or 0))
+        except Exception:
+            logger.exception("push follow-up failed", extra={"extra_fields": {"note_id": note.id}})
+
+    async def _after(
+        self, note: Notification, phones: list[PushDevice], results: list[PushResult], attempt: int
+    ) -> None:
+        again: list[str] = []
+        for phone, result in zip(phones, results, strict=True):
+            if result.outcome == PushOutcome.GONE:
+                await self._forget(phone.id, phone.uid, phone.seen_at)
+            elif result.outcome == PushOutcome.BUSY:
+                again.append(phone.id)
+        failed = sorted({r.reason for r in results if r.outcome != PushOutcome.SENT})
+        log_event(
+            logger,
+            "notice sent",
+            logging.WARNING if any(r.outcome == PushOutcome.REFUSED for r in results) else logging.INFO,
+            note_id=note.id,
+            kind=note.kind,
+            phones=len(phones),
+            reached=sum(r.outcome == PushOutcome.SENT for r in results),
+            failed=failed,
+        )
+        if not again or self.tasks is None or note.push_until is None or attempt >= len(RETRY_AFTER):
+            return
+        delay = RETRY_AFTER[attempt]
+        if utcnow() + timedelta(seconds=delay) < note.push_until:
+            await self.tasks.enqueue(
+                TASK_SEND_NOTICE,
+                {"note_id": note.id, "phones": again, "attempt": attempt + 1},
+                delay_seconds=delay,
+            )
+
+    async def _overtaken(self, note: Notification, kind: Notice) -> bool:
+        """Old news: the offer was answered, or something newer about the same order went out. (Tasks may run late
+        and in any order, and "Rider assigned" must not take the place of "Delivered".)"""
+        if kind == Notice.JOB_OFFER:
+            offer = await self.repos.assignments.get(note.data.get("assignment_id", ""))
+            return offer is None or offer.status != AssignmentStatus.OFFERED
+        if note.tag is None:
+            return False
+        same = await self.repos.notifications.find(
+            where=[("recipient_uid", "==", note.recipient_uid), ("tag", "==", note.tag)]
+        )
+        return any(other.created_at > note.created_at for other in same)

@@ -9,6 +9,7 @@ import '../../providers.dart';
 import '../../ui/gm_map.dart';
 import '../../ui/payment_picker.dart';
 import '../../widgets.dart';
+import '../notices/notices.dart' show OrderNewsCard;
 import '../support/support_screen.dart' show showTicketForm;
 import 'payment_watch.dart';
 
@@ -278,6 +279,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
             ],
             if (o.estimatedDeliveryAt != null && step < 5)
               Padding(padding: const EdgeInsets.only(top: 12), child: Text('Estimated ${o.fulfillment == 'pickup' ? 'ready time' : 'arrival'}: ${formatLagosWhen(o.estimatedDeliveryAt)}')),
+            if (!unpaid && _live.contains(o.status)) const OrderNewsCard(),
             if (_isWaitingForItsTime(o))
               Card(
                 margin: const EdgeInsets.only(top: 12),

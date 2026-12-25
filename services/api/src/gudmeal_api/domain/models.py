@@ -13,6 +13,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from .geo import GeoPoint
 from .hours import OpeningHours
+from .notices import PhoneApp
 from .order_state import ActorType, OrderStatus
 
 
@@ -642,6 +643,7 @@ class RiderProfile(Model):
     last_location: GeoPoint | None = None
     last_location_at: datetime | None = None
     geohash: str | None = None
+    missed_offer_at: datetime | None = None  # an offer ran out without an answer (services/dispatch.py)
     created_at: datetime | None = None
     # Set when the team has checked the rider's KYC (documents, NIN, guarantors, face): the Verified badge.
     verified_at: datetime | None = None
@@ -856,8 +858,24 @@ class Application(Model):
 class Notification(Model):
     id: str
     recipient_uid: str
+    kind: str | None = None  # domain/notices.py Notice; None on notes from before ADR-0037
     title: str
     body: str
     data: dict[str, str] = Field(default_factory=dict)
+    tag: str | None = None  # on a phone, a newer notice with the same tag takes this one's place
     created_at: datetime
+    push_until: datetime | None = None  # no longer sent to phones after this
     read_at: datetime | None = None
+
+
+class PushDevice(Model):
+    """One of our apps on one phone, which may be sent notices. The id is a fingerprint of Google's installation ID,
+    so an installation has one record and belongs to one account at a time: whoever signed in there last."""
+
+    id: str
+    uid: str
+    app: PhoneApp
+    platform: Literal["android", "ios"]
+    installation_id: str
+    created_at: datetime
+    seen_at: datetime

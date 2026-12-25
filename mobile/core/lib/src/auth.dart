@@ -79,6 +79,9 @@ abstract class AuthRepository {
   /// As [linkWithGoogle], with an Apple ID.
   Future<LinkOutcome> linkWithApple();
   Future<void> signOut();
+
+  /// Runs first when someone signs out, while the server still knows them (see `PhoneNotices.leaving`).
+  Future<void> Function()? beforeSignOut;
 }
 
 /// Connects [auth] to the local Firebase Auth emulator (local testing only).
@@ -170,8 +173,9 @@ class FirebaseAuthRepository implements AuthRepository {
 
   late final _recheck = SessionRecheck(_renewToken);
 
-  /// Counts the user's own sign-outs: a session found over after one of them needs no explaining.
+  /// Counts the user's own sign-outs: a session found over during or after one of them needs no explaining.
   int _signOuts = 0;
+  bool _signingOut = false;
 
   @override
   Future<String?> recheckSession() => _recheck();
@@ -195,7 +199,7 @@ class FirebaseAuthRepository implements AuthRepository {
       const {'user-token-expired', 'invalid-user-token', 'user-not-found', 'user-disabled'}.contains(e.code);
 
   Future<void> _ended(fb.User user, int signOuts) async {
-    if (signOuts != _signOuts) return; // they signed out themselves meanwhile
+    if (signOuts != _signOuts || _signingOut) return; // they signed out themselves meanwhile
     if (!user.isAnonymous) sessionEnded.value = true; // first, so the screens shown after the sign-out find it
     if (_auth.currentUser?.uid == user.uid) await _auth.signOut(); // Firebase has usually done it already
   }
@@ -356,10 +360,19 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> signOut() {
+  Future<void> Function()? beforeSignOut;
+
+  @override
+  Future<void> signOut() async {
     _signOuts++;
+    _signingOut = true; // the server may refuse the last word to it: a customer who just deleted their account
     sessionEnded.value = false;
-    return _auth.signOut();
+    try {
+      await beforeSignOut?.call();
+    } finally {
+      _signingOut = false;
+    }
+    await _auth.signOut();
   }
 }
 
@@ -596,8 +609,13 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> Function()? beforeSignOut;
+
+  @override
   Future<void> signOut() async {
     sessionEnded.value = false;
+    final last = beforeSignOut;
+    if (last != null) await last();
     _user = null;
     _controller.add(null);
   }

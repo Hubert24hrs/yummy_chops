@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colour behind the small icon of a notice: the brand's red, as in mobile/core/lib/src/notices_android.dart. -->
+<resources>
+    <color name="notice_colour">#B3050B</color>
+</resources>

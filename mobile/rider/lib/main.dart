@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -29,6 +31,8 @@ Future<void> main() async {
     usingEmulator: config.useEmulators,
     googleWebClientId: config.googleWebClientId,
   );
+  final notices = PhoneNotices.of(PhoneApp.rider, auth: auth, config: config);
+  unawaited(notices.start());
   // What the app keeps in memory belongs to the signed-in rider: it all starts afresh when they sign out.
   runApp(PerUserScope(
     auth: auth,
@@ -36,6 +40,7 @@ Future<void> main() async {
       overrides: [
         configProvider.overrideWithValue(config),
         authRepositoryProvider.overrideWithValue(auth),
+        phoneNoticesProvider.overrideWithValue(notices),
       ],
       child: const RiderApp(),
     ),

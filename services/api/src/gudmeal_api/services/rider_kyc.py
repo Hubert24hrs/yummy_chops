@@ -32,12 +32,14 @@ from ..domain.models import (
     RiderStatus,
     VehicleType,
 )
+from ..domain.notices import Notice
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction
 from ..security.rbac import Permission, Principal, Role, require, require_rider
 from .files import EXTENSIONS, FileStore, check_upload
-from .infra import IdentityAdmin, Notifier
+from .infra import IdentityAdmin
+from .notices import Notifier
 
 logger = logging.getLogger(__name__)
 
@@ -301,7 +303,7 @@ class RiderKycService:
                 uid,
                 "Your rider KYC needs changes",
                 data.note or "Open the rider app to see what to change",
-                {"kind": "rider_kyc"},
+                kind=Notice.RIDER_KYC,
             )
         await self.audit.record(
             actor_id=principal.uid,
@@ -354,7 +356,7 @@ class RiderKycService:
             uid,
             "You're verified",
             "Your KYC passed: you can now go online and take deliveries",
-            {"kind": "rider_kyc"},
+            kind=Notice.RIDER_KYC,
         )
         return uid
 

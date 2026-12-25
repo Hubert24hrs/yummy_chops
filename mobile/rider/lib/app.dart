@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import 'notices.dart';
 import 'providers.dart';
 import 'screens/earnings_screen.dart';
 import 'screens/home_screen.dart';
@@ -52,17 +53,26 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
+final noticeDeskProvider = Provider<NoticeDesk>((ref) {
+  final desk = RiderNoticeDesk(ref, ref.watch(routerProvider));
+  ref.onDispose(desk.dispose);
+  return desk;
+});
+
 class RiderApp extends ConsumerWidget {
   const RiderApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
-        title: 'Yummy Chops Rider',
-        debugShowCheckedModeBanner: false,
-        theme: buildGudMealTheme(Brightness.light),
-        darkTheme: buildGudMealTheme(Brightness.dark),
-        routerConfig: ref.watch(routerProvider),
-        // Phone test builds only: says so when the test server stops answering, and finds it again.
-        builder: (context, child) => TestServerWatch.wrap(ref.watch(configProvider), child),
-      );
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(noticeDeskProvider);
+    return MaterialApp.router(
+      title: 'Yummy Chops Rider',
+      debugShowCheckedModeBanner: false,
+      theme: buildGudMealTheme(Brightness.light),
+      darkTheme: buildGudMealTheme(Brightness.dark),
+      routerConfig: ref.watch(routerProvider),
+      // Phone test builds only: says so when the test server stops answering, and finds it again.
+      builder: (context, child) => TestServerWatch.wrap(ref.watch(configProvider), child),
+    );
+  }
 }
