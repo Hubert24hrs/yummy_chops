@@ -12,7 +12,6 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import and_, func, select
 
 from ..domain.models import (
-    REQUESTS,
     VOUCHER_CODE_PATTERN,
     Order,
     Restaurant,
@@ -47,6 +46,7 @@ from .business import BankInput, BusinessService, suspend_branches_selling
 from .dispatch import DispatchService
 from .infra import IdentityAdmin
 from .notices import Notifier
+from .support import SupportService
 from .switches import Switches
 from .watch import OrderWatch
 
@@ -215,9 +215,11 @@ class AdminService:
         switches: Switches,
         dispatch: DispatchService,
         watch: OrderWatch,
+        support: SupportService,
     ) -> None:
         self.dispatch = dispatch
         self.watch = watch
+        self.support = support
         self.notifier = notifier
         self.switches = switches
         self.repos = repos
@@ -239,9 +241,7 @@ class AdminService:
         completed = [o for o in today if o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED)]
         riders_online = await self.repos.riders.find(where=[("is_online", "==", True)], limit=5000)
         pending_apps = await self.repos.applications.find(where=[("status", "==", "submitted")], limit=500)
-        open_tickets = await self.repos.tickets.find(
-            where=[("category", "in", list(REQUESTS)), ("status", "in", ["open", "escalated"])], limit=1000
-        )
+        tickets = await self.support.counts()
         # Whatever day they were placed: an order from last night that is still open is the one to look at.
         active = [
             o
@@ -309,7 +309,8 @@ class AdminService:
             "riders_online": len(riders_online),
             "riders_busy": sum(1 for r in riders_online if r.active_order_ids),
             "pending_applications": len(pending_apps),
-            "open_tickets": len(open_tickets),
+            "open_tickets": tickets["open"],
+            "overdue_tickets": tickets["overdue"],
             "pending_refunds": int(pending_refunds or 0),
             "failed_refunds": int(failed_refunds or 0),
             "flagged_payments": int(flagged or 0),

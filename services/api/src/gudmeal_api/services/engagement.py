@@ -1,4 +1,4 @@
-"""Customer profiles & addresses, onboarding applications, reviews, support tickets and the meal planner."""
+"""Customer profiles & addresses, onboarding applications, reviews and the meal planner."""
 
 from __future__ import annotations
 
@@ -7,13 +7,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.hours import OpeningHours
 from ..domain.meal_planner import PlannerRequest, PlannerResult, plan_meals
 from ..domain.models import (
-    REQUESTS,
     Application,
     CustomerProfile,
     DeliveryAddress,
@@ -25,17 +24,13 @@ from ..domain.models import (
     RiderProfile,
     RiderStatus,
     SavedAddress,
-    SupportTicket,
-    TicketCategory,
     VehicleType,
     Vertical,
 )
 from ..domain.notices import Notice, PhoneApp
-from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
-from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
+from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
-from ..logging_setup import log_event
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require
 from .business import BranchInput, BusinessService
@@ -44,6 +39,7 @@ from .infra import IdentityAdmin
 from .notices import Notifier
 from .orders import OrderService
 from .rider_kyc import RiderKycService
+from .support import SupportService
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +123,13 @@ class ProfileService:
         identity: IdentityAdmin | None = None,
         audit: AuditLog | None = None,
         notifier: Notifier | None = None,
+        support: SupportService,
     ) -> None:
         self.repos = repos
         self.identity = identity
         self.audit = audit
         self.notifier = notifier or Notifier(repos)
+        self.support = support
 
     async def get(self, principal: Principal) -> CustomerProfile:
         profile = await self.repos.customers.get(principal.uid)
@@ -195,10 +193,7 @@ class ProfileService:
                 for p in await self.notifier.phones(principal.uid, PhoneApp)
             ],
             "orders": await orders.list_for_customer(principal.uid, limit=100),
-            "tickets": [
-                t.model_dump(mode="json", include=OWN_TICKET)
-                for t in await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=100)
-            ],
+            "tickets": await self.support.mine(principal),
             "exported_at": utcnow(),
         }
 
@@ -225,6 +220,7 @@ class ProfileService:
         for note in notes:
             await self.repos.notifications.delete(note.id)
         phones = await self.notifier.forget_phones(uid)
+        tickets = await self.support.forget(uid)
         # Profile (name, phone, email, favourites, diet) and the users doc (roles).
         await self.repos.customers.delete(uid)
         await self.repos.store.delete(f"users/{uid}")
@@ -236,6 +232,7 @@ class ProfileService:
             "receipts_deleted": len(receipts),
             "notifications_deleted": len(notes),
             "phones_deleted": phones,
+            "tickets_kept_without_contact_details": tickets,
         }
         if self.audit is not None:
             await self.audit.record(
@@ -645,334 +642,6 @@ class ReviewService:
             r.model_copy(update={"customer_id": "hidden", "order_id": "hidden", "rider_id": None})
             for r in reviews
         ]
-
-
-# ================================================================================================
-# Support
-# ================================================================================================
-
-
-class TicketInput(BaseModel):
-    order_id: str | None = None
-    category: TicketCategory
-    description: str = Field(min_length=5, max_length=2000)
-    missing_item_ids: list[str] = Field(default_factory=list, max_length=20)
-    channel: Literal["app", "web", "ai_agent", "whatsapp"] = "app"
-
-    @field_validator("category")
-    @classmethod
-    def _a_request(cls, value: str) -> str:
-        if value not in REQUESTS:
-            raise ValueError("Choose what your request is about")
-        return value
-
-
-class AnswerReport(BaseModel):
-    """A customer flags something Yummy, the AI assistant, wrote, from the chat itself. Google Play asks every app with
-    AI answers for a way to report an offensive one without leaving the app."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-    reason: Literal["offensive", "wrong", "other"]
-    answer: str = Field(min_length=1, max_length=20_000)
-    question: str = Field(default="", max_length=20_000)  # what the customer had asked, if anything
-    channel: Literal["app", "web"] = "app"
-
-
-class TicketResolution(BaseModel):
-    status: Literal["in_progress", "escalated", "resolved", "closed"]
-    resolution: str | None = Field(default=None, max_length=2000)
-    refund_amount_kobo: int | None = Field(default=None, gt=0)
-    # Without one, the rule for the reason says who bears it.
-    refund_liability: Liability | None = None
-    reason_code: ReasonCode | None = None
-    lines: list[RefundLine] = Field(default_factory=list, max_length=50)
-
-
-URGENT = {"rider", "payment"}
-
-#: Tickets the team still has to do something about: the Support page opens on these.
-ACTIVE_TICKETS = ("open", "escalated", "in_progress")
-
-
-CLOSE_ACCOUNT = "[CLOSE ACCOUNT]"  # how the ticket of `request_closure` starts
-
-#: Why a customer reports one of Yummy's answers, as the team reads it.
-ANSWER_REASONS = {
-    "offensive": "it is offensive or unsafe",
-    "wrong": "it is wrong",
-    "other": "something else is wrong with it",
-}
-
-# What the person who opened a ticket may see of it. Who handles it and how urgent the team finds it stay inside.
-OWN_TICKET = {
-    "id",
-    "order_id",
-    "category",
-    "description",
-    "status",
-    "resolution",
-    "created_at",
-    "updated_at",
-}
-
-# What the customer (or rider) is told when the team moves their ticket on: title, and the text when staff wrote none.
-TICKET_NEWS = {
-    "in_progress": ("We're looking into your ticket", "Our team is working on it and will answer here."),
-    "escalated": ("We're looking into your ticket", "A senior member of our team has your ticket now."),
-    "resolved": ("Your ticket is resolved", "If something is still wrong, please open a new ticket."),
-    "closed": ("Your ticket is closed", "If something is still wrong, please open a new ticket."),
-}
-
-
-class SupportService:
-    def __init__(
-        self, repos: Repositories, orders: OrderService, audit: AuditLog, notifier: Notifier
-    ) -> None:
-        self.repos = repos
-        self.orders = orders
-        self.audit = audit
-        self.notifier = notifier
-
-    async def open(self, principal: Principal, data: TicketInput) -> SupportTicket:
-        if data.order_id:
-            order = await self.orders.get_for(principal, data.order_id)
-            item_ids = {ln.item_id for ln in order.lines}
-            if any(i not in item_ids for i in data.missing_item_ids):
-                raise ValidationFailed("Missing items must be part of the order")
-        elif data.missing_item_ids:
-            raise ValidationFailed("Missing items require an order")
-        now = utcnow()
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            order_id=data.order_id,
-            category=data.category,
-            description=data.description,
-            missing_item_ids=data.missing_item_ids,
-            channel=data.channel,
-            priority="high" if data.category in URGENT else "normal",
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        return ticket
-
-    async def report_answer(self, principal: Principal, data: AnswerReport) -> dict[str, Any]:
-        """One of Yummy's answers for a person to look at, with the question it answered."""
-
-        def clip(text: str, most: int) -> str:
-            text = " ".join(text.split())
-            return text if len(text) <= most else f"{text[: most - 1]}…"
-
-        asked = f"The customer asked: “{clip(data.question, 500)}”\n" if data.question else ""
-        now = utcnow()
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            category="ai_answer",
-            description=f"Yummy's answer was reported: {ANSWER_REASONS[data.reason]}.\n{asked}"
-            f"Yummy wrote: “{clip(data.answer, 1200)}”",
-            channel=data.channel,
-            priority="high" if data.reason == "offensive" else "normal",
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        return ticket.model_dump(mode="json", include=OWN_TICKET)
-
-    async def request_closure(self, principal: Principal) -> dict[str, Any]:
-        """A rider, a shop or someone on the team asks for their account to be closed. They cannot delete it themselves:
-        earnings, payouts and KYC files have to be settled first (ADR-0035). Asking twice makes one ticket."""
-        uid = principal.uid
-        mine = await self.repos.tickets.find(
-            where=[("opened_by", "==", uid), ("category", "==", "account")], limit=50
-        )
-        asked = next(
-            (t for t in mine if t.status in ACTIVE_TICKETS and t.description.startswith(CLOSE_ACCOUNT)), None
-        )
-        if asked is None:
-            rider = await self.repos.riders.get(uid)
-            work = [
-                *(["rider"] if rider is not None or principal.is_rider else []),
-                *(["shop"] if principal.restaurant_roles else []),
-                *(["team"] if principal.is_staff else []),
-            ]
-            name = (rider.name if rider else None) or principal.name or "Someone"
-            reach = [rider.phone if rider else None, principal.phone, principal.email]
-            contact = ", ".join(dict.fromkeys(c for c in reach if c)) or "no phone or email on the account"
-            now = utcnow()
-            asked = SupportTicket(
-                id=uuid.uuid4().hex,
-                opened_by=uid,
-                category="account",
-                description=f"{CLOSE_ACCOUNT} {name} asks for their {' and '.join(work) or 'customer'} account to be "
-                f"closed and their details erased. Reach them at: {contact}.",
-                priority="high",
-                created_at=now,
-                updated_at=now,
-            )
-            await self.repos.tickets.create(asked)
-            await self.audit.record(
-                actor_id=uid,
-                actor_roles=principal.audit_roles(),
-                action="account.closure_requested",
-                resource_type="user",
-                resource_id=uid,
-                details={"ticket_id": asked.id},
-            )
-        return asked.model_dump(mode="json", include=OWN_TICKET)
-
-    # ------------------------------------------------------------------ a rider's emergency
-    async def emergency(
-        self,
-        principal: Principal,
-        description: str,
-        location: GeoPoint | None,
-        age_seconds: int | None = None,
-    ) -> dict[str, Any]:
-        """A rider in trouble. The alert is kept with where they are and when that was known, and the order they
-        are on; every Command Centre page shows it until it is dealt with, and the log line below is what an alert
-        in Cloud Monitoring listens for (docs/PRODUCTION_READINESS.md)."""
-        now = utcnow()
-        rider = await self.repos.riders.get(principal.uid)
-        located_at = now - timedelta(seconds=age_seconds) if location and age_seconds is not None else None
-        if location is None and rider is not None and rider.last_location is not None:
-            location, located_at = rider.last_location, rider.last_location_at
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            order_id=rider.active_order_ids[0] if rider is not None and rider.active_order_ids else None,
-            category="rider",
-            description=f"[EMERGENCY] {description}",
-            priority="urgent",
-            channel="app",
-            status="escalated",
-            emergency=True,
-            location=location,
-            located_at=located_at,
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        log_event(logger, "rider emergency", logging.CRITICAL, ticket_id=ticket.id, rider_id=principal.uid)
-        return ticket.model_dump(mode="json", include=OWN_TICKET)
-
-    async def emergency_location(self, principal: Principal, ticket_id: str, location: GeoPoint) -> None:
-        """Where the rider is now: the alert goes out at once, and the position follows when the phone has it."""
-        ticket = await self.repos.tickets.get(ticket_id)
-        if ticket is None or not ticket.emergency or ticket.opened_by != principal.uid:
-            raise NotFound("Alert not found")
-        if ticket.status not in ACTIVE_TICKETS:
-            raise InvalidTransition("This alert is closed; send a new one if you still need help")
-        await self.repos.tickets.update(ticket_id, {"location": to_doc(location), "located_at": utcnow()})
-
-    async def emergencies(self, principal: Principal) -> list[dict[str, Any]]:
-        """Alerts still open, newest first, with everything needed to reach the rider."""
-        require(principal, Permission.SUPPORT_MANAGE)
-        tickets = await self.repos.tickets.find(
-            where=[("emergency", "==", True), ("status", "in", list(ACTIVE_TICKETS))], limit=50
-        )
-        now = utcnow()
-        alerts = []
-        for t in sorted(tickets, key=lambda t: t.created_at, reverse=True):
-            rider = await self.repos.riders.get(t.opened_by)
-            alerts.append(
-                {
-                    "id": t.id,
-                    "status": t.status,
-                    "description": t.description.removeprefix("[EMERGENCY] "),
-                    "created_at": t.created_at,
-                    "order_id": t.order_id,
-                    "location": t.location,
-                    "location_age_seconds": max(0, int((now - t.located_at).total_seconds()))
-                    if t.located_at
-                    else None,
-                    "rider": {
-                        "uid": t.opened_by,
-                        "name": rider.name if rider else None,
-                        "phone": rider.phone if rider else None,
-                        "vehicle": rider.vehicle.value if rider else None,
-                    },
-                }
-            )
-        return alerts
-
-    async def mine(self, principal: Principal) -> list[dict[str, Any]]:
-        tickets = await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=50)
-        newest_first = sorted(tickets, key=lambda t: t.created_at, reverse=True)
-        return [t.model_dump(mode="json", include=OWN_TICKET) for t in newest_first if t.category in REQUESTS]
-
-    async def _tell_opener(self, before: SupportTicket, ticket: SupportTicket) -> None:
-        news = TICKET_NEWS.get(ticket.status)
-        if news is None or (ticket.status, ticket.resolution) == (before.status, before.resolution):
-            return
-        title, otherwise = news
-        data = {"ticket_id": ticket.id, **({"order_id": ticket.order_id} if ticket.order_id else {})}
-        await self.notifier.notify_user(
-            ticket.opened_by, title, (ticket.resolution or otherwise)[:300], data, kind=Notice.SUPPORT
-        )
-
-    async def list(self, principal: Principal, status: str | None = None) -> list[SupportTicket]:
-        require(principal, Permission.SUPPORT_MANAGE)
-        where: list[Any] = [
-            ("category", "in", list(REQUESTS))
-        ]  # alerts have their own page (services/watch.py)
-        if status:
-            where.append(
-                ("status", "in", list(ACTIVE_TICKETS)) if status == "active" else ("status", "==", status)
-            )
-        tickets = await self.repos.tickets.find(where=where, limit=300)
-        order = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
-        return sorted(tickets, key=lambda t: (order[t.priority], t.created_at))
-
-    async def resolve(self, principal: Principal, ticket_id: str, data: TicketResolution) -> SupportTicket:
-        require(principal, Permission.SUPPORT_MANAGE)
-        ticket = await self.repos.tickets.get(ticket_id)
-        if ticket is None or ticket.category not in REQUESTS:
-            raise NotFound("Ticket not found")
-        changes: dict[str, Any] = {
-            "status": data.status,
-            "resolution": data.resolution,
-            "updated_at": utcnow(),
-            "assigned_to": principal.uid,
-        }
-        if data.refund_amount_kobo or data.reason_code:
-            if not ticket.order_id:
-                raise ValidationFailed("Refunds need an order")
-            require(principal, Permission.REFUNDS_REQUEST)
-            order = await self.orders.get(ticket.order_id)
-            if not order.completed_at:
-                # Refunding now stops the order (the kitchen and the rider are told to stop), and in full.
-                require(principal, Permission.ORDERS_INTERVENE)
-            usual = FROM_CATEGORY.get(ticket.category) if order.completed_at else None
-            refund = await self.orders.refund_by_team(
-                principal,
-                order,
-                reason_code=data.reason_code or usual,
-                amount_kobo=data.refund_amount_kobo,
-                liability=data.refund_liability,
-                lines=data.lines,
-            )
-            await self.orders.transition(
-                order.id,
-                OrderStatus.REFUND_PENDING,
-                actor_type=ActorType.STAFF,
-                actor_id=principal.uid,
-                reason=f"Support ticket {ticket.id}: {data.resolution or ticket.category}",
-                metadata={**refund, "ticket_id": ticket.id},
-            )
-        updated = ticket.model_copy(update=changes)
-        await self.repos.tickets.save(updated)
-        await self.audit.record(
-            actor_id=principal.uid,
-            actor_roles=principal.audit_roles(),
-            action="ticket.updated",
-            resource_type="support_ticket",
-            resource_id=ticket.id,
-            details={"status": data.status, "refund_amount_kobo": data.refund_amount_kobo},
-        )
-        await self._tell_opener(ticket, updated)
-        return updated
 
 
 # ================================================================================================

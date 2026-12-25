@@ -835,10 +835,14 @@ class Review(Model):
 TicketCategory = Literal[
     "missing_item",
     "wrong_order",
-    "late_delivery",
-    "payment",
+    "damaged",
     "quality",
+    "substitution",  # something was replaced without asking
+    "late_delivery",
+    "not_received",
+    "payment",
     "rider",
+    "shop",
     "account",
     "ai_answer",  # something Yummy, the assistant, wrote
     "operations",  # an alert of the order watch, or an incident the team opened (never a customer's own request)
@@ -848,13 +852,71 @@ TicketCategory = Literal[
 REQUESTS: tuple[str, ...] = tuple(c for c in get_args(TicketCategory) if c != "operations")
 
 
+#: Who a request is from. The same person can order food, ride and work in a shop.
+Requester = Literal["customer", "rider", "shop", "team", "watch"]
+
+
+class TicketLine(Model):
+    """Something of the order that the request is about."""
+
+    line: int = Field(ge=0)  # its place in the order
+    name: str
+    quantity: int = Field(ge=1)
+
+
+class TicketMessage(Model):
+    """What the person who asked and our team wrote to each other."""
+
+    at: datetime
+    sender: Requester
+    by_name: str | None = None  # who of our team wrote it; only the team sees that
+    text: str = Field(max_length=2000)
+
+
+class TicketPhoto(Model):
+    path: str
+    content_type: str
+    at: datetime
+
+
+class ShopResponse(Model):
+    """What the shop says about a complaint. Our team reads it, not the customer."""
+
+    at: datetime
+    by_name: str | None = None
+    text: str = Field(max_length=2000)
+
+
 class SupportTicket(Model):
+    """A request to our team (domain/support.py), or an alert of the order watch."""
+
     id: str
+    reference: str | None = None  # what people read out on the phone: "HELP-7K2M9Q"
     opened_by: str
+    opened_by_role: Requester = "customer"
+    opened_by_name: str | None = None
     order_id: str | None = None
+    order_code: str | None = None
+    restaurant_name: str | None = None
+    payment_reference: str | None = None
     category: TicketCategory
     description: str = Field(max_length=2000)
-    missing_item_ids: list[str] = Field(default_factory=list)
+    missing_item_ids: list[str] = Field(default_factory=list)  # from before `lines`
+    lines: list[TicketLine] = Field(default_factory=list)
+    photos: list[TicketPhoto] = Field(default_factory=list)
+    messages: list[TicketMessage] = Field(default_factory=list)  # after the description
+    shop_response: ShopResponse | None = None
+    # Since when they wait for our answer; None once we gave it. On tickets from before it was kept: see `waiting_since`
+    # in domain/support.py.
+    waits_since: datetime | None = None
+    first_answer_at: datetime | None = None
+    resolved_at: datetime | None = None
+    reopened: int = 0
+    reopened_at: datetime | None = None
+    escalated_at: datetime | None = None
+    escalation_reason: str | None = None
+    rating: int | None = Field(default=None, ge=1, le=5)
+    rating_comment: str | None = Field(default=None, max_length=1000)
     status: Literal["open", "in_progress", "escalated", "resolved", "closed"] = "open"
     priority: Literal["low", "normal", "high", "urgent"] = "normal"
     channel: Literal["app", "web", "ai_agent", "whatsapp", "phone"] = "app"

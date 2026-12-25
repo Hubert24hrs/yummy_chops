@@ -43,7 +43,6 @@ from .services.engagement import (
     MealPlanService,
     ProfileService,
     ReviewService,
-    SupportService,
 )
 from .services.files import FileStore, GcsFileStore, LocalFileStore, MemoryFileStore
 from .services.group_orders import GroupOrderService
@@ -73,6 +72,7 @@ from .services.refunds import RefundService
 from .services.reports import ReportService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
+from .services.support import SupportService
 from .services.switches import Switches
 from .services.watch import OrderWatch
 from .services.waybills import WaybillService
@@ -369,6 +369,9 @@ async def build_container(
     businesses = BusinessService(
         repos, identity, audit, paystack=providers.get("paystack"), notifier=notifier
     )
+    support = SupportService(
+        repos, orders, payments, audit, notifier, limits=limits, files=file_store, identity=identity
+    )
     container = Container(
         settings=settings,
         repos=repos,
@@ -432,13 +435,13 @@ async def build_container(
         orders=orders,
         dispatch=dispatch,
         watch=watch,
-        profiles=ProfileService(repos, identity=identity, audit=audit, notifier=notifier),
+        profiles=ProfileService(repos, identity=identity, audit=audit, notifier=notifier, support=support),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
         kyc=kyc,
         menu_tools=MenuToolsService(repos, catalog, file_store, settings.public_base_url),
         reviews=ReviewService(repos, orders),
-        support=SupportService(repos, orders, audit, notifier),
+        support=support,
         meal_plans=MealPlanService(repos),
         analytics=analytics,
         admin=AdminService(
@@ -453,6 +456,7 @@ async def build_container(
             switches=switches,
             dispatch=dispatch,
             watch=watch,
+            support=support,
         ),
         maps=maps,
         sandbox=sandbox,
@@ -483,6 +487,7 @@ def register_handlers(c: Container) -> None:
     h.on("refund.succeeded", c.orders.on_refund_succeeded)
     for step in ("approved", "needs_details", "failed", "succeeded"):
         h.on(f"refund.{step}", partial(c.refunds.tell, step))
+    h.on("refund.rejected", c.support.on_refund_rejected)
     h.on("payment.disputed", c.watch.on_disputed)
     h.on("refund.unmatched", c.watch.on_unmatched_refund)
     h.on("plus.paid", c.membership.on_paid)

@@ -6,8 +6,9 @@ Create Date: 2026-12-25 16:00:00
 
 - refund_records: the reason in a word (`reason_code`), which parts of the payment go back (`parts`) and which things of the
   order they are for (`lines`), what the shop and the rider are paid all the same (`shop_kobo`, `rider_kobo`), who asked and who
-  decided by name, the payment provider's own words apart from our team's note (`provider_note`), when it was sent and to
-  which account. `order_id` may be empty: a payment without an order can be given back too.
+  decided by name, the payment provider's own words apart from our team's note (`provider_note`), the support ticket that
+  led to it (`ticket_id`), when it was sent and to which account. `order_id` may be empty: a payment without an order can
+  be given back too.
 - payment_records.received_kobo: what arrived, when it is not what we asked for (flagged payments).
 - check_runs: each comparison of our books with the payment provider's list.
 - indexes for the refunds page and for a payment's refunds and events.
@@ -40,6 +41,7 @@ def upgrade() -> None:
         sa.Column("requested_by_name", sa.String(120)),
         sa.Column("decided_by_name", sa.String(120)),
         sa.Column("provider_note", sa.Text()),
+        sa.Column("ticket_id", sa.String(64)),
         sa.Column("sent_at", MOMENT),
         sa.Column("sent_to", sa.String(120)),
     ):
@@ -50,6 +52,7 @@ def upgrade() -> None:
         "UPDATE refund_records SET sent_at = decided_at WHERE status IN ('processing','needs_attention','failed')"
     )
     op.create_index("ix_refund_records_payment_id", "refund_records", ["payment_id"])
+    op.create_index("ix_refund_records_ticket_id", "refund_records", ["ticket_id"])
     op.create_index("ix_refund_records_status_created", "refund_records", ["status", "created_at"])
     op.create_index("ix_payment_events_payment_id", "payment_events", ["payment_id"])
     op.add_column("payment_records", sa.Column("received_kobo", sa.BigInteger()))
@@ -75,12 +78,14 @@ def downgrade() -> None:
     op.drop_column("payment_records", "received_kobo")
     op.drop_index("ix_payment_events_payment_id", table_name="payment_events")
     op.drop_index("ix_refund_records_status_created", table_name="refund_records")
+    op.drop_index("ix_refund_records_ticket_id", table_name="refund_records")
     op.drop_index("ix_refund_records_payment_id", table_name="refund_records")
     op.execute("UPDATE refund_records SET order_id = 'payment:' || payment_id WHERE order_id IS NULL")
     op.alter_column("refund_records", "order_id", existing_type=sa.String(64), nullable=False)
     for name in (
         "sent_to",
         "sent_at",
+        "ticket_id",
         "provider_note",
         "decided_by_name",
         "requested_by_name",

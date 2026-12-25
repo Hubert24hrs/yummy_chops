@@ -12,6 +12,7 @@ from ...domain.order_state import OrderStatus
 from ...services.business import BankInput, BranchInput, BranchUpdate
 from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput
 from ...services.menu_tools import TEMPLATE, MenuImportInput, PhotoInput
+from ...services.support import TicketText
 from ..deps import Ctr, CurrentPrincipal, limit
 from ..serializers import shop_view
 
@@ -297,6 +298,23 @@ async def handover(
     await _restaurant_order(c, principal, restaurant_id, order_id)
     c.rate_limiter.check(f"code:{principal.uid}", capacity=5, refill_per_second=0.02)
     return await _answer(c, await c.orders.complete_pickup(principal, order_id, data.code))
+
+
+@router.get("/restaurants/{restaurant_id}/complaints")
+async def complaints(restaurant_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """What customers reported about the shop's orders, without who they are."""
+    return await c.support.complaints(principal, restaurant_id)
+
+
+@router.post(
+    "/restaurants/{restaurant_id}/complaints/{ticket_id}/reply",
+    dependencies=[Depends(limit("support_message"))],
+)
+async def answer_complaint(
+    restaurant_id: str, ticket_id: str, data: TicketText, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """What happened, in the shop's words. Our team reads it."""
+    return await c.support.shop_reply(principal, restaurant_id, ticket_id, data)
 
 
 @router.get("/restaurants/{restaurant_id}/analytics")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -14,16 +14,16 @@ from ...domain.notices import PhoneApp
 from ...errors import NotFound
 from ...security.rbac import Permission
 from ...services.engagement import (
-    AnswerReport,
     MealPlanInput,
     ProfileUpdate,
     RestaurantApplicationInput,
     ReviewInput,
     RiderApplicationInput,
-    TicketInput,
 )
+from ...services.menu_tools import PhotoInput
 from ...services.payments import GatewayName
 from ...services.refunds import RefundAccount
+from ...services.support import AnswerReport, TicketInput, TicketRating, TicketReason, TicketText
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 from ..serializers import event_view, order_view, quote_view, rider_of
 
@@ -487,8 +487,53 @@ async def report_answer(data: AnswerReport, c: Ctr, principal: CurrentPrincipal)
 
 
 @router.get("/support/tickets")
-async def my_tickets(c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.support.mine(principal)
+async def my_tickets(
+    c: Ctr, principal: CurrentPrincipal, role: Literal["customer", "rider", "shop"] | None = None
+) -> Any:
+    """What they asked our team, the newest first. Somebody can order, ride and work in a shop: `role` keeps it apart."""
+    return await c.support.mine(principal, role)
+
+
+@router.get("/support/tickets/{ticket_id}")
+async def my_ticket(ticket_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.support.one(principal, ticket_id)
+
+
+@router.post("/support/tickets/{ticket_id}/reply", dependencies=[Depends(limit("support_message"))])
+async def reply_to_ticket(ticket_id: str, data: TicketText, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.support.reply(principal, ticket_id, data)
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/photos", status_code=201, dependencies=[Depends(limit("support_photo"))]
+)
+async def add_ticket_photo(ticket_id: str, data: PhotoInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """A photo of what is wrong: JPEG, PNG or WebP, at most 5 MB, up to four."""
+    return await c.support.add_photo(principal, ticket_id, data.data)
+
+
+@router.get("/support/tickets/{ticket_id}/photos/{number}")
+async def ticket_photo(ticket_id: str, number: int, c: Ctr, principal: CurrentPrincipal) -> Response:
+    """For whoever sent it and for our team."""
+    data, content_type = await c.support.photo(principal, ticket_id, number)
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/support/tickets/{ticket_id}/escalate", dependencies=[Depends(limit("support_message"))])
+async def pass_ticket_on(ticket_id: str, data: TicketReason, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """To somebody more senior: it takes too long, or the answer did not help."""
+    return await c.support.pass_on(principal, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/reopen", dependencies=[Depends(limit("support_message"))])
+async def reopen_ticket(ticket_id: str, data: TicketText, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """It is not solved after all."""
+    return await c.support.reopen(principal, ticket_id, data)
+
+
+@router.post("/support/tickets/{ticket_id}/rating", dependencies=[Depends(limit("support_message"))])
+async def rate_ticket(ticket_id: str, data: TicketRating, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.support.rate(principal, ticket_id, data)
 
 
 @router.post("/applications/restaurant", status_code=201, dependencies=[Depends(limit("application"))])

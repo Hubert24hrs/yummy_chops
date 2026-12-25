@@ -1,0 +1,487 @@
+"""Tickets from the first word to the rating (ADR-0042): what whoever asked, our team and the shop see of them, the photos,
+passing on, opening again, the targets, and what a ticket has to do with a refund."""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta
+
+from conftest import PRINCIPALS, auth
+from gudmeal_api.services.support import PHOTOS
+
+DESK = "/v1/admin/support/tickets"
+MINE = "/v1/support/tickets"
+SHOP = "/v1/partner/restaurants/r-jollof-junction/complaints"
+PNG = b"\x89PNG\r\n\x1a\n" + b"a photo of the bag"
+
+
+def data_url(raw: bytes = PNG) -> dict[str, str]:
+    return {"data": f"data:image/png;base64,{base64.b64encode(raw).decode()}"}
+
+
+async def ask(client, who: str = "customer", **ticket) -> dict:
+    body = {"category": "missing_item", "description": "The plantain was not in the bag", **ticket}
+    r = await client.post(MINE, json=body, headers=auth(who))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def do(client, ticket: dict, step: str, who: str = "customer", **body):
+    return await client.post(f"{MINE}/{ticket['id']}/{step}", json=body, headers=auth(who))
+
+
+async def answer(client, ticket: dict, who: str = "support", **body) -> dict:
+    r = await client.patch(f"{DESK}/{ticket['id']}", json=body, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def seen(client, ticket: dict, who: str = "customer") -> dict:
+    url = f"{DESK}/{ticket['id']}" if who in ("support", "ops") else f"{MINE}/{ticket['id']}"
+    r = await client.get(url, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def desk(client, who: str = "support", **params) -> list[str]:
+    r = await client.get(DESK, params=params, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return [t["id"] for t in r.json()]
+
+
+async def later(container, ticket: dict, **by: float) -> None:
+    """Time passes for this ticket."""
+    back = timedelta(**by)
+    doc = await container.repos.tickets.get(ticket["id"])
+    moved = {k: v - back for k, v in doc.model_dump().items() if isinstance(v, datetime)}
+    await container.repos.tickets.update(ticket["id"], moved)
+
+
+# ------------------------------------------------------------------------------------------- a complaint about an order
+async def test_a_complaint_names_the_things_and_reaches_the_shop(flow, client, container):
+    order = await flow.paid_order(lines=[{"item_id": "r-jollof-junction-drink-0", "quantity": 3}])
+    ticket = await ask(
+        client,
+        order_id=order["id"],
+        lines=[{"line": 0, "quantity": 9}],
+        description="Two were missing. Call me on 0803 123 4567 or write to ada@example.com",
+    )
+    [line] = ticket["lines"]
+    name = (await flow.doc(order["id"])).lines[0].name
+    assert line == {"line": 0, "name": name, "quantity": 3}, "never more than was ordered, by our own name"
+    assert ticket["reference"].startswith("HELP-") and len(ticket["reference"]) == 11
+    assert ticket["order_code"] == order["short_code"]
+    assert ticket["category_label"] == "Something is missing"
+    assert ticket["status_label"] == "Waiting for our team"
+    assert ticket["answer_text"] == "We aim to answer within 24 hours."
+    assert ticket["can"] == {"reply": True, "photo": True, "escalate": False, "reopen": False, "rate": False}
+    assert not {"priority", "notes", "shop_response", "assigned_to", "opened_by"} & set(ticket)
+
+    # The shop hears of it, and reads what was wrong without who the customer is.
+    assert flow.told("owner")[-1] == "A customer reported a problem"
+    [complaint] = (await client.get(SHOP, headers=auth("kitchen"))).json()
+    assert complaint["text"] == "Two were missing. Call me on (number hidden) or write to (email hidden)"
+    assert complaint["lines"] == ticket["lines"] and complaint["can_reply"]
+    assert not {"opened_by", "opened_by_name", "photos", "messages", "priority"} & set(complaint)
+    r = await client.post(
+        f"{SHOP}/{ticket['id']}/reply", json={"text": "We packed three."}, headers=auth("kitchen")
+    )
+    assert r.status_code == 200 and r.json()["shop_response"]["text"] == "We packed three."
+    assert "We packed three." not in str(await seen(client, ticket)), "only our team reads that"
+    assert (await seen(client, ticket, "support"))["shop_response"]["text"] == "We packed three."
+    # Another shop sees nothing of it, and cannot answer it either.
+    other = "/v1/partner/restaurants/g-freshbasket/complaints"
+    assert (await client.get(other, headers=auth("kitchen"))).status_code == 403
+    await answer(client, ticket, status="resolved", resolution="Sorry! Your refund is on its way.")
+    r = await client.post(
+        f"{SHOP}/{ticket['id']}/reply", json={"text": "One more thing"}, headers=auth("kitchen")
+    )
+    assert r.status_code == 409, "our team has decided"
+
+
+async def test_only_complaints_about_the_shop_reach_it(flow, client):
+    order = await flow.paid_order()
+    before = len(flow.told("owner"))
+    for category in ("rider", "payment", "late_delivery", "other"):
+        await ask(client, category=category, order_id=order["id"], description=f"About the {category}")
+    assert (await client.get(SHOP, headers=auth("kitchen"))).json() == []
+    assert len(flow.told("owner")) == before
+
+
+async def test_a_ticket_sent_twice_is_one(flow, client):
+    order = await flow.paid_order()
+    first = await ask(client, order_id=order["id"])
+    assert (await ask(client, order_id=order["id"]))["id"] == first["id"], "a poor connection sent it again"
+    assert (await ask(client, order_id=order["id"], description="The drink too"))["id"] != first["id"]
+
+
+async def test_chosen_things_say_enough(flow, client):
+    order = await flow.paid_order()
+    ticket = await ask(client, order_id=order["id"], description="", lines=[{"line": 0, "quantity": 1}])
+    assert ticket["description"].startswith("Something is missing: 1 × ")
+    r = await client.post(MINE, json={"category": "other", "description": " hm "}, headers=auth("customer"))
+    assert r.status_code == 422
+    r = await client.post(
+        MINE,
+        json={"category": "quality", "order_id": order["id"], "lines": [{"line": 7, "quantity": 1}]},
+        headers=auth("customer"),
+    )
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "lines"
+
+
+async def test_older_apps_still_name_what_is_missing(flow, client):
+    order = await flow.paid_order()
+    item = (await flow.doc(order["id"])).lines[0]
+    ticket = await ask(client, order_id=order["id"], missing_item_ids=[item.item_id])
+    assert ticket["lines"] == [{"line": 0, "name": item.name, "quantity": item.quantity}]
+
+
+# ------------------------------------------------------------------------------------------- back and forth
+async def test_writing_back_and_forth_keeps_every_word(flow, client, container):
+    ticket = await ask(client, category="other", description="Can I change my phone number?")
+    team = await answer(client, ticket, resolution="Yes. Which number should it be?")
+    assert team["status"] == "in_progress" and team["assigned_to"] == PRINCIPALS["support"].uid
+    assert team["first_answer_at"] and team["waiting_since"] is None and not team["overdue"]
+    assert flow.told("customer")[-1] == "We're looking into your ticket"
+    theirs = await seen(client, ticket)
+    assert theirs["answer_text"] is None, "we answered"
+    assert theirs["messages"][-1]["text"] == "Yes. Which number should it be?"
+    assert "by_name" not in theirs["messages"][-1] and team["messages"][-1]["by_name"]
+
+    r = await do(client, ticket, "reply", text="0803 000 0000, please")
+    assert r.status_code == 200 and r.json()["answer_text"] == "We aim to answer within 24 hours."
+    assert (await seen(client, ticket, "support"))["waiting_since"]
+    # A change without words erases nothing, and what we write for each other stays among us.
+    news = len(flow.told("customer"))
+    team = await answer(client, ticket, note="Checked their ID", priority="high")
+    assert team["resolution"] == "Yes. Which number should it be?" and team["priority"] == "high"
+    assert [n["text"] for n in team["notes"]] == ["Checked their ID"]
+    assert len(flow.told("customer")) == news
+    assert "Checked their ID" not in str(await seen(client, ticket))
+
+    await answer(client, ticket, status="resolved", resolution="Done!")
+    await answer(client, ticket, status="resolved", resolution="Done!")  # pressed twice
+    theirs = await seen(client, ticket)
+    assert [(m["from"], m["text"]) for m in theirs["messages"]] == [
+        ("team", "Yes. Which number should it be?"),
+        ("customer", "0803 000 0000, please"),
+        ("team", "Done!"),
+    ]
+    assert theirs["status"] == "resolved" and theirs["resolved_at"]
+    assert flow.told("customer")[-1] == "Your ticket is resolved" and len(flow.told("customer")) == news + 1
+    r = await do(client, ticket, "reply", text="Thanks")
+    assert r.status_code == 409
+
+
+async def test_nobody_else_gets_into_a_ticket(flow, client):
+    ticket = await ask(client, category="payment", description="I was charged twice")
+    for who in ("customer2", "owner", "rider1"):
+        assert (await client.get(f"{MINE}/{ticket['id']}", headers=auth(who))).status_code == 404
+        assert (await do(client, ticket, "reply", who, text="Hello")).status_code == 404
+        assert (await do(client, ticket, "rating", who, stars=1)).status_code == 404
+        assert (await client.get(f"{DESK}/{ticket['id']}", headers=auth(who))).status_code == 403
+    # Not even our team writes in the name of whoever asked.
+    assert (await do(client, ticket, "reply", "support", text="Hello")).status_code == 404
+
+
+# ------------------------------------------------------------------------------------------- photos
+async def test_photos_are_for_whoever_sent_them_and_our_team(flow, client, container):
+    ticket = await ask(client, category="damaged", description="The soup came open")
+    r = await do(client, ticket, "photos", **data_url())
+    assert r.status_code == 201 and r.json()["photos"] == 1
+    assert (await do(client, ticket, "photos", **data_url())).json()["photos"] == 1, "the same one again"
+    url = f"{MINE}/{ticket['id']}/photos/0"
+    for who in ("customer", "support"):
+        r = await client.get(url, headers=auth(who))
+        assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"
+        assert "no-store" in r.headers["cache-control"]
+    for who in ("customer2", "owner", "finance"):
+        assert (await client.get(url, headers=auth(who))).status_code == 404
+    assert (await client.get(f"{MINE}/{ticket['id']}/photos/1", headers=auth("customer"))).status_code == 404
+
+    r = await do(client, ticket, "photos", data=base64.b64encode(b"%PDF-1.7 not a photo").decode())
+    assert r.status_code == 422 and "PDF" not in r.json()["error"]["message"]
+    for n in range(3):
+        r = await do(client, ticket, "photos", **data_url(PNG + bytes([n])))
+    assert r.json()["photos"] == 4 and r.json()["can"]["photo"] is False
+    kept = len(container.support.files.files)
+    r = await do(client, ticket, "photos", **data_url(PNG + b"five"))
+    assert r.status_code == 409 and len(container.support.files.files) == kept
+    assert {"image/jpeg", "image/png", "image/webp"} == PHOTOS
+
+
+async def test_a_deleted_account_leaves_no_name_photo_or_number(flow, client, container):
+    ticket = await ask(client, category="other", description="Call me on 0803 123 4567")
+    await do(client, ticket, "photos", **data_url())
+    await answer(client, ticket, status="closed")
+    r = await client.delete("/v1/me", headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    left = await seen(client, ticket, "support")
+    assert left["description"] == "Call me on (number hidden)"
+    assert left["photos"] == 0 and left["opened_by_name"] is None
+    assert not [p for p in container.support.files.files if ticket["id"] in p]
+
+
+# ------------------------------------------------------------------------------------------- in time
+async def test_passing_on_when_the_answer_does_not_help_or_does_not_come(flow, client, container):
+    ticket = await ask(client, category="payment", description="Where is my refund?")
+    r = await do(client, ticket, "escalate", reason="Hurry")
+    assert r.status_code == 409 and "still has time" in r.json()["error"]["message"]
+
+    await answer(client, ticket, resolution="It is on its way")
+    r = await do(client, ticket, "escalate", reason="You said that last week")
+    assert r.status_code == 200, r.text
+    assert r.json()["status_label"] == "Passed on to a senior member of our team"
+    assert r.json()["can"]["escalate"] is False
+    team = await seen(client, ticket, "support")
+    assert team["priority"] == "urgent" and team["assigned_to"] is None
+    assert team["escalation_reason"] == "You said that last week"
+    assert (await do(client, ticket, "escalate")).status_code == 409, "once"
+
+    slow = await ask(client, category="rider", description="The rider was rude to me")
+    await later(container, slow, hours=3)  # we want to answer this kind within two hours
+    waiting = await seen(client, slow)
+    assert waiting["can"]["escalate"] and "takes longer than it should" in waiting["answer_text"]
+    assert (await do(client, slow, "escalate")).status_code == 200
+
+
+async def test_a_late_ticket_goes_up_by_itself_once(flow, client, container):
+    ticket = await ask(client, category="other", description="A question about my address")
+    await answer(client, ticket, assigned_to="me")
+    news = len(flow.told("customer"))
+    assert (await flow.sweep())["tickets_passed_on"] == 0
+    await later(container, ticket, hours=25)
+    assert await desk(client, overdue=True) == [ticket["id"]]
+    overview = (await client.get("/v1/admin/overview", headers=auth("ops"))).json()
+    assert (overview["open_tickets"], overview["overdue_tickets"]) == (1, 1)
+
+    assert (await flow.sweep())["tickets_passed_on"] == 1
+    team = await seen(client, ticket, "support")
+    assert (team["status"], team["priority"], team["assigned_to"]) == ("escalated", "high", None)
+    assert team["notes"][-1]["text"].startswith("Not answered in time. It was with ")
+    assert len(flow.told("customer")) == news, "nobody of us has looked at it yet"
+    assert (await flow.sweep())["tickets_passed_on"] == 0
+    trail = (
+        await client.get("/v1/admin/audit", params={"resource_id": ticket["id"]}, headers=auth("ops"))
+    ).json()
+    assert ("system", "ticket.passed_on") in [(row["actor_id"], row["action"]) for row in trail]
+
+
+async def test_not_solved_after_all(flow, client, container):
+    ticket = await ask(client, category="quality", description="The fish was not fresh")
+    assert (await do(client, ticket, "rating", stars=5)).status_code == 409, "not solved yet"
+    assert (await do(client, ticket, "reopen", text="Hello")).status_code == 409
+    await answer(client, ticket, status="resolved", resolution="We told the shop")
+    assert (await do(client, ticket, "rating", stars=2, comment="No money back")).json()["rating"] == 2
+    assert (await do(client, ticket, "rating", stars=5)).status_code == 409, "once"
+
+    r = await do(client, ticket, "reopen", text="I still want my money back")
+    assert r.status_code == 200, r.text
+    again = r.json()
+    assert (again["status"], again["resolved_at"], again["rating"]) == ("open", None, None)
+    assert again["messages"][-1]["text"] == "I still want my money back"
+    team = await seen(client, ticket, "support")
+    assert team["priority"] == "high" and team["reopened"] == 1
+    assert "2 of 5" in team["notes"][-1]["text"]
+
+    await answer(client, ticket, status="resolved", resolution="Refunded")
+    await later(container, ticket, days=8)
+    old = await seen(client, ticket)
+    assert old["can"] == {"reply": False, "photo": False, "escalate": False, "reopen": False, "rate": True}
+    r = await do(client, ticket, "reopen", text="And again")
+    assert r.status_code == 409 and ticket["reference"] in r.json()["error"]["message"]
+
+
+# ------------------------------------------------------------------------------------------- and refunds
+async def test_a_refund_shows_on_its_ticket(flow, client):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    ticket = await ask(client, order_id=order["id"], lines=[{"line": 0, "quantity": 1}])
+    team = await answer(
+        client,
+        ticket,
+        status="resolved",
+        resolution="Sorry! We asked for your money back.",
+        reason_code="missing_item",
+        lines=[{"line": 0, "quantity": 1}],
+    )
+    assert team["refund"]["status"] == "requested" and team["refund"]["amount_kobo"] > 0
+    theirs = await seen(client, ticket)
+    assert theirs["refund"]["amount_kobo"] == team["refund"]["amount_kobo"]
+    assert theirs["refund"]["status"] == "reviewing" and "decision_note" not in theirs["refund"]
+
+    r = await client.post(
+        f"/v1/admin/refunds/{team['refund']['id']}/decision",
+        json={"approve": True},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    assert (await seen(client, ticket))["refund"]["status"] == "paid_back"
+
+
+async def test_a_refund_that_finance_refuses_opens_its_ticket_again(flow, client, container):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    ticket = await ask(client, order_id=order["id"])
+    team = await answer(
+        client, ticket, status="resolved", resolution="You get ₦500 back", refund_amount_kobo=50_000
+    )
+    r = await client.post(
+        f"/v1/admin/refunds/{team['refund']['id']}/decision",
+        json={"approve": False, "note": "The photo shows the item"},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    team = await seen(client, ticket, "support")
+    assert (team["status"], team["priority"], team["resolved_at"]) == ("open", "high", None)
+    assert team["notes"][-1]["text"] == "The refund was not approved: The photo shows the item"
+    assert "The photo shows the item" not in str(await seen(client, ticket)), "our team tells them"
+    # The same news again (Pub/Sub repeats itself) changes nothing.
+    await container.support.on_refund_rejected(
+        {"ticket_id": ticket["id"], "refund_id": team["refund"]["id"], "note": "The photo shows the item"}
+    )
+    assert len((await seen(client, ticket, "support"))["notes"]) == len(team["notes"])
+
+
+async def test_a_ticket_about_a_payment_of_ones_own(flow, client):
+    order = await flow.paid_order()
+    ticket = await ask(
+        client,
+        category="payment",
+        description="Paid, no order",
+        payment_reference=order["payment_reference"],
+    )
+    assert ticket["payment_reference"] == order["payment_reference"]
+    assert await desk(client, q=order["payment_reference"]) == [ticket["id"]]
+    r = await client.post(
+        MINE,
+        json={
+            "category": "payment",
+            "description": "Mine?",
+            "payment_reference": order["payment_reference"],
+        },
+        headers=auth("customer2"),
+    )
+    assert r.status_code == 404
+
+
+# ------------------------------------------------------------------------------------------- our team's desk
+async def test_finding_and_sharing_out_the_work(flow, client, container):
+    order = await flow.paid_order()
+    first = await ask(client, order_id=order["id"])
+    rider = await ask(client, category="rider", description="The rider went past my house")
+    done = await ask(client, category="account", description="Please change my name")
+    await answer(client, done, status="closed")
+
+    assert await desk(client, status="active") == [rider["id"], first["id"]], "the more urgent first"
+    assert await desk(client, status="closed") == [done["id"]]
+    assert await desk(client, category="rider") == [rider["id"]]
+    assert await desk(client, restaurant_id="r-jollof-junction") == [first["id"]]
+    assert set(await desk(client)) == {first["id"], rider["id"], done["id"]}
+    for q in (
+        first["reference"],
+        first["reference"].removeprefix("HELP-").lower(),
+        f"#{order['short_code']}",
+        order["id"],
+        first["id"],
+    ):
+        assert await desk(client, q=q) == [first["id"]], q
+    assert await desk(client, q="HELP-ZZZZZZ") == []
+    assert await desk(client, before=first["created_at"]) == []
+
+    # Whoever acts first has it; it can go to a colleague, or back to everybody.
+    assert (await answer(client, first, note="Looking"))["assigned_to"] is None, "a note is not taking it on"
+    mine = await answer(client, first, status="in_progress")
+    assert mine["assigned_to"] == PRINCIPALS["support"].uid
+    assert await desk(client, assigned_to="me") == [first["id"]]
+    ops = PRINCIPALS["ops"]
+    container.identity.claims[ops.uid] = {"roles": ["operations_manager"]}
+    container.identity.users[ops.uid] = {"uid": ops.uid, "name": "Ngozi"}
+    theirs = await answer(client, first, assigned_to=ops.uid)
+    assert (theirs["assigned_to"], theirs["assigned_name"]) == (ops.uid, "Ngozi")
+    assert (await answer(client, first, resolution="Hello", who="support"))["assigned_name"] == "Ngozi"
+    assert await desk(client, assigned_to="me") == []
+    r = await client.patch(
+        f"{DESK}/{first['id']}",
+        json={"assigned_to": PRINCIPALS["customer"].uid},
+        headers=auth("support"),
+    )
+    assert r.status_code == 422, "not one of us"
+    assert (await answer(client, first, assigned_to=None))["assigned_to"] is None
+    # Alerts of the order watch are not tickets; they show only when they are asked for.
+    r = await client.post(
+        "/v1/admin/incidents",
+        json={"title": "Flood", "description": "Third Mainland Bridge is closed", "priority": "high"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["id"] not in await desk(client)
+    assert await desk(client, category="operations") == [r.json()["id"]]
+
+
+async def test_who_asks_is_kept_apart(flow, client):
+    order = await flow.paid_order()
+    name = await flow.take((await flow.accept(order["id"]))["id"])
+    of_rider = await ask(client, name, category="shop", description="The shop makes me wait", role="rider")
+    of_shop = await ask(
+        client,
+        "owner",
+        category="payment",
+        description="My payout is late",
+        role="shop",
+        restaurant_id="r-jollof-junction",
+    )
+    assert of_shop["category_label"] == "Pay and payouts"
+    assert (await seen(client, of_rider, "support"))["opened_by_role"] == "rider"
+    lists = {
+        role: (await client.get(MINE, params={"role": role}, headers=auth(name))).json()
+        for role in ("rider", "customer")
+    }
+    assert [t["id"] for t in lists["rider"]] == [of_rider["id"]] and lists["customer"] == []
+    about = await ask(client, name, category="rider", description="Wrong address", order_id=order["id"])
+    assert (await seen(client, about, "support"))["opened_by_role"] == "rider", "known from the order"
+    for who, body in (
+        ("customer", {"role": "rider"}),
+        ("customer", {"role": "shop", "restaurant_id": "r-jollof-junction"}),
+        ("owner", {"role": "shop", "restaurant_id": "g-freshbasket"}),
+    ):
+        r = await client.post(
+            MINE, json={"category": "other", "description": "Hello", **body}, headers=auth(who)
+        )
+        assert r.status_code == 403, body
+
+
+async def test_how_the_desk_is_doing(flow, client, container):
+    good, slow, never = [
+        await ask(client, category="other", description=f"Question number {n}") for n in range(3)
+    ]
+    await later(container, good, minutes=30)
+    await answer(client, good, status="resolved", resolution="Here you are")
+    await do(client, good, "rating", stars=5)
+    await later(container, slow, hours=30)
+    await answer(client, slow, resolution="Sorry for the wait")
+    await later(container, never, hours=30)
+    r = await client.get("/v1/admin/support/stats", headers=auth("support"))
+    assert r.status_code == 200, r.text
+    stats = r.json()
+    assert (stats["opened"], stats["solved"], stats["overdue"]) == (3, 1, 1)
+    assert stats["on_time_percent"] == 33 and stats["rating"] == 5.0
+    assert 900 < stats["first_answer_minutes"] < 930, "the middle of 30 and 1800 minutes"
+    assert stats["by_category"] == [{"category": "other", "label": "Something else", "count": 3}]
+    [person] = stats["by_person"]
+    assert (person["requests"], person["solved"], person["rating"]) == (2, 1, 5.0)
+    assert (await client.get("/v1/admin/support/stats", headers=auth("finance"))).status_code == 403
+
+
+async def test_our_own_targets_count(flow, client, container):
+    await flow.limits(support={"first_answer_minutes": {"normal": 60, "high": 30}})
+    ticket = await ask(client, category="other", description="How long do you take?")
+    assert ticket["answer_text"] == "We aim to answer within an hour."
+    await later(container, ticket, minutes=61)
+    assert await desk(client, overdue=True) == [ticket["id"]]
+    url = "/v1/admin/config/operations"
+    doc = (await client.get(url, headers=auth("admin"))).json()
+    assert doc["support"]["first_answer_minutes"] == {"urgent": 15, "high": 30, "normal": 60, "low": 2880}
+    doc["support"]["solve_hours"] = {"urgent": 48, "high": 2}
+    r = await client.put(url, json=doc, headers=auth("admin"))
+    assert r.status_code == 422, "what is more urgent can't have more time"

@@ -102,8 +102,11 @@ ABOUT_ITEMS: frozenset[ReasonCode] = frozenset({"missing_item", "wrong_item", "q
 FROM_CATEGORY: dict[str, ReasonCode] = {
     "missing_item": "missing_item",
     "wrong_order": "wrong_item",
+    "substitution": "wrong_item",
     "quality": "quality",
+    "damaged": "damaged",
     "late_delivery": "late_delivery",
+    "not_received": "not_delivered",
 }
 
 

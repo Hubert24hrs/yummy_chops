@@ -133,6 +133,7 @@ def refund_view(rec: RefundRecord) -> dict[str, Any]:
         "decided_by": rec.decided_by,
         "decided_by_name": rec.decided_by_name,
         "decision_note": rec.decision_note,
+        "ticket_id": rec.ticket_id,
         "provider_note": rec.provider_note,
         "provider_refund_id": rec.provider_refund_id,
         "sent_to": rec.sent_to,
@@ -157,6 +158,7 @@ class _Wanted:
     lines: tuple[Mapping[str, int], ...] = ()
     shop_kobo: int = 0
     rider_kobo: int = 0
+    ticket_id: str | None = None
 
 
 class ProviderHealth:
@@ -909,6 +911,7 @@ class PaymentService:
         lines: Sequence[Mapping[str, int]] = (),
         shop_kobo: int = 0,
         rider_kobo: int = 0,
+        ticket_id: str | None = None,
     ) -> dict[str, Any]:
         """Refund an order. A split-bill group order (several share payments) is refunded to every payer in
         proportion to what they still have paid in; approval is decided on the whole amount. `reason_code`, `parts`,
@@ -925,6 +928,7 @@ class PaymentService:
             lines=tuple(lines),
             shop_kobo=shop_kobo,
             rider_kobo=rider_kobo,
+            ticket_id=ticket_id,
         )
         shares = (
             await self._split_refund(order_id, amount_kobo, idempotency_key) if payment_id is None else None
@@ -1080,6 +1084,7 @@ class PaymentService:
             status="approved" if approved else "requested",
             requested_by=wanted.requested_by,
             requested_by_name=(wanted.requested_by_name or "")[:120] or None,
+            ticket_id=wanted.ticket_id,
             decided_by="system" if approved else None,
             decided_at=now if approved else None,
             idempotency_key=idempotency_key,
@@ -1160,6 +1165,7 @@ class PaymentService:
                 "payment_reference": payment.reference,
                 "payment_purpose": payment.purpose,
                 "reason_code": rec.reason_code,
+                "ticket_id": rec.ticket_id,
                 **more,
             },
         )
@@ -1925,6 +1931,32 @@ class PaymentService:
                 .order_by(RefundRecord.created_at)
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
+
+    async def refunds_of_tickets(self, ticket_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+        """The refunds that support tickets led to, with who had paid and how."""
+        found: dict[str, list[dict[str, Any]]] = {}
+        if not ticket_ids:
+            return found
+        async with self.db.session() as s:
+            rows = await s.execute(
+                select(RefundRecord, PaymentRecord.channel, PaymentRecord.customer_id)
+                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                .where(RefundRecord.ticket_id.in_(list(ticket_ids)))
+                .order_by(RefundRecord.created_at)
+            )
+            for rec, channel, payer in rows:
+                view = {**refund_view(rec), "channel": channel, "payer": payer}
+                found.setdefault(str(rec.ticket_id), []).append(view)
+        return found
+
+    async def is_payer(self, uid: str, reference: str) -> bool:
+        async with self.db.session() as s:
+            found = await s.scalar(
+                select(PaymentRecord.id)
+                .where(PaymentRecord.reference == reference, PaymentRecord.customer_id == uid)
+                .limit(1)
+            )
+        return found is not None
 
     async def paid_for(self, order_id: str, payer: str) -> bool:
         async with self.db.session() as s:

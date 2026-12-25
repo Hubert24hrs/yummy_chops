@@ -6,9 +6,9 @@ production without a document of its own."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 
 class ShopLimits(BaseModel):
@@ -56,12 +56,44 @@ class CancellationLimits(BaseModel):
     dispute_hours: int = Field(default=48, ge=1, le=720)
 
 
+Priority = Literal["low", "normal", "high", "urgent"]
+PRIORITIES: tuple[Priority, ...] = get_args(Priority)
+
+
+class SupportTargets(BaseModel):
+    """How soon we want to answer and to solve what people ask us, by how urgent it is."""
+
+    first_answer_minutes: dict[Priority, int] = Field(
+        default_factory=lambda: {"urgent": 15, "high": 120, "normal": 1440, "low": 2880}
+    )
+    solve_hours: dict[Priority, int] = Field(
+        default_factory=lambda: {"urgent": 4, "high": 24, "normal": 72, "low": 120}
+    )
+    #: Until this long after we solved it, somebody can say that it is not.
+    reopen_days: int = Field(default=7, ge=1, le=60)
+
+    @field_validator("first_answer_minutes", "solve_hours")
+    @classmethod
+    def _each(cls, given: dict[Priority, int], info: ValidationInfo) -> dict[Priority, int]:
+        usual: dict[Priority, int] = cls.model_fields[info.field_name or ""].get_default(
+            call_default_factory=True
+        )
+        if any(not 1 <= value <= 20_160 for value in given.values()):
+            raise ValueError("Enter a number from 1 to 20,160")
+        filled = {**usual, **given}
+        ordered = [filled[p] for p in reversed(PRIORITIES)]
+        if ordered != sorted(ordered):
+            raise ValueError("What is more urgent can't have more time")
+        return filled
+
+
 class OperationsConfig(BaseModel):
     version: int = Field(default=1, ge=1)
     shops: ShopLimits = Field(default_factory=ShopLimits)
     riders: RiderLimits = Field(default_factory=RiderLimits)
     delivery: DeliveryLimits = Field(default_factory=DeliveryLimits)
     cancellations: CancellationLimits = Field(default_factory=CancellationLimits)
+    support: SupportTargets = Field(default_factory=SupportTargets)
 
     def filled(self, *, accept_seconds: int, call_lead_minutes: int) -> OperationsConfig:
         """The limits that count: the server's own settings where this document leaves them open."""

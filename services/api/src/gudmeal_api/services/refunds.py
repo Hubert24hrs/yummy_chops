@@ -84,6 +84,7 @@ class RefundService:
             lines=meta.get("refund_lines") or (),
             shop_kobo=int(meta.get("refund_shop_kobo") or 0),
             rider_kobo=int(meta.get("refund_rider_kobo") or 0),
+            ticket_id=meta.get("ticket_id"),
         )
 
     async def tell(self, step: str, payload: dict[str, Any]) -> None:

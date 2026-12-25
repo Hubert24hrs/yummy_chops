@@ -203,6 +203,7 @@ class RefundRecord(Base):
     decided_by_name: Mapped[str | None] = mapped_column(String(120))
     decision_note: Mapped[str | None] = mapped_column(Text)  # what our team wrote
     provider_note: Mapped[str | None] = mapped_column(Text)  # what the payment provider said
+    ticket_id: Mapped[str | None] = mapped_column(String(64), index=True)  # the support ticket that led to it
     provider_refund_id: Mapped[str | None] = mapped_column(String(120))
     sent_at: Mapped[datetime | None] = mapped_column(Moment)  # handed to the payment provider, the last time
     sent_to: Mapped[str | None] = mapped_column(

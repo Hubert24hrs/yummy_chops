@@ -15,6 +15,8 @@ reviewing team for anyone's).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -38,6 +40,16 @@ def sniff(data: bytes) -> str | None:
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+def read_upload(data: str, otherwise: str = "The file could not be read") -> bytes:
+    """The bytes of a file sent as base64, also as the data URL a browser makes."""
+    if data.startswith("data:") and "," in data:
+        data = data.split(",", 1)[1]
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValidationFailed(otherwise) from exc
 
 
 def check_upload(data: bytes, allowed: set[str]) -> str:

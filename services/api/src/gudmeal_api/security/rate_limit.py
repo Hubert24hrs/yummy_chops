@@ -73,6 +73,8 @@ LIMITS: dict[str, tuple[int, float]] = {
     "places": (40, 0.5),  # address search: each call can cost a Google request
     "meal_plan": (10, 0.2),
     "support": (10, 0.05),
+    "support_message": (20, 0.1),  # writing more about a ticket, passing it on, rating
+    "support_photo": (12, 0.1),
     "emergency": (20, 0.2),  # a rider in trouble: its own allowance, so earlier tickets never block it
     "rider_report": (15, 0.05),  # "the customer does not answer": each one tells people about it
     "application": (5, 0.01),

@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
 from ...domain.operations import OperationsConfig
@@ -17,10 +17,10 @@ from ...domain.pricing import PricingConfig
 from ...domain.refunds import Liability, ReasonCode, RefundLine
 from ...security.rbac import Permission, require
 from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
-from ...services.engagement import TicketResolution
 from ...services.orders import Confirmation
 from ...services.refunds import RefundAccount
 from ...services.rider_kyc import KycDecisionInput
+from ...services.support import TicketUpdate
 from ...services.watch import AlertUpdate, IncidentInput
 from ..deps import Ctr, CurrentPrincipal
 from ..serializers import staff_view
@@ -448,8 +448,42 @@ async def audit(
 
 
 @router.get("/support/tickets")
-async def tickets(c: Ctr, principal: CurrentPrincipal, status: str | None = None) -> Any:
-    return await c.support.list(principal, status)
+async def tickets(
+    c: Ctr,
+    principal: CurrentPrincipal,
+    status: str | None = None,
+    category: str | None = None,
+    restaurant_id: str | None = None,
+    assigned_to: str | None = None,
+    overdue: bool = False,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    before: AwareDatetime | None = None,
+) -> Any:
+    """`status=active`: all that still need somebody, the most urgent first. `q`: the number of a ticket, an order's code or a
+    payment reference. `before` turns the page. Alerts of the order watch only with `category=operations`."""
+    return await c.support.list(
+        principal,
+        status,
+        category=category,
+        restaurant_id=restaurant_id,
+        assigned_to=assigned_to,
+        overdue=overdue,
+        q=q,
+        before=before,
+    )
+
+
+@router.get("/support/stats")
+async def support_stats(
+    c: Ctr, principal: CurrentPrincipal, days: Annotated[int, Query(ge=1, le=90)] = 30
+) -> Any:
+    """How fast tickets are answered and solved, and what they are about."""
+    return await c.support.stats(principal, days)
+
+
+@router.get("/support/tickets/{ticket_id}")
+async def ticket(ticket_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.support.get(principal, ticket_id)
 
 
 @router.get("/alerts")
@@ -476,8 +510,9 @@ async def emergencies(c: Ctr, principal: CurrentPrincipal) -> Any:
 
 
 @router.patch("/support/tickets/{ticket_id}")
-async def resolve_ticket(ticket_id: str, data: TicketResolution, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.support.resolve(principal, ticket_id, data)
+async def update_ticket(ticket_id: str, data: TicketUpdate, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Answer, note, take on, pass on, give money back or close; what is left out stays as it is."""
+    return await c.support.update(principal, ticket_id, data)
 
 
 @router.get("/vouchers")
