@@ -194,6 +194,10 @@ async def test_unpaid_shares_expire_and_paid_shares_come_back(client, container)
         for n in await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-2")], limit=50)
     ]
     assert "Group order cancelled" in titles
+    before = len(container.notifier.sent)
+    [event] = [p for topic, p in container.emitter.bus.published if topic == "order.cancelled"]
+    await container.handlers.dispatch("order.cancelled", event)  # events may come twice
+    assert len(container.notifier.sent) == before
 
     # Ada's card payment lands after the cancellation: it is refunded automatically.
     ref = started.json()["payment"]["reference"]
@@ -388,8 +392,79 @@ async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, con
     told = {n.recipient_uid: n for n in container.notifier.sent if n.title == "Group order called off"}
     assert set(told) == {"cust-2", "cust-3"}  # the host hears about their order
     assert "is being refunded" in told["cust-2"].body and "Jollof Junction" in told["cust-2"].body
-    # The same event once more tells nobody again.
+    # The same event once more tells nobody again, and pays nobody twice.
     before = len(container.notifier.sent)
     [event] = [p for topic, p in container.emitter.bus.published if topic == "order.refund_pending"]
-    await container.groups.on_refund_pending(event)
+    await container.handlers.dispatch("order.refund_pending", event)
     assert len(container.notifier.sent) == before
+    payments = await container.payments.group_share_payments(order_id)
+    assert len(payments) == 3 and all(p["refunded_kobo"] == p["amount_kobo"] for p in payments)
+
+
+async def test_a_refund_that_stopped_half_way_reaches_every_payer(client, container, monkeypatch):
+    """The server was replaced when only the first payer's part was on record. The event comes again: the others got
+    nothing, and nobody was told, because the same amount could not be divided a second time."""
+    order_id = (await paid_up(client))["order"]["id"]
+    recorded, real = [], container.payments._create_refund
+
+    async def stops_after_one(**part):
+        if recorded:
+            raise ConnectionError("the server is gone")
+        recorded.append(part)
+        return await real(**part)
+
+    with monkeypatch.context() as m:
+        m.setattr(container.payments, "_create_refund", stops_after_one)
+        await client.post(
+            f"/v1/partner/restaurants/r-jollof-junction/orders/{order_id}/reject",
+            json={"reason": "Out of rice"},
+            headers=auth("kitchen"),
+        )
+    payments = await container.payments.group_share_payments(order_id)
+    assert len(recorded) == 1 and not any(p["refunded_kobo"] for p in payments)
+    [event] = [p for topic, p in container.emitter.bus.published if topic == "order.refund_pending"]
+    for _ in range(2):
+        await container.handlers.dispatch("order.refund_pending", event)
+    payments = await container.payments.group_share_payments(order_id)
+    assert len(payments) == 3 and all(p["refunded_kobo"] == p["amount_kobo"] for p in payments)
+    assert (await container.repos.orders.get(order_id)).status == "refunded"
+    told = [n.recipient_uid for n in container.notifier.sent if n.title == "Group order called off"]
+    assert sorted(told) == ["cust-2", "cust-3"]
+
+
+async def test_the_sweep_finishes_a_refund_that_reached_only_some_of_the_payers(
+    client, container, monkeypatch
+):
+    """The same, with every repeat of the event lost too: one part on record is not the whole refund."""
+    order_id = (await paid_up(client))["order"]["id"]
+    parts, real = [], container.payments._create_refund
+
+    async def stops_after_one(**part):
+        parts.append(part)
+        if len(parts) > 1:
+            raise ConnectionError("the server is gone")
+        return await real(**part)
+
+    with monkeypatch.context() as m:
+        m.setattr(container.payments, "_create_refund", stops_after_one)
+        await client.post(
+            f"/v1/partner/restaurants/r-jollof-junction/orders/{order_id}/reject",
+            json={"reason": "Out of rice"},
+            headers=auth("kitchen"),
+        )
+    now = timedelta(seconds=-60)
+    assert (await container.orders.repair_lost_events(now))["refunds_restarted"] == 1
+    payments = await container.payments.group_share_payments(order_id)
+    assert len(payments) == 3 and all(p["refunded_kobo"] == p["amount_kobo"] for p in payments)
+    assert (await container.repos.orders.get(order_id)).status == "refunded"
+    assert (await container.orders.repair_lost_events(now))["refunds_restarted"] == 0
+
+
+async def test_friends_who_have_eaten_are_not_told_that_it_is_not_coming(client, container):
+    """Delivered, but the step after it got lost, so the refund still counts as one before the end."""
+    order_id = (await paid_up(client))["order"]["id"]
+    await container.repos.orders.update(order_id, {"delivered_at": datetime.now(UTC)})
+    await container.groups.on_refund_pending(
+        {"order_id": order_id, "event_id": "e1", "metadata": {"refund_stage": "before_completion"}}
+    )
+    assert not [n for n in container.notifier.sent if n.title == "Group order called off"]

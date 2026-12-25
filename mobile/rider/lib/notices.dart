@@ -24,6 +24,7 @@ class OfferBell {
 
   final _known = <String>{}; // rung for, or opened by the rider
   final _opened = <String>{};
+  final _unshown = <String>{};
   Set<String> _open = const {};
   String? _rangFor; // the offer in the notice this app showed
   int _empty = 0;
@@ -47,10 +48,16 @@ class OfferBell {
     if (!_notices.inFront) await Future<void>.delayed(googleHas);
     if (!_open.contains(offer.id) || _opened.contains(offer.id)) return;
     if (_notices.allowed.value != true && _notices.inFront) unawaited(HapticFeedback.vibrate());
-    if (_rangFor == null && !watched && await _notices.isShowing(offerTag)) return; // Google's
+    final byGoogle = _rangFor == null && !watched && !_unshown.contains(offer.id);
+    if (byGoogle && await _notices.isShowing(offerTag)) return;
     _rangFor = offer.id;
     final left = (offer.expiresInSeconds ?? 45) - seen.elapsed.inSeconds;
     await _notices.show(offerNotice(offer, left), goesAfter: Duration(seconds: left < 1 ? 1 : left));
+  }
+
+  /// Google's message about this offer came with the app on the screen, so it did not ring.
+  void unshown(String? offerId) {
+    if (offerId != null) _unshown.add(offerId);
   }
 
   /// The rider tapped the notice of this offer: they know.
@@ -117,6 +124,11 @@ class RiderNoticeDesk extends NoticeDesk {
   /// An offer rings by itself, once the list has it ([OfferBell]).
   @override
   bool shows(Notice notice) => notice.kind != NoticeKind.jobOffer;
+
+  @override
+  void arrived(Notice notice) {
+    if (notice.kind == NoticeKind.jobOffer) _ref.read(offerBellProvider).unshown(notice.assignmentId);
+  }
 
   @override
   Future<void> open(Notice notice) async {

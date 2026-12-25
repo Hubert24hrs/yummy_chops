@@ -539,6 +539,7 @@ class Order(Model):
     rider_name: str | None = None
     assignment_id: str | None = None
     dispatch_attempts: int = 0
+    dispatch_due_at: datetime | None = None  # when the next step of the search for a rider is due
     prep_minutes: int | None = None
     estimated_delivery_at: datetime | None = None
     accepted_at: datetime | None = None
@@ -737,6 +738,9 @@ class DeliveryAssignment(Model):
     restaurant_name: str
     pickup: GeoPoint
     dropoff_area: str | None = None  # not the door: riders who are only asked have no use for it
+    # Always None. The version before this one cannot read an offer without it, and we may have to go back to that
+    # version: drop it in the next release.
+    dropoff: GeoPoint | None = None
     payout_kobo: int
     offered_at: datetime
     expires_at: datetime
@@ -746,6 +750,7 @@ class DeliveryAssignment(Model):
         ""  # what it is, in the words of the notice: "Pickup at Jollof Junction", "Package pickup in Ikate"
     )
     cash_to_collect_kobo: int = 0  # at the customer's door, for the whole trip
+    by_notice: bool = False  # the rider's app was closed: only a notice on their phone could tell them
     unseen: bool = (
         False  # ran out while the rider's app was closed: they may be asked again as soon as it is back
     )
@@ -874,6 +879,7 @@ class Notification(Model):
     tag: str | None = None  # on a phone, a newer notice with the same tag takes this one's place
     created_at: datetime
     push_until: datetime | None = None  # no longer sent to phones after this
+    queued_at: datetime | None = None  # a notice told once: when it was handed over for sending
     read_at: datetime | None = None
 
 

@@ -41,6 +41,10 @@ abstract class NoticeDesk {
   @protected
   void refresh(Notice notice);
 
+  /// News came while the app was on the screen: the phone showed nothing of it by itself.
+  @protected
+  void arrived(Notice notice) {}
+
   /// Whether news that comes while the app is on the screen is shown as a notice too.
   @protected
   bool shows(Notice notice) => true;
@@ -73,10 +77,17 @@ abstract class NoticeDesk {
       ..ensureVisualUpdate();
   }
 
+  /// Google's next message about the same order cannot take the place of a notice that the app itself showed, and the
+  /// two would stand side by side. So the app's own goes by itself.
+  static const _overtaken = {NoticeKind.order, NoticeKind.groupOrder, NoticeKind.job};
+  static const _stays = Duration(minutes: 10);
+
   Future<void> _arrived(Notice notice) async {
     if (auth.currentUser == null) return;
+    arrived(notice);
     await _read(notice);
-    if (!gone && shows(notice)) await notices.show(notice);
+    if (gone || !shows(notice)) return;
+    await notices.show(notice, goesAfter: _overtaken.contains(notice.kind) ? _stays : null);
   }
 
   Future<void> _open() async {

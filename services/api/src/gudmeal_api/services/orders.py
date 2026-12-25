@@ -1437,6 +1437,8 @@ class OrderService:
             patch = {"cancelled_at": utcnow(), "cancellation_reason": reason}
         if to == S.COMPLETED and order.status == S.DISPUTED:
             patch = {"completed_at": order.completed_at or utcnow()}
+        if to == S.DELIVERED:
+            patch = {"delivered_at": utcnow()}
         if to == S.DELIVERED and order.cash_to_collect_kobo:
             # Delivered means the rider took the cash: it goes on the books as the rider's to hand in, the same
             # way as when the rider confirms the delivery, so no rider holds cash nobody is tracking.
@@ -1481,7 +1483,7 @@ class OrderService:
         """Order events are published after the order is saved; one that is lost would leave money stuck. The
         sweep job calls this (safe to repeat: the refund paths are idempotent):
 
-        - an order waiting for a refund that nobody started gets its refund event again;
+        - an order waiting for a refund that is not on record, or only in part, gets its refund event again;
         - money paid for an order that is cancelled, with no refund on record, is refunded like any payment
           that arrives after a cancellation;
         - so is the second payment of an order that was paid twice."""
@@ -1495,7 +1497,8 @@ class OrderService:
                 where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
             )
             event = next((e for e in reversed(events) if e.to_status == S.REFUND_PENDING), None)
-            if event is None or await self.payments.refund_was_started(order.id, event.id):
+            wanted = int(event.metadata.get("refund_amount_kobo") or 0) if event else 0
+            if event is None or await self.payments.refund_on_record(order.id, event.id) >= wanted:
                 continue
             await self.emitter.emit("order.refund_pending", _event_payload(order, event.from_status, event))
             restarted += 1

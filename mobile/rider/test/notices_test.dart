@@ -144,6 +144,16 @@ void main() {
       expect(phone.showing, hasLength(1));
     });
 
+    testWidgets('nor when the new offer comes in the first moments after the app is opened', (tester) async {
+      toBackground(tester);
+      phone.showByItself(_google); // about a1, which ran out since
+      await bell.look(const []);
+      toFront(tester);
+      bell.unshown('b1'); // Google handed it to the app: the phone showed nothing
+      await bell.look([_offer('b1')]);
+      expect(phone.shown.single.assignmentId, 'b1');
+    });
+
     testWidgets('stops when the offer is gone', (tester) async {
       await bell.look([_offer('a1')]);
       await bell.look(const []);
@@ -359,6 +369,7 @@ void main() {
       phone.arrive(const Notice(kind: NoticeKind.job, title: 'Delivery assigned', data: {'order_id': 'o1'}, channel: 'deliveries_v1', tag: 'job-o1'));
       await tester.pumpAndSettle();
       expect(phone.showing.keys, ['job-o1']);
+      expect(phone.goesAfter['job-o1'], const Duration(minutes: 10), reason: "Google's next one cannot replace it");
       expect(api.asked, contains('deliveries'));
       expect(find.textContaining('Suya Lane'), findsOneWidget);
       await close(tester);

@@ -109,6 +109,22 @@ async def test_an_event_that_comes_twice_is_told_once(client, container, google)
     assert len({m.tag for _, m in google.sent}) == 2 and None not in {m.tag for _, m in google.sent}
 
 
+async def test_a_notice_saved_but_never_queued_goes_out_with_the_next_event(client, container, google):
+    """The server stopped between saving a notice and handing it over; Pub/Sub sends the event again."""
+
+    class Stopped:
+        async def enqueue(self, *_args, **_kw) -> None:
+            raise ConnectionError("the server is gone")
+
+    await register(client, "customer", "ada-phone-1")
+    queue, container.notifier.tasks = container.notifier.tasks, Stopped()
+    for _ in range(3):
+        await container.notifier.notify_user(CUSTOMER, "Plus is on", "Enjoy", kind=Notice.PLUS, once="plus:1")
+        container.notifier.tasks = queue
+    await send(container)
+    assert google.titles("ada-phone-1") == ["Plus is on"]
+
+
 async def test_an_order_that_was_never_paid_says_which_one(flow, client, container, google):
     await register(client, "customer", "ada-phone-1")
     order = await flow.order()

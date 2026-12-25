@@ -158,6 +158,9 @@ network. Turn on USB debugging on the phone, connect it, then:
    (in PowerShell set `$env:LAN_IP = "127.0.0.1"` first), then `adb install -r` with the file from `mobile/dist`. If the
    app asks for the server's address, type `127.0.0.1`.
 
+After **Approve** the phone's browser cannot open the page it is sent to (`localhost:3000`, the website, is not
+forwarded). The payment went through all the same: go back to the app, which confirms it.
+
 `adb reverse --remove-all` undoes step 2.
 
 **Rider jobs:** locally only `rider@yummychops.test` is online among the demo riders (the API starts the others

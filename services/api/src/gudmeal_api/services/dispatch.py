@@ -48,6 +48,8 @@ AVG_KMH = 22.0
 MAX_ATTEMPTS = 8
 RETRY_SECONDS = 60
 SLOW_RETRY_SECONDS = 120
+#: A step of the search that is this late is not coming (its task was lost, or failed): the repair job takes over.
+LOST_AFTER = timedelta(minutes=2)
 #: A rider whose offer ran out (not declined) can be asked again after this long, so a small fleet never runs out.
 REOFFER_AFTER = timedelta(minutes=5)
 #: Each round with nobody close enough looks this much further from the pickup, up to MAX_PICKUP_RADIUS_KM.
@@ -79,6 +81,8 @@ def _start_of(order: Order) -> tuple[str, GeoPoint]:
     if order.parcel is not None and not order.is_leg:
         sender = order.parcel.pickup
         return f"Package pickup in {sender.area or sender.city}", coarse_cell(sender.location)
+    if order.leg_kind == "first_mile":  # a waybill, collected from its sender
+        return order.restaurant_name, coarse_cell(order.restaurant_location)
     return order.restaurant_name, order.restaurant_location
 
 
@@ -358,7 +362,7 @@ class DispatchService:
             waits = [(self.reoffer_after - (now - a.expires_at)).total_seconds() for a in resting]
             if waits:
                 delay = max(1, min(delay, math.ceil(min(waits))))
-            await self.tasks.enqueue(TASK_DISPATCH_RETRY, {"order_id": order_id}, delay_seconds=delay)
+            await self._plan(order_id, TASK_DISPATCH_RETRY, {"order_id": order_id}, delay)
             return None
         rider = next(r for r in riders if r.uid == best.rider_id)
         dropoff = order.delivery_address.location if order.delivery_address else order.restaurant_location
@@ -386,6 +390,7 @@ class DispatchService:
             payout_kobo=sum(o.settlement.rider_pay_kobo for o in jobs),
             offered_at=now,
             expires_at=now + timedelta(seconds=self.offer_timeout),
+            by_notice=asleep,
             trip_order_ids=[o.id for o in jobs] if len(jobs) > 1 else [],
             pickups=[
                 {
@@ -399,11 +404,13 @@ class DispatchService:
             if len(jobs) > 1
             else [],
         )
+        # The timer first: an offer without one stays open for ever, and its rider is never asked for this order again.
+        await self._plan(order_id, TASK_OFFER_TIMEOUT, {"assignment_id": assignment.id}, self.offer_timeout)
         await self.repos.assignments.create(assignment)
-        await self._count_offers(rider.uid, 1)
-        await self.tasks.enqueue(
-            TASK_OFFER_TIMEOUT, {"assignment_id": assignment.id}, delay_seconds=self.offer_timeout
-        )
+        try:
+            await self._count_offers(rider.uid, 1)
+        except Exception:  # only a note about the rider: the offer stands, and they must hear of it
+            logger.exception("offer not counted", extra={"extra_fields": {"offer": assignment.id}})
         words = [job]
         if len(jobs) == 1:
             away = "from where you last were" if asleep else "away"
@@ -419,6 +426,13 @@ class DispatchService:
             until=assignment.expires_at,
         )
         return assignment
+
+    async def _plan(self, order_id: str, task: str, payload: dict[str, Any], seconds: int) -> None:
+        """Set the timer for the next step of an order's search, and note on the order when it is due. An order has one
+        search: the step planned last is the one that counts, and `sweep` takes over from one that never came."""
+        due = utcnow() + timedelta(seconds=seconds)
+        await self.repos.orders.update(order_id, {"dispatch_due_at": due})
+        await self.tasks.enqueue(task, {**payload, "due": due.isoformat()}, delay_seconds=seconds)
 
     async def _best_rider(
         self,
@@ -643,8 +657,14 @@ class DispatchService:
         if await self._close_offer(assignment.id, AssignmentStatus.EXPIRED):
             try:
                 rider = await self.repos.riders.get(assignment.rider_id)
-                # Told by a notice, which their phone may never have shown: not held against them.
-                unseen = rider is not None and self._silent(rider, assignment.offered_at)
+                # Told by a notice, which their phone may never have shown: not held against them, unless they had the
+                # app open before the offer ended. (No position: they went offline, which only the app can do.)
+                seen = rider.last_location_at if rider is not None else None
+                unseen = (
+                    assignment.by_notice
+                    and seen is not None
+                    and not assignment.offered_at <= seen <= assignment.expires_at
+                )
                 await self._count_offers(
                     assignment.rider_id, -1 if unseen else 0, answered=True, missed_offer_at=utcnow()
                 )
@@ -674,22 +694,27 @@ class DispatchService:
                         await self.start(other_id)
 
     async def retry(self, payload: dict[str, Any]) -> None:
-        await self.start(str(payload["order_id"]))
+        order_id = str(payload["order_id"])
+        if due := payload.get("due"):
+            order = await self.repos.orders.get(order_id)
+            if order is None or order.dispatch_due_at != datetime.fromisoformat(str(due)):
+                return  # another step has been planned since: two searches would make two offers for one job
+        await self.start(order_id)
 
     async def sweep(self) -> int:
         """Offer jobs still waiting for a rider right away (a rider came online, became visible again or finished a
-        delivery) instead of at the next retry. Returns how many offers were made."""
+        delivery) instead of at the next retry, and carry on with searches that stopped. Returns how many offers were
+        made."""
         waiting: list[Order] = []
         for status in DISPATCHABLE:
             waiting += await self.repos.orders.find(where=[("status", "==", status.value)], limit=100)
         offers = 0
         for order in sorted(waiting, key=lambda o: o.created_at):
-            if (
-                order.rider_id is None
-                and order.fulfillment == Fulfillment.DELIVERY
-                # An extra look between scheduled tries: it must not add tries or count as a round.
-                and await self.start(order.id, count_round=False)
-            ):
+            if order.rider_id is not None or order.fulfillment != Fulfillment.DELIVERY:
+                continue
+            # Between planned steps this is an extra look: it must not add steps or count as a round.
+            stopped = utcnow() - (order.dispatch_due_at or order.updated_at) > LOST_AFTER
+            if await self.start(order.id, count_round=stopped):
                 offers += 1
         return offers
 

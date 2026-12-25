@@ -49,6 +49,7 @@ def order_view(order: Order, principal: Principal) -> dict[str, Any]:
     if principal.can(Permission.ORDERS_READ_ALL):
         data["audience"] = "staff"
         return data
+    data.pop("dispatch_due_at", None)
     if order.customer_id == principal.uid:
         data.pop("settlement", None)
         data["audience"] = "customer"
@@ -73,7 +74,16 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
     count down from it, so a phone (or server) whose clock is wrong still shows the right time to answer."""
     return {
         **offer.model_dump(
-            mode="json", exclude={"score", "attempt", "unseen", "decline_reason", "responded_at"}
+            mode="json",
+            exclude={
+                "score",
+                "attempt",
+                "by_notice",
+                "unseen",
+                "decline_reason",
+                "responded_at",
+                "dropoff",
+            },
         ),
         "expires_in_seconds": max(0, int((offer.expires_at - now).total_seconds())),
     }

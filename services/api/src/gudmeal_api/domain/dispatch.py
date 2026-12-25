@@ -76,9 +76,10 @@ def score_rider(rider: RiderProfile, restaurant_location: GeoPoint, cfg: Dispatc
 
 
 def acceptance_rate(accepted: int, received: int) -> float:
-    """The share of the offers made to a rider that they took. Never above 1, whatever was counted: their record allows
-    no more, and one that cannot be read would stop the search for riders for every order."""
-    return min(1.0, round(accepted / max(1, received), 3))
+    """The share of the offers made to a rider that they took; 1 while there were none, as for a new rider. Never above
+    1, whatever was counted: their record allows no more, and one that cannot be read would stop the search for riders
+    for every order."""
+    return min(1.0, round(accepted / received, 3)) if received > 0 else 1.0
 
 
 def rank_riders(

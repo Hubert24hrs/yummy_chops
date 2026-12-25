@@ -53,7 +53,10 @@ export default function DeleteAccountPage() {
           <li>Your conversations with Yummy, our AI assistant.</li>
           <li>Your name, phone number and street address on your past orders and group orders.</li>
         </ul>
-        <p className="text-muted">This happens straight away when you confirm.</p>
+        <p className="text-muted">
+          This happens straight away when you confirm. If you go on using the app afterwards, you are a guest: a new guest
+          account then gets your phone&apos;s address for notifications.
+        </p>
       </section>
 
       <section className="space-y-3">

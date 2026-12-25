@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-import threading
-import time
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,36 +99,73 @@ def test_a_phone_with_older_google_services_is_told_the_old_way():
 
 @pytest.mark.filterwarnings("ignore:Message.token is deprecated:DeprecationWarning")
 async def test_every_phone_keeps_its_own_answer(monkeypatch):
-    def google(messages):
-        gone = [m.token == OLD_TOKEN for m in messages]
-        return SimpleNamespace(
-            responses=[
-                SimpleNamespace(success=not g, exception=messaging.UnregisteredError("gone") if g else None)
-                for g in gone
-            ]
-        )
+    async def google(messages):
+        [message] = messages
+        if message.fid == BROKEN:
+            raise exceptions.UnknownError("no sign-in for the server just now")
+        gone = message.token == OLD_TOKEN
+        error = messaging.UnregisteredError("gone") if gone else None
+        return SimpleNamespace(responses=[SimpleNamespace(success=not gone, exception=error)])
 
-    monkeypatch.setattr(messaging, "send_each", google)
-    phones = [INSTALLATION_ID, OLD_TOKEN, "fExampleInstallation-2"]
+    BROKEN = "fExampleInstallation-3"
+    monkeypatch.setattr(messaging, "send_each_async", google)
+    phones = [INSTALLATION_ID, OLD_TOKEN, BROKEN, "fExampleInstallation-2"]
     answers = await FcmSender().send(QUIET_NEWS, phones)
-    assert [a.outcome for a in answers] == [PushOutcome.SENT, PushOutcome.GONE, PushOutcome.SENT]
+    assert [a.outcome for a in answers] == [
+        PushOutcome.SENT,
+        PushOutcome.GONE,
+        PushOutcome.BUSY,
+        PushOutcome.SENT,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answers", "outcome"),
+    [
+        (["dropped", "sent"], PushOutcome.SENT),
+        (["dropped", "dropped"], PushOutcome.BUSY),  # the later tries are for this
+        (["busy"], PushOutcome.BUSY),  # Google answered: not at once again
+        (["gone"], PushOutcome.GONE),
+    ],
+)
+async def test_a_dropped_connection_is_tried_again_at_once(monkeypatch, answers, outcome):
+    """A job offer is over before the later tries."""
+    said = {
+        "sent": messaging.SendResponse({"name": "projects/p/messages/1"}, None),
+        "dropped": messaging.SendResponse(None, exceptions.UnavailableError("no connection")),
+        "busy": messaging.SendResponse(
+            None, exceptions.UnavailableError("later", http_response=SimpleNamespace(status_code=503))
+        ),
+        "gone": messaging.SendResponse(None, messaging.UnregisteredError("gone")),
+    }
+    left = list(answers)
+
+    async def google(envelopes):
+        return SimpleNamespace(responses=[said[left.pop(0)]])
+
+    monkeypatch.setattr(messaging, "send_each_async", google)
+    [result] = await FcmSender().send(QUIET_NEWS, [INSTALLATION_ID])
+    assert (result.outcome, left) == (outcome, [])
 
 
 async def test_google_may_not_keep_us_waiting(monkeypatch):
-    """The task behind a notice has to end within a minute, and the shared threads check everybody's sign-in."""
-    threads = []
+    """The task behind a notice has to end within a minute. The phone that got the news does not get it again because
+    another one is slow, and a message we gave up on is not sent after all."""
+    slow, sent = "fExampleInstallation-2", []
 
-    def hangs(messages):
-        threads.append(threading.current_thread().name)
-        time.sleep(0.3)
+    async def google(messages):
+        [message] = messages
+        if message.fid == slow:
+            await asyncio.sleep(0.2)
+        sent.append(message.fid)
+        return SimpleNamespace(responses=[SimpleNamespace(success=True, exception=None)])
 
-    monkeypatch.setattr(messaging, "send_each", hangs)
+    monkeypatch.setattr(messaging, "send_each_async", google)
     monkeypatch.setattr(FcmSender, "TIME_LIMIT", 0.05)
-    with pytest.raises(
-        TimeoutError
-    ):  # the notifier tries again later, as for a phone Google was too busy for
-        await FcmSender().send(QUIET_NEWS, [INSTALLATION_ID])
-    assert threads[0].startswith("fcm")
+    answers = await FcmSender().send(QUIET_NEWS, [slow, INSTALLATION_ID])
+    assert [a.outcome for a in answers] == [PushOutcome.BUSY, PushOutcome.SENT]
+    await asyncio.sleep(0.3)
+    assert sent == [INSTALLATION_ID]
 
 
 @pytest.mark.parametrize(
@@ -150,7 +186,8 @@ def test_what_an_answer_from_google_means(error, outcome):
 
 
 @pytest.mark.parametrize(
-    ("accepted", "received", "rate"), [(0, 0, 0.0), (1, 4, 0.25), (3, 3, 1.0), (5, 4, 1.0), (2, 0, 1.0)]
+    ("accepted", "received", "rate"),
+    [(0, 0, 1.0), (0, 2, 0.0), (1, 4, 0.25), (3, 3, 1.0), (5, 4, 1.0), (2, 0, 1.0)],
 )
 def test_an_acceptance_rate_is_never_above_one(accepted, received, rate):
     assert acceptance_rate(accepted, received) == rate

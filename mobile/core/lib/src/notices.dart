@@ -496,6 +496,7 @@ class FakeNoticePhone implements NoticePhone {
   final asked = <String>[];
   final showing = <String, Notice>{};
   final shown = <Notice>[];
+  final goesAfter = <String, Duration?>{}; // by tag
 
   final _addresses = StreamController<String>.broadcast(sync: true);
   final _ended = StreamController<String>.broadcast(sync: true);
@@ -562,6 +563,7 @@ class FakeNoticePhone implements NoticePhone {
     if (!on || silenced.contains(channel.id)) return;
     showing[notice.shownAs] = notice;
     shown.add(notice);
+    this.goesAfter[notice.shownAs] = goesAfter;
   }
 
   @override

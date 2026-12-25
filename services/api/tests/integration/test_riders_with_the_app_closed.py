@@ -48,8 +48,14 @@ async def offer_runs_out(container, order_id: str) -> None:
     [offer] = await container.repos.assignments.find(
         where=[("order_id", "==", order_id), ("status", "==", "offered")]
     )
-    await container.repos.assignments.update(offer.id, {"expires_at": utcnow() - timedelta(seconds=1)})
+    await its_time_is_up(container, offer.id)
     await container.dispatch.handle_offer_timeout({"assignment_id": offer.id})
+
+
+async def its_time_is_up(container, offer_id: str) -> None:
+    ended = utcnow() - timedelta(seconds=10)
+    times = {"offered_at": ended - timedelta(seconds=45), "expires_at": ended}
+    await container.repos.assignments.update(offer_id, times)
 
 
 async def test_a_closed_app_is_told_by_a_notice(client, container, google):
@@ -146,17 +152,24 @@ async def test_no_answer_means_no_more_offers_until_the_app_is_back(client, cont
     assert await offered_to(client, "rider1") == [order_id]
 
 
-@pytest.mark.parametrize("opened", [False, True])
-async def test_only_an_offer_they_could_see_lowers_the_acceptance_rate(client, container, google, opened):
+@pytest.mark.parametrize(
+    ("last_seen", "counts"),
+    [
+        (timedelta(minutes=20), 0),
+        (timedelta(seconds=30), 1),  # they had the app open again, and left the offer unanswered
+    ],
+)
+async def test_only_an_offer_they_could_see_lowers_the_acceptance_rate(
+    client, container, google, last_seen, counts
+):
     await only_online(container, RIDER1)
     await has_phone(client, "rider1")
     await last_heard(container, RIDER1, timedelta(minutes=20))
     before = (await container.repos.riders.get(RIDER1)).offers_received
     order_id = await paid_parcel(client)
-    if opened:  # they had the app open again, and left the offer unanswered
-        await last_heard(container, RIDER1, timedelta(0))
+    await last_heard(container, RIDER1, last_seen)
     await offer_runs_out(container, order_id)
-    assert (await container.repos.riders.get(RIDER1)).offers_received == before + opened
+    assert (await container.repos.riders.get(RIDER1)).offers_received == before + counts
 
 
 async def test_opening_the_app_just_after_the_offer_ran_out_brings_the_job(client, container, google):
@@ -171,6 +184,33 @@ async def test_opening_the_app_just_after_the_offer_ran_out_brings_the_job(clien
     r = await client.post("/v1/rider/location", json=where.model_dump(), headers=auth("rider1"))
     assert r.status_code == 204, r.text
     assert await offered_to(client, "rider1") == [order_id]
+
+
+async def test_opening_the_app_before_the_offers_timer_ran_brings_the_job_too(client, container, google):
+    """The offer was gone a moment earlier, only its timer had not run yet: they could not see it."""
+    await only_online(container, RIDER1)
+    await has_phone(client, "rider1")
+    await last_heard(container, RIDER1, timedelta(minutes=20))
+    before = (await container.repos.riders.get(RIDER1)).offers_received
+    order_id = await paid_parcel(client)
+    [offer] = await container.repos.assignments.find(where=[("order_id", "==", order_id)])
+    await its_time_is_up(container, offer.id)
+    where = (await container.repos.riders.get(RIDER1)).last_location
+    await client.post("/v1/rider/location", json=where.model_dump(), headers=auth("rider1"))
+    await container.dispatch.handle_offer_timeout({"assignment_id": offer.id})
+    assert await offered_to(client, "rider1") == [order_id]
+    assert (await container.repos.riders.get(RIDER1)).offers_received == before + 1  # only the new offer
+
+
+async def test_a_new_riders_first_offer_missed_with_the_app_closed_costs_nothing(client, container, google):
+    await only_online(container, RIDER1)
+    await has_phone(client, "rider1")
+    await last_heard(container, RIDER1, timedelta(minutes=20))
+    new = {"offers_received": 0, "offers_accepted": 0, "acceptance_rate": 1.0}
+    await container.repos.riders.update(RIDER1, new)
+    await offer_runs_out(container, await paid_parcel(client))
+    rider = await container.repos.riders.get(RIDER1)
+    assert (rider.offers_received, rider.acceptance_rate) == (0, 1.0)
 
 
 async def test_two_offers_missed_with_the_app_closed_count_for_nothing(client, container, google):

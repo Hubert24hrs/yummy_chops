@@ -195,7 +195,7 @@ async def test_a_missed_offer_comes_back_as_soon_as_the_wait_is_over(client, con
     await container.repos.assignments.update(offer.id, {"expires_at": dispatch_mod.utcnow()})
     await container.dispatch.handle_offer_timeout({"assignment_id": offer.id})
     [(path, payload, delay)] = container.tasks.tasks
-    assert path == dispatch_mod.TASK_DISPATCH_RETRY and payload == {"order_id": order_id}
+    assert path == dispatch_mod.TASK_DISPATCH_RETRY and payload["order_id"] == order_id
     assert 1 <= delay <= 20
 
 
@@ -280,23 +280,73 @@ async def test_a_problem_with_a_riders_notes_does_not_stop_the_search(client, co
         raise ConnectionError("the database did not answer")
 
     monkeypatch.setattr(container.dispatch, "_count_offers", broken)
-    first = await run_out_quietly(container, order_id, monkeypatch)
+    first = await run_out(container, order_id)
     [offer] = await container.repos.assignments.find(
         where=[("order_id", "==", order_id), ("status", "==", "offered")]
     )
     assert {first, offer.rider_id} == {"demo-rider-1", "demo-rider-2"}
+    told = [n.recipient_uid for n in container.notifier.sent if n.title == "New delivery offer"]
+    assert told == [first, offer.rider_id]
 
 
-async def run_out_quietly(container, order_id: str, monkeypatch) -> str:
-    """The notes fail while the offer is closed, and work again when the next one is made."""
-    real_start = container.dispatch.start
+async def test_no_offer_is_made_without_its_timer(client, container, monkeypatch):
+    """It would stay open for ever, and its rider would never be asked for this order again."""
+    await only_online(container, "demo-rider-1")
+    real = container.dispatch.tasks
 
-    async def start(*args, **kwargs):
-        monkeypatch.undo()
-        return await real_start(*args, **kwargs)
+    class Down:
+        async def enqueue(self, *_args, **_kw) -> None:
+            raise ConnectionError("the queue did not answer")
 
-    monkeypatch.setattr(container.dispatch, "start", start)
-    return await run_out(container, order_id)
+    monkeypatch.setattr(container.dispatch, "tasks", Down())
+    order_id = await paid_parcel(client)
+    assert await container.repos.assignments.find(where=[("order_id", "==", order_id)]) == []
+    monkeypatch.setattr(container.dispatch, "tasks", real)
+    await container.dispatch.sweep()
+    assert await offered_to(client, "rider1") == [order_id]
+
+
+def next_steps(container) -> list[dict]:
+    return [payload for path, payload, _ in container.tasks.tasks if path == dispatch_mod.TASK_DISPATCH_RETRY]
+
+
+async def test_a_search_that_stopped_goes_on_and_looks_further(client, container):
+    """The rider within 6 km said no, and looking for the next one failed, so no further try was planned. The repair job
+    only ever looked 6 km around, and a rider 8 km away was never asked."""
+    await only_online(container, "demo-rider-1", "demo-rider-2")
+    pickup = PICKUP["location"]
+    far = {**pickup, "lat": pickup["lat"] + 0.072}
+    await container.repos.riders.update("demo-rider-2", {"last_location": far})
+    order_id = await paid_parcel(client)
+    [offer] = await container.repos.assignments.find(where=[("order_id", "==", order_id)])
+    assert offer.rider_id == "demo-rider-1"
+    await container.repos.assignments.update(offer.id, {"status": "declined"})
+    container.tasks.tasks.clear()
+
+    await container.dispatch.sweep()  # a moment later: the next step may still be coming
+    assert next_steps(container) == []
+    due = dispatch_mod.utcnow() - dispatch_mod.LOST_AFTER - timedelta(seconds=1)
+    await container.repos.orders.update(order_id, {"dispatch_due_at": due})
+    await container.dispatch.sweep()
+    [step] = next_steps(container)
+    await container.dispatch.retry(step)
+    assert await offered_to(client, "rider2") == [order_id]
+
+
+async def test_only_the_step_planned_last_counts(client, container):
+    """Several events start a search (accepted, preparing, ready). Each had its own tries, and two at the same moment
+    could make two offers for one job."""
+    await only_online(container)
+    order_id = await paid_parcel(client)
+    await container.dispatch.start(order_id)
+    old, new = next_steps(container)
+    rounds = (await container.repos.orders.get(order_id)).dispatch_attempts
+    await container.dispatch.retry(old)
+    assert (await container.repos.orders.get(order_id)).dispatch_attempts == rounds
+    await container.dispatch.retry(new)
+    assert (await container.repos.orders.get(order_id)).dispatch_attempts == rounds + 1
+    await container.dispatch.retry(new)  # the queue may run a task twice
+    assert (await container.repos.orders.get(order_id)).dispatch_attempts == rounds + 1
 
 
 async def test_the_repair_job_takes_up_a_search_that_got_lost(client, container):

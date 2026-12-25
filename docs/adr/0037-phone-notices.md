@@ -43,9 +43,9 @@ notifications off the phone. If Google gives the app no ID (no Google services o
 again a few times and tells the server why, which logs it as "phone cannot be told": people do not notice what does not
 come.
 
-**3. Sending is a task of its own**, so an order never waits for Google. Phones Google could not take at that moment are
-tried again after one and five minutes, unless the news is out of date by then or something newer about the same order
-went out.
+**3. Sending is a task of its own**, so an order never waits for Google. Google gets 20 seconds for each phone, and a
+second try at once when the connection dropped. Phones it could not take at that moment are tried again after one and
+five minutes, unless the news is out of date by then or something newer about the same order went out.
 
 **4. New jobs ring.** The rider app has its own ring (6 seconds, made by `scripts/make-notice-sound.py`) and a long buzz.
 With the app in front, where Android shows nothing by itself, the app rings. In the background Google's message rings, and
@@ -83,8 +83,10 @@ that is under way ("Turn on" or "Not now", once) and has a Notifications line in
 - Text can show on the lock screen, as the phone's owner has set it. Delivery codes are never in a notification.
 - **A phone without a connection cannot be signed out completely.** The server hears of a sign-out, or of a lost phone,
   only from the app: until it is opened with a connection again, that phone may still get its last person's messages.
-  They name an order and an amount, never a code, an address or a card.
+  They can name an order, an amount, the person a package goes to, a tracking number, a bank account's holder and last
+  four digits, or an answer from support. Never a delivery code, a customer's address or a card.
 - The same event can come twice from Google's queues. Money news and calls to several people carry a key, so they are
-  told once; order news replaces the older one about the same order.
+  told once; order news replaces the older one about the same order. Google's message cannot replace one that the app
+  itself showed while it was open, so the app's own about an order or a delivery goes after ten minutes.
 - iPhones come with the iPhone apps (Apple account). Browser versions of the apps have no notifications. The messages the
   server used to send to a topic for each shop are gone: no app listened to them.

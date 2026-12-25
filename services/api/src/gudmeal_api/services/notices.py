@@ -13,7 +13,6 @@ import re
 import uuid
 from collections import deque
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -84,24 +83,37 @@ class FcmSender:
     """Firebase Cloud Messaging, addressed by installation ID (Google is retiring registration tokens)."""
 
     INSTALLATION_ID = re.compile(r"[\w-]{22}", re.ASCII)
-    #: Seconds. Google's library waits for as long as Google asks it to (minutes, when it is busy), but the task behind
-    #: a notice has to end within one; what did not get through is tried again later anyway.
+    #: Seconds for one phone. The task behind a notice has to end within a minute; what did not get through is tried
+    #: again later anyway.
     TIME_LIMIT = 20
 
-    def __init__(self) -> None:
-        # Threads of its own: the shared ones check everybody's sign-in, which must not wait when Google's messages do.
-        self._threads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fcm")
-
     async def send(self, message: PushMessage, installation_ids: Sequence[str]) -> list[PushResult]:
+        envelopes = [self.envelope(message, address) for address in installation_ids]
+        return list(await asyncio.gather(*(self._send_one(e) for e in envelopes)))
+
+    async def _send_one(self, envelope: Any) -> PushResult:
+        """Each phone by itself, so a slow one does not cost the others their answer, and without a thread: that could
+        not be stopped, and would send the message after we had given up on it."""
+        try:
+            return await asyncio.wait_for(self._ask_google(envelope), self.TIME_LIMIT)
+        except TimeoutError:
+            return PushResult(PushOutcome.BUSY, "timeout")
+        except Exception as error:
+            logger.exception("push failed")
+            return PushResult(PushOutcome.BUSY, type(error).__name__)
+
+    async def _ask_google(self, envelope: Any) -> PushResult:
         from firebase_admin import messaging
 
-        messages = [self.envelope(message, address) for address in installation_ids]
-        sending = asyncio.get_running_loop().run_in_executor(self._threads, messaging.send_each, messages)
-        batch = await asyncio.wait_for(sending, self.TIME_LIMIT)
-        return [
-            PushResult(PushOutcome.SENT) if r.success else self.reason_for(r.exception)
-            for r in batch.responses
-        ]
+        for again in (True, False):
+            [answer] = (await messaging.send_each_async([envelope])).responses
+            if answer.success:
+                break
+            result = self.reason_for(answer.exception)
+            # The connection dropped before Google answered. A job offer is over before the later tries.
+            if not (again and result.outcome is PushOutcome.BUSY and answer.exception.http_response is None):
+                return result
+        return PushResult(PushOutcome.SENT)
 
     @classmethod
     def envelope(cls, message: PushMessage, address: str) -> Any:
@@ -174,7 +186,7 @@ class Notifier:
     ) -> None:
         """`until`: when the news is out of date (a delivery offer); otherwise as long as its kind is worth sending.
         `once`: what the notice is about, for a sender that may run twice (events arrive at least once): a person is
-        told of it a single time."""
+        told of it a single time, also when the first run stopped half-way."""
         now = utcnow()
         note = Notification(
             id=hashlib.sha256(f"{uid}:{once}".encode()).hexdigest()[:32] if once else uuid.uuid4().hex,
@@ -188,15 +200,27 @@ class Notifier:
             push_until=until or now + RULES[kind].lifetime,
         )
         try:
-            await self.repos.notifications.create(note)
+            if not await self._save(note, once):
+                return  # told already
             self.sent.append(note)
             if self.sender is not None and self.tasks is not None and RULES[kind].apps:
                 await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note.id})
-        except Conflict:
-            return  # told already
+            if once:
+                await self.repos.notifications.update(note.id, {"queued_at": utcnow()})
         except Exception:
             logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
         log_event(logger, "notification", uid=uid, title=title)
+
+    async def _save(self, note: Notification, once: str | None) -> bool:
+        """Whether the notice still has to be sent."""
+        try:
+            await self.repos.notifications.create(note)
+            return True
+        except Conflict:
+            # Without `once` the id is new, so it is there because the database repeated the write by itself. With it,
+            # an earlier run saved the notice, and may have stopped before handing it over.
+            saved = await self.repos.notifications.get(note.id) if once else note
+            return saved is not None and saved.queued_at is None
 
     async def notify_restaurant(
         self, restaurant_id: str, title: str, body: str, data: dict[str, str] | None = None

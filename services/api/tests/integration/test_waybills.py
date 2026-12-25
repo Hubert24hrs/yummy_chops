@@ -6,6 +6,7 @@ import json
 import re
 
 from conftest import auth, idem
+from gudmeal_api.services.dispatch import coarse_cell
 
 RIDERS = {f"demo-rider-{n}": f"rider{n}" for n in range(1, 7)}
 SENDER = {
@@ -157,6 +158,8 @@ async def test_door_to_door_waybill_with_riders_hubs_cod_and_ledger(client, cont
     )
     mine = (await client.get("/v1/orders", headers=auth("customer"))).json()
     assert [o["id"] for o in mine] == [order["id"]]  # rider jobs are internal
+    [offer] = await container.repos.assignments.find(where=[("order_id", "==", leg_id)])
+    assert offer.pickup == coarse_cell(leg.restaurant_location) != leg.restaurant_location  # someone's home
 
     rider = await accept_leg(client, container, leg_id)
     rider_view = (await client.get(f"/v1/orders/{leg_id}", headers=auth(rider))).json()

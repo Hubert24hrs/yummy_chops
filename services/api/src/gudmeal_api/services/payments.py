@@ -1306,7 +1306,7 @@ class PaymentService:
         proportion to what they still have paid in; approval is decided on the whole amount."""
         approved = auto_approve or (0 < amount_kobo <= self.refund_auto_approve_limit)
         if payment_id is None:
-            parts = await self._split_refund(order_id, amount_kobo)
+            parts = await self._split_refund(order_id, amount_kobo, idempotency_key)
             if parts:
                 views = [
                     await self._create_refund(
@@ -1340,7 +1340,9 @@ class PaymentService:
             payment_id=payment_id,
         )
 
-    async def _split_refund(self, order_id: str, amount_kobo: int) -> dict[str, int] | None:
+    async def _split_refund(self, order_id: str, amount_kobo: int, key: str) -> dict[str, int] | None:
+        """What each payer gets back. Events arrive at least once, so a refund may be asked for again: the parts on
+        record under this key stay as they are, and only what is still missing is divided over the others."""
         async with self.db.session() as s:
             shares = list(
                 (
@@ -1357,6 +1359,18 @@ class PaymentService:
             )
             if not shares:
                 return None
+            part_of = {f"{key}:{p.id}": p.id for p in shares}
+            recorded = {
+                part_of[row.idempotency_key]: row.amount_kobo
+                for row in await s.execute(
+                    select(RefundRecord.idempotency_key, RefundRecord.amount_kobo).where(
+                        RefundRecord.idempotency_key.in_(list(part_of))
+                    )
+                )
+            }
+            missing = amount_kobo - sum(recorded.values())
+            if recorded and missing <= 0:
+                return recorded
             open_rows = (
                 await s.execute(
                     select(RefundRecord.payment_id, func.coalesce(func.sum(RefundRecord.amount_kobo), 0))
@@ -1368,12 +1382,16 @@ class PaymentService:
                 )
             ).all()
         pending = {pid: int(total or 0) for pid, total in open_rows}
-        left = {p.id: max(0, p.amount_kobo - p.refunded_kobo - pending.get(p.id, 0)) for p in shares}
-        if amount_kobo <= 0 or amount_kobo > sum(left.values()):
+        left = {
+            p.id: max(0, p.amount_kobo - p.refunded_kobo - pending.get(p.id, 0))
+            for p in shares
+            if p.id not in recorded
+        }
+        if missing <= 0 or missing > sum(left.values()):
             raise ValidationFailed(
                 "Refund exceeds the refundable amount", details={"refundable_kobo": sum(left.values())}
             )
-        return allocate({pid: v for pid, v in left.items() if v > 0}, amount_kobo)
+        return recorded | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
 
     async def _create_refund(
         self,
@@ -1863,22 +1881,21 @@ class PaymentService:
             ).scalars()
             return [payment_view(r) for r in rows]
 
-    async def refund_was_started(self, order_id: str, key: str) -> bool:
-        """Whether the refund an order's status change asked for is on record (used by the sweep). An order can
-        have others: one that was rejected, one made earlier, a payment made twice."""
+    async def refund_on_record(self, order_id: str, key: str) -> int:
+        """How much of the refund an order's status change asked for is on record (used by the sweep): on a split bill
+        it can have stopped after some of the payers. An order can have others: one that was rejected, one made
+        earlier, a payment made twice."""
         name = f"order:{order_id}:refund:{key}"
         async with self.db.session() as s:
-            found = await s.scalar(
-                select(RefundRecord.id)
-                .where(
+            total = await s.scalar(
+                select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
                     or_(
                         RefundRecord.idempotency_key == name,
                         RefundRecord.idempotency_key.startswith(f"{name}:", autoescape=True),  # per share
                     )
                 )
-                .limit(1)
             )
-            return found is not None
+            return int(total or 0)
 
     async def orders_paid_twice(self, since: datetime, before: datetime) -> list[str]:
         """Orders holding more than one whole payment, the last one made in this time (used by the sweep).

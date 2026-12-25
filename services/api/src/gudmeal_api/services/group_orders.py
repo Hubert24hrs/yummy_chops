@@ -745,6 +745,7 @@ class GroupOrderService:
                 f"The {g.restaurant_name} group order was cancelled. {note}",
                 {"group_order_id": g.id},
                 kind=Notice.GROUP_ORDER,
+                once=f"cancelled:{order.id}:{share.uid}",  # whoever pays for others hears about each share
             )
 
     async def on_refund_pending(self, payload: dict[str, Any]) -> None:
@@ -755,7 +756,7 @@ class GroupOrderService:
         if meta.get("refund_stage") != "before_completion":
             return  # they have had their food
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None or not order.group_order_id:
+        if order is None or not order.group_order_id or order.delivered_at:
             return
         g = await self.repos.group_orders.get(order.group_order_id)
         if g is None or g.order_id != order.id:
