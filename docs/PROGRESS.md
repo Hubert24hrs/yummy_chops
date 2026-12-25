@@ -1,4 +1,4 @@
-# Yummy Chops — status report (2026-11-21)
+# Yummy Chops — status report (2026-12-25)
 
 **Bottom line:** the core marketplace, payments/ledger, dispatch, AI agents, three web apps and two Flutter
 apps are implemented and tested locally. On 2026-11-15 the owner chose a multi-service direction (see
@@ -25,11 +25,34 @@ secure payment page, share a location and track orders ([ADR-0017](adr/0017-assi
 Switching it on needs the owner's Meta WhatsApp Business account, number and keys, and approval of Meta's
 messaging charges. **Google Maps Platform** is integrated ([ADR-0014](adr/0014-google-maps-platform.md), setup and costs in
 [GOOGLE_MAPS.md](GOOGLE_MAPS.md)): address search with exact pins, road-distance delivery fees, private live
-rider tracking, nearby maps, kitchen pins, an operations map and Yummy "near me" answers. It runs on clearly
-labelled estimates until the owner adds a key. **Only the websites, the domain and the email are live** (since
-2026-11-20: Vercel at yummy247.com, mail at Zoho; the API and Yummy are not deployed yet), and the product is
-**not production-ready**: cloud resources, real payment
-test-mode, a Gemini key and the items in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) are still required.
+rider tracking, nearby maps, kitchen pins, an operations map and Yummy "near me" answers. **An online test server runs
+since 2026-11-25** (API and Yummy on Google Cloud, Paystack test mode, Yummy on Gemini, real sign-in) behind the three
+yummy247.com websites and the tester apps, with invented shops. **It is not open to the public yet**: what is missing is
+in [PLAY_STORE.md](PLAY_STORE.md) and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).
+
+## Platform audit (24–25 December 2026)
+
+The whole platform was read, tested and corrected: server, Yummy, three websites, two apps, release scripts and
+documents. What changed for people:
+
+- **Orders and money**: orders for later reach the shop in time; a refund the bank refuses is followed up instead of
+  being shown as paid; riders withdraw only to a bank account they saved and the bank confirmed; shop statements cover
+  finished days only; no pay on delivery above what a rider may carry.
+- **Riders**: an Emergency button that alarms the whole team with the rider's position; one trip no longer waits for a
+  late shop; clear reasons when a step is refused; the app now asks for permission to show its "You're online" notice,
+  which Android 13 and later hide without it (still to be confirmed on a phone).
+- **Customers**: allergies saved in the profile are respected by Yummy and warned about at checkout; a forgotten
+  password can be reset; package and group deliveries go to the exact address with a phone number to call; an answer
+  from Yummy can be reported.
+- **The team**: three switches that really open and close a service (pay on delivery, wallet top-ups, pharmacies;
+  [ADR-0036](adr/0036-switches-and-audit-rules.md)); every price, promo codes and each shop's commission can be changed
+  in the Command Centre; everyone sees only the pages of their role.
+- **Nothing invented on a real server**: production starts without demo shops, routes, phone numbers or delivery
+  promises, and the first day was rehearsed from an empty database. The policy pages stay hidden until the company's
+  facts and the lawyer's approval are in `apps/web/src/lib/legal.ts`.
+
+Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
+audit".
 
 ## What has been built
 
@@ -195,6 +218,7 @@ test-mode, a Gemini key and the items in [PRODUCTION_READINESS.md](PRODUCTION_RE
 
 | Suite | Result |
 |---|---|
+| **Platform audit (2026-12-25)** | **1,784 automated tests pass**: server 941 (3 more need PostgreSQL and run in CI), Yummy 166, customer website 230, shop dashboard 21, Command Centre 34, shared client 19, customer app 189, rider app 77, shared app code 90, release scripts 17; analyzers, type checks and the production builds of the three websites clean. **End to end against the running stack: 341 checks over 30 journeys, 0 failed**, with the money books balanced (`services/api/scripts/e2e_local.py`; new journeys: promo codes, switches that open and close a service, a rider's emergency). The main screens of the three websites and both apps were walked through in the browser, and both Android apps build (Android 16 target, 16 KB pages). Not tried yet: the new versions on a real phone | |
 | **Where should we deliver? (2026-11-22, owner: "login using GPS/use my address/google map")** | Right after signing in, a customer with no saved address chooses how to set it: **Use my current location** (the phone's GPS, once), **Type my address** (search) or **Choose on the map** (drag the pin on Google Maps; shown when the build has a Maps key). It is saved as Home and its neighbourhood becomes the delivery area; "Not now" skips it. App: `features/location/delivery_location.dart`, the address picker opens on GPS or on the map. Website: `/where-to-deliver` after sign-in, and the map's home pin can be dragged when there is a browser key. Google sign-in switched on for the online test server (`yummy-chops-dev`) with the tester apps' SHA-1. Checked: customer app 76 tests (7 new, one a full sign-in), website 72 (4 new), analyzers and type checks clean, website production build. |
 | **Six services (2026-11-21, [ADR-0025](adr/0025-six-services.md))**: the owner asked for Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff and Package Delivery, with everything that goes with them and nothing built twice | Pharmacy, groceries and market shopping came back from commit 1f45da5 (merged onto today's code, not rewritten) under the owner's names: 10 invented demo shops, products by the aisle, the over-the-counter rule, the partner product form, Yummy's words and the journeys. Food is shown as **Order Food**, Supplements & Skin Care as **Beauty & Skin Care** (beauty products again; supplements are in the pharmacies' Vitamins aisle). Home on the app and the website: six bubbles, two rows of three, in the owner's order; one shop of each new kind among the picks. The website's foodstuff page is /foodstuff. "Add your business" (website and app) asks the kind of business; a pharmacy must give its PCN premises licence; the Command Centre shows the kind on each application. Checked: API **686 passed**; agents 57; website **68** (16 files); shared client 11; Flutter shared code 52, customer app **69**, rider app 14; analyzers, lint and type checks clean (website, partner, Command Centre); the running stack passed **243 of 243** journey checks (pharmacy, supermarket and market-shopper orders included). New customer app build for phones (64-bit). Open: the owner's decisions in NEXT_STEPS.md (Plus basket, commission, pharmacy legal review). |
 | **The brand (2026-11-18, [ADR-0022](adr/0022-brand.md)); renamed Yummy Chops (2026-11-19, [ADR-0023](adr/0023-yummy-chops.md))**: the owner's logo, its colours, the name | `scripts/make-brand-assets.py` makes every logo file from `assets/brand/yummychops-logo.webp`: the whole logo is both apps' icons (Android and iOS; the customer app's on white, the rider app's on a white disc on chocolate brown), the sign-in screens of the apps and the websites, and the Android launch screen; cut-outs of the emblem and the name make the website headers and favicons. The tokens, the header gradient, the assistant Yummy and every hard-coded colour use the logo's red, chocolate brown, orange-gold and leaf green; website headings use Nunito. The platform was first called Gud Meal, then Yummy Chops (2026-11-18); on 2026-11-19 the owner renamed it Yummy Chops: the logo's lettering, every name people read, Yummy points, YC- receipt and voucher numbers, the yummy247.com addresses and the demo accounts (@yummychops.test); the same day the assistant Gudy was renamed Yummy and the GitHub repository became `yummy_chops`. |
@@ -223,158 +247,67 @@ test-mode, a Gemini key and the items in [PRODUCTION_READINESS.md](PRODUCTION_RE
 
 ## What has been deployed
 
-Since 2026-11-20 ([DEPLOYMENT.md](DEPLOYMENT.md) sections 5a and 5b):
-
-- **The three websites on Vercel**, on the owner's free Hobby plan, built from GitHub `main`:
-  https://yummy247.com (www redirects to it), https://partner.yummy247.com and https://admin.yummy247.com, over
-  HTTPS. They point at `api.yummy247.com` and `assistant.yummy247.com`, which do not exist yet, so they load
-  but cannot list shops, sign anyone in or take orders.
-- **The domain** `yummy247.com` (Namecheap, BasicDNS): records for Vercel and Zoho, and the parking records removed.
-- **Email**: `customercare@yummy247.com` on Zoho Mail's Forever Free plan. Zoho verified the domain, MX, SPF
-  and DKIM; DMARC is report-only (`p=none`).
-
-No GCP or Firebase project was created or modified, and no paid service was enabled.
+- **The three websites on Vercel** (free Hobby plan), built from GitHub `main`: https://yummy247.com (www redirects to
+  it), https://partner.yummy247.com and https://admin.yummy247.com. They work with the online test server.
+- **The online test server** in the Google Cloud project `yummy-chops-dev` ([DEPLOYMENT.md](DEPLOYMENT.md) section 8):
+  the API and Yummy on Cloud Run, Cloud SQL, Firestore, real Firebase sign-in, Paystack test mode, Gemini on Vertex AI,
+  Google Maps. Invented shops run by a job every minute. Tester apps: https://yummy-chops-dev.web.app.
+- **The domain** `yummy247.com` (Namecheap) and **email** `customercare@yummy247.com` (Zoho Mail, Forever Free).
 
 ## What has not been deployed
 
-The API, Yummy, Firebase rules and indexes; Cloud SQL, Pub/Sub, Tasks, Scheduler, Secret Manager, Artifact
-Registry; mobile store builds.
-
-## Firebase configuration status
-
-Rules, indexes and emulator config are in `firebase/`. The `.firebaserc` aliases point to
-`yummy-chops-dev|staging|prod`, which do not exist yet. Apps run against the Auth emulator with demo config.
-
-## GCP configuration status
-
-Not configured. `infra/scripts/bootstrap-gcp.sh` creates everything per environment (Cloud SQL only with an
-explicit flag and confirmation). Region default: `europe-west1`.
-
-## LangGraph agent status
-
-Implemented and tested with a scripted model and the real API. Without `GOOGLE_API_KEY` the service runs in a
-safe degraded mode (keyword routing + “try the app” reply). The Gemini model id is not pinned because the official
-models page could not be fetched; pin a stable Flash id per ADR-0011.
+- A production project: it does not exist yet (paid; the owner approves the cost first).
+- The apps in Google Play and the App Store ([PLAY_STORE.md](PLAY_STORE.md)).
+- Yummy on WhatsApp (built, switched off: it needs a Meta business account).
 
 ## Payment integration status
 
-Paystack and Flutterwave adapters are implemented to their documented contracts and tested with mocked HTTP;
-the full pipeline is exercised with the local sandbox provider. **No real provider call has been made** (no keys).
-The Yummy Chops wallet, pay on delivery and vendor cash on delivery run inside Yummy Chops' ledger; gateway failover
-is tested with a simulated outage. Seller payouts, rider hand-ins and carrier payouts are recorded manually by finance.
+Paystack works in test mode on the online test server: checkouts, payment checks and signed webhooks. Still to see: a
+webhook confirming a payment made on that server. Flutterwave is built as the backup and tested without a real account.
+The wallet, pay on delivery and cash on delivery for sellers run in Yummy Chops' own ledger. Withdrawals of riders and
+sellers, cash hand-ins and carrier payments are recorded by finance by hand.
 
 ## Security status
 
-Implemented: token verification, RBAC, data isolation, deny-by-default rules, webhook signatures, idempotency,
-append-only ledger/audit, rate limits, AI guardrails, WhatsApp webhook signatures, customer-only channel
-tokens, service-account identity between the agents service and the API, App Check tokens from the websites
-(reCAPTCHA Enterprise, once a site key is set). Outstanding: App Check in the mobile apps (blocks production),
-App Check enforcement, penetration test,
-dependency scanning, distributed rate limiting, NDPA documentation.
+Implemented: token verification, roles, data isolation, deny-by-default rules, webhook signatures, idempotency,
+append-only ledger and audit log, rate limits, AI guardrails, App Check tokens from the websites once a site key is set.
+Outstanding: App Check in the phone apps (blocks production), an outside security test, distributed rate limiting,
+data protection documents.
 
 ## Outstanding issues
 
-1. Emulator-based tests run only in CI (this machine has no Java); they pass there.
-2. Real payments (Paystack test mode) and real Gemini calls are unverified.
-3. Restaurant artwork uses branded placeholders until restaurants upload photos; no live map yet.
-4. Order tracking polls the API every 5 s (Firestore listeners are the production upgrade).
+1. **App Check blocks production for the phone apps**: the production API refuses apps that do not prove they are
+   genuine, and the apps do not send the proof yet (`firebase_app_check` with Play Integrity and App Attest).
+2. **No notifications on phones**: the server sends about 30 kinds of messages, but the apps do not register for them,
+   so a rider learns of a job only with the app open.
+3. The apps were tried on the owner's phone (the tester apps), not yet on several phones, cheap and old ones included.
+4. Shops without photos show drawings. Order tracking asks the server every few seconds.
 5. Rate limiting is per Cloud Run instance; refunds via Flutterwave need the transaction id.
-6. The rider Flutter app is covered by widget/unit tests and the analyzer only; it has not been run on a device
-   or emulator (it has no web build, and its GPS flows need a phone).
-7. Yummy without a Gemini key runs in offline mode: a fixed set of intents, full replies in English and Pidgin
-   only (Igbo, Yoruba and Hausa get a greeting, then English). Natural conversation in all five languages needs
-   the key.
-8. Until the Google Maps server key is added, address search only finds neighbourhoods (their centres, about 1 km
-   accuracy) and every distance, fee and time is a labelled straight-line estimate. "Use my current location"
-   already keeps the device's exact position. The package-delivery form still uses neighbourhood pickers (the
-   address picker is in checkout and saved addresses).
-9. Yummy on WhatsApp is built but **switched off**: it needs the Meta WhatsApp Business account, number and
-   keys, and the owner's approval of Meta's messaging charges. Limits for now:
-   - Yummy Chops only replies to messages. Proactive updates (order status, Plus reminders) need
-     Meta-approved templates.
-   - Voice notes, photos and WhatsApp Flows are not supported.
-   - A shared location is matched to the nearer of Lagos and Enugu; the API still checks the delivery
-     zone.
-10. Support WhatsApp and phone numbers do not exist yet. The websites and apps show them as "coming soon", and
-    Yummy and the WhatsApp messages leave them out. The email `customercare@yummy247.com` is real, and it is shown
-    and offered everywhere since 2026-11-21. Set `SUPPORT_WHATSAPP` and `SUPPORT_PHONE` when the numbers exist.
-    Test APKs built before 2026-11-21 still show all three as "coming soon" until they are rebuilt.
-11. Store artwork is generated (gradient + illustration) until partners upload photos; field names still say
-    `restaurant_*` for all merchants (rename deferred, see ADR-0012).
-12. The wallet is closed-loop stored value with product-default limits (top-up ₦500–₦100,000, balance ≤ ₦300,000);
-    it needs a **legal/CBN review** before launch (ADR-0013).
-13. Refused or failed cash deliveries: support can cancel the order and switch pay on delivery off for the
-    customer, but compensating the merchant/rider is a manual finance step, and return trips for refused COD
-    packages are not automated.
-14. Seller payouts and rider cash hand-ins are recorded by finance by hand (no automated bank transfers yet).
-15. Local dev uses a new SQLite file (`gudmeal_local_v3.db`; phase 4 changed a payment constraint) because
-    local dev creates tables directly; older `gudmeal_local*.db` files were left untouched.
-16. The interstate waybill runs on a **sample network**: Yummy Chops hubs in Lagos (Ikeja, Lekki) and Enugu,
-    partner terminals in Abuja and Port Harcourt, three sample carriers and sample prices. Real carriers, hub
-    addresses, hours and rates are needed ([ADR-0015](adr/0015-interstate-waybill.md)).
-17. Carrier payouts are recorded by finance by hand. There is no carrier portal or manifest exchange; a trip is
-    a free-text reference.
-18. Waybill exceptions are manual support processes: failed door deliveries, unclaimed packages, returns,
-    refused cash-on-delivery packages, and lost or damaged packages. The declared value is recorded but not
-    insured.
-19. Hub agents can scan at any hub; there is no per-hub staff assignment yet.
-20. Growth settings are **product defaults** for the owner to confirm: the Plus price and benefits, points
-    rates, referral amounts and caps, and group limits. Accounting simplifications:
-    - Plus fees are recognised when paid, not spread over the 30 days.
-    - Outstanding points are reported, not booked.
-21. Plus auto-renews from the wallet only. Card members renew by hand after a reminder; stored card
-    authorisations are not used.
-22. Referral abuse controls are basic: once per account, before the first paid order, a monthly cap and a
-    minimum order.
-23. A split-bill refund that needs finance approval appears as one request per payer, and finance should
-    decide them together. Group orders use the host's address, voucher and Plus benefits. Members follow
-    the order inside the group, not in their own order list.
-24. **App Check blocks production for the mobile apps.** The production API enforces App Check, and the
-    customer and rider apps do not send App Check tokens yet (they need `firebase_app_check` with Play
-    Integrity and App Attest). The websites send tokens, but only once a reCAPTCHA Enterprise site key is set,
-    and that has not been tried with a real key yet.
-25. The website images are built and smoke-tested in CI only: this machine has no Docker. The standalone
-    server was checked locally for the Command Centre (page, static files, security headers).
+6. Yummy on WhatsApp is **switched off**. It only answers messages (order updates need templates approved by Meta), and
+   voice notes and photos are not supported.
+7. No phone or WhatsApp number for customer care yet: shown as "coming soon" until `SUPPORT_PHONE` and
+   `SUPPORT_WHATSAPP` are set. The email address is set up; its first test message is still to be sent.
+8. The wallet is stored value (balance up to ₦300,000) and needs a **legal and Central Bank review**
+   ([ADR-0013](adr/0013-wallet-and-cash.md)). Top-ups start closed on a real server.
+9. Refused cash deliveries: support can cancel the order and switch pay on delivery off for the customer; paying the
+   shop and the rider for their work is a step finance takes by hand.
+10. Paystack's own fees are not booked in the ledger.
+11. The interstate waybill runs on a sample network and shows "coming soon" on any real server until real hubs and
+    carriers are entered ([ADR-0015](adr/0015-interstate-waybill.md)). Its exceptions (failed deliveries, unclaimed or
+    damaged packages, returns) are handled by people, and hub agents can scan at any hub.
+12. Plus renews from the wallet only; card members renew by hand after a reminder. Plus fees count as income when paid.
+    Points are reported, not booked.
+13. A refund of a split bill appears as one request per payer; finance should decide them together.
+14. Staff roles, delivery areas, hubs and carriers are set by script or in settings, not on a page of their own; closing
+    a rider's or a shop's account is done by hand.
+15. This machine has no Docker and no Android emulator: images are built in CI, and the apps are checked by tests, in
+    the browser and on the owner's phone.
 
 ## Required user actions
 
-1. Create `yummy-chops-dev|staging|prod` GCP projects, add Firebase, enable billing and budgets. In each
-   Firebase project, register one Web app for the three websites, create a reCAPTCHA Enterprise key for App
-   Check, and add the website domains to Authentication's authorized domains. Then fill in the GitHub
-   Environment variables (`FIREBASE_API_KEY`, `FIREBASE_APP_ID`, `APP_CHECK_SITE_KEY`; see
-   [DEPLOYMENT.md](DEPLOYMENT.md) sections 3 and 5).
-2. Provide Paystack **test** keys (and Flutterwave if wanted) for sandbox verification.
-3. Provide a Gemini API key (turns Yummy's offline mode into the full multilingual assistant); choose and pin a
-   stable Flash model.
-4. Install Java 21 locally if you want to run emulator rules tests (`winget install EclipseAdoptium.Temurin.21.JDK`).
-5. Legal: NDPA review, privacy policy/terms, fund-holding (collect-then-settle) review with Paystack and counsel.
-6. Apple/Google developer accounts and signing keys for store releases.
-7. Google Maps Platform: enable Places API (New), Geocoding and Routes, create a **server key** in Secret
-   Manager, set quotas and a budget, and approve billing (see [GOOGLE_MAPS.md](GOOGLE_MAPS.md); within the free
-   monthly allowances at launch volumes). Optional restricted app and browser keys for map tiles. Legal review
-   of Google's caching terms.
-8. Yummy on WhatsApp ([DEPLOYMENT.md](DEPLOYMENT.md) section 4a). **Deferred by the owner on 2026-11-16, to do
-   later, after the first deployment** (the webhook needs a deployed API):
-   - Meta Business verification and a WhatsApp Business number with an approved display name
-   - a permanent system-user token, the app secret and a verify token
-   - approval of Meta's messaging charges, and Meta-approved templates for order updates
-   - a privacy notice that covers WhatsApp
-9. Real support contacts (WhatsApp and phone; the email `customercare@yummy247.com` exists since 2026-11-20) and
-   real partner restaurants and beauty shops for both cities.
-10. Legal/CBN review of the Yummy Chops wallet (closed-loop stored value, limits, KYC, who holds the funds) and
-    confirmation of the money limits: wallet top-up/balance, pay on delivery ₦25,000, rider cash ₦50,000, COD
-    ₦100,000 and the 1.5% (min ₦100) collection fee.
-11. Real line-haul partners and hubs for the interstate waybill: carrier contracts, hub and terminal
-    addresses and hours, lane prices and departure times, and the carrier share. Also a legal review of the
-    waybill terms: prohibited items, liability limits and ID checks at collection.
-12. Confirm the growth defaults:
-    - Yummy Chops Plus: ₦1,500 per 30 days, free delivery from ₦3,000, 50% off service fees, 2x points
-    - Yummy points: 1 point per ₦100; 500 points = ₦500
-    - Referrals: ₦1,000 for each side, 10 rewards a month
-    - Group orders: 10 people, 3 hours to order, 30 minutes to pay
-
-    Also get a legal review of the subscription terms (auto-renewal consent, cancellation, no partial
-    refunds) and of the points and referral terms.
+The list in the right order is in [PLAY_STORE.md](PLAY_STORE.md) (business, software, Google Play) and
+[NEXT_STEPS.md](NEXT_STEPS.md). The facts only the owner knows (company, policies, prices, licences, shops, riders, team)
+are collected in a private sheet, never in this public repository.
 
 ## Estimated monthly infrastructure cost
 
@@ -383,14 +316,9 @@ $0–80 dev, including the three websites — excluding payment fees and SMS. De
 
 ## Recommended next steps
 
-1. Bootstrap `yummy-chops-dev`, deploy via the manual workflow, and run the Paystack test-mode flow end-to-end.
-2. Add a Gemini key, pin the model, run `pytest -m live_gemini` and build an evaluation set for Yummy in all five
-   languages (Pidgin, Igbo, Yoruba and Hausa reviewed by native speakers).
-3. Switch on Yummy on WhatsApp once the Meta account is ready ([DEPLOYMENT.md](DEPLOYMENT.md) section 4a; deferred
-   by the owner on 2026-11-16), then add Meta-approved templates for order updates. Also replace the sample waybill
-   network with real carriers and hubs, and confirm the growth defaults.
-4. Switch customer tracking to Firestore listeners and add Google Maps (address search, pins, live map).
-5. Partner photo uploads (Storage rules already allow it), partner staff management, shop wording for beauty
-   partners in the dashboard.
-6. Monitoring dashboards/alerts, load test, security review, then closed betas in Lekki/VI and Independence
-   Layout (Enugu).
+1. App Check and notifications in both apps, tried on the online test server and the owner's phone.
+2. The owner's facts: company, policy rules, prices, licences; Paystack activation.
+3. A production project with an empty database, backups and alerts, then the first real shops and riders.
+4. Google Play internal testing, a round on several phones, then the review ([PLAY_STORE.md](PLAY_STORE.md)).
+5. An evaluation set for Yummy in all five languages (Pidgin, Igbo, Yoruba and Hausa reviewed by native speakers).
+6. A small pilot in one area, a load test, then more areas.

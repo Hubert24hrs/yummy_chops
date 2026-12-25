@@ -38,7 +38,8 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   key
 - ⬜ Mobile apps: add Firebase App Check (Play Integrity, App Attest). Without it they cannot use the production
   API
-- ⬜ External penetration test / OWASP ASVS L2 review; dependency scanning (Dependabot) and SAST in CI
+- ✅ Audit of the whole platform on 24–25 Dec 2026, with tests for what was corrected ([PROGRESS.md](PROGRESS.md))
+- ⬜ External penetration test / OWASP ASVS L2 review; SAST in CI (Dependabot alerts are on)
 - ⬜ Distributed rate limiting (current limiter is per instance)
 
 ## AI
@@ -55,11 +56,13 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   dashboard (order board incl. reject/refund and pickup handover, menu editor, hours, insights, pause) and admin
   finance verified manually in a browser against the local stack; partner and command centre layouts checked at
   phone, tablet and desktop widths
-- ✅ Flutter customer & rider apps: analyze clean, widget/unit tests; customer web build verified against the API
-  (the rider app has not been run on a device yet)
+- ✅ Flutter customer & rider apps: analyze clean, widget/unit tests; browser builds of both verified against the API;
+  the tester apps run on the owner's phone
+- ✅ Every answer Yummy writes can be reported in the app and on the website (Google Play asks this of apps with AI answers)
 - 👤 Firebase app registration (`flutterfire configure` or dart-defines), Android signing keystore, iOS signing
-- ⬜ Real food photography (restaurant uploads), Google Maps live map on tracking screens, push notification
-  handling in the apps, offline caching in the apps
+- ⬜ **Notifications in both apps** (new job, rider at the door, refund): the server sends them, the apps do not register
+  yet, so riders only learn of a job with the app open. Do this before opening
+- ⬜ Real food photography (restaurant uploads), offline caching in the apps
 - ⬜ Accessibility audit (screen readers, contrast in dark mode) and device testing on low-end Android
 
 ## Maps
@@ -80,7 +83,10 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   project `yummy-chops-dev` ([DEPLOYMENT.md](DEPLOYMENT.md) section 8); there is no production project yet
 - 👤 Production GCP project, billing, budgets; run bootstrap; add secrets; first deploy (the test project was set up
   on 25 Nov 2026)
-- ⬜ Monitoring dashboards & alerts (5xx rate, webhook failures, stuck orders, outbox backlog, AI cost/day)
+- ✅ The first day rehearsed from an empty database: a real shop from application to first delivered order
+  (`tests/integration/test_empty_start.py`; [DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production")
+- ⬜ Monitoring dashboards & alerts (5xx rate, webhook failures, stuck orders, outbox backlog, AI cost/day), and an alert
+  that wakes someone for the log line `rider emergency` (level CRITICAL)
 - ⬜ Backup restore drill; incident runbooks; on-call rota
 - 👤 NDPA: privacy notice (including what Meta processes for WhatsApp chats), DPIA, DPO, data-processing agreements, cookie policy; legal review of terms
 
@@ -93,7 +99,8 @@ this order:
    tax ID, CAC status report, beneficial owners, settlement bank account). Paystack's merchant terms also require the
    website to show, for every sale: the official business name, what is sold, a return and refund policy, customer
    service contacts, an address, a delivery policy and a data protection policy. Published today: the privacy policy
-   and customercare@yummy247.com. Not written yet: terms of service, the refund and delivery policies, the address.
+   and customercare@yummy247.com. Written but hidden until the owner's facts and a lawyer's approval are in
+   `apps/web/src/lib/legal.ts`: the terms of service and the refund and delivery policies.
 2. 👤 **One test payment in the online tester app**: pay with Paystack's test card, wait a minute on the "Return to
    the Yummy Chops app" page before going back to the app, and note the time. In the server's log the Paystack
    webhook for that reference should answer 200, with no "webhook for unknown reference" warning, before the app's
@@ -104,7 +111,8 @@ this order:
    `yummy-chops-dev`: its shops are invented and run by a job every minute.
 4. ⬜ **App Check in the phone apps** (Play Integrity): production enforces it and the apps send none today.
 5. 👤 **Real shops and riders** (the pilot), with real menus, prices and bank accounts.
-6. 👤 **Legal and money rules:** terms, refunds, the wallet (CBN), NDPA items, Paystack's settlement and refund terms;
+6. 👤 **Legal and money rules:** terms, refunds, the wallet (CBN), NDPA items, Paystack's settlement and refund terms; the
+   courier licence (NIPOST) and the states' rules for delivery bikes; the PCN licence before pharmacies open;
    Vercel Pro (Hobby is non-commercial only) and two-step sign-in on every account.
 7. Then the owner puts the live secret key (`sk_live_...`) into the production project's Secret Manager
    (`paystack-secret-key`) themselves, never through a chat; sets the webhook to

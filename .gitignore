@@ -21,6 +21,9 @@ google-services.json
 GoogleService-Info.plist
 firebase_options_*.dart.local
 
+# The owner's sheet with the company's, shops', riders' and staff's real details: private, never in this public repository
+owner-data/
+
 # OS / editors
 .DS_Store
 Thumbs.db

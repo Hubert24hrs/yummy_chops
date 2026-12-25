@@ -77,6 +77,7 @@ GitHub Environment settings (per environment):
 | Variable | `APP_CHECK_SITE_KEY` | reCAPTCHA Enterprise site key for the websites; **required for production** |
 | Variable | `MAPS_BROWSER_KEY` | optional Maps JavaScript key, restricted to the website domains |
 | Variable | `API_URL`, `AGENTS_URL`, `WEB_URL`, `PARTNER_URL`, `ADMIN_URL` | optional custom domains (default: the run.app URLs) |
+| Variable | `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_HOURS` | how customers reach the team; an empty number shows as "coming soon" |
 | Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT` | Workload Identity Federation (no JSON keys) |
 
 The deploy job builds five images with Cloud Build (API, agents and the three websites), runs
@@ -90,6 +91,36 @@ Pub/Sub push subscription to `/internal/events` (with dead-letter topic) and Clo
 `relay-outbox`, `reconcile-payments`, `sweep` and `renew-plus` (daily, Yummy Chops Plus wallet renewals). Then set the Paystack webhook URL to
 `https://<api-url>/v1/webhooks/paystack` and (optionally) restrict by Paystack's source IPs via
 `PAYSTACK_WEBHOOK_IP_ALLOWLIST`.
+
+### The first day of production: an empty database
+
+Production starts without the demo data (`SEED_DEMO_DATA` is refused there), so everything customers see is real. What
+is there from the start: the delivery areas of Lagos and Enugu, the default prices and rewards, and package delivery.
+Interstate waybills stay "coming soon" until real hubs and carriers are entered. `tests/integration/test_empty_start.py`
+rehearses the first shop, the first rider, the first order and the first payout on an empty database.
+
+1. **The first administrator.** The owner signs up at https://yummy247.com with "Continue with Google" (or with an email
+   and password, then "Forgot password?" once, which proves the address), then runs, signed in to gcloud:
+
+   ```bash
+   services/api/.venv/Scripts/python services/api/scripts/staff_roles.py <project> <the owner's email> super_admin
+   ```
+
+   Other team members get their role the same way (`support_agent`, `finance_manager`, `operations_manager`,
+   `marketing_manager`, `hub_agent`; `none` takes it away): the Command Centre has no page for this yet.
+2. **Prices and rewards:** check them in the Command Centre → Config and Growth, and publish the owner's numbers.
+3. **Shops** apply at https://yummy247.com/partner-with-us; the team approves them (Applications), and each shop enters
+   its menu in the partner dashboard, by hand or from the spreadsheet template (ADR-0034), then opens for orders.
+4. **Riders** sign up in the rider app, complete the KYC, and are approved under Rider KYC (ADR-0027). They add the bank
+   account their withdrawals go to under Earnings.
+5. **Support contacts:** the variables `SUPPORT_PHONE`, `SUPPORT_WHATSAPP` and `SUPPORT_HOURS` (section 3), then deploy;
+   until then the phone and WhatsApp show as "coming soon".
+6. **Policies:** `apps/web/src/lib/legal.ts` holds what only the owner can give or decide. The terms, refund and delivery
+   pages show their full text once every point is filled in and approved.
+7. **Hubs and carriers** for interstate waybills: `PUT /v1/admin/config/logistics` (no page for this yet).
+8. **What waits for a licence:** pharmacies and wallet top-ups start closed ([ADR-0036](adr/0036-switches-and-audit-rules.md)).
+   Open each in the Command Centre → Config once the owner has the Pharmacy Council's licence, or the lawyer's answer on
+   the Central Bank's rules.
 
 ## 4a. Yummy on WhatsApp (optional; paid Meta service)
 
@@ -245,12 +276,18 @@ consoles: copy them from there again if anything is re-created.
 
 ## 6. Mobile releases
 
+Everything Google Play needs, in order, with the answers for its forms: [PLAY_STORE.md](PLAY_STORE.md).
+
 ```bash
 flutter build appbundle --release --dart-define=API_URL=https://<api> --dart-define=AGENTS_URL=https://<agents> --dart-define=USE_FIREBASE_EMULATORS=false --dart-define=FIREBASE_API_KEY=<key> --dart-define=FIREBASE_APP_ID=<id> --dart-define=FIREBASE_PROJECT_ID=<project> --dart-define=FIREBASE_SENDER_ID=<sender>
 ```
 
-For the online test server, `node scripts/build-play-bundle.mjs --build-number N` builds both signed bundles into
-`mobile/dist/play` (every Play upload needs a higher N). Each app's upload key lives outside the repository in
+`node scripts/build-play-bundle.mjs --server production --build-number N` builds both signed bundles for customers into
+`mobile/dist/play` (every Play upload needs a higher N). It reads the git-ignored `.env.production-apps`: the same names
+as `.env.online` (API and Yummy addresses, the Firebase app settings, the Maps Android key), with the production
+project's values. It refuses to build while that server does not answer, still has the invented demo shops
+(`demo_shops` in `/v1/config/public`) or has no real payment provider. `--server test` builds the same bundles for the
+online test server, for Play's internal testing only: their names end in `-TEST-SERVER`. Each app's upload key lives outside the repository in
 `C:/Users/HP/yummy-chops-play-keys` (`<app>-upload.jks` and `<app>-key.properties`; keep a backup), and Gradle reads it
 through the `UPLOAD_KEY_PROPERTIES` environment variable, so the tester APKs keep the debug signature. Play App Signing
 re-signs the apps: after the first upload, add Play's app-signing SHA-1 (Play Console → Test and release → App
@@ -271,8 +308,11 @@ forward-only in production; ship a new migration to revert schema changes.
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
 sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov 2026** (the steps below were done
 then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
-`gudmeal-agents-…`). Redeployed on 23 Dec 2026 at `cf03749` (account deletion, ADR-0035: the websites already offered
-it, and the server answered 405). Testers' apps: https://yummy-chops-dev.web.app.
+`gudmeal-agents-…`). Last redeployed on 23 Dec 2026 at `9668f8d`. Testers' apps: https://yummy-chops-dev.web.app.
+
+**The order of a release**: open a pull request first (CI runs the database migrations and the PostgreSQL tests only
+for pull requests and `main`); then the migration, the API and Yummy; then merge to `main`, which publishes the
+websites; then the testers' apps. A website or app that is newer than the server offers things the server refuses.
 
 **Redeploying after a code change** (no new settings): build the images from committed code only, so no local `.env`
 is uploaded, then swap the image, which keeps every setting and secret (`deploy.sh` would replace them all):

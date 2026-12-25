@@ -24,7 +24,7 @@
 | Customer ↔ customer | API ownership checks (others get 404); clients cannot read Firestore at all |
 | Restaurant ↔ restaurant | `restaurant_roles` claim must contain the order's `restaurant_id`; a shop sees the delivery area, never the customer's address, phone or live pin |
 | Rider ↔ rider | `order.rider_id == uid`; the live map and drop-off pin are for the order's customer, its rider and staff only |
-| Staff | permission-based; every privileged mutation writes an `audit_events` row |
+| Staff | permission-based; every privileged mutation writes an `audit_events` row. The Command Centre's menu shows each person the pages of their own role (the API checks every call whatever the menu shows). Marketing picks a shop for a promo code from a list of names and areas only. A shop's own commission is set by a super administrator |
 | AI threads | thread ownership table checked on every call; memory never shared across users |
 | Group orders | only members can read a group (others get 404); members change only their own items; the host alone locks, checks out, cancels or removes people; joining by code is rate-limited per user and groups expire |
 | Personal vouchers | a reward voucher carries `customer_id`; anyone else's quote reports an unknown code |

@@ -1,7 +1,16 @@
 # Yummy Chops: what to do next so we can start
 
-Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 23 Dec 2026; what live payments
-still need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments".
+Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 25 Dec 2026 after the platform audit.
+**Everything before the apps can be in Google Play, in order: [PLAY_STORE.md](PLAY_STORE.md).** What live payments still
+need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments".
+
+- [ ] **Fill in your sheet** with the facts only you know: company, policy rules, prices, licences, shops, riders, team,
+  Google Play texts. It is on your computer only (`owner-data/yummy-chops-real-information.xlsx`), never in this public
+  repository. Part of it is enough to start: I put in what is there.
+- [ ] **Ask about the licences** before opening, with a lawyer: courier licence (NIPOST), delivery bikes in Lagos and
+  Enugu, data protection (NDPC), the wallet (Central Bank). Pharmacies need a licence of their own for the platform
+  (PCN, Electronic Pharmacy Regulations 2026). The sheet has a line for each, with whom to ask. Pharmacies and wallet
+  top-ups stay closed until you open them in the Command Centre → Configuration.
 
 - [x] **Domain, websites and email (20 Nov).** yummy247.com is yours (Namecheap). The customer website is at
   https://yummy247.com (www goes there too), the partner dashboard at https://partner.yummy247.com and the
@@ -33,8 +42,9 @@ still need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live
   were confirmed by the app asking, and the only webhook that came in was for a payment the server did not know
   (most likely one made from this computer's Paystack test).
   This is the last payment check before live payments.
-- [ ] **Publish terms of service, a refund policy, a delivery policy and the business address.** The help centre
-  still says "Full terms will be published before launch", and Paystack's merchant terms require all of these on
+- [ ] **Publish terms of service, a refund policy, a delivery policy and the business address.** The three pages are
+  written and stay hidden until 15 points are filled in: company name, RC number, address, phone, nine rules only you
+  can decide, the starting date and your approval after a lawyer has read them. Paystack's merchant terms require them on
   the website (the privacy policy and the customer care email are already there).
 - [x] **Google Cloud and Firebase project with billing, and Paystack test keys (25 Nov).** The online test server
   (`yummy-chops-dev`, [DEPLOYMENT.md](DEPLOYMENT.md) section 8) runs the API and Yummy on Cloud Run with Paystack
@@ -52,8 +62,9 @@ still need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live
 - [ ] **Line up a pilot:** 3–5 restaurants and 5 riders in one area, for example Lekki. Simulated on 22 Nov with
   pretend shops, riders and customers: 30 of 30 orders delivered, no server errors and the money balanced
   ([PILOT_SIMULATION.md](PILOT_SIMULATION.md)).
-- [ ] **Confirm the prices set as defaults** (Plus at ₦1,500 for 30 days, fees, points), and arrange the legal
-  reviews (privacy notice, wallet, terms).
+- [ ] **Confirm the prices set as defaults** (Plus at ₦1,500 for 30 days, fees, points). The sheet lists all of them with
+  a calculator, and every one can be changed in the Command Centre → Configuration without a new release. Also arrange
+  the legal reviews (privacy notice, wallet, terms).
 - [ ] **Open Google Play and Apple developer accounts.** Google Play: your organisation account is open; the
   listing waits until you finish changing the apps (11 Dec). Apple: not opened as far as I know. The apps use your
   red chef's-hat icon and the Yummy247 logo (24 Nov, [ADR-0029](adr/0029-new-logo-and-app-icon.md)); the icon
@@ -62,6 +73,7 @@ still need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live
   approval of Meta's message charges.
 - [x] **Plus minimum basket** for supermarkets and market shoppers: **₦3,000**, the same as food (decided 22 Nov).
 - [ ] **Two more things for Pharmacy, Shop & Groceries and Buy Foodstuff** ([ADR-0025](adr/0025-six-services.md)): the
-  commission for these shops (now the platform default), and a legal review of selling over-the-counter medicines
-  and supplements online (NAFDAC registration, no health claims) before real pharmacies join, including how the team
-  checks each pharmacy's PCN premises licence.
+  commission for these shops (now the platform default; it can be set per shop in the Command Centre), and before real
+  pharmacies join: the platform's own PCN licence with a superintendent pharmacist, a contract with each pharmacy and a
+  check of its premises licence, and a legal review of selling supplements (NAFDAC registration, no health claims).
+  Until then Pharmacy shows "coming soon" on a real server.

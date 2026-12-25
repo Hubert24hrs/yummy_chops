@@ -2,7 +2,8 @@
 
 - Interactive docs (local): http://localhost:8000/docs (FastAPI / OpenAPI 3.1). Disabled in production.
 - Machine-readable spec: [`packages/api-client/openapi.json`](../packages/api-client/openapi.json)
-  (regenerate with `uv run python scripts/export_openapi.py ../../packages/api-client/openapi.json` in `services/api`).
+  (regenerate with `.venv/Scripts/python scripts/export_openapi.py ../../packages/api-client/openapi.json` in
+  `services/api`, whenever a route or a field changes).
 - Agents service: http://localhost:8100/docs — `POST /v1/chat`, `POST /v1/chat/{thread_id}/approval`,
   `GET /v1/threads`, `GET /v1/threads/{id}/messages`, `DELETE /v1/threads/{id}`, `GET /v1/admin/metrics`.
   `POST /v1/chat` takes `channel` (`app`, `web`, `partner`, `admin` or `whatsapp`) and, from the
@@ -82,8 +83,9 @@ Parcel quotes accept `cod_amount_kobo`; the breakdown then includes `cod_fee_kob
 
 Parcel orders are ordinary orders with `vertical: "parcel"` and a `parcel` object (pickup/drop-off contacts,
 size, contents); they skip the merchant (`paid → ready_for_pickup`) and are cancellable with a full refund until a
-rider is assigned. `GET /v1/config/public` also returns `cities` and the `support` contacts (`whatsapp`, `phone`,
-`email`, `hours`). A contact that is not set up yet is an empty string, and the apps show it as "coming soon".
+rider is assigned. `GET /v1/config/public` also returns `cities`, `fees_text` (how the fees work now, with the current rates, for the help
+pages and Yummy), `cash_on_delivery.fee_text`, `demo_shops` (the shops are invented: search engines are told to leave them
+out) and the `support` contacts (`whatsapp`, `phone`, `email`, `hours`). A contact that is not set up yet is an empty string, and the apps show it as "coming soon".
 `placeholders` is true while any of the three is missing, for app builds from before 2026-11-21 that read only that
 flag.
 
@@ -161,6 +163,83 @@ Related fields in other responses:
 - `GET /v1/config/public` adds `plus`.
 - Split-bill orders refuse `POST /v1/orders/{id}/checkout` and pay on delivery: each member pays through
   `/group-orders/{id}/pay`.
+
+## Rules since the platform audit (24–25 Dec 2026)
+
+**Orders**
+
+- An order from a shop with `scheduled_for` is paid online when it is placed and waits in `paid`; the shop gets it in
+  time to prepare it (its preparation time and the trip before the chosen time). If the timer is lost,
+  `POST /internal/jobs/sweep` sends it on (`orders_sent_on`). Pay on delivery is not offered for it, nor
+  for a cart above the rider's cash limit.
+- Quotes carry `allergy_warnings`: `[{"item", "allergies"}]`, the dishes in the cart that list, or whose text names, an
+  allergy saved in the customer's profile. It warns and never blocks.
+- A group order that is delivered needs a phone number in its address when it is started (422 without one). A package
+  can't go from an address to the same address (422).
+
+**Refunds**
+
+- Until the provider has paid a refund, the order stays `refund_pending`; the provider's answer (its webhook, or asked by
+  the sweep: `refunds_resumed`) settles it. `GET /v1/admin/overview` counts `failed_refunds`.
+- `POST /v1/admin/refunds/{id}/outcome` `{"made", "note"}` (finance): how a refund the provider never settled turned out,
+  as its dashboard shows it. A failed refund can be sent again from the Refunds page.
+
+**Support**
+
+- `GET /v1/support/tickets` gives a person their own tickets with the answer (`resolution`), and nothing else staff see. Answering, or changing an answer, notifies them.
+- `GET /v1/admin/support/tickets?status=active` lists every ticket still open, whatever its stage.
+- `POST /v1/support/answer-reports` `{"reason": "offensive" | "wrong" | "other", "answer", "question", "channel"}`: a
+  customer reports something Yummy wrote, from the chat itself. It becomes a ticket of the kind `ai_answer` with the
+  answer and the question, first in line when it is offensive.
+
+**Accounts**
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /v1/me/deletion-check` | customer | 204 when the account can be deleted now, else the 409 `DELETE /v1/me` would give. Asked before the chats with Yummy are erased |
+| `POST /v1/me/closure-request` | riders, shops, team | Asks customer care to close an account `DELETE /v1/me` refuses ([ADR-0035](adr/0035-account-deletion-and-privacy-policy.md)). Asking twice makes one ticket |
+
+**Riders**
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /v1/rider/emergency` `{"description", "lat", "lng", "location_age_seconds"}` | rider | The alert goes out at once, with the last known position; its age is counted by the phone |
+| `PUT /v1/rider/emergency/{ticket_id}/location` | the same rider | Where they are now, sent when the phone has it |
+| `GET /v1/admin/emergencies` | support, operations | Alerts still open: every Command Centre page shows them and sounds an alarm |
+| `GET /v1/rider/banks` · `PUT /v1/rider/bank` | rider | The bank account withdrawals are paid into; saving it answers with the name the bank has on the account, and tells the rider so a change they did not make is noticed. `POST /v1/rider/payouts` answers 422 without a saved account |
+
+- A rider sees a job's exact drop-off address and the customer's phone only from accepting it until it is done; an offer
+  shows the area. A rider is never offered their own order. An offline rider with a delivery in hand still sends their
+  position until it is done.
+- The rider's cash limit counts the cash held and the cash still to be collected on the jobs in hand.
+- An order whose shop is ready much later than the rest of its trip becomes an offer of its own.
+
+**Switches** ([ADR-0036](adr/0036-switches-and-audit-rules.md)): `GET /v1/admin/flags` lists `pay_on_delivery`,
+`wallet_topups` and `pharmacies` with their name, state and meaning; `PUT /v1/admin/flags/{key}` `{"enabled"}` opens or
+closes one (404 for any other name). `GET /v1/config/public` gives the states in `features`, and `wallet.topups`. The last
+two start closed on staging and production.
+
+- Pharmacies closed: they are in no list, search or category, `GET /v1/services` marks them `"coming_soon"`, a quote
+  answers 409 and opening the shop for orders 422.
+- Wallet top-ups closed: `POST /v1/wallet/topups` answers 422; what is in a wallet can still pay for orders.
+
+**Prices, promo codes and commission**
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `PUT /v1/admin/config/pricing` | `config:write` | Every fee, commission, rider payment and package price. Settings no order could be priced with are refused in plain words (422): a lowest fee above the highest one, a package size without a price |
+| `PUT /v1/admin/config/growth` | `config:write` | 409 when someone else changed the rewards settings since the page was opened |
+| `GET /v1/admin/vouchers` | `promotions:manage` | Promo codes, the ones in use first. Customers' personal vouchers are not among them |
+| `PUT /v1/admin/vouchers/{code}` | `promotions:manage` | Adds or changes a code (audited; how often it was used is kept). 422 for a code with spaces or under 3 characters, more than 100%, an end before the start, dates without a time zone, or a code a shop pays for without naming the shop; 409 for a customer's personal voucher |
+| `GET /v1/admin/vouchers/shops` | `promotions:manage` | The shops by name and area, to pick one for a code; nothing else about them |
+| `PUT /v1/admin/restaurants/{id}/commission` `{"commission_bps", "reason"}` | super administrator | A shop's own commission, 0 to 50%, for all branches of the business; `null` goes back to the general one. Orders already made keep theirs (audited) |
+
+**Search** (`GET /v1/search`) looks for every word as typed and its beginnings down to half its length: "jolof" finds
+jollof, "paracetamol" no longer finds "party".
+
+**Shop statements** (`POST /v1/admin/settlements/generate`): `period_end` can't be in the future (422), because what is
+earned after a statement was made would be on no statement. The Command Centre offers whole days that are over. The list
+gives the shop's name and the bank account to pay into (last four digits).
 
 ## Yummy on WhatsApp (phase 5, [ADR-0017](adr/0017-assistant-on-whatsapp.md))
 

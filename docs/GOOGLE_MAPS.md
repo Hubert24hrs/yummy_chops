@@ -37,7 +37,7 @@ Navigation for riders opens the Google Maps app with a link and needs no key.
 | Customer app | Order screen: kitchen, door and rider with the route while a rider is on the delivery, arrival time marked "live traffic" or "estimate" |
 | Rider app | Navigate to pickup or drop-off opens Google Maps turn-by-turn. Positions are sent only while online, and precise only on a delivery |
 | Website | Checkout address search with "use my current location", pin preview, coverage and "delivery priced on a X km road trip"; order page live map |
-| Partner dashboard | Settings → **Kitchen location**: move the pin by address search, address check, edit the street line |
+| Partner dashboard | Settings → **Shop location**: move the pin by address search, address check, edit the street line |
 | Command Centre | Riders → **Live riders** for Lagos or Enugu: live position only on a delivery, about 1 km areas otherwise, plus today's Google request count |
 | Yummy | "Restaurants near me", "what can reach me in 30 minutes", "which of these is faster" |
 

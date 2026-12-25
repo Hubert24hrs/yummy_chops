@@ -24,7 +24,9 @@ hundreds of products.
    the emoji while there is none or it cannot load.
 2. **A menu from a spreadsheet.** "Import from spreadsheet" takes a CSV file (Excel / Google Sheets → Save as CSV;
    comma or semicolon). Headings: `category`, `name`, `price` (naira; "₦1,500", "1500.50") are needed; `size`,
-   `brand`, `description`, `available` (yes/no), `tags`, and for pharmacies `prescription` are optional. The API
+   `brand`, `description`, `available` (yes/no), `tags`, and for pharmacies `prescription` are optional; for restaurants
+   also `type` (main, side, drink …), `serves`, `allergens` and `suitable for` (vegetarian, halal …), which Yummy's meal
+   plans and the allergy warnings read (24 Dec 2026). The API
    reads it first as a preview (new, update, unchanged, and every line it cannot use with the reason) and imports
    only when the shop confirms and no line has a problem: a file is never half imported. Items are matched by name
    and size, so sending the same sheet again with new prices updates them instead of adding copies; new categories

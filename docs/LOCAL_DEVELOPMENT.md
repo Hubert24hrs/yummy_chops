@@ -99,6 +99,17 @@ services/api/.venv/Scripts/python services/api/scripts/e2e_local.py parcel_bike_
 Shops keep their real opening hours (Lagos time), so at night the check opens its test shops all day and puts
 the real hours back when it finishes.
 
+## The first day: an empty platform
+
+`node scripts/dev.mjs auth api --seed --empty` (preview server `first-day`) starts the API without the demo shops,
+menus, riders and promo codes, as production is on its first day, with the demo sign-ins. Its database is a file of its
+own (`gudmeal_local_empty_v6.db`; delete it to start again). Use it to try setting up a real shop from nothing: apply on
+the website, approve in the Command Centre, add the menu in the partner dashboard, order. The same path is tested in
+`services/api/tests/integration/test_empty_start.py`.
+
+Real shops, riders and company facts never go into this repository, which is public. The owner's sheet for them is in
+`owner-data/`, which Git and the container builds ignore.
+
 ## 6. Test on your phone (Android)
 
 Your phone and this computer must be on the same Wi-Fi. Use this only on a network you trust (home or office):

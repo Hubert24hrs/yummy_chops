@@ -57,8 +57,12 @@ the ledger is append-only, and an order's status only changes through `OrderServ
 
 - The Play Console's "Delete account URL" is `https://yummy247.com/delete-account`; its privacy policy URL is
   `https://yummy247.com/privacy`. The Data safety form must match the privacy page.
-- Riders, shops and staff are closed by customer care. A tool for the team to do it (settle earnings, remove KYC
-  files from storage, take roles away, then the same erasure) can come later.
+- Riders, shops and staff are closed by customer care. They ask for it in the rider app (menu → Close my account) or by
+  email, as the website's `/delete-account` page explains; `POST /v1/me/closure-request` makes the ticket (24 Dec 2026:
+  Google Play wants every app with accounts to let people ask from inside it). A tool for the team to do
+  the closing can come later. By hand it means: settle earnings and cash, delete the `rider_kyc` and `rider_banks`
+  documents and the KYC files in storage, take the roles away (custom claims, shop staff lists), then the same erasure
+  as for a customer.
 - Orders of a deleted customer keep a rounded pin and the city: enough for delivery-area reports, not a door.
 - The retention period for order and payment records ("usually six years") follows Nigerian tax practice; a job
   that deletes records past it is still to be written.

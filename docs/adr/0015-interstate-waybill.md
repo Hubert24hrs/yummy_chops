@@ -132,8 +132,8 @@ are recorded as order events.
 
 ### Tracking without personal data
 
-The tracking number is `GMW` followed by 8 characters from an alphabet without look-alike characters. A lookup
-document `waybill_tracking/{code}` maps it to the order. Collisions are retried at booking.
+The tracking number is `YCW` followed by 8 characters from an alphabet without look-alike characters (`GMW` until
+24 Dec 2026, from the platform's first name; those numbers still work). A lookup document `waybill_tracking/{code}` maps it to the order. Collisions are retried at booking.
 
 `GET /v1/track/{code}` is public and returns route, step, labels, places, expected dates and the collection point.
 It never returns names, phone numbers or addresses. It is rate-limited per client address: 30 requests, then one

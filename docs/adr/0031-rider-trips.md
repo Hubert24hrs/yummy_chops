@@ -47,3 +47,6 @@ rider app showed one order at a time, with the shop's address but not its phone 
   every cash order of the trip; an order called off while the trip offer is out frees the rest of the trip for a new
   offer; only orders going to the same door (within 100 m) become one trip; the rider's trip is read from the
   orders themselves, so it always matches the delivery list.
+- Audit of 2026-12-24: a shop that accepts late, with food ready long after the rest, no longer holds up the rider and
+  the other orders: its order leaves the trip and is offered on its own. The rider's cash limit also counts the cash
+  still to be collected on the jobs in hand.
