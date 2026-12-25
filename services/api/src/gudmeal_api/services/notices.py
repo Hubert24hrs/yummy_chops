@@ -59,6 +59,7 @@ class PushMessage:
     lifetime: timedelta
     tag: str | None = None
     sound: str = "default"
+    in_browser: bool = False
 
 
 class PushOutcome(StrEnum):
@@ -122,6 +123,22 @@ class FcmSender:
         # On a phone whose Google Play services are from before March 2026, Google's library may give the app an
         # old-style token instead. `fid` refuses those; `token` takes both kinds until Google removes it.
         kind = "fid" if cls.INSTALLATION_ID.fullmatch(address) else "token"
+        if message.in_browser:
+            return messaging.Message(
+                **{kind: address},
+                notification=messaging.Notification(title=message.title, body=message.body),
+                data=message.data,
+                webpush=messaging.WebpushConfig(
+                    headers={
+                        "TTL": str(int(message.lifetime.total_seconds())),
+                        "Urgency": "high" if message.urgent else "normal",
+                    },
+                    # Stays until somebody looks at it, and rings again when newer news takes its place.
+                    notification=messaging.WebpushNotification(
+                        tag=message.tag, renotify=message.tag is not None, require_interaction=message.urgent
+                    ),
+                ),
+            )
         return messaging.Message(
             **{kind: address},
             # With a notification in it the phone shows the notice itself, also when the app is closed.
@@ -255,18 +272,35 @@ class Notifier:
         body: str,
         data: dict[str, str] | None = None,
         *,
+        until: datetime | None = None,
         once: str | None = None,
     ) -> None:
-        restaurant = await self.repos.restaurants.get(restaurant_id)
-        if restaurant and restaurant.owner_uid:
+        """The shop's owner, and everybody who works there and lets their browser show notices."""
+        for uid in await self._works_at(restaurant_id):
             await self.notify_user(
-                restaurant.owner_uid,
+                uid,
                 title,
                 body,
                 {**(data or {}), "restaurant_id": restaurant_id},
                 kind=Notice.SHOP,
+                until=until,
                 once=once,
             )
+
+    async def _works_at(self, restaurant_id: str) -> list[str]:
+        people: list[str] = []
+        try:
+            restaurant = await self.repos.restaurants.get(restaurant_id)
+            if restaurant is not None and restaurant.owner_uid:
+                people.append(restaurant.owner_uid)
+            if self.sender is not None:
+                there = await self.repos.push_devices.find(where=[("shops", "array_contains", restaurant_id)])
+                people += [browser.uid for browser in there]
+        except Exception:
+            logger.exception(
+                "shop's people not found", extra={"extra_fields": {"restaurant_id": restaurant_id}}
+            )
+        return list(dict.fromkeys(people))
 
     async def about_order(self, uid: str, order_id: str) -> list[dict[str, Any]]:
         """For the team: what this person was told about an order. The newest first."""
@@ -288,9 +322,11 @@ class Notifier:
         """Whether a notice can get to this person while the app is closed."""
         return self.sender is not None and bool(await self.phones(uid, (app,)))
 
-    async def register_phone(self, uid: str, app: PhoneApp, platform: str, installation_id: str) -> None:
+    async def register_phone(
+        self, uid: str, app: PhoneApp, platform: str, installation_id: str, shops: Iterable[str] = ()
+    ) -> None:
         """The app says so at every start and sign-in, and when it comes back to the front. A phone belongs to whoever
-        signed in on it last."""
+        signed in on it last. `shops`: where the person works, for the shops' website."""
         key, now = phone_key(installation_id), utcnow()
         known = await self.repos.push_devices.get(key)
         await self.repos.push_devices.save(
@@ -300,6 +336,7 @@ class Notifier:
                 app=app,
                 platform=platform,
                 installation_id=installation_id,
+                shops=sorted(shops),
                 created_at=known.created_at if known is not None and known.uid == uid else now,
                 seen_at=now,
             )
@@ -338,6 +375,16 @@ class Notifier:
             reason=reason,
         )
 
+    async def works_only_at(self, uid: str, shops: Iterable[str]) -> None:
+        """Somebody's roles have changed: no more news from a shop where they no longer work."""
+        still = set(shops)
+        for browser in await self.phones(uid, (PhoneApp.SHOP,)):
+            left = [shop for shop in browser.shops if shop in still]
+            if not left:
+                await self.repos.push_devices.delete(browser.id)
+            elif left != browser.shops:
+                await self.repos.push_devices.update(browser.id, {"shops": left})
+
     async def forget_phones(self, uid: str) -> int:
         """The account is being deleted."""
         mine = await self.repos.push_devices.find(where=[("uid", "==", uid)])
@@ -371,6 +418,7 @@ class Notifier:
             tag=note.tag
             or note.id,  # the queue may run a task twice: the second copy takes the first one's place
             sound=rule.sound,
+            in_browser=rule.apps == (PhoneApp.SHOP,),
         )
         try:
             results = await self.sender.send(message, [p.installation_id for p in phones])

@@ -1949,6 +1949,25 @@ class PaymentService:
                 found.setdefault(str(rec.ticket_id), []).append(view)
         return found
 
+    async def charged_to_shops(self, order_ids: Sequence[str]) -> set[str]:
+        """Which of these orders the shop had to give money back for, after the customer had them. Asked for is not enough:
+        finance has agreed to it."""
+        found: set[str] = set()
+        async with self.db.session() as s:
+            for at in range(0, len(order_ids), 500):
+                rows = await s.scalars(
+                    select(RefundRecord.order_id)
+                    .where(
+                        RefundRecord.order_id.in_(list(order_ids[at : at + 500])),
+                        RefundRecord.liability == "restaurant",
+                        RefundRecord.stage == "after_completion",
+                        RefundRecord.status.not_in(("requested", "rejected")),
+                    )
+                    .distinct()
+                )
+                found |= {str(order_id) for order_id in rows}
+        return found
+
     async def is_payer(self, uid: str, reference: str) -> bool:
         async with self.db.session() as s:
             found = await s.scalar(

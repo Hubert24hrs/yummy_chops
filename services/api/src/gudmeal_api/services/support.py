@@ -11,7 +11,7 @@ import logging
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -32,7 +32,6 @@ from ..domain.operations import Priority, SupportTargets
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
 from ..domain.support import (
-    ABOUT_THE_SHOP,
     ACTIVE,
     ENDED,
     IN_WORDS,
@@ -40,6 +39,7 @@ from ..domain.support import (
     can_do,
     figures,
     is_active,
+    is_complaint,
     is_overdue,
     label,
     more_urgent,
@@ -247,7 +247,7 @@ class SupportService:
             priority=priority_of(data.category),
         )
         await self.repos.tickets.create(ticket)
-        if shop_id and _is_complaint(ticket):
+        if shop_id and is_complaint(ticket):
             await self.notifier.notify_restaurant(
                 shop_id,
                 "A customer reported a problem",
@@ -730,7 +730,7 @@ class SupportService:
         tickets = await self.repos.tickets.find(
             where=[("restaurant_id", "==", restaurant_id)], order_by=[("created_at", "desc")], limit=200
         )
-        return [shop_view(t) for t in tickets if _is_complaint(t)][:100]
+        return [shop_view(t) for t in tickets if is_complaint(t)][:100]
 
     async def shop_reply(
         self, principal: Principal, restaurant_id: str, ticket_id: str, data: TicketText
@@ -739,7 +739,7 @@ class SupportService:
         require_restaurant(principal, restaurant_id, "orders")
 
         def write(ticket: SupportTicket, now: datetime) -> dict[str, Any]:
-            if ticket.restaurant_id != restaurant_id or not _is_complaint(ticket):
+            if ticket.restaurant_id != restaurant_id or not is_complaint(ticket):
                 raise NotFound("Complaint not found")
             if not is_active(ticket):
                 raise InvalidTransition("Our team has closed this complaint already")
@@ -1014,11 +1014,6 @@ def _named(lines: Sequence[TicketLine]) -> str:
     return ", ".join(f"{line.quantity} × {line.name}" for line in lines)
 
 
-def _is_complaint(ticket: SupportTicket) -> bool:
-    """A customer's request about what the shop did with an order."""
-    return ticket.category in ABOUT_THE_SHOP and ticket.opened_by_role == "customer" and bool(ticket.order_id)
-
-
 def _theirs(principal: Principal, ticket: SupportTicket) -> None:
     if ticket.opened_by != principal.uid:
         raise NotFound("Ticket not found")
@@ -1144,6 +1139,3 @@ def _refund_for(rows: Sequence[Mapping[str, Any]], payer: str | None = None) -> 
             least["status"], destination, sent_at=least["sent_at"], paid_at=least["completed_at"]
         ),
     }
-
-
-assert set(ABOUT_THE_SHOP) < set(get_args(TicketCategory))

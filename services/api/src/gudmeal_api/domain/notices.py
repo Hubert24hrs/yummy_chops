@@ -15,6 +15,7 @@ from enum import StrEnum
 class PhoneApp(StrEnum):
     CUSTOMER = "customer"
     RIDER = "rider"
+    SHOP = "shop"  # not on a phone: the shops' website, in a browser that was allowed to show notices
 
 
 class Notice(StrEnum):
@@ -32,7 +33,7 @@ class Notice(StrEnum):
     RIDER_BANK = "rider_bank"
     RIDER_PAYOUT = "rider_payout"
     RIDER_KYC = "rider_kyc"
-    SHOP = "shop"  # there is no shop app; the partner website shows new orders, and rings, by itself
+    SHOP = "shop"  # to everybody who works in a shop: a new order, one that was called off, a complaint
 
 
 # A phone keeps the sound and importance a channel was first made with, so a change needs a new name (`…_v2`).
@@ -82,7 +83,8 @@ RULES: dict[Notice, NoticeRule] = {
     Notice.RIDER_BANK: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
     Notice.RIDER_PAYOUT: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
     Notice.RIDER_KYC: NoticeRule(_RIDER, ACCOUNT_CHANNEL, _DAY),
-    Notice.SHOP: NoticeRule((), ACCOUNT_CHANNEL, _DAY),
+    # Browsers have no channels. The shops' website also rings by itself while it is open.
+    Notice.SHOP: NoticeRule((PhoneApp.SHOP,), ACCOUNT_CHANNEL, _NEWS, urgent=True, tag="shop-{order_id}"),
 }
 
 

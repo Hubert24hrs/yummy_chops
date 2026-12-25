@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from ...domain.hours import SoldOutFor
 from ...domain.order_state import OrderStatus
 from ...services.business import BankInput, BranchInput, BranchUpdate
 from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput
@@ -80,10 +81,12 @@ class CodeInput(BaseModel):
 
 class AvailabilityInput(BaseModel):
     available: bool
+    until: SoldOutFor = "changed"  # sold out until somebody changes it, or only for today
 
 
 class AcceptingInput(BaseModel):
     accepting: bool
+    minutes: Literal[15, 30, 60, 120] | None = None  # with `accepting: false`: a pause that ends by itself
 
 
 class CategoriesInput(BaseModel):
@@ -125,7 +128,9 @@ async def update_item(
 async def item_availability(
     restaurant_id: str, item_id: str, data: AvailabilityInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
-    return await c.catalog.set_item_availability(principal, restaurant_id, item_id, data.available)
+    return await c.catalog.set_item_availability(
+        principal, restaurant_id, item_id, data.available, data.until
+    )
 
 
 @router.delete("/restaurants/{restaurant_id}/items/{item_id}", status_code=204)
@@ -175,6 +180,21 @@ async def update_group(
     return await c.catalog.upsert_option_group(principal, restaurant_id, data, group_id)
 
 
+@router.patch("/restaurants/{restaurant_id}/option-groups/{group_id}/choices/{choice_id}")
+async def choice_availability(
+    restaurant_id: str,
+    group_id: str,
+    choice_id: str,
+    data: AvailabilityInput,
+    c: Ctr,
+    principal: CurrentPrincipal,
+) -> Any:
+    """One choice of a group has run out ("no more chicken"), or is there again. Kitchen staff may do this."""
+    return await c.catalog.set_choice_availability(
+        principal, restaurant_id, group_id, choice_id, data.available, data.until
+    )
+
+
 @router.patch("/restaurants/{restaurant_id}/settings")
 async def update_settings(
     restaurant_id: str, data: RestaurantSettingsInput, c: Ctr, principal: CurrentPrincipal
@@ -184,7 +204,8 @@ async def update_settings(
 
 @router.put("/restaurants/{restaurant_id}/accepting")
 async def set_accepting(restaurant_id: str, data: AcceptingInput, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.catalog.set_accepting_orders(principal, restaurant_id, data.accepting)
+    """Open or closed for orders; with `minutes` a pause that ends by itself."""
+    return await c.catalog.set_accepting_orders(principal, restaurant_id, data.accepting, data.minutes)
 
 
 @router.get("/restaurants/{restaurant_id}/orders")

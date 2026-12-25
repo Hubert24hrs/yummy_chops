@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from ..domain.geo import haversine_km
-from ..domain.hours import scheduled_start
+from ..domain.hours import availability, scheduled_start
 from ..domain.models import (
     AssignmentStatus,
     DeliveryAddress,
@@ -673,7 +673,7 @@ class OrderService:
             share = format_naira(order.payment.split_to_business_kobo)
             body += f" Your {share} is on its way to your bank account (Paystack)."
         await self.notifier.notify_restaurant(
-            order.restaurant_id, "Payment received", body, {"order_id": order.id}
+            order.restaurant_id, "Payment received", body, {"order_id": order.id}, until=order.accept_by
         )
         limits = (await self.limits.get()).shops
         answer = limits.accept_seconds or 0
@@ -1444,7 +1444,7 @@ class OrderService:
             check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT, *AT_THE_SHOP}),
         )
         for item_id in (await self.repos.items.get_many(sold_out)) if sold_out else ():
-            await self.repos.items.update(item_id, {"is_available": False})
+            await self.repos.items.update(item_id, availability(False))
         if actor == A.STAFF:
             await self._for_the_shop(principal, order, "rejected_for_shop", reason, sold_out=sold_out)
         return order

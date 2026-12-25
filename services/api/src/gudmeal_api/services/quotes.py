@@ -31,6 +31,7 @@ from ..domain.pricing import (
     ride_minutes,
     still_sold,
 )
+from ..domain.wording import at_time
 from ..errors import (
     ItemUnavailable,
     NoLongerAvailable,
@@ -120,7 +121,11 @@ class QuoteService:
         if restaurant.status != RestaurantStatus.ACTIVE:
             raise RestaurantUnavailable("This restaurant is not available")
         if not restaurant.is_accepting_orders:
-            raise RestaurantUnavailable(f"{restaurant.name} is not accepting orders right now")
+            back = restaurant.paused_until
+            raise RestaurantUnavailable(
+                f"{restaurant.name} is not taking orders right now."
+                + (f" It takes them again {at_time(back, now)}." if back else "")
+            )
         if fulfillment == Fulfillment.DELIVERY and not restaurant.supports_delivery:
             raise RestaurantUnavailable(f"{restaurant.name} does not offer delivery")
         if fulfillment == Fulfillment.PICKUP and not restaurant.supports_pickup:

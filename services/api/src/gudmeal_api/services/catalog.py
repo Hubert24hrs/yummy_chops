@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..domain.catalog_groups import CATEGORIES_BY_VERTICAL, PROMOTIONS, category_matches, find_category
 from ..domain.cities import CITIES
 from ..domain.geo import GeoPoint, geohash_encode, haversine_km
-from ..domain.hours import OpeningHours, is_open, known_zone, next_opening
+from ..domain.hours import OpeningHours, SoldOutFor, availability, is_open, known_zone, next_opening
 from ..domain.models import (
     MERCHANT_VERTICALS,
     ItemKind,
@@ -29,8 +29,9 @@ from ..domain.pricing import PricingConfig, delivery_fee, estimate_minutes
 from ..errors import NotFound, PermissionDenied, ValidationFailed
 from ..maps.models import CITY_RADIUS_KM as CITY_WIDE_KM
 from ..maps.models import shop_delivers_to
-from ..repositories import Repositories
+from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal, require_restaurant
+from .limits import OperationsLimits
 from .switches import PHARMACIES, Switches
 
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -103,6 +104,7 @@ class RestaurantCard(BaseModel):
     price_level: int
     is_open: bool
     is_accepting_orders: bool
+    paused_until: datetime | None = None
     is_featured: bool
     next_opening_at: datetime | None = None
     distance_km: float | None = None
@@ -165,6 +167,7 @@ class OptionGroupInput(BaseModel):
 class RestaurantSettingsInput(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     is_accepting_orders: bool | None = None
+    price_level: int | None = Field(default=None, ge=1, le=4)
     avg_prep_minutes: int | None = Field(default=None, ge=1, le=180)
     opening_hours: OpeningHours | None = None
     min_order_kobo: int | None = Field(default=None, ge=0)
@@ -183,9 +186,10 @@ class RestaurantSettingsInput(BaseModel):
 
 
 class CatalogService:
-    def __init__(self, repos: Repositories, switches: Switches) -> None:
+    def __init__(self, repos: Repositories, switches: Switches, limits: OperationsLimits) -> None:
         self.repos = repos
         self.switches = switches
+        self.limits = limits
 
     # ---------------------------------------------------------------- discovery ----------------
     async def _active_promotions(
@@ -235,6 +239,7 @@ class CatalogService:
             price_level=r.price_level,
             is_open=open_now,
             is_accepting_orders=r.is_accepting_orders,
+            paused_until=r.paused_until,
             is_featured=r.is_featured,
             next_opening_at=None if open_now else next_opening(r.opening_hours, now),
             min_order_kobo=r.min_order_kobo,
@@ -255,6 +260,14 @@ class CatalogService:
             if card.delivers_to_location:
                 card.delivery_fee_kobo = delivery_fee(distance, cfg, zone.surge_bps if zone else 10_000)
         return card
+
+    async def _unreliable(self) -> frozenset[str]:
+        """Shops that come after others which are as near. Nobody, unless the team has switched this on."""
+        rules = (await self.limits.get()).reliability
+        if not rules.affects_listing:
+            return frozenset()
+        records = await self.repos.shop_records.find()
+        return frozenset(r.id for r in records if r.score is not None and r.score < rules.low_score)
 
     async def list_restaurants(
         self,
@@ -313,6 +326,7 @@ class CatalogService:
             if r.business_id:
                 branch_of[r.id] = (r.business_id, r.menu_restaurant_id is None)
         cards = one_branch_each(cards, branch_of)
+        unreliable = await self._unreliable() if sort == "recommended" else frozenset()
 
         def rec_key(c: RestaurantCard) -> tuple[Any, ...]:
             # Nearest first when the customer's location is known (owner, 2026-11-26): open shops before closed
@@ -321,6 +335,7 @@ class CatalogService:
             return (
                 not (c.is_open and c.is_accepting_orders),
                 near,
+                c.id in unreliable,
                 not c.is_featured,
                 -(c.rating * min(1.0, c.rating_count / 50)),
                 c.distance_km or 0,
@@ -534,13 +549,16 @@ class CatalogService:
         sent = data.model_dump(exclude_unset=True)
         # An empty value clears the phone number or a picture; for anything else it means "leave it as it is".
         changes = {k: v for k, v in sent.items() if v is not None or k in ("phone", "image_url", "cover_url")}
+        if "is_accepting_orders" in changes:
+            changes["paused_until"] = None  # closed here means until they open again
         updated = Restaurant.model_validate({**r.model_dump(), **changes})
         await self.repos.restaurants.save(updated)
         return updated
 
     async def set_accepting_orders(
-        self, principal: Principal, restaurant_id: str, accepting: bool
+        self, principal: Principal, restaurant_id: str, accepting: bool, minutes: int | None = None
     ) -> Restaurant:
+        """`minutes`: only a pause, which ends by itself."""
         require_restaurant(principal, restaurant_id, "orders")
         restaurant = await self.get_restaurant(restaurant_id, include_inactive=True)
         if accepting and restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
@@ -548,7 +566,14 @@ class CatalogService:
                 "Pharmacies open for orders once Yummy Chops has its licence from the Pharmacy Council of Nigeria. "
                 "You can already set up your products."
             )
-        changes: dict[str, Any] = {"is_accepting_orders": accepting}
+        changes: dict[str, Any] = {"is_accepting_orders": accepting, "paused_until": None}
+        if not accepting and minutes is not None:
+            # Opening for the first time has its own conditions (below): a pause must not go around them.
+            if not restaurant.is_accepting_orders and restaurant.paused_until is None:
+                raise ValidationFailed(
+                    "Your shop is not taking orders at the moment, so there is nothing to pause."
+                )
+            changes["paused_until"] = datetime.now(UTC) + timedelta(minutes=minutes)
         if accepting and restaurant.status == RestaurantStatus.PENDING:
             # A newly approved shop stays hidden from customers until it first opens for orders, and it can only do
             # that with something to sell (ops can also activate it from the Command Centre).
@@ -643,12 +668,48 @@ class CatalogService:
         return item
 
     async def set_item_availability(
-        self, principal: Principal, restaurant_id: str, item_id: str, available: bool
+        self,
+        principal: Principal,
+        restaurant_id: str,
+        item_id: str,
+        available: bool,
+        until: SoldOutFor = "changed",
     ) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu", "menu_availability")
         item = await self._owned_item(restaurant_id, item_id)
-        await self.repos.items.update(item_id, {"is_available": available})
-        return item.model_copy(update={"is_available": available})
+        changes = availability(available, until)
+        await self.repos.items.update(item_id, changes)
+        return item.model_copy(update=changes)
+
+    async def set_choice_availability(
+        self,
+        principal: Principal,
+        restaurant_id: str,
+        group_id: str,
+        choice_id: str,
+        available: bool,
+        until: SoldOutFor = "changed",
+    ) -> OptionGroup:
+        """One choice of an option group ("no more chicken"), by whoever works in the kitchen."""
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
+        menu = await self._menu_of(restaurant_id)
+
+        async def fn(tx: Transaction) -> OptionGroup:
+            path = self.repos.option_groups.path(group_id)
+            doc = await tx.get(path)
+            if doc is None or doc.get("restaurant_id") != menu:
+                raise NotFound("Option group not found")
+            group = OptionGroup.model_validate(doc)
+            if all(choice.id != choice_id for choice in group.choices):
+                raise NotFound("Choice not found")
+            group.choices = [
+                choice.model_copy(update=availability(available, until)) if choice.id == choice_id else choice
+                for choice in group.choices
+            ]
+            tx.set(path, to_doc(group))
+            return group
+
+        return await self.repos.store.run_transaction(fn)
 
     async def delete_item(self, principal: Principal, restaurant_id: str, item_id: str) -> None:
         require_restaurant(principal, restaurant_id, "menu")

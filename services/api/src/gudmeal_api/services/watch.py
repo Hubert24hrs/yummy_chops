@@ -25,6 +25,7 @@ from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.operations import OperationsConfig
 from ..domain.order_state import ActorType, OrderStatus
+from ..domain.reliability import shops_fault, was_late
 from ..domain.rider_reasons import REPORTS, ReportKind
 from ..domain.watch import (
     MONEY_ENDS,
@@ -383,7 +384,7 @@ class OrderWatch:
     async def on_called_off(self, payload: dict[str, Any]) -> None:
         """A shop said no, or did not answer: how often today?"""
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None or not _shops_fault(order):
+        if order is None or not shops_fault(order):
             return
         now = utcnow()
         limit = (await self.limits.get()).shops.rejections_per_day
@@ -395,7 +396,7 @@ class OrderWatch:
             order_by=[("created_at", "desc")],
             limit=500,
         )
-        times = sum(1 for o in recent if _shops_fault(o))
+        times = sum(1 for o in recent if shops_fault(o))
         if times >= limit:
             day = now.astimezone(LAGOS).date().isoformat()
             await self._raise(
@@ -414,7 +415,7 @@ class OrderWatch:
         order = await self.repos.orders.get(str(payload["order_id"]))
         cfg = await self.limits.get()
         late_by = timedelta(minutes=cfg.shops.prep_late_minutes)
-        if order is None or not _was_late(order, late_by):
+        if order is None or not was_late(order, late_by):
             return
         now = utcnow()
         recent = await self.repos.orders.find(
@@ -425,7 +426,7 @@ class OrderWatch:
             order_by=[("created_at", "desc")],
             limit=2000,
         )
-        times = sum(1 for o in recent if _was_late(o, late_by))
+        times = sum(1 for o in recent if was_late(o, late_by))
         if times >= cfg.shops.late_orders_per_week:
             await self._raise(
                 f"watch-shop_delays-{order.restaurant_id}-{_week(now)}",
@@ -837,17 +838,6 @@ def _alert_id(rule: str, order: Order) -> str:
 
 def _possible(trip: Sequence[Order]) -> set[str]:
     return {_alert_id(rule, order) for order in trip for rule in ORDER_RULES}
-
-
-def _shops_fault(order: Order) -> bool:
-    return order.cancelled_by == "restaurant" or order.cancellation_reason == "restaurant_timeout"
-
-
-def _was_late(order: Order, by: timedelta) -> bool:
-    """The shop needed much longer than it said at first."""
-    if order.ready_at is None or order.accepted_at is None or order.prep_promised_minutes is None:
-        return False
-    return order.ready_at > order.accepted_at + timedelta(minutes=order.prep_promised_minutes) + by
 
 
 def _when(value: Any) -> datetime:

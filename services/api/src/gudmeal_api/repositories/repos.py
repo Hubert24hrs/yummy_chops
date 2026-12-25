@@ -31,6 +31,7 @@ from ..domain.models import (
     RiderKyc,
     RiderProfile,
     SavedAddress,
+    ShopRecord,
     SupportTicket,
     Voucher,
     WaybillQuote,
@@ -129,6 +130,7 @@ class Repositories:
         self.vouchers = TypedCollection(store, "vouchers", Voucher, key="code")
         self.reviews = TypedCollection(store, "reviews", Review)
         self.tickets = TypedCollection(store, "support_tickets", SupportTicket)
+        self.shop_records = TypedCollection(store, "shop_records", ShopRecord)
         self.applications = TypedCollection(store, "applications", Application)
         self.rider_kyc = TypedCollection(store, "rider_kyc", RiderKyc, key="uid")
         self.rider_banks = TypedCollection(store, "rider_banks", RiderBank, key="uid")

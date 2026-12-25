@@ -24,6 +24,7 @@ from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.order_state import OrderStatus
 from ..domain.pricing import PricingConfig, check_prices
+from ..domain.reliability import acceptance_rate
 from ..domain.watch import WAITING_FOR_RIDER, WATCHED
 from ..errors import Conflict, NotFound, ValidationFailed
 from ..ledger import ledger as postings
@@ -46,6 +47,7 @@ from .business import BankInput, BusinessService, suspend_branches_selling
 from .dispatch import DispatchService
 from .infra import IdentityAdmin
 from .notices import Notifier
+from .shop_records import ShopRecords
 from .support import SupportService
 from .switches import Switches
 from .watch import OrderWatch
@@ -106,8 +108,9 @@ MIN_PAYOUT_KOBO = 100_000  # ₦1,000
 
 
 class AnalyticsService:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(self, repos: Repositories, records: ShopRecords) -> None:
         self.repos = repos
+        self.records = records
 
     @staticmethod
     def summarise(orders: list[Order], days: int, now: datetime) -> dict[str, Any]:
@@ -123,12 +126,6 @@ class AnalyticsService:
                 items[ln.name] += ln.quantity
             if o.accepted_at and o.ready_at:
                 prep.append(int((o.ready_at - o.accepted_at).total_seconds() // 60))
-        decided = [
-            o
-            for o in orders
-            if o.status not in (S.DRAFT, S.PENDING_PAYMENT, S.PAID, S.SUBMITTED_TO_RESTAURANT, S.CANCELLED)
-        ]
-        rejected = [o for o in orders if o.cancellation_reason and o.status in (S.REFUND_PENDING, S.REFUNDED)]
         series = []
         for i in range(days - 1, -1, -1):
             day = ((now + LAGOS_OFFSET) - timedelta(days=i)).date().isoformat()
@@ -142,7 +139,6 @@ class AnalyticsService:
             "commission_kobo": sum(o.settlement.commission_kobo for o in completed),
             "net_earnings_kobo": sum(o.settlement.restaurant_earning_kobo for o in completed),
             "average_order_kobo": gross // len(completed) if completed else 0,
-            "acceptance_rate": round(1 - len(rejected) / len(decided), 3) if decided else None,
             "avg_prep_minutes": round(sum(prep) / len(prep), 1) if prep else None,
             "top_items": [{"name": n, "quantity": q} for n, q in items.most_common(5)],
             "series": series,
@@ -158,7 +154,7 @@ class AnalyticsService:
         )
         summary = self.summarise(orders, days, now)
         summary["forecast_next_7_days_orders"] = self.forecast([p["orders"] for p in summary["series"]])
-        return summary
+        return {**summary, **await self.records.of(restaurant_id, days, orders)}
 
     @staticmethod
     def forecast(daily: list[int]) -> int:
@@ -210,6 +206,7 @@ class AdminService:
         audit: AuditLog,
         identity: IdentityAdmin,
         analytics: AnalyticsService,
+        records: ShopRecords,
         businesses: BusinessService,
         notifier: Notifier,
         switches: Switches,
@@ -217,6 +214,7 @@ class AdminService:
         watch: OrderWatch,
         support: SupportService,
     ) -> None:
+        self.records = records
         self.dispatch = dispatch
         self.watch = watch
         self.support = support
@@ -325,6 +323,7 @@ class AdminService:
         )
         orders = [o for o in orders if not o.is_leg]
         summary = AnalyticsService.summarise(orders, days, now)
+        summary["acceptance_rate"] = acceptance_rate(orders)
         by_restaurant: Counter[str] = Counter()
         for o in orders:
             if o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED):
@@ -336,9 +335,14 @@ class AdminService:
         return summary
 
     # ---------------------------------------------------------------- entities ------------------
-    async def list_restaurants(self, principal: Principal) -> list[Any]:
+    async def list_restaurants(self, principal: Principal) -> list[dict[str, Any]]:
+        """Every shop, with how it did lately (as of last night)."""
         require(principal, Permission.RESTAURANTS_MANAGE)
-        return await self.repos.restaurants.find(limit=1000)
+        kept = await self.records.kept()
+        return [
+            {**shop.model_dump(mode="json"), "reliability": kept.get(shop.id)}
+            for shop in await self.repos.restaurants.find(limit=1000)
+        ]
 
     async def set_restaurant_status(
         self, principal: Principal, restaurant_id: str, status: RestaurantStatus, reason: str
@@ -436,6 +440,7 @@ class AdminService:
         await self.identity.set_claims(uid, roles, dict(data.restaurant_roles))
         await self.repos.upsert_user(uid, {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)})
         await self.businesses.follow_roles(uid, dict(data.restaurant_roles))
+        await self.notifier.works_only_at(uid, data.restaurant_roles)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),

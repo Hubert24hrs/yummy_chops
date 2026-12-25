@@ -68,6 +68,11 @@ def more_urgent(priority: Priority) -> Priority:
     return PRIORITIES[min(PRIORITIES.index(priority) + 1, len(PRIORITIES) - 1)]
 
 
+def is_complaint(ticket: SupportTicket) -> bool:
+    """A customer's request about what the shop did with an order."""
+    return ticket.category in ABOUT_THE_SHOP and ticket.opened_by_role == "customer" and bool(ticket.order_id)
+
+
 def reference_of(ticket: SupportTicket) -> str:
     """Tickets from before they had one of their own get it from their id."""
     return ticket.reference or f"HELP-{ticket.id[:6].upper()}"

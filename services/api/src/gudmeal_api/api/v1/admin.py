@@ -20,6 +20,7 @@ from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.orders import Confirmation
 from ...services.refunds import RefundAccount
 from ...services.rider_kyc import KycDecisionInput
+from ...services.shop_records import LeaveOut
 from ...services.support import TicketUpdate
 from ...services.watch import AlertUpdate, IncidentInput
 from ..deps import Ctr, CurrentPrincipal
@@ -197,6 +198,23 @@ async def decide_application(
 @router.get("/restaurants")
 async def restaurants(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.admin.list_restaurants(principal)
+
+
+@router.get("/restaurants/{restaurant_id}/record")
+async def restaurant_record(
+    restaurant_id: str,
+    c: Ctr,
+    principal: CurrentPrincipal,
+    days: Annotated[int | None, Query(ge=1, le=90)] = None,
+) -> Any:
+    """How reliable a shop is, how the score is made, and every order that counts against it (ADR-0043)."""
+    return await c.records.record(principal, restaurant_id, days)
+
+
+@router.put("/orders/{order_id}/score-exclusion")
+async def leave_out_of_score(order_id: str, data: LeaveOut, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """An order that was not the shop's fault no longer counts for its figures, or counts again."""
+    return await c.records.leave_out(principal, order_id, data)
 
 
 @router.put("/restaurants/{restaurant_id}/status", status_code=204)

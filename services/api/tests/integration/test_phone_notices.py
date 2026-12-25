@@ -155,14 +155,12 @@ async def test_nothing_is_queued_without_a_way_to_send(flow, client, container):
     assert [t for t in container.tasks.tasks if t[0] == TASK_SEND_NOTICE] == []
 
 
-async def test_shop_owners_have_no_app(flow, client, container, google):
+async def test_the_shops_news_do_not_go_to_the_owners_own_phone(flow, client, container, google):
+    """There is no app for shops: their website is told (below)."""
+    await register(client, "owner", "emeka-eats-1", "customer")
     await flow.paid_order()
-    kinds = {
-        (await container.repos.notifications.get(t[1]["note_id"])).kind
-        for t in container.tasks.tasks
-        if t[0] == TASK_SEND_NOTICE
-    }
-    assert "shop" not in kinds
+    await send(container)
+    assert google.sent == []
     assert any(n.kind == Notice.SHOP for n in container.notifier.sent)  # still in their inbox
 
 
@@ -364,3 +362,46 @@ async def test_my_data_lists_my_phones(client):
         "customer",
         "android",
     )
+
+
+# ================================================================================================ the shops' website
+SHOP = "r-jollof-junction"
+
+
+async def open_shop_site(client, who: str, browser: str, **changes):
+    body = {"installation_id": browser, "app": "shop", "platform": "web"} | changes
+    return await client.post("/v1/me/devices", json=body, headers=auth(who))
+
+
+async def test_everybody_in_the_shop_hears_of_a_new_order(flow, client, container, google):
+    assert (await open_shop_site(client, "owner", "owners-browser")).status_code == 204
+    assert (await open_shop_site(client, "kitchen", "kitchen-tablet")).status_code == 204
+    order = await flow.paid_order()
+    await send(container)
+    told = {phone: message for phone, message in google.sent}
+    assert set(told) == {"owners-browser", "kitchen-tablet"}
+    message = told["kitchen-tablet"]
+    assert message.title == "Payment received" and order["short_code"] in message.body
+    assert message.in_browser and message.tag == f"shop-{order['id']}"
+    assert message.data["restaurant_id"] == SHOP and message.data["order_id"] == order["id"]
+    assert timedelta(0) < message.lifetime <= timedelta(minutes=8)  # no use once the time to answer is over
+
+
+async def test_only_people_of_a_shop_are_told_there(client, container):
+    assert (await open_shop_site(client, "customer", "ada-browser")).status_code == 403
+    assert (await open_shop_site(client, "owner", "owners-browser", platform="android")).status_code == 422
+    assert (await open_shop_site(client, "owner", "owners-browser", app="customer")).status_code == 422
+
+
+async def test_who_leaves_a_shop_hears_nothing_more_of_it(flow, client, container, google):
+    await open_shop_site(client, "kitchen", "kitchen-tablet")
+    r = await client.put(
+        f"/v1/admin/users/{PRINCIPALS['kitchen'].uid}/roles",
+        json={"roles": ["customer"], "restaurant_roles": {}},
+        headers=auth("admin"),
+    )
+    assert r.status_code == 200, r.text
+    await flow.paid_order()
+    await send(container)
+    assert "kitchen-tablet" not in {phone for phone, _ in google.sent}
+    assert await owner_of(container, "kitchen-tablet") is None

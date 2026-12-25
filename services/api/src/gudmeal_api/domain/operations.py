@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 
 class ShopLimits(BaseModel):
@@ -87,6 +87,34 @@ class SupportTargets(BaseModel):
         return filled
 
 
+class ReliabilityWeights(BaseModel):
+    """How much each part counts in a shop's score; only how they compare with each other matters."""
+
+    accepting: int = Field(default=30, ge=0, le=100)  # it takes the orders it gets
+    keeping: int = Field(default=20, ge=0, le=100)  # and does not call them off later
+    on_time: int = Field(default=20, ge=0, le=100)
+    correct: int = Field(default=20, ge=0, le=100)
+    rating: int = Field(default=10, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _something_counts(self) -> ReliabilityWeights:
+        if not any(self.model_dump().values()):
+            raise ValueError("At least one part has to count")
+        return self
+
+
+class ReliabilityRules(BaseModel):
+    """The score of a shop (domain/reliability.py)."""
+
+    days: int = Field(default=30, ge=7, le=90)  # from the orders of this many days
+    min_orders: int = Field(default=10, ge=1, le=500)  # with fewer there is no score
+    late_tolerance_minutes: int = Field(default=5, ge=0, le=60)
+    weights: ReliabilityWeights = Field(default_factory=ReliabilityWeights)
+    #: Shops below `low_score` come after others that are as near. Never hides or suspends one.
+    affects_listing: bool = False
+    low_score: int = Field(default=60, ge=0, le=100)
+
+
 class OperationsConfig(BaseModel):
     version: int = Field(default=1, ge=1)
     shops: ShopLimits = Field(default_factory=ShopLimits)
@@ -94,6 +122,7 @@ class OperationsConfig(BaseModel):
     delivery: DeliveryLimits = Field(default_factory=DeliveryLimits)
     cancellations: CancellationLimits = Field(default_factory=CancellationLimits)
     support: SupportTargets = Field(default_factory=SupportTargets)
+    reliability: ReliabilityRules = Field(default_factory=ReliabilityRules)
 
     def filled(self, *, accept_seconds: int, call_lead_minutes: int) -> OperationsConfig:
         """The limits that count: the server's own settings where this document leaves them open."""

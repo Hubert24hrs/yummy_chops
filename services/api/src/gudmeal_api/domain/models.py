@@ -6,9 +6,9 @@ Conventions: money fields are integer kobo and end in `_kobo`; datetimes are tim
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -16,6 +16,10 @@ from .geo import GeoPoint
 from .hours import OpeningHours
 from .notices import PhoneApp
 from .order_state import ActorType, OrderStatus
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 class Model(BaseModel):
@@ -91,10 +95,12 @@ class Restaurant(Model):
     zone_id: str = "lagos"
     rating: float = Field(default=0.0, ge=0, le=5)
     rating_count: int = Field(default=0, ge=0)
+    rating_sum: int | None = None  # all stars together: the average alone loses them to rounding
     price_level: int = Field(default=2, ge=1, le=4)
     avg_prep_minutes: int = Field(default=20, ge=1, le=180)
     opening_hours: OpeningHours = Field(default_factory=OpeningHours)
     is_accepting_orders: bool = True
+    paused_until: datetime | None = None  # a pause that ends by itself
     status: RestaurantStatus = RestaurantStatus.ACTIVE
     commission_bps: int | None = Field(default=None, ge=0, le=5000)
     delivery_radius_km: float = Field(default=8.0, gt=0, le=40)
@@ -112,10 +118,29 @@ class Restaurant(Model):
     branch_name: str | None = Field(default=None, max_length=60)
     manager_phone: str | None = Field(default=None, max_length=20)
 
+    @model_validator(mode="after")
+    def _pause_ends(self) -> Restaurant:
+        """A pause that is over is over wherever the shop is read; nobody has to switch it on again."""
+        if self.paused_until is not None and (self.is_accepting_orders or self.paused_until <= utcnow()):
+            self.is_accepting_orders, self.paused_until = True, None
+        return self
+
     @property
     def menu_id(self) -> str:
         """The merchant whose menu (items, shelves, options) this one sells."""
         return self.menu_restaurant_id or self.id
+
+
+class ShopRecord(Model):
+    """How a shop did lately (domain/reliability.py), for our team only: kept apart from the shop, which others read."""
+
+    id: str  # the shop's
+    score: int | None = None  # 0 to 100; none with too few orders
+    orders: int = 0
+    acceptance_rate: float | None = None
+    late_rate: float | None = None
+    correct_rate: float | None = None
+    at: datetime
 
 
 class Business(Model):
@@ -160,11 +185,23 @@ class ItemKind(StrEnum):
     PRODUCT = "product"  # non-food merchandise (beauty & skin care)
 
 
-class OptionChoice(Model):
+class SoldOut(Model):
+    """Something a shop can have no more of: until it says otherwise, or only for today."""
+
+    is_available: bool = True
+    sold_out_until: datetime | None = None  # it comes back by itself then
+
+    @model_validator(mode="after")
+    def _is_back(self) -> Self:
+        if self.sold_out_until is not None and (self.is_available or self.sold_out_until <= utcnow()):
+            self.is_available, self.sold_out_until = True, None
+        return self
+
+
+class OptionChoice(SoldOut):
     id: str
     name: str = Field(min_length=1, max_length=60)
     price_delta_kobo: int = Field(default=0, ge=0)
-    is_available: bool = True
 
 
 class OptionGroup(Model):
@@ -182,7 +219,7 @@ class OptionGroup(Model):
         return self
 
 
-class MenuItem(Model):
+class MenuItem(SoldOut):
     id: str
     restaurant_id: str
     business_id: str | None = None  # the business's unique ID, tagged on everything it lists
@@ -197,7 +234,6 @@ class MenuItem(Model):
     allergens: list[str] = Field(default_factory=list, max_length=15)
     serves: int = Field(default=1, ge=1, le=20)
     spice_level: int = Field(default=0, ge=0, le=3)
-    is_available: bool = True
     is_active: bool = True
     popularity: int = Field(default=0, ge=0)
     option_group_ids: list[str] = Field(default_factory=list, max_length=10)
@@ -510,6 +546,15 @@ class PaymentSummary(Model):
     split_to_business_kobo: int = 0
 
 
+class NotCounted(Model):
+    """Our team looked into it: what happened to this order was not the shop's doing."""
+
+    reason: str = Field(max_length=500)
+    by: str
+    by_name: str | None = None
+    at: datetime
+
+
 class Order(Model):
     id: str
     short_code: str
@@ -575,6 +620,7 @@ class Order(Model):
     dispute_until: datetime | None = None  # until then the customer may say that it never arrived
     refund_total_kobo: int = 0
     settled_at: datetime | None = None
+    not_counted: NotCounted | None = None  # left out of the shop's figures
     reviewed: bool = False
     channel: Literal["app", "web", "ai_agent", "whatsapp", "admin"] = "app"
     parcel: ParcelDetails | None = None  # set for vertical == parcel
@@ -658,6 +704,7 @@ class RiderProfile(Model):
     is_online: bool = False
     rating: float = Field(default=5.0, ge=0, le=5)
     rating_count: int = 0
+    rating_sum: int | None = None
     acceptance_rate: float = Field(default=1.0, ge=0, le=1)
     offers_received: int = 0
     offers_accepted: int = 0
@@ -974,7 +1021,8 @@ class PushDevice(Model):
     id: str
     uid: str
     app: PhoneApp
-    platform: Literal["android", "ios"]
+    platform: Literal["android", "ios", "web"]
     installation_id: str
+    shops: list[str] = Field(default_factory=list)  # the shops' website: where this person works
     created_at: datetime
     seen_at: datetime

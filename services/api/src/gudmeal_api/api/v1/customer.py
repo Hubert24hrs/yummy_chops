@@ -7,11 +7,11 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ...domain.models import CartLine, DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
 from ...domain.notices import PhoneApp
-from ...errors import NotFound
+from ...errors import NotFound, PermissionDenied
 from ...security.rbac import Permission
 from ...services.engagement import (
     MealPlanInput,
@@ -83,12 +83,18 @@ class ForgetDeviceInput(BaseModel):
 
 class DeviceInput(ForgetDeviceInput):
     app: PhoneApp
-    platform: Literal["android", "ios"]
+    platform: Literal["android", "ios", "web"]
+
+    @model_validator(mode="after")
+    def _belong_together(self) -> DeviceInput:
+        if (self.app == PhoneApp.SHOP) != (self.platform == "web"):
+            raise ValueError("Only the shops' website is told in a browser")
+        return self
 
 
 class DeviceProblemInput(BaseModel):
     app: PhoneApp
-    platform: Literal["android", "ios"]
+    platform: Literal["android", "ios", "web"]
     reason: str = Field(min_length=1, max_length=300)
 
 
@@ -148,8 +154,11 @@ async def set_favourite(restaurant_id: str, data: FavouriteInput, c: Ctr, princi
 @router.post("/me/devices", status_code=204)
 async def register_device(data: DeviceInput, c: Ctr, principal: CurrentPrincipal) -> None:
     """This phone may be sent the signed-in person's notices (ADR-0037). The apps say so at every start, and again when
-    they come back to the front."""
-    await c.notifier.register_phone(principal.uid, data.app, data.platform, data.installation_id)
+    they come back to the front. So does the shops' website, in a browser that may show notices."""
+    shops = principal.restaurant_roles if data.app == PhoneApp.SHOP else ()
+    if data.app == PhoneApp.SHOP and not shops:
+        raise PermissionDenied("This account does not work in a shop")
+    await c.notifier.register_phone(principal.uid, data.app, data.platform, data.installation_id, shops)
 
 
 @router.post("/me/devices/forget", status_code=204)

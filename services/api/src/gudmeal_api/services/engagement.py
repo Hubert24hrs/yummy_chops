@@ -580,6 +580,17 @@ class ReviewInput(BaseModel):
     comment: str | None = Field(default=None, max_length=1000)
 
 
+def with_stars(profile: dict[str, Any], stars: int) -> dict[str, Any]:
+    """One more rating. All stars are kept as a sum: worked out from the rounded average, a new rating would change
+    nothing any more once there are many."""
+    count = int(profile.get("rating_count") or 0)
+    before = profile.get("rating_sum")
+    if before is None:  # rated before the sum was kept
+        before = round(float(profile.get("rating") or 0) * count)
+    total = int(before) + stars
+    return {"rating": round(total / (count + 1), 2), "rating_count": count + 1, "rating_sum": total}
+
+
 class ReviewService:
     def __init__(self, repos: Repositories, orders: OrderService) -> None:
         self.repos = repos
@@ -609,25 +620,9 @@ class ReviewService:
             tx.create(f"reviews/{order_id}", to_doc(review))
             tx.update(f"orders/{order_id}", {"reviewed": True})
             if rdoc is not None:
-                count = int(rdoc.get("rating_count", 0))
-                avg = float(rdoc.get("rating", 0.0))
-                tx.update(
-                    f"restaurant_profiles/{order.restaurant_id}",
-                    {
-                        "rating": round((avg * count + data.food_rating) / (count + 1), 2),
-                        "rating_count": count + 1,
-                    },
-                )
+                tx.update(f"restaurant_profiles/{order.restaurant_id}", with_stars(rdoc, data.food_rating))
             if rider_doc is not None and data.delivery_rating:
-                count = int(rider_doc.get("rating_count", 0))
-                avg = float(rider_doc.get("rating", 5.0))
-                tx.update(
-                    f"rider_profiles/{order.rider_id}",
-                    {
-                        "rating": round((avg * count + data.delivery_rating) / (count + 1), 2),
-                        "rating_count": count + 1,
-                    },
-                )
+                tx.update(f"rider_profiles/{order.rider_id}", with_stars(rider_doc, data.delivery_rating))
 
         await self.repos.store.run_transaction(fn)
         return review

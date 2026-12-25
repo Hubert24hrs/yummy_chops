@@ -16,11 +16,13 @@ from gudmeal_api.domain.dispatch import acceptance_rate
 from gudmeal_api.domain.notices import JOB_SOUND, JOBS_CHANNEL, RULES, Notice, PhoneApp, tag_for
 from gudmeal_api.services.notices import FcmSender, PushMessage, PushOutcome, phone_key
 
+ON_PHONES = (PhoneApp.CUSTOMER, PhoneApp.RIDER)
+
 
 def test_every_kind_has_a_rule():
     assert set(RULES) == set(Notice)
     for kind, rule in RULES.items():
-        assert bool(rule.apps) is (kind != Notice.SHOP)
+        assert rule.apps == (PhoneApp.SHOP,) if kind == Notice.SHOP else set(rule.apps) <= set(ON_PHONES)
         assert timedelta(0) < rule.lifetime <= timedelta(days=1)  # never Google's four weeks
 
 
@@ -82,6 +84,25 @@ def test_what_google_gets_for_a_job_offer():
                 "notification_priority": "PRIORITY_HIGH",
             },
         },
+    }
+
+
+def test_what_google_gets_for_a_shops_browser():
+    message = PushMessage(
+        title="Payment received",
+        body="Order YC-ABC123 · ₦4,000 paid. Confirm the order to start.",
+        data={"kind": "shop", "order_id": "o1"},
+        channel="account_v1",
+        urgent=True,
+        lifetime=timedelta(minutes=8),
+        tag="shop-o1",
+        in_browser=True,
+    )
+    got = sent_to_google(message)
+    assert "android" not in got and got["data"] == {"kind": "shop", "order_id": "o1"}
+    assert got["webpush"] == {
+        "headers": {"TTL": "480", "Urgency": "high"},
+        "notification": {"tag": "shop-o1", "renotify": True, "requireInteraction": True},
     }
 
 
@@ -213,12 +234,12 @@ def channels_in(app: PhoneApp) -> dict[str, str | None]:
 def test_the_apps_know_every_kind_and_name_themselves_as_the_server_does():
     [kinds] = re.findall(r"enum NoticeKind \{(.*?);", SHARED, re.S)
     known = set(re.findall(r"^  \w+\('(\w+)'\)", kinds, re.M))
-    assert known == {str(kind) for kind, rule in RULES.items() if rule.apps}
+    assert known == {str(kind) for kind, rule in RULES.items() if set(rule.apps) & set(ON_PHONES)}
     [apps] = re.findall(r"enum PhoneApp \{ ([\w, ]+) \}", SHARED)
-    assert apps.split(", ") == [str(app) for app in PhoneApp]
+    assert apps.split(", ") == [str(app) for app in ON_PHONES]
 
 
-@pytest.mark.parametrize("app", PhoneApp)
+@pytest.mark.parametrize("app", ON_PHONES)
 def test_the_apps_make_the_channels_the_server_sends_to(app):
     channels = channels_in(app)
     assert set(channels) == {rule.channel for rule in RULES.values() if app in rule.apps}
@@ -231,7 +252,7 @@ def test_the_apps_make_the_channels_the_server_sends_to(app):
             assert (resources / f"raw/{ring}.wav").is_file() and f"@raw/{ring}" in kept
 
 
-@pytest.mark.parametrize("app", PhoneApp)
+@pytest.mark.parametrize("app", ON_PHONES)
 def test_what_android_shows_by_itself_looks_the_same(app):
     main = REPO / f"mobile/{app}/android/app/src/main"
     manifest = (main / "AndroidManifest.xml").read_text(encoding="utf-8")

@@ -72,6 +72,7 @@ from .services.refunds import RefundService
 from .services.reports import ReportService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
+from .services.shop_records import ShopRecords
 from .services.support import SupportService
 from .services.switches import Switches
 from .services.watch import OrderWatch
@@ -137,6 +138,7 @@ class Container:
     support: SupportService
     meal_plans: MealPlanService
     analytics: AnalyticsService
+    records: ShopRecords
     admin: AdminService
     maps: MapsService
     sandbox: LocalSandboxProvider | None = None
@@ -305,7 +307,7 @@ async def build_container(
         call_lead_minutes=settings.dispatch_call_lead_minutes,
         keep_seconds=0 if settings.environment == "test" else 30,
     )
-    catalog = CatalogService(repos, switches)
+    catalog = CatalogService(repos, switches, limits)
     quotes = QuoteService(repos, switches, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
     payments = PaymentService(
         db=db,
@@ -350,7 +352,8 @@ async def build_container(
         maps=maps,
     )
     watch = OrderWatch(repos, db, limits, orders, dispatch, arrivals, notifier, audit)
-    analytics = AnalyticsService(repos)
+    records = ShopRecords(repos, payments, limits, audit)
+    analytics = AnalyticsService(repos, records)
     rate_limiter = RateLimiter()
     wa_sender: CloudApiSender | SandboxSender = SandboxSender()
     if (
@@ -444,6 +447,7 @@ async def build_container(
         support=support,
         meal_plans=MealPlanService(repos),
         analytics=analytics,
+        records=records,
         admin=AdminService(
             repos=repos,
             db=db,
@@ -451,6 +455,7 @@ async def build_container(
             audit=audit,
             identity=identity,
             analytics=analytics,
+            records=records,
             businesses=businesses,
             notifier=notifier,
             switches=switches,
