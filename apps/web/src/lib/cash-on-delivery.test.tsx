@@ -4,23 +4,24 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/api", () => ({
-  publicApi: { catalog: { publicConfig: async () => ({ cash_on_delivery: { max_kobo: 5_000_000, fee_bps: 150 } }) } },
+  publicApi: { catalog: { publicConfig: async () => ({ cash_on_delivery: { max_kobo: 5_000_000, fee_bps: 200, fee_text: "2% of the amount" } }) } },
 }));
 
-const { codAboveLimit, codLimitText, useCodLimit } = await import("./cash-on-delivery");
+const { cashCollectionHint, codAboveLimit, useCashCollection } = await import("./cash-on-delivery");
 
-describe("cash on delivery limit", () => {
-  it("comes from the server, which allows ₦50,000 (what a rider may carry), not the ₦100,000 the forms promised", async () => {
+describe("cash on delivery", () => {
+  it("the limit and the fee come from the server: the forms promised ₦100,000 and a fixed 1.5%", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-    const { result } = renderHook(() => useCodLimit(), { wrapper });
-    expect(result.current).toBeNull();
-    await waitFor(() => expect(result.current).toBe(5_000_000));
-    expect(codLimitText(result.current)).toBe("Up to ₦50,000 per package. ");
+    const { result } = renderHook(() => useCashCollection(), { wrapper });
+    expect(result.current).toEqual({ maxKobo: null, feeText: null });
+    await waitFor(() => expect(result.current).toEqual({ maxKobo: 5_000_000, feeText: "2% of the amount" }));
+    expect(cashCollectionHint(result.current)).toBe("Up to ₦50,000 per package. A collection fee (2% of the amount) is added to your booking.");
   });
 
-  it("says nothing about a limit it does not know yet", () => {
-    expect(codLimitText(null)).toBe("");
+  it("names no limit and no rate it does not know yet, and no fee when there is none", () => {
+    expect(cashCollectionHint({ maxKobo: null, feeText: null })).toBe("A collection fee is added to your booking.");
+    expect(cashCollectionHint({ maxKobo: 5_000_000, feeText: "" })).toBe("Up to ₦50,000 per package.");
     expect(codAboveLimit(9_000_000, null)).toBeNull();
   });
 

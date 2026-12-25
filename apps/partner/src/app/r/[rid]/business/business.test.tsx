@@ -143,7 +143,7 @@ describe("the business page (ADR-0028)", () => {
   it("changes a branch's name and manager's number; its address moves in its own settings", async () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Lekki" }));
-    expect(screen.getByRole("link", { name: "Settings, Kitchen location" }).getAttribute("href")).toBe("/r/r-lekki/settings");
+    expect(screen.getByRole("link", { name: "Settings, Shop location" }).getAttribute("href")).toBe("/r/r-lekki/settings");
     fireEvent.change(screen.getByLabelText("Branch manager's phone number"), { target: { value: "12" } });
     expect(screen.getByText("Enter the full phone number")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Branch manager's phone number"), { target: { value: "+2348055555555" } });

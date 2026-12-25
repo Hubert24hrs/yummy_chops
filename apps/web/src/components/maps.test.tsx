@@ -61,6 +61,27 @@ describe("AddressSearch", () => {
   });
 });
 
+describe("MapView with Google's tiles", () => {
+  it("builds the map once, however often the page around it is drawn again", async () => {
+    // It was rebuilt on every redraw: each one is billed, and the customer's zoom and position were lost.
+    const built = vi.fn();
+    class FakeMap { constructor() { built(); } fitBounds() {} setCenter() {} setZoom() {} }
+    class Bounds { extend() {} }
+    class Pin { setMap() {} addListener() {} getPosition() { return null; } }
+    vi.stubGlobal("google", { maps: { Map: FakeMap, LatLngBounds: Bounds, Marker: Pin, Polyline: Pin } });
+    try {
+      const pins = [{ point: { lat: 6.4478, lng: 3.4723 }, kind: "home" as const, label: "Home" }];
+      const view = render(<MapView googleKey="test-key" pins={pins} />);
+      await waitFor(() => expect(built).toHaveBeenCalledTimes(1));
+      for (let i = 0; i < 3; i++) view.rerender(<MapView googleKey="test-key" pins={[...pins]} />);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(built).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("MapView", () => {
   it("draws a schematic map with pins, the route and an accessible description when there is no key", () => {
     const onPinClick = vi.fn();

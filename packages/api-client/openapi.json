@@ -44,6 +44,47 @@
         "title": "AmountInput",
         "type": "object"
       },
+      "AnswerReport": {
+        "description": "A customer flags something Yummy, the AI assistant, wrote, from the chat itself. Google Play asks every app with\nAI answers for a way to report an offensive one without leaving the app.",
+        "properties": {
+          "answer": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "channel": {
+            "default": "app",
+            "enum": [
+              "app",
+              "web"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Question",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "offensive",
+              "wrong",
+              "other"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "answer"
+        ],
+        "title": "AnswerReport",
+        "type": "object"
+      },
       "AssignInput": {
         "properties": {
           "reason": {
@@ -75,6 +116,109 @@
           "auto_renew"
         ],
         "title": "AutoRenewInput",
+        "type": "object"
+      },
+      "BankInput": {
+        "properties": {
+          "account_number": {
+            "description": "NUBAN: 10 digits",
+            "pattern": "^\\d{10}$",
+            "title": "Account Number",
+            "type": "string"
+          },
+          "bank_code": {
+            "maxLength": 10,
+            "minLength": 3,
+            "pattern": "^\\d+$",
+            "title": "Bank Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bank_code",
+          "account_number"
+        ],
+        "title": "BankInput",
+        "type": "object"
+      },
+      "BranchInput": {
+        "properties": {
+          "address": {
+            "maxLength": 200,
+            "minLength": 5,
+            "title": "Address",
+            "type": "string"
+          },
+          "area": {
+            "default": "",
+            "maxLength": 60,
+            "title": "Area",
+            "type": "string"
+          },
+          "branch_name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Name"
+          },
+          "location": {
+            "$ref": "#/components/schemas/GeoPoint"
+          },
+          "manager_phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Phone"
+          }
+        },
+        "required": [
+          "address",
+          "location"
+        ],
+        "title": "BranchInput",
+        "type": "object"
+      },
+      "BranchUpdate": {
+        "description": "The branch's name and manager's number. Its address moves with the kitchen location checks\n(`PUT /v1/partner/restaurants/{id}/location`), like any shop's.",
+        "properties": {
+          "branch_name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Name"
+          },
+          "manager_phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Phone"
+          }
+        },
+        "title": "BranchUpdate",
         "type": "object"
       },
       "Carrier": {
@@ -204,6 +348,21 @@
         "title": "CheckoutInput",
         "type": "object"
       },
+      "ClaimInput": {
+        "properties": {
+          "restaurant_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Restaurant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "restaurant_id"
+        ],
+        "title": "ClaimInput",
+        "type": "object"
+      },
       "CodeInput": {
         "properties": {
           "code": {
@@ -231,7 +390,7 @@
             "type": "string"
           },
           "tracking_code": {
-            "pattern": "^GMW[2-9A-HJ-NP-Z]{8}$",
+            "pattern": "^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$",
             "title": "Tracking Code",
             "type": "string"
           }
@@ -242,6 +401,35 @@
           "code"
         ],
         "title": "CollectInput",
+        "type": "object"
+      },
+      "CommissionInput": {
+        "properties": {
+          "commission_bps": {
+            "anyOf": [
+              {
+                "maximum": 5000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commission Bps"
+          },
+          "reason": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "commission_bps"
+        ],
+        "title": "CommissionInput",
         "type": "object"
       },
       "CreateOrderInput": {
@@ -492,6 +680,8 @@
           "road_factor": {
             "anyOf": [
               {
+                "maximum": 5.0,
+                "minimum": 1.0,
                 "type": "number"
               },
               {
@@ -918,12 +1108,47 @@
               }
             ],
             "title": "Lng"
+          },
+          "location_age_seconds": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Age Seconds"
           }
         },
         "required": [
           "description"
         ],
         "title": "EmergencyInput",
+        "type": "object"
+      },
+      "EmergencyLocationInput": {
+        "properties": {
+          "lat": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lng": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lng",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "EmergencyLocationInput",
         "type": "object"
       },
       "FavouriteInput": {
@@ -937,25 +1162,6 @@
           "favourite"
         ],
         "title": "FavouriteInput",
-        "type": "object"
-      },
-      "FlagInput": {
-        "properties": {
-          "description": {
-            "default": "",
-            "maxLength": 300,
-            "title": "Description",
-            "type": "string"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "FlagInput",
         "type": "object"
       },
       "Fulfillment": {
@@ -1260,6 +1466,42 @@
         "title": "GrowthConfig",
         "type": "object"
       },
+      "GuarantorInput": {
+        "properties": {
+          "address": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Address",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Name",
+            "type": "string"
+          },
+          "occupation": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Occupation",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "title": "GuarantorInput",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1348,7 +1590,7 @@
             "type": "string"
           },
           "tracking_code": {
-            "pattern": "^GMW[2-9A-HJ-NP-Z]{8}$",
+            "pattern": "^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$",
             "title": "Tracking Code",
             "type": "string"
           }
@@ -1533,6 +1775,102 @@
         "title": "ItemKind",
         "type": "string"
       },
+      "KycDecisionInput": {
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "changes_needed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Changes Needed",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "title": "KycDecisionInput",
+        "type": "object"
+      },
+      "KycDetailsInput": {
+        "description": "What the rider types on the KYC dashboard. Saved as they go; checked in full on Submit.",
+        "properties": {
+          "guarantors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GuarantorInput"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guarantors"
+          },
+          "nin": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nin"
+          },
+          "permanent_address": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permanent Address"
+          }
+        },
+        "title": "KycDetailsInput",
+        "type": "object"
+      },
+      "KycUploadInput": {
+        "description": "A photo or scan, base64-encoded (at most 5 MB once decoded).",
+        "properties": {
+          "data": {
+            "maxLength": 7200000,
+            "minLength": 4,
+            "title": "Data",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "KycUploadInput",
+        "type": "object"
+      },
       "MealPlanInput": {
         "properties": {
           "budget_kobo": {
@@ -1632,6 +1970,26 @@
         "title": "MenuCategory",
         "type": "object"
       },
+      "MenuImportInput": {
+        "properties": {
+          "apply": {
+            "default": false,
+            "title": "Apply",
+            "type": "boolean"
+          },
+          "csv": {
+            "maxLength": 1000000,
+            "minLength": 1,
+            "title": "Csv",
+            "type": "string"
+          }
+        },
+        "required": [
+          "csv"
+        ],
+        "title": "MenuImportInput",
+        "type": "object"
+      },
       "MenuItem": {
         "properties": {
           "allergens": {
@@ -1653,6 +2011,17 @@
               }
             ],
             "title": "Brand"
+          },
+          "business_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Id"
           },
           "category_id": {
             "title": "Category Id",
@@ -1836,6 +2205,42 @@
           "items"
         ],
         "title": "MenuSection",
+        "type": "object"
+      },
+      "MultiCheckoutInput": {
+        "properties": {
+          "order_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Order Ids",
+            "type": "array"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "paystack",
+                  "flutterwave",
+                  "local_sandbox",
+                  "wallet",
+                  "cash"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          }
+        },
+        "required": [
+          "order_ids"
+        ],
+        "title": "MultiCheckoutInput",
         "type": "object"
       },
       "OpeningHours": {
@@ -2348,6 +2753,22 @@
         "title": "PayoutInput",
         "type": "object"
       },
+      "PhotoInput": {
+        "description": "A photo, base64-encoded or as a browser data URL (at most 5 MB once decoded).",
+        "properties": {
+          "data": {
+            "maxLength": 7200000,
+            "minLength": 4,
+            "title": "Data",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "PhotoInput",
+        "type": "object"
+      },
       "PlusConfig": {
         "description": "Yummy Chops Plus membership. Product defaults, to be confirmed by the owner (ADR-0016).",
         "properties": {
@@ -2414,6 +2835,7 @@
           "avg_speed_kmh": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
                 "type": "number"
               },
               {
@@ -2435,6 +2857,7 @@
           },
           "dispatch_buffer_minutes": {
             "default": 8,
+            "minimum": 0.0,
             "title": "Dispatch Buffer Minutes",
             "type": "integer"
           },
@@ -2520,6 +2943,7 @@
           },
           "dispatch_buffer_minutes": {
             "default": 8,
+            "minimum": 0.0,
             "title": "Dispatch Buffer Minutes",
             "type": "integer"
           },
@@ -2689,6 +3113,131 @@
         "title": "PromoBadge",
         "type": "object"
       },
+      "PromoCodeInput": {
+        "description": "What the Command Centre may set on a promo code: not its use count, owner or origin.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "funded_by": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "restaurant"
+            ],
+            "title": "Funded By",
+            "type": "string"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "percent",
+              "fixed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_discount_kobo": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Discount Kobo"
+          },
+          "min_subtotal_kobo": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Min Subtotal Kobo",
+            "type": "integer"
+          },
+          "per_customer_limit": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Per Customer Limit",
+            "type": "integer"
+          },
+          "restaurant_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restaurant Id"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At"
+          },
+          "target": {
+            "default": "subtotal",
+            "enum": [
+              "subtotal",
+              "delivery_fee"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "usage_limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Limit"
+          },
+          "value": {
+            "exclusiveMinimum": 0.0,
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "title": "PromoCodeInput",
+        "type": "object"
+      },
       "QuoteRequest": {
         "properties": {
           "delivery_address": {
@@ -2805,6 +3354,25 @@
         "title": "RefundDecisionInput",
         "type": "object"
       },
+      "RefundOutcomeInput": {
+        "properties": {
+          "made": {
+            "title": "Made",
+            "type": "boolean"
+          },
+          "note": {
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "made",
+          "note"
+        ],
+        "title": "RefundOutcomeInput",
+        "type": "object"
+      },
       "RejectInput": {
         "properties": {
           "reason": {
@@ -2901,22 +3469,48 @@
             "type": "string"
           },
           "bank_account_last4": {
-            "description": "Full account details are collected by the payment provider",
-            "pattern": "^\\d{4}$",
-            "title": "Bank Account Last4",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Last4"
           },
           "bank_account_name": {
-            "maxLength": 80,
-            "minLength": 2,
-            "title": "Bank Account Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Name"
           },
           "bank_name": {
-            "maxLength": 60,
-            "minLength": 2,
-            "title": "Bank Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "branches": {
+            "items": {
+              "$ref": "#/components/schemas/BranchInput"
+            },
+            "maxItems": 20,
+            "title": "Branches",
+            "type": "array"
           },
           "business_name": {
             "maxLength": 80,
@@ -2960,6 +3554,18 @@
             "title": "Document Paths",
             "type": "array"
           },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "location": {
             "$ref": "#/components/schemas/GeoPoint"
           },
@@ -2997,10 +3603,7 @@
           "address",
           "area",
           "location",
-          "cuisines",
-          "bank_name",
-          "bank_account_name",
-          "bank_account_last4"
+          "cuisines"
         ],
         "title": "RestaurantApplicationInput",
         "type": "object"
@@ -3454,6 +4057,7 @@
         "type": "object"
       },
       "RiderApplicationInput": {
+        "description": "Rider sign-up (docs/adr/0027-rider-kyc.md): the KYC follows in the rider app.",
         "properties": {
           "city": {
             "default": "Lagos",
@@ -3467,6 +4071,18 @@
             "maxItems": 10,
             "title": "Document Paths",
             "type": "array"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "full_name": {
             "maxLength": 80,
@@ -3504,14 +4120,26 @@
             ],
             "title": "Plate Number"
           },
+          "residential_address": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Residential Address"
+          },
           "vehicle": {
-            "$ref": "#/components/schemas/VehicleType"
+            "$ref": "#/components/schemas/VehicleType",
+            "default": "motorcycle"
           }
         },
         "required": [
           "full_name",
-          "phone",
-          "vehicle"
+          "phone"
         ],
         "title": "RiderApplicationInput",
         "type": "object"
@@ -3731,6 +4359,19 @@
         "title": "SubscribeInput",
         "type": "object"
       },
+      "SwitchInput": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SwitchInput",
+        "type": "object"
+      },
       "TicketInput": {
         "properties": {
           "category": {
@@ -3742,6 +4383,7 @@
               "quality",
               "rider",
               "account",
+              "ai_answer",
               "other"
             ],
             "title": "Category",
@@ -5151,6 +5793,71 @@
         ]
       }
     },
+    "/v1/admin/businesses": {
+      "get": {
+        "operationId": "businesses_v1_admin_businesses_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Businesses V1 Admin Businesses Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Businesses",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/carriers/{carrier_id}/payouts": {
       "post": {
         "operationId": "carrier_payout_v1_admin_carriers__carrier_id__payouts_post",
@@ -5813,6 +6520,72 @@
         ]
       }
     },
+    "/v1/admin/emergencies": {
+      "get": {
+        "description": "Riders' emergency alerts that are still open. Every Command Centre page asks for these.",
+        "operationId": "emergencies_v1_admin_emergencies_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Emergencies V1 Admin Emergencies Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Emergencies",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/flags": {
       "get": {
         "operationId": "flags_v1_admin_flags_get",
@@ -5928,7 +6701,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FlagInput"
+                "$ref": "#/components/schemas/SwitchInput"
               }
             }
           },
@@ -7127,6 +7900,166 @@
         ]
       }
     },
+    "/v1/admin/refunds/{refund_id}/outcome": {
+      "post": {
+        "description": "How a refund the provider never settled turned out, looked up in the provider's dashboard (finance).",
+        "operationId": "refund_outcome_v1_admin_refunds__refund_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "refund_id",
+            "required": true,
+            "schema": {
+              "title": "Refund Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundOutcomeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Refund Outcome V1 Admin Refunds  Refund Id  Outcome Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refund Outcome",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/refunds/{refund_id}/retry": {
+      "post": {
+        "description": "Send a refund that failed at the payment provider again (finance).",
+        "operationId": "retry_refund_v1_admin_refunds__refund_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "refund_id",
+            "required": true,
+            "schema": {
+              "title": "Refund Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Retry Refund V1 Admin Refunds  Refund Id  Retry Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Refund",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/restaurants": {
       "get": {
         "operationId": "restaurants_v1_admin_restaurants_get",
@@ -7187,6 +8120,83 @@
           }
         },
         "summary": "Restaurants",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/restaurants/{restaurant_id}/commission": {
+      "put": {
+        "operationId": "restaurant_commission_v1_admin_restaurants__restaurant_id__commission_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommissionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restaurant Commission",
         "tags": [
           "admin"
         ]
@@ -7264,6 +8274,326 @@
           }
         },
         "summary": "Restaurant Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/rider-kyc": {
+      "get": {
+        "operationId": "rider_kyc_list_v1_admin_rider_kyc_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Rider Kyc List V1 Admin Rider Kyc Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rider Kyc List",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/rider-kyc/{uid}": {
+      "get": {
+        "operationId": "rider_kyc_detail_v1_admin_rider_kyc__uid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Rider Kyc Detail V1 Admin Rider Kyc  Uid  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rider Kyc Detail",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/rider-kyc/{uid}/decision": {
+      "post": {
+        "operationId": "rider_kyc_decision_v1_admin_rider_kyc__uid__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycDecisionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Rider Kyc Decision V1 Admin Rider Kyc  Uid  Decision Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rider Kyc Decision",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/rider-kyc/{uid}/documents/{kind}": {
+      "get": {
+        "operationId": "rider_kyc_document_v1_admin_rider_kyc__uid__documents__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rider Kyc Document",
         "tags": [
           "admin"
         ]
@@ -8236,7 +9566,7 @@
     },
     "/v1/admin/vouchers": {
       "get": {
-        "operationId": "vouchers_v1_admin_vouchers_get",
+        "operationId": "promo_codes_v1_admin_vouchers_get",
         "parameters": [
           {
             "in": "header",
@@ -8276,7 +9606,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Vouchers V1 Admin Vouchers Get"
+                  "items": {
+                    "$ref": "#/components/schemas/Voucher"
+                  },
+                  "title": "Response Promo Codes V1 Admin Vouchers Get",
+                  "type": "array"
                 }
               }
             },
@@ -8293,7 +9627,79 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Vouchers",
+        "summary": "Promo Codes",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/vouchers/shops": {
+      "get": {
+        "operationId": "promo_code_shops_v1_admin_vouchers_shops_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "title": "Response Promo Code Shops V1 Admin Vouchers Shops Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promo Code Shops",
         "tags": [
           "admin"
         ]
@@ -8301,7 +9707,7 @@
     },
     "/v1/admin/vouchers/{code}": {
       "put": {
-        "operationId": "upsert_voucher_v1_admin_vouchers__code__put",
+        "operationId": "save_promo_code_v1_admin_vouchers__code__put",
         "parameters": [
           {
             "in": "path",
@@ -8349,7 +9755,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Voucher"
+                "$ref": "#/components/schemas/PromoCodeInput"
               }
             }
           },
@@ -8377,7 +9783,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Upsert Voucher",
+        "summary": "Save Promo Code",
         "tags": [
           "admin"
         ]
@@ -8901,6 +10307,96 @@
           }
         },
         "summary": "Apply Rider",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/checkouts": {
+      "post": {
+        "description": "Pay for several orders (a mixed cart, one order per shop) with one payment.",
+        "operationId": "checkout_many_v1_checkouts_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiCheckoutInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Checkout Many",
         "tags": [
           "customer"
         ]
@@ -10309,6 +11805,72 @@
       }
     },
     "/v1/me": {
+      "delete": {
+        "description": "Delete the signed-in customer's account (Google Play's account deletion rule; ADR-0035). 409 with a\nplain-English reason when it cannot be done yet (an unfinished order, money in the wallet, a work role).",
+        "operationId": "delete_account_v1_me_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Account V1 Me Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Account",
+        "tags": [
+          "customer"
+        ]
+      },
       "get": {
         "operationId": "me_v1_me_get",
         "parameters": [
@@ -10657,6 +12219,131 @@
           }
         },
         "summary": "Update Address",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/me/closure-request": {
+      "post": {
+        "description": "Riders, shops and the team, whose accounts DELETE /v1/me refuses, ask customer care to close theirs.",
+        "operationId": "request_closure_v1_me_closure_request_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Request Closure V1 Me Closure Request Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Closure",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/me/deletion-check": {
+      "get": {
+        "description": "Whether the account could be deleted now: 204, or the 409 that DELETE /v1/me would answer. Asked before the\napp and the website erase the chats with Yummy, which live in another service.",
+        "operationId": "deletion_check_v1_me_deletion_check_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deletion Check",
         "tags": [
           "customer"
         ]
@@ -11284,7 +12971,7 @@
     },
     "/v1/me/whatsapp/link-code": {
       "post": {
-        "description": "A 6-digit code (10 minutes, single use) and a wa.me link that pre-fills 'LINK <code>'.",
+        "description": "An 8-digit code (10 minutes, single use) and a wa.me link that pre-fills 'LINK <code>'.",
         "operationId": "whatsapp_link_code_v1_me_whatsapp_link_code_post",
         "parameters": [
           {
@@ -11422,6 +13109,47 @@
         "summary": "Meal Plans",
         "tags": [
           "customer"
+        ]
+      }
+    },
+    "/v1/media/{path}": {
+      "get": {
+        "description": "Shops' public pictures (menu photos), kept by the API (services/menu_tools.py).",
+        "operationId": "media_v1_media__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Media",
+        "tags": [
+          "public"
         ]
       }
     },
@@ -12886,6 +14614,489 @@
         ]
       }
     },
+    "/v1/partner/banks": {
+      "get": {
+        "operationId": "banks_v1_partner_banks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Banks V1 Partner Banks Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Banks",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/business": {
+      "get": {
+        "operationId": "my_business_v1_partner_business_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response My Business V1 Partner Business Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Business",
+        "tags": [
+          "partner"
+        ]
+      },
+      "post": {
+        "operationId": "claim_business_v1_partner_business_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Claim Business V1 Partner Business Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Business",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/business/{business_id}/bank": {
+      "put": {
+        "operationId": "connect_bank_v1_partner_business__business_id__bank_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Connect Bank V1 Partner Business  Business Id  Bank Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Bank",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/business/{business_id}/branches": {
+      "post": {
+        "operationId": "add_branch_v1_partner_business__business_id__branches_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Add Branch V1 Partner Business  Business Id  Branches Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Branch",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/business/{business_id}/branches/{restaurant_id}": {
+      "put": {
+        "operationId": "update_branch_v1_partner_business__business_id__branches__restaurant_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Update Branch V1 Partner Business  Business Id  Branches  Restaurant Id  Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Branch",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/menu-template.csv": {
+      "get": {
+        "operationId": "menu_template_v1_partner_menu_template_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Menu Template",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
     "/v1/partner/restaurants": {
       "get": {
         "operationId": "my_restaurants_v1_partner_restaurants_get",
@@ -13554,6 +15765,180 @@
         ]
       }
     },
+    "/v1/partner/restaurants/{restaurant_id}/items/{item_id}/photo": {
+      "delete": {
+        "operationId": "remove_item_photo_v1_partner_restaurants__restaurant_id__items__item_id__photo_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Remove Item Photo V1 Partner Restaurants  Restaurant Id  Items  Item Id  Photo Delete"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Item Photo",
+        "tags": [
+          "partner"
+        ]
+      },
+      "post": {
+        "operationId": "item_photo_v1_partner_restaurants__restaurant_id__items__item_id__photo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Item Photo V1 Partner Restaurants  Restaurant Id  Items  Item Id  Photo Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Item Photo",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
     "/v1/partner/restaurants/{restaurant_id}/location": {
       "get": {
         "description": "The kitchen's pin, address, delivery radius and zone.",
@@ -13785,6 +16170,90 @@
           }
         },
         "summary": "Menu",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
+    "/v1/partner/restaurants/{restaurant_id}/menu/import": {
+      "post": {
+        "operationId": "import_menu_v1_partner_restaurants__restaurant_id__menu_import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuImportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Import Menu V1 Partner Restaurants  Restaurant Id  Menu Import Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Menu",
         "tags": [
           "partner"
         ]
@@ -16428,6 +18897,147 @@
         ]
       }
     },
+    "/v1/rider/bank": {
+      "put": {
+        "description": "The bank account withdrawals are paid into; answers with the name the bank has on it.",
+        "operationId": "set_bank_v1_rider_bank_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Set Bank V1 Rider Bank Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Bank",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
+    "/v1/rider/banks": {
+      "get": {
+        "operationId": "banks_v1_rider_banks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Banks V1 Rider Banks Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Banks",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
     "/v1/rider/deliveries": {
       "get": {
         "operationId": "deliveries_v1_rider_deliveries_get",
@@ -16964,6 +19574,440 @@
         ]
       }
     },
+    "/v1/rider/emergency/{ticket_id}/location": {
+      "put": {
+        "operationId": "emergency_location_v1_rider_emergency__ticket_id__location_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmergencyLocationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Emergency Location",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
+    "/v1/rider/kyc": {
+      "get": {
+        "operationId": "kyc_v1_rider_kyc_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Kyc V1 Rider Kyc Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kyc",
+        "tags": [
+          "rider"
+        ]
+      },
+      "put": {
+        "operationId": "update_kyc_v1_rider_kyc_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycDetailsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Update Kyc V1 Rider Kyc Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Kyc",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
+    "/v1/rider/kyc/documents/{kind}": {
+      "get": {
+        "operationId": "kyc_document_v1_rider_kyc_documents__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kyc Document",
+        "tags": [
+          "rider"
+        ]
+      },
+      "post": {
+        "operationId": "upload_kyc_document_v1_rider_kyc_documents__kind__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycUploadInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Upload Kyc Document V1 Rider Kyc Documents  Kind  Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Kyc Document",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
+    "/v1/rider/kyc/submit": {
+      "post": {
+        "operationId": "submit_kyc_v1_rider_kyc_submit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Submit Kyc V1 Rider Kyc Submit Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Kyc",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
     "/v1/rider/location": {
       "post": {
         "operationId": "location_v1_rider_location_post",
@@ -17398,6 +20442,74 @@
           }
         },
         "summary": "Profile",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
+    "/v1/rider/trip": {
+      "get": {
+        "description": "The rider's current work as planned trips: every place to collect from in the quickest order, then the\ncustomer, with phone numbers, what to collect and a Google Maps link for the whole route (ADR-0031).",
+        "operationId": "trip_v1_rider_trip_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trip V1 Rider Trip Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trip",
         "tags": [
           "rider"
         ]
@@ -17894,6 +21006,82 @@
         "summary": "Service Categories",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/v1/support/answer-reports": {
+      "post": {
+        "description": "Report something Yummy, the AI assistant, wrote: it becomes a ticket for the team.",
+        "operationId": "report_answer_v1_support_answer_reports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Report Answer V1 Support Answer Reports Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Answer",
+        "tags": [
+          "customer"
         ]
       }
     },

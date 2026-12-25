@@ -1,9 +1,9 @@
 "use client";
 
-import { formatDateTime, formatTime, idempotentCalls, isMeasured, TRACKING_STEPS, type Order, type Tracking } from "@gudmeal/api-client";
+import { formatDateTime, formatTime, formatWhen, idempotentCalls, isMeasured, TRACKING_STEPS, type Order, type Tracking } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, MapView, Price, Skeleton, StatusBadge, Textarea, cn, type MapPin } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, Bike, KeyRound, MessageCircleWarning, Printer, Star, Wallet } from "lucide-react";
+import { Banknote, Bike, CalendarClock, KeyRound, MessageCircleWarning, Printer, Star, Wallet } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
 import { CancelOrderButton } from "@/components/cancel-order-button";
@@ -11,7 +11,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { WaybillPanel } from "@/components/waybill-panel";
 import { useApi } from "@/lib/api";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
-import { codeHint, customerCanCancel } from "@/lib/orders";
+import { codeHint, customerCanCancel, isWaitingForItsTime } from "@/lib/orders";
 
 const LIVE = new Set(["pending_payment", "paid", "submitted_to_restaurant", "restaurant_accepted", "preparing", "ready_for_pickup", "rider_assigned", "picked_up", "in_transit", "delivered", "refund_pending"]);
 
@@ -75,8 +75,18 @@ function OrderDetail({ id }: { id: string }) {
               ))}
             </ol>
             {o.estimated_delivery_at && step < 5 && (
-              <p className="mt-4 text-sm">Estimated {o.fulfillment === "delivery" ? "arrival" : "ready time"}: <strong>{formatTime(o.estimated_delivery_at)}</strong></p>
+              <p className="mt-4 text-sm">Estimated {o.fulfillment === "delivery" ? "arrival" : "ready time"}: <strong>{formatWhen(o.estimated_delivery_at)}</strong></p>
             )}
+          </Card>
+        )}
+
+        {isWaitingForItsTime(o) && (
+          <Card className="flex items-center gap-4 p-5">
+            <CalendarClock className="size-6 shrink-0 text-primary" aria-hidden="true" />
+            <div className="text-sm">
+              <p className="font-semibold">Scheduled for {formatDateTime(o.scheduled_for)}</p>
+              <p className="text-muted">Paid. {o.restaurant_name} gets it in time for that. Until then you can cancel for a full refund.</p>
+            </div>
           </Card>
         )}
 
@@ -170,7 +180,7 @@ function OrderDetail({ id }: { id: string }) {
             <Button variant="outline" block><Printer className="size-4" aria-hidden="true" /> Print my receipt</Button>
           </Link>
         )}
-        <Link href="/help" className="block text-center text-sm text-muted underline-offset-2 hover:underline">Need help with this order?</Link>
+        <Link href={`/support?order=${o.id}`} className="block text-center text-sm text-muted underline-offset-2 hover:underline">Need help with this order?</Link>
       </aside>
     </div>
   );
@@ -216,7 +226,7 @@ function AfterSales({ order }: { order: Order }) {
       )}
       <Card className="space-y-3 p-5">
         <h2 className="flex items-center gap-2 font-semibold"><MessageCircleWarning className="size-5 text-primary" /> Something missing or wrong?</h2>
-        {report.isSuccess ? <p className="text-sm text-secondary">Thanks — our support team will review this and get back to you.</p> : (
+        {report.isSuccess ? <p className="text-sm text-secondary">Thanks. Our team will review this; their answer shows under <Link href="/support" className="font-semibold underline">Support</Link>.</p> : (
           <>
             <Textarea value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe what was missing or wrong" maxLength={2000} />
             <Button variant="outline" disabled={issue.trim().length < 5} onClick={() => report.mutate()} loading={report.isPending}>Report an issue</Button>

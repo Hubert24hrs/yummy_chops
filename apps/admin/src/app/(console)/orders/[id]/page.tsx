@@ -43,9 +43,12 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="space-y-2 p-5 text-sm">
           <h2 className="font-semibold">Order</h2>
-          <p>{o.restaurant_name} → {o.customer_name ?? o.customer_id}</p>
+          <p className="break-words">{o.restaurant_name} → {o.customer_name ?? `customer ${o.customer_id.slice(0, 8)}`}</p>
           {o.lines.map((l, i) => <p key={i}>{l.quantity}× {l.name} <span className="text-muted">{formatNaira(l.line_total_kobo)}</span></p>)}
           <p className="pt-2">Total <strong>{formatNaira(o.breakdown.total_kobo)}</strong> · refunded {formatNaira(o.refund_total_kobo)}</p>
+          {o.scheduled_for && (
+            <p>Scheduled for {formatDateTime(o.scheduled_for)}{o.status === "paid" ? ": it waits, and goes out in time for that" : ""}</p>
+          )}
           {o.rider_name && <p>Rider: {o.rider_name}</p>}
           {o.delivery_address && <p className="text-muted">{o.delivery_address.line1}, {o.delivery_address.area}</p>}
         </Card>
@@ -61,7 +64,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
         <Card className="space-y-2 p-5 text-sm">
           <h2 className="font-semibold">Ledger entries</h2>
           {d.data.ledger?.length ? d.data.ledger.map((e, i) => (
-            <p key={i} className="flex justify-between gap-2 font-mono text-xs"><span>{e.direction === "debit" ? "Dr" : "Cr"} {e.account}</span><span>{formatNaira(e.amount_kobo)}</span></p>
+            <p key={i} className="flex justify-between gap-2 font-mono text-xs"><span className="min-w-0 break-all">{e.direction === "debit" ? "Dr" : "Cr"} {e.account}</span><span className="shrink-0">{formatNaira(e.amount_kobo)}</span></p>
           )) : <p className="text-muted">No postings yet</p>}
         </Card>
       </div>

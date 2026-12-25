@@ -1,17 +1,22 @@
 import type { Order } from "@gudmeal/api-client";
 
+/** A paid shop order for later: it waits, and goes to the shop in time for the chosen time. */
+export function isWaitingForItsTime(o: Pick<Order, "status" | "parcel" | "waybill" | "scheduled_for">): boolean {
+  return o.status === "paid" && Boolean(o.scheduled_for) && !o.parcel && !o.waybill;
+}
+
 /**
  * Whether the customer may cancel this order themselves. It follows the API (`OrdersService.cancel_by_customer`) and
- * the app's Cancel button: before it is paid or accepted by the shop, a same-city package until a rider is assigned,
- * and a waybill until the package has been picked up or dropped off. A waybill's rider jobs (legs) are not cancelled
- * on their own.
+ * the app's Cancel button: until the shop accepts it (a scheduled order also while it waits), a same-city package until
+ * a rider is assigned, and a waybill until the package has been picked up or dropped off. A waybill's rider jobs (legs)
+ * are not cancelled on their own.
  */
 export function customerCanCancel(o: Pick<Order, "status" | "parcel" | "waybill" | "leg_kind">): boolean {
   if (o.leg_kind) return false;
   if (["draft", "pending_payment", "submitted_to_restaurant"].includes(o.status)) return true;
   const waybill = o.waybill ?? null;
   if (waybill) return o.status === "paid" && [null, "awaiting_dropoff", "pickup_scheduled"].includes(waybill.stage);
-  return Boolean(o.parcel) && ["paid", "ready_for_pickup"].includes(o.status);
+  return o.status === "paid" || (Boolean(o.parcel) && o.status === "ready_for_pickup");
 }
 
 /**

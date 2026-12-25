@@ -74,6 +74,13 @@ describe("the order board (ADR-0028)", () => {
     await waitFor(() => expect(api.partner.accept).toHaveBeenCalledWith("r-main", "o-K7Q2", 20));
   });
 
+  it("says when a scheduled order is wanted", async () => {
+    board = [order({ status: "submitted_to_restaurant", scheduled_for: "2099-12-25T12:00:00Z" })]; // never today
+    show();
+    const card = within(await screen.findByRole("region", { name: "New" }));
+    expect(card.getByText(/^For 25 Dec,? 1:00 pm$/i)).toBeTruthy();
+  });
+
   it("marks cash orders and orders paid out weekly", async () => {
     board = [order({ status: "submitted_to_restaurant", payment: { provider: "cash", reference: null, status: "unpaid", paid_at: null } })];
     show();

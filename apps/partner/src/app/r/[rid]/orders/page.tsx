@@ -1,9 +1,9 @@
 "use client";
 
-import { formatTime, type Order, type OrderStatus } from "@gudmeal/api-client";
+import { formatTime, formatWhen, type Order, type OrderStatus } from "@gudmeal/api-client";
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Price, Skeleton, StatusBadge, Textarea } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, BellRing, Bike, ChefHat, CircleCheck, PackageCheck, Phone, Store, X } from "lucide-react";
+import { Banknote, BellRing, Bike, CalendarClock, ChefHat, CircleCheck, PackageCheck, Phone, Store, X } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 import { useApi } from "@/lib/api";
 
@@ -12,7 +12,7 @@ const ACTIVE: OrderStatus[] = [
 ];
 const COLUMNS: { title: string; statuses: OrderStatus[]; icon: typeof BellRing }[] = [
   { title: "New", statuses: ["submitted_to_restaurant"], icon: BellRing },
-  { title: "In the kitchen", statuses: ["restaurant_accepted", "preparing"], icon: ChefHat },
+  { title: "Preparing", statuses: ["restaurant_accepted", "preparing"], icon: ChefHat },
   { title: "Ready / awaiting rider", statuses: ["ready_for_pickup", "rider_assigned"], icon: Bike },
   // The rider has it: shown until it is delivered (docs/adr/0028-business-branches-and-split-payments.md).
   { title: "Picked up", statuses: ["picked_up", "in_transit"], icon: PackageCheck },
@@ -119,6 +119,9 @@ function OrderCard({ order, rid }: { order: Order; rid: string }) {
           <Badge tone={order.fulfillment === "pickup" ? "warning" : "info"}>
             {order.fulfillment === "pickup" ? <><Store className="size-3" /> Pickup</> : <><Bike className="size-3" /> Delivery</>}
           </Badge>
+          {order.scheduled_for && (
+            <Badge tone="warning"><CalendarClock className="size-3" aria-hidden="true" /> {`For ${formatWhen(order.scheduled_for)}`}</Badge>
+          )}
         </div>
       </div>
       <ul className="space-y-1 text-sm">

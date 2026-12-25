@@ -6,7 +6,8 @@ import { notFound } from "next/navigation";
 import { GroupOrderButton } from "@/components/group-order-button";
 import { MerchantArt, ShopBadge } from "@/components/storefront";
 import { jsonForScript } from "@/lib/json-ld";
-import { safe, serverApi } from "@/lib/server-api";
+import { ratingStars } from "@/lib/ratings";
+import { safe, serverApi, shopsAreInvented } from "@/lib/server-api";
 import { serviceCopy } from "@/lib/services";
 import { Menu } from "./menu";
 import { Shop } from "./shop";
@@ -21,13 +22,14 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const { data } = await safe(serverApi.catalog.restaurant(id));
+  const [{ data }, invented] = await Promise.all([safe(serverApi.catalog.restaurant(id)), shopsAreInvented()]);
   if (!data) return { title: "Store" };
   const r = data.restaurant;
   return {
     title: `${r.name} — order online in ${r.area}`,
     description: `${r.description} Order ${r.cuisines.length ? `${r.cuisines.join(", ")} from` : "from"} ${r.name} on Yummy Chops.`,
     alternates: { canonical: `/restaurants/${id}` },
+    ...(invented ? { robots: { index: false } } : {}),
   };
 }
 
@@ -56,9 +58,9 @@ export default async function RestaurantPage({ params, searchParams }: Props) {
   return (
     <div>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }} />
-      <MerchantArt card={r} className="h-40 w-full sm:h-56" />
+      <MerchantArt card={r} className="h-40 w-full sm:h-56" initials={false} />
       <div className="container-page">
-        <div className="-mt-10 rounded-xl border border-border bg-surface p-5 shadow-card sm:p-6">
+        <div className="relative -mt-10 rounded-xl border border-border bg-surface p-5 shadow-card sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h1 className="flex flex-wrap items-center gap-3 font-display text-3xl sm:text-4xl">
@@ -71,7 +73,8 @@ export default async function RestaurantPage({ params, searchParams }: Props) {
           </div>
           <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
             <div className="flex items-center gap-1.5"><Star className="size-4 fill-accent text-accent" aria-hidden="true" />
-              <dt className="sr-only">Rating</dt><dd><strong>{r.rating.toFixed(1)}</strong> ({r.rating_count.toLocaleString()} ratings)</dd></div>
+              <dt className="sr-only">Rating</dt>
+              <dd>{r.rating > 0 ? <><strong>{ratingStars(r.rating)}</strong> ({r.rating_count.toLocaleString()} ratings)</> : "New, no ratings yet"}</dd></div>
             <div className="flex items-center gap-1.5"><Clock className="size-4 text-muted" aria-hidden="true" />
               <dt className="sr-only">Preparation</dt><dd>{service.readyIn} ~{data.avg_prep_minutes} min</dd></div>
             <div className="flex items-center gap-1.5"><MapPin className="size-4 text-muted" aria-hidden="true" />

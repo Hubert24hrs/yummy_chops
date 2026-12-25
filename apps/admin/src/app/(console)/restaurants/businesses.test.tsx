@@ -1,6 +1,6 @@
 import type { Application, Business, Restaurant } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -34,8 +34,11 @@ const APPLICATION: Application = {
   },
 };
 
+let permissions = ["restaurants:manage", "config:write"];
 const api = {
+  me: { get: vi.fn(async () => ({ permissions })) },
   admin: {
+    setCommission: vi.fn(async (_id: string, _bps: number | null, _reason: string) => undefined),
     restaurants: vi.fn(async () => [branch({}), branch({ id: "r-lekki", area: "Lekki Phase 1", branch_name: "Lekki", status: "pending" }), branch({ id: "r-solo", name: "Suya Lane", business_id: null, branch_name: null })]),
     businesses: vi.fn(async () => [BUSINESS]),
     applications: vi.fn(async () => [APPLICATION]),
@@ -52,6 +55,34 @@ function show(page: ReactNode) {
 }
 
 afterEach(cleanup);
+
+describe("a shop's own commission", () => {
+  afterEach(() => { vi.restoreAllMocks(); permissions = ["restaurants:manage", "config:write"]; });
+
+  it("a super administrator types it in percent; empty goes back to the standard one", async () => {
+    const answers = ["12.5", "Agreed for the first year"];
+    const prompt = vi.spyOn(window, "prompt").mockImplementation(() => answers.shift() ?? null);
+    show(<RestaurantsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change the commission of Suya Lane" }));
+    await waitFor(() => expect(api.admin.setCommission).toHaveBeenCalledWith("r-solo", 1250, "Agreed for the first year"));
+    answers.push("", "The first year is over");
+    fireEvent.click(screen.getAllByRole("button", { name: "Change the commission of Ofada Hub" })[0]!);
+    await waitFor(() => expect(api.admin.setCommission).toHaveBeenCalledWith("r-main", null, "The first year is over"));
+    expect(prompt.mock.calls[2]![0]).toContain("all branches of Ofada Hub");
+  });
+
+  it("refuses a number that can't be right, and colleagues only see it", async () => {
+    vi.spyOn(window, "prompt").mockReturnValue("150");
+    show(<RestaurantsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change the commission of Suya Lane" }));
+    expect(await screen.findByText("A commission is a number from 0 to 50.")).toBeTruthy();
+    cleanup();
+    permissions = ["restaurants:manage"];
+    show(<RestaurantsPage />);
+    await screen.findByText("Suya Lane");
+    expect(screen.queryByRole("button", { name: /Change the commission/ })).toBeNull();
+  });
+});
 
 describe("businesses in the Command Centre (ADR-0028)", () => {
   it("shows each shop's business and branch, and every business with its branches and bank", async () => {

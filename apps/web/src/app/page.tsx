@@ -56,7 +56,9 @@ export default async function HomePage() {
           </div>
         ) : (
           <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted">
-            Stores are loading slowly right now. <Link href="/food" className="text-primary underline">Order Food</Link>.
+            {food
+              ? "We are adding our first partners in Lagos and Enugu. Please check back soon."
+              : <>Stores are loading slowly right now. <Link href="/food" className="text-primary underline">Order Food</Link>.</>}
           </p>
         )}
       </div>

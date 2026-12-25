@@ -93,6 +93,26 @@ describe("importing from a spreadsheet", () => {
 });
 
 describe("editing a menu item", () => {
+  it("does not undo a photo that was added or removed while the editor was open", async () => {
+    // Photos are saved at once; the form used to send back the photo the item had when the editor opened.
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Ofada rice" }));
+    fireEvent.change(screen.getByLabelText("Change photo"), { target: { files: [new File(["x"], "ofada.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(screen.getByAltText("Photo of Ofada rice").getAttribute("src")).toContain("/v1/media/"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.partner.updateItem).toHaveBeenCalled());
+    expect(api.partner.updateItem.mock.calls[0]![2]).not.toHaveProperty("image_url");
+  });
+
+  it("says who can eat it, so that a customer who asks for halal or vegetarian food finds it", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Ofada rice" }));
+    fireEvent.change(screen.getByLabelText("Suitable for"), { target: { value: "Halal, gluten free" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.partner.updateItem).toHaveBeenCalled());
+    expect(api.partner.updateItem.mock.calls[0]![2]).toMatchObject({ dietary: ["halal", "gluten_free"] });
+  });
+
   it("keeps the item's photo, prep time and place in the list, which the form does not show", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     render(
@@ -105,7 +125,9 @@ describe("editing a menu item", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.partner.updateItem).toHaveBeenCalled());
     expect(api.partner.updateItem.mock.calls[0]![2]).toMatchObject({
-      price_kobo: 400_000, image_url: ITEM.image_url, prep_minutes: 25, position: 3, option_group_ids: ["g1"], spice_level: 2,
+      price_kobo: 400_000, prep_minutes: 25, position: 3, option_group_ids: ["g1"], spice_level: 2,
     });
+    // Left out, so the server keeps whatever photo the item has by now (tests/integration/test_menu_photos.py).
+    expect(api.partner.updateItem.mock.calls[0]![2]).not.toHaveProperty("image_url");
   });
 });

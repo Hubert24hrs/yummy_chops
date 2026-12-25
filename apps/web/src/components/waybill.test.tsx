@@ -13,7 +13,7 @@ const { normaliseTrackingCode, TRACKING_PATTERN } = await import("@/app/track/tr
 const { routeForScreen } = await import("@/app/assistant/chat");
 
 const base: WaybillTracking = {
-  tracking_code: "GMW7K3P9Q2X",
+  tracking_code: "YCW7K3P9Q2X",
   origin: "Lagos",
   destination: "Abuja",
   stage: "departed",
@@ -39,7 +39,7 @@ describe("waybill tracking", () => {
   it("shows the route, current step, expected window, collection point and newest scan first", () => {
     render(<WaybillTimeline data={base} />);
     expect(screen.getByText("Lagos → Abuja")).toBeTruthy();
-    expect(screen.getByText("GMW7K3P9Q2X")).toBeTruthy();
+    expect(screen.getByText("YCW7K3P9Q2X")).toBeTruthy();
     expect(screen.getByText("Expected Tue 17 Nov – Wed 18 Nov")).toBeTruthy();
     expect(screen.getByText(/Partner terminal, Utako/)).toBeTruthy();
     const history = screen.getByRole("list", { name: "Shipment history" });
@@ -57,9 +57,10 @@ describe("waybill tracking", () => {
   });
 
   it("accepts tracking numbers however people type them, and routes Yummy's button to the interstate form", () => {
-    expect(normaliseTrackingCode(" gmw-7k3p 9q2x ")).toBe("GMW7K3P9Q2X");
-    expect(TRACKING_PATTERN.test("GMW7K3P9Q2X")).toBe(true);
-    expect(TRACKING_PATTERN.test("GMW7K3P9Q2O")).toBe(false); // O and 0 are never used
+    expect(normaliseTrackingCode(" ycw-7k3p 9q2x ")).toBe("YCW7K3P9Q2X");
+    expect(TRACKING_PATTERN.test("YCW7K3P9Q2X")).toBe(true);
+    expect(TRACKING_PATTERN.test("GMW7K3P9Q2X")).toBe(true); // made before the new name
+    expect(TRACKING_PATTERN.test("YCW7K3P9Q2O")).toBe(false); // O and 0 are never used
     expect(routeForScreen("waybill")).toBe("/send?mode=interstate");
   });
 });

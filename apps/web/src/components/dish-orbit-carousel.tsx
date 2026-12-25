@@ -15,6 +15,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { ratingStars } from "@/lib/ratings";
 import { plateImage } from "./plate-art";
 import "./dish-orbit-carousel.css";
 
@@ -426,10 +427,10 @@ function Body({ role, dish, position, ingredients, liked, disliked, onLike, onDi
   onLike: () => void; onDislike: () => void;
 }) {
   const highlights = dishHighlights(dish);
-  const rating = dish.rating.toFixed(1);
+  const rating = ratingStars(dish.rating);
   return (
     <div className="dsh-body" data-role={role} data-part="body" inert={role === "out" || undefined}>
-      <div data-row className="dsh-rate" role="img" aria-label={`Kitchen rated ${rating} out of 5`}>
+      <div data-row className="dsh-rate" role="img" aria-label={dish.rating > 0 ? `Kitchen rated ${rating} out of 5` : "New kitchen, no ratings yet"}>
         <span className="dsh-num" aria-hidden="true">{rating}</span>
         <span className="dsh-badge" style={{ background: accentFor(position) }} aria-hidden="true">
           {Icon.star}

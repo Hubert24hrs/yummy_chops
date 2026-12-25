@@ -25,6 +25,13 @@ export function formatDateTime(iso: string | null | undefined): string {
   });
 }
 
+/** "1:00 pm" when it is today in Lagos, "25 Dec, 1:00 pm" on any other day (scheduled orders). */
+export function formatWhen(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+  return day(new Date(iso)) === day(now) ? formatTime(iso) : formatDateTime(iso);
+}
+
 /** A calendar day ("2026-11-02") → "2 Nov". Never MM-DD: Nigerian readers take "11-02" as 11 February. */
 export function formatDayLabel(isoDate: string): string {
   const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
@@ -32,7 +39,19 @@ export function formatDayLabel(isoDate: string): string {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-NG", { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
-export type Tone ="neutral" | "info" | "progress" | "success" | "warning" | "danger";
+/** The calendar day in Lagos as a date field has it ("2026-12-24"), or some days after or (negative) before it. */
+export function lagosDay(at: Date = new Date(), days = 0): string {
+  return new Date(at.getTime() + 36e5 + days * 864e5).toISOString().slice(0, 10); // Lagos is UTC+1 all year
+}
+
+/** A statement's days: "18 Dec – 24 Dec". It ends at the midnight after its last day. */
+export function formatPeriod(startIso: string, endIso: string): string {
+  const first = formatDayLabel(lagosDay(new Date(startIso)));
+  const last = formatDayLabel(lagosDay(new Date(new Date(endIso).getTime() - 1)));
+  return first === last ? first : `${first} – ${last}`;
+}
+
+export type Tone = "neutral" | "info" | "progress" | "success" | "warning" | "danger";
 
 export const ORDER_STATUS: Record<OrderStatus, { label: string; tone: Tone }> = {
   draft: { label: "Draft", tone: "neutral" },
@@ -51,7 +70,7 @@ export const ORDER_STATUS: Record<OrderStatus, { label: string; tone: Tone }> = 
   refund_pending: { label: "Refund pending", tone: "warning" },
   partially_refunded: { label: "Partially refunded", tone: "warning" },
   refunded: { label: "Refunded", tone: "neutral" },
-  disputed: { label: "Disputed", tone: "danger" },
+  disputed: { label: "Under review", tone: "danger" },
 };
 
 export const TRACKING_STEPS = ["Order placed", "Accepted", "Preparing", "On the way", "Delivered"] as const;

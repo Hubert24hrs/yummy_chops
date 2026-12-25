@@ -23,7 +23,7 @@ vi.mock("firebase/auth", () => ({
   OAuthProvider: class { constructor(public id: string) {} static credentialFromError = fb.credentialFromError; },
   EmailAuthProvider: { credential: (email: string, password: string) => ({ email, password }) },
   createUserWithEmailAndPassword: fb.createUserWithEmailAndPassword, signInWithEmailAndPassword: vi.fn(),
-  signInWithPopup: fb.signInWithPopup, signOut: vi.fn(), updateProfile: fb.updateProfile,
+  signInWithPopup: fb.signInWithPopup, signOut: vi.fn(), sendPasswordResetEmail: vi.fn(), updateProfile: fb.updateProfile,
   signInAnonymously: fb.signInAnonymously, linkWithPopup: fb.linkWithPopup, linkWithCredential: fb.linkWithCredential,
   signInWithCredential: fb.signInWithCredential,
 }));

@@ -352,9 +352,73 @@ describe("checkout", () => {
     const last = (shop: string) => api.orders.quote.mock.calls.filter(([r]) => r.restaurant_id === shop).at(-1)![0].lines;
     await waitFor(() => expect(last("p1")).toEqual([{ item_id: "para", quantity: 1, selections: [], notes: "Allergies: peanuts" }]), ready);
     expect(last("r1")).toEqual([
-      { item_id: "ofada", quantity: 1, selections: [], notes: "less pepper · Allergies: peanuts" },
+      { item_id: "ofada", quantity: 1, selections: [], notes: "Allergies: peanuts · less pepper" },
       { item_id: "water", quantity: 1, selections: [], notes: null },
     ]);
+  });
+
+  it("a long note about the food never cuts the allergy off", async () => {
+    saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice", 1, "less pepper, ".repeat(15).trim())]);
+    api.me.addresses.mockResolvedValue([home]);
+    show();
+    inSheet(/Any allergies\?/, () => type("Allergies", "peanuts, shellfish"));
+    await waitFor(() => {
+      const note = api.orders.quote.mock.calls.at(-1)?.[0].lines[0]!.notes ?? "";
+      expect(note.startsWith("Allergies: peanuts, shellfish · less pepper")).toBe(true);
+      expect(note.length).toBeLessThanOrEqual(200);
+    }, ready);
+  });
+
+  it("the number for one order never replaces the one saved with the address", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    inSheet(/Phone number/, () => type("Phone number", "08031234567"));
+    await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ contact_phone: "+2348031234567" }), ready);
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    fireEvent.click(payButton());
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    expect(api.request).not.toHaveBeenCalled();
+  });
+
+  it("an order sent to somebody else's place leaves the Home address alone", async () => {
+    api.me.addresses.mockResolvedValue([{ ...home, contact_phone: null }]);
+    show();
+    await waitFor(() => expect(api.orders.quote).toHaveBeenCalled(), ready);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit address" }));
+    fireEvent.click(screen.getByRole("radio", { name: /New address/ }));
+    type("Street address", "9 Ngozi Close");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    inSheet(/Phone number/, () => type("Phone number", "08031234567"));
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    fireEvent.click(payButton());
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/orders/o1"));
+    expect(api.request).not.toHaveBeenCalled();
+  });
+
+  it("warns about a dish that has something the customer is allergic to", async () => {
+    api.me.addresses.mockImplementation(async () => [home]);
+    api.orders.quote.mockImplementationOnce(async (req: QuoteRequest) => ({
+      ...quoteFor(req), allergy_warnings: [{ item: "Ofada rice", allergies: ["groundnuts", "milk"] }],
+    }));
+    show();
+    const warning = await screen.findByRole("alert", { name: "Allergy warning" }, ready);
+    expect(warning.textContent).toContain("Ofada rice may contain groundnuts and milk");
+    expect(payButton().disabled).toBe(false); // a warning, not a lock: the shop may know better
+  });
+
+  it("a scheduled order is paid online: pay on delivery is off and says why", async () => {
+    api.me.addresses.mockImplementation(async () => [home]);
+    show();
+    const cash = await screen.findByRole("radio", { name: /Pay on delivery/ }) as HTMLButtonElement;
+    await waitFor(() => expect(cash.disabled).toBe(false), ready);
+    fireEvent.click(cash);
+    fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Schedule/ }));
+    expect(await screen.findByText("Scheduled orders are paid online")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("radio", { name: /Card, bank transfer/ }).getAttribute("aria-checked")).toBe("true"));
+    // The day is said too: the estimate is for the chosen day.
+    expect(await screen.findByText(/Estimated arrival 24 Nov/, undefined, ready)).toBeTruthy();
   });
 
   it("asks for prices at the scheduled time", async () => {

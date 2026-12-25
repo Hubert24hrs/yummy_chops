@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiError, formatDateTime, formatNaira, formatTime, idempotentCalls, isMeasured,
+  ApiError, formatDateTime, formatNaira, formatTime, formatWhen, idempotentCalls, isMeasured,
   type CheckoutResult, type DeliveryAddress, type Fulfillment, type GeoPoint, type MultiCheckoutResult, type PlaceLookup, type Quote,
 } from "@gudmeal/api-client";
 import { AddressSearch, Button, EmptyState, ErrorState, Field, Input, MapView, Price, Select, Skeleton, Textarea, cn } from "@gudmeal/ui";
@@ -260,15 +260,14 @@ function Checkout() {
   });
 
   /**
-   * The number fills in the next checkout: kept in this browser, and on the saved address the order went to (or the
-   * Home address) when that one does not have it yet. Never holds up the order.
+   * The number fills in the next checkout: kept in this browser, and on the saved address the order went to when that
+   * one has no number yet. A number someone saved with an address is never replaced by the one typed for a single
+   * order (a friend's, for a gift), and an order sent elsewhere leaves Home alone. Never holds up the order.
    */
   function keepPhone(number: string) {
     rememberPhone(number);
-    if (fulfillment !== "delivery") return;
-    const target = savedAddress ?? addresses.data?.find((a) => (a.label ?? "").trim().toLowerCase() === "home");
-    if (!target || normaliseNigerianPhone(target.contact_phone) === number) return;
-    const { id, ...rest } = target;
+    if (fulfillment !== "delivery" || !savedAddress || normaliseNigerianPhone(savedAddress.contact_phone)) return;
+    const { id, ...rest } = savedAddress;
     void api.request("PUT", `/v1/me/addresses/${id}`, { body: { ...rest, contact_phone: number } })
       .then(() => qc.invalidateQueries({ queryKey: ["addresses"] }), () => undefined);
   }
@@ -414,7 +413,7 @@ function Checkout() {
           )}
           <div className="mt-2">
             <PaymentMethodPicker variant="rows" totalKobo={totalKobo} value={method} onChange={setMethod}
-              cash={{ offered: true, reason: fulfillment === "pickup" ? "Only for delivery orders" : null }} />
+              cash={{ offered: true, reason: fulfillment === "pickup" ? "Only for delivery orders" : when === "later" ? "Scheduled orders are paid online" : null }} />
           </div>
 
           <button type="button" aria-expanded={promoOpen} onClick={() => setPromoOpen((o) => !o)}
@@ -430,7 +429,7 @@ function Checkout() {
             <div className="space-y-3 pb-4">
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setAppliedVoucher(voucher.trim().toUpperCase() || null); }}>
                 <label htmlFor="voucher" className="sr-only">Voucher code</label>
-                <Input id="voucher" value={voucher} onChange={(e) => setVoucher(e.target.value)} placeholder="e.g. WELCOME500" className="uppercase" />
+                <Input id="voucher" value={voucher} onChange={(e) => setVoucher(e.target.value)} placeholder="Enter a code" className="uppercase" />
                 <Button type="submit" variant="outline">Apply</Button>
               </form>
               {(myVouchers.data?.length ?? 0) > 0 && (
@@ -495,6 +494,7 @@ function Checkout() {
                 <span>Total to pay</span><Price kobo={totalKobo} />
               </div>
               {!several && <QuoteNotes quote={allQuotes[0]!} />}
+              <AllergyWarning quotes={allQuotes} />
               <Savings quotes={allQuotes} />
             </>
           )}
@@ -672,13 +672,30 @@ function Breakdown({ quotes, compact }: { quotes: Quote[]; compact?: boolean }) 
       )}
       <div className={row}><dt>Service fee</dt><dd><Price kobo={sum((q) => q.breakdown.service_fee_kobo)} /></dd></div>
       {small > 0 && <div className={row}><dt>Small order fee</dt><dd><Price kobo={small} /></dd></div>}
-      <div className={row}><dt>VAT (7.5% on fees)</dt><dd><Price kobo={sum((q) => q.breakdown.vat_kobo)} /></dd></div>
+      <div className={row}><dt>VAT on fees</dt><dd><Price kobo={sum((q) => q.breakdown.vat_kobo)} /></dd></div>
       {discount > 0 && <div className={cn(row, "text-success")}><dt>Discount</dt><dd>-<Price kobo={discount} /></dd></div>}
     </dl>
   );
 }
 
 /** "You're saving ₦X on this order": vouchers and Yummy Chops Plus together. */
+/** Dishes in the cart that have, or may have, something the customer's profile says they are allergic to. */
+function AllergyWarning({ quotes }: { quotes: Quote[] }) {
+  const found = quotes.flatMap((q) => q.allergy_warnings ?? []);
+  if (found.length === 0) return null;
+  const words = new Intl.ListFormat("en-GB");
+  return (
+    <div role="alert" aria-label="Allergy warning" className="flex items-start gap-3 rounded-2xl border border-danger bg-surface p-4 text-sm">
+      <WheatOff className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden="true" />
+      <div className="space-y-1">
+        <p className="font-semibold text-danger">Check your allergies</p>
+        {found.map((w, i) => <p key={i}><strong>{w.item}</strong> may contain {words.format(w.allergies)}.</p>)}
+        <p className="text-muted">Your profile says you are allergic to this. Ask the shop, or take it out of your cart.</p>
+      </div>
+    </div>
+  );
+}
+
 function Savings({ quotes }: { quotes: Quote[] }) {
   const plus = quotes.reduce((s, q) => s + (q.breakdown.plus_savings_kobo ?? 0), 0);
   const saved = quotes.reduce((s, q) => s + q.breakdown.discount_kobo, 0) + plus;
@@ -698,8 +715,8 @@ function QuoteNotes({ quote }: { quote: Quote }) {
       {quote.fulfillment === "delivery" && quote.road_distance_km
         ? `Delivery priced on a ${quote.road_distance_km.toFixed(1)} km road trip${isMeasured(quote.route_source) ? " (measured with live traffic)" : " (estimate)"}. `
         : null}
-      {quote.scheduled_for ? `Scheduled for ${formatDateTime(quote.scheduled_for)}`
-        : quote.fulfillment === "delivery" ? `Estimated arrival ${formatTime(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
+      {quote.fulfillment === "delivery" ? `Estimated arrival ${formatWhen(quote.estimated_delivery_at)}`
+        : quote.scheduled_for ? `Ready around ${formatWhen(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
       {" · "}price held until {formatTime(quote.expires_at)}
     </p>
   );

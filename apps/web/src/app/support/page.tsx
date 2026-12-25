@@ -1,18 +1,20 @@
 "use client";
 
-import { ApiError, type SupportContacts } from "@gudmeal/api-client";
-import { Button, Field, Select, Textarea } from "@gudmeal/ui";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { ApiError, formatDateTime, type MyTicket, type SupportContacts } from "@gudmeal/api-client";
+import { Badge, Button, Card, Field, Select, Textarea } from "@gudmeal/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Headset, Mail, MessageCircle, Phone } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { publicApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 const CATEGORIES: Record<string, string> = {
   missing_item: "Missing item", wrong_order: "Wrong order", late_delivery: "Late delivery", payment: "Payment",
-  quality: "Food or product quality", rider: "Rider", account: "Account", other: "Something else",
+  quality: "Food or product quality", rider: "Rider", account: "Account", ai_answer: "An answer from Yummy",
+  other: "Something else",
 };
 
 const FAQ = [
@@ -20,7 +22,7 @@ const FAQ = [
   ["How do I pay?", "Card, bank transfer or USSD on a secure payment page (Yummy Chops never sees your card details), from your Yummy Chops wallet in one tap, or in cash on delivery once you have completed an order."],
   ["What is the delivery code?", "A 4-digit code in your order. Only give it to the rider once you have your order. For packages, share it with the person receiving it."],
   ["Where do you deliver?", "Lagos and Enugu for now. Choose your area at the top of the page; more cities are coming."],
-  ["Is Yummy a real person?", "Yummy is Yummy Chops’ AI assistant. It always asks you to approve before placing an order or creating a payment, and you can ask for a person at any time."],
+  ["Is Yummy a real person?", "Yummy is Yummy Chops’ AI assistant. It always asks you to approve before placing an order or creating a payment, and you can ask for a person at any time. It can make mistakes: if an answer is wrong or offensive, press Report under it."],
 ];
 
 export default function SupportPage() {
@@ -42,7 +44,9 @@ export default function SupportPage() {
         <ChevronRight className="size-5 text-[#3A0D05]" aria-hidden="true" />
       </Link>
 
-      <TicketCard />
+      {/* The order it is about can come in the address (/support?order=...), from the order's page. */}
+      <Suspense><TicketCard /></Suspense>
+      <MyTickets />
 
       {/* A contact that is not set up yet comes back empty and shows as "coming soon". */}
       <div className="divide-y divide-border rounded-2xl border border-border">
@@ -89,17 +93,56 @@ function Contact({ icon, title, value, href }: { icon: React.ReactNode; title: s
   );
 }
 
+const TICKET_STATUS: Record<MyTicket["status"], string> = {
+  open: "Waiting for our team", in_progress: "Being looked into", escalated: "Being looked into", resolved: "Resolved", closed: "Closed",
+};
+
+/** The customer's tickets and what the team answered. */
+function MyTickets() {
+  const { user } = useAuth();
+  const api = useApi();
+  const [all, setAll] = useState(false);
+  const tickets = useQuery({ queryKey: ["my-tickets"], queryFn: () => api.support.mine(), enabled: !!user, refetchInterval: 60_000 });
+  const list = tickets.data ?? [];
+  if (list.length === 0) return null;
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl font-extrabold">Your tickets</h2>
+      {(all ? list : list.slice(0, 3)).map((t) => (
+        <Card key={t.id} className="space-y-2 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold">{CATEGORIES[t.category] ?? "Support"}</span>
+            <Badge tone={t.status === "resolved" || t.status === "closed" ? "success" : "info"}>{TICKET_STATUS[t.status]}</Badge>
+            <span className="ml-auto text-xs text-muted">{formatDateTime(t.created_at)}</span>
+          </div>
+          <p className="text-sm">{t.description}</p>
+          {t.resolution && <p className="rounded-lg bg-surface-muted p-3 text-sm">{t.resolution}</p>}
+        </Card>
+      ))}
+      {!all && list.length > 3 && <Button variant="ghost" onClick={() => setAll(true)}>Show all {list.length}</Button>}
+    </section>
+  );
+}
+
 function TicketCard() {
   const { user } = useAuth();
   const api = useApi();
-  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  const about = useSearchParams().get("order") ?? "";
+  const [open, setOpen] = useState(Boolean(about));
   const [category, setCategory] = useState("other");
-  const [orderId, setOrderId] = useState("");
+  const [orderId, setOrderId] = useState(about);
   const [text, setText] = useState("");
   const orders = useQuery({ queryKey: ["orders"], queryFn: () => api.orders.list(10), enabled: !!user && open });
+  const aboutOrder = useQuery({ queryKey: ["order", about], queryFn: () => api.orders.get(about), enabled: !!user && !!about });
+  // The last ten, and the order the customer came from when it is an older one.
+  const choices = [
+    ...(aboutOrder.data && !orders.data?.some((o) => o.id === about) ? [aboutOrder.data] : []),
+    ...(orders.data ?? []),
+  ];
   const send = useMutation({
     mutationFn: () => api.support.open({ category, description: text.trim(), order_id: orderId || undefined }),
-    onSuccess: () => { setText(""); setOpen(false); },
+    onSuccess: () => { setText(""); setOpen(false); qc.invalidateQueries({ queryKey: ["my-tickets"] }); },
   });
 
   if (!user) {
@@ -115,10 +158,10 @@ function TicketCard() {
     <div className="rounded-2xl border border-border p-4">
       <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 text-left" aria-expanded={open}>
         <span className="grid size-10 place-items-center rounded-full bg-primary-soft text-primary"><Headset className="size-5" aria-hidden="true" /></span>
-        <span className="flex-1"><span className="block font-bold">Talk to a person</span><span className="text-sm text-muted">Open a ticket; our team replies in the app</span></span>
+        <span className="flex-1"><span className="block font-bold">Talk to a person</span><span className="text-sm text-muted">Open a ticket; our team&apos;s answer shows here</span></span>
         <ChevronRight className={`size-5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
       </button>
-      {send.isSuccess && !open && <p role="status" className="mt-3 text-sm font-semibold text-secondary">Ticket opened. A Yummy Chops support agent will reply in the app.</p>}
+      {send.isSuccess && !open && <p role="status" className="mt-3 text-sm font-semibold text-secondary">Sent to our team. Their answer will show here, under Your tickets.</p>}
       {open && (
         <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 5) send.mutate(); }}>
           <Field label="What is it about?" htmlFor="cat">
@@ -126,11 +169,11 @@ function TicketCard() {
               {Object.entries(CATEGORIES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </Select>
           </Field>
-          {(orders.data?.length ?? 0) > 0 && (
+          {choices.length > 0 && (
             <Field label="Which order? (optional)" htmlFor="ord">
               <Select id="ord" value={orderId} onChange={(e) => setOrderId(e.target.value)}>
                 <option value="">Not about an order</option>
-                {orders.data!.map((o) => <option key={o.id} value={o.id}>#{o.short_code} · {o.restaurant_name}</option>)}
+                {choices.map((o) => <option key={o.id} value={o.id}>#{o.short_code} · {o.restaurant_name}</option>)}
               </Select>
             </Field>
           )}

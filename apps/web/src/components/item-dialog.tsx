@@ -45,7 +45,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
   function toggle(g: OptionGroup, choiceId: string) {
     setChosen((prev) => {
       const current = prev[g.id] ?? [];
-      if (g.max_select === 1) return { ...prev, [g.id]: [choiceId] };
+      if (g.max_select === 1 && !(g.min_select === 0 && current.includes(choiceId))) return { ...prev, [g.id]: [choiceId] };
       if (current.includes(choiceId)) return { ...prev, [g.id]: current.filter((c) => c !== choiceId) };
       if (current.length >= g.max_select) return prev;
       return { ...prev, [g.id]: [...current, choiceId] };
@@ -106,7 +106,8 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
                 <label key={c.id} className={cn("flex cursor-pointer items-center justify-between rounded-md border px-3 py-2.5 text-sm",
                   checked ? "border-primary bg-primary-soft" : "border-border", !c.is_available && "cursor-not-allowed opacity-50")}>
                   <span className="flex items-center gap-2">
-                    <input type={g.max_select === 1 ? "radio" : "checkbox"} name={g.id} checked={checked} disabled={!c.is_available}
+                    {/* A radio button cannot be switched off again, so only a choice that must be made is one. */}
+                    <input type={g.max_select === 1 && g.min_select > 0 ? "radio" : "checkbox"} name={g.id} checked={checked} disabled={!c.is_available}
                       onChange={() => toggle(g, c.id)} className="accent-[var(--gm-primary)]" />
                     {c.name}
                   </span>

@@ -133,12 +133,15 @@ export function toCartLines(items: CartItem[]): CartLine[] {
   return items.map((i) => ({ item_id: i.item_id, quantity: i.quantity, selections: i.selections, notes: i.notes || null }));
 }
 
-/** The allergy note rides on each shop's first line, so every shop sees it with the order. */
+/**
+ * The allergy note rides on each shop's first line, so every shop sees it with the order. It comes before the
+ * customer's own note about that line: a note holds 200 characters, and what is cut must never be the allergy.
+ */
 export function withAllergies(lines: CartLine[], allergies: string): CartLine[] {
   const note = allergies.trim();
   if (!note || !lines.length) return lines;
   const [first, ...rest] = lines;
-  const text = first!.notes ? `${first!.notes} · Allergies: ${note}` : `Allergies: ${note}`;
+  const text = first!.notes ? `Allergies: ${note} · ${first!.notes}` : `Allergies: ${note}`;
   return [{ ...first!, notes: text.slice(0, 200) }, ...rest];
 }
 

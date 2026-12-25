@@ -52,6 +52,16 @@ describe("payment method picker", () => {
     expect(screen.getByTestId("method").textContent).toBe("cash");
   });
 
+  it("does not ask for a top-up while nobody can add money", async () => {
+    api.wallet.get.mockResolvedValue({ ...wallet(500_000), topups: false });
+    api.orders.summary.mockResolvedValue({ completed_count: 2 });
+    publicConfig.mockResolvedValue({ pay_on_delivery: { enabled: true, max_order_kobo: 2_500_000 } });
+    renderPicker(750_000);
+    const walletOption = await screen.findByRole("radio", { name: /Yummy Chops wallet/ });
+    await waitFor(() => expect(walletOption.textContent).toContain("Balance ₦5,000 · ₦2,500 short"));
+    expect(screen.queryByRole("link", { name: "Top up your wallet" })).toBeNull();
+  });
+
   it("selects the wallet when it can pay, and keeps pay on delivery locked before the first order", async () => {
     api.wallet.get.mockResolvedValue(wallet(2_000_000));
     api.orders.summary.mockResolvedValue({ completed_count: 0 });

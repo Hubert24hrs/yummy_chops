@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira } from "@gudmeal/api-client";
+import { formatNaira, formatPeriod } from "@gudmeal/api-client";
 import { Badge, DataTable, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { use } from "react";
@@ -18,7 +18,7 @@ export default function PayoutsPage({ params }: { params: Promise<{ rid: string 
         <ErrorState message={(s.error as Error).message} onRetry={() => s.refetch()} />
       ) : (
         <DataTable rows={s.data ?? []} rowKey={(r) => r.id} empty="No settlement statements yet" columns={[
-          { key: "period", header: "Period", render: (r) => `${formatDateTime(r.period_start)} – ${formatDateTime(r.period_end)}` },
+          { key: "period", header: "Period", render: (r) => formatPeriod(r.period_start, r.period_end) },
           { key: "orders", header: "Orders", render: (r) => r.orders_count },
           { key: "gross", header: "Gross", render: (r) => formatNaira(r.gross_kobo) },
           { key: "commission", header: "Commission", render: (r) => formatNaira(r.commission_kobo) },

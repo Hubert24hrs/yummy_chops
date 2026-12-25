@@ -44,6 +44,7 @@ export async function shrinkPhoto(file: File): Promise<string> {
 
 /** The CSV template a shop fills in (the same as GET /v1/partner/menu-template.csv). */
 export const MENU_TEMPLATE =
-  "category,name,price,size,brand,description,available,tags\n" +
-  "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water\n" +
-  "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice\n";
+  "category,name,price,size,brand,description,available,tags,type,serves,allergens,suitable for\n" +
+  "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water,drink,,,\n" +
+  "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice,,,,\n" +
+  'Rice dishes,Party jollof tray,18000,,,Smoky jollof with fried fish,yes,jollof,main,4,fish,"halal, gluten free"\n';

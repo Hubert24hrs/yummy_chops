@@ -37,6 +37,7 @@ export function WalletView() {
     return <div className="container-page max-w-3xl py-8"><ErrorState message={errorText(wallet.error)} onRetry={() => wallet.refetch()} /></div>;
   }
   const w = wallet.data;
+  const canAdd = w.topups !== false; // the team opens it (Command Centre → Config); a server that does not say has it open
   const kobo = toKobo(amount);
   const room = Math.max(0, w.limits.max_balance_kobo - w.balance_kobo);
   const amountProblem = !amount ? null
@@ -58,7 +59,12 @@ export function WalletView() {
       <div className="container-page -mt-6 max-w-3xl space-y-5 rounded-t-3xl bg-background pt-5">
         {!w.enabled && <ErrorState message="Top-ups and wallet payments are paused right now. Your balance is safe." />}
 
-        <Card className="space-y-4 p-5">
+        {!canAdd && (
+          <Card className="p-5 text-sm">
+            You can&apos;t add money yet. Refunds paid into your wallet stay here, and you can pay for your next order with them.
+          </Card>
+        )}
+        {canAdd && <Card className="space-y-4 p-5">
           <h2 className="text-lg font-extrabold">Top up</h2>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Quick amounts">
             {QUICK_AMOUNTS.map((k) => (
@@ -84,7 +90,7 @@ export function WalletView() {
             You pay by card, bank transfer or USSD on a secure payment page. The money is added once the payment is confirmed.
             Wallet money is for Yummy Chops orders and deliveries; it can&apos;t be withdrawn as cash.
           </p>
-        </Card>
+        </Card>}
 
         <Card className="p-5">
           <Toggle checked={w.refund_to_wallet} onChange={(on) => refundPref.mutate(on)}
@@ -97,7 +103,7 @@ export function WalletView() {
         <Card className="space-y-3 p-5">
           <h2 className="text-lg font-extrabold">History</h2>
           {w.transactions.length === 0 ? (
-            <p className="text-sm text-muted">No wallet activity yet. Top up to pay for your next order in one tap.</p>
+            <p className="text-sm text-muted">No wallet activity yet.{canAdd && " Top up to pay for your next order in one tap."}</p>
           ) : (
             <ul className="divide-y divide-border">{w.transactions.map((t) => <TransactionRow key={t.id} t={t} />)}</ul>
           )}

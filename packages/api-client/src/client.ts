@@ -194,6 +194,8 @@ export function createApi(opts: ClientOptions) {
       setFavourite: (rid: string, favourite: boolean) => put(`/v1/me/favourites/${rid}`, { favourite }),
       notifications: () => get<{ id: string; title: string; body: string; created_at: string }[]>("/v1/me/notifications"),
       /** Delete the signed-in customer's account (ADR-0035). A 409 ApiError carries the reason in plain English. */
+      /** Resolves when the account could be deleted now; throws the API's reason (409) when it cannot be yet. */
+      checkAccountDeletion: () => get<void>("/v1/me/deletion-check"),
       deleteAccount: () => del<{ deleted: boolean }>("/v1/me"),
     },
     receipts: {
@@ -301,7 +303,10 @@ export function createApi(opts: ClientOptions) {
     support: {
       open: (body: { order_id?: string; category: string; description: string; missing_item_ids?: string[]; channel?: string }) =>
         post<T.SupportTicket>("/v1/support/tickets", { channel: "web", ...body }),
-      mine: () => get<T.SupportTicket[]>("/v1/support/tickets"),
+      /** Reports something Yummy, the AI assistant, wrote: the team gets the answer with the question. */
+      reportAnswer: (body: { reason: "offensive" | "wrong" | "other"; answer: string; question?: string }) =>
+        post<T.MyTicket>("/v1/support/answer-reports", { channel: "web", ...body }),
+      mine: () => get<T.MyTicket[]>("/v1/support/tickets"),
     },
     applications: {
       restaurant: (body: Record<string, unknown>) => post<T.Application>("/v1/applications/restaurant", body),
@@ -374,6 +379,9 @@ export function createApi(opts: ClientOptions) {
       decideRiderKyc: (uid: string, body: { approve: boolean; note?: string; changes_needed?: string[] }) =>
         post<T.RiderKyc>(`/v1/admin/rider-kyc/${uid}/decision`, body),
       restaurants: () => get<T.Restaurant[]>("/v1/admin/restaurants"),
+      /** The commission agreed with one shop, in all its branches; null: the one in the price settings. */
+      setCommission: (id: string, commission_bps: number | null, reason: string) =>
+        put<void>(`/v1/admin/restaurants/${id}/commission`, { commission_bps, reason }),
       businesses: () => get<T.Business[]>("/v1/admin/businesses"),
       setRestaurantStatus: (id: string, status: string, reason: string) => put(`/v1/admin/restaurants/${id}/status`, { status, reason }),
       riders: () => get<T.RiderProfile[]>("/v1/admin/riders"),
@@ -382,12 +390,16 @@ export function createApi(opts: ClientOptions) {
       setRiderStatus: (uid: string, status: string, reason: string) => put(`/v1/admin/riders/${uid}/status`, { status, reason }),
       refunds: (status?: string) => get<T.Refund[]>("/v1/admin/refunds", { status }),
       decideRefund: (id: string, approve: boolean, note?: string) => post<T.Refund>(`/v1/admin/refunds/${id}/decision`, { approve, note }),
+      /** Send a refund that failed at the payment provider again. */
+      retryRefund: (id: string) => post<T.Refund>(`/v1/admin/refunds/${id}/retry`),
+      /** How a refund the provider never settled turned out, looked up in its dashboard. */
+      refundOutcome: (id: string, made: boolean, note: string) => post<T.Refund>(`/v1/admin/refunds/${id}/outcome`, { made, note }),
       payments: (status?: string) => get<T.PaymentView[]>("/v1/admin/payments", { status }),
       ledger: () => get<T.LedgerOverview>("/v1/admin/ledger"),
       settlements: () => get<T.Settlement[]>("/v1/admin/settlements"),
       generateSettlements: (period_start: string, period_end: string) => post<unknown[]>("/v1/admin/settlements/generate", { period_start, period_end }),
       markSettlementPaid: (id: string, bank_reference: string) => post(`/v1/admin/settlements/${id}/paid`, { bank_reference }),
-      payouts: (status?: string) => get<{ id: string; rider_id: string; amount_kobo: number; status: string; requested_at: string }[]>("/v1/admin/payouts", { status }),
+      payouts: (status?: string) => get<T.RiderPayout[]>("/v1/admin/payouts", { status }),
       decidePayout: (id: string, approve: boolean, bank_reference?: string) => post(`/v1/admin/payouts/${id}/decision`, { approve, bank_reference }),
       cash: () => get<T.CashOverview>("/v1/admin/cash"),
       recordRemittance: (
@@ -413,12 +425,20 @@ export function createApi(opts: ClientOptions) {
       growth: () => get<T.GrowthStats>("/v1/admin/growth"),
       growthConfig: () => get<T.GrowthConfig>("/v1/admin/config/growth"),
       saveGrowthConfig: (cfg: T.GrowthConfig) => put<T.GrowthConfig>("/v1/admin/config/growth", cfg),
+      promoCodes: () => get<T.PromoCode[]>("/v1/admin/vouchers"),
+      /** The shops a code can be for: a marketing manager may not open the list of restaurants itself. */
+      promoCodeShops: () => get<{ id: string; name: string; area: string }[]>("/v1/admin/vouchers/shops"),
+      savePromoCode: (code: string, body: Omit<T.PromoCode, "code" | "used_count">) =>
+        put<T.PromoCode>(`/v1/admin/vouchers/${encodeURIComponent(code)}`, body),
       pricing: () => get<T.PricingConfig>("/v1/admin/config/pricing"),
       updatePricing: (cfg: T.PricingConfig) => put<T.PricingConfig>("/v1/admin/config/pricing", cfg),
-      flags: () => get<Record<string, { key: string; enabled: boolean; description: string }>>("/v1/admin/flags"),
-      setFlag: (key: string, enabled: boolean, description: string) => put(`/v1/admin/flags/${key}`, { enabled, description }),
+      flags: () => get<Record<string, { key: string; name: string; enabled: boolean; description: string }>>("/v1/admin/flags"),
+      setFlag: (key: string, enabled: boolean) => put(`/v1/admin/flags/${key}`, { enabled }),
       audit: (q: { resource_type?: string; resource_id?: string; actor_id?: string } = {}) => get<T.AuditEvent[]>("/v1/admin/audit", q),
+      /** `active`: every ticket the team still has to do something about. */
       tickets: (status?: string) => get<T.SupportTicket[]>("/v1/admin/support/tickets", { status }),
+      /** Riders' emergency alerts that are still open. */
+      emergencies: () => get<T.Emergency[]>("/v1/admin/emergencies"),
       resolveTicket: (id: string, body: Record<string, unknown>) => patch<T.SupportTicket>(`/v1/admin/support/tickets/${id}`, body),
     },
   };

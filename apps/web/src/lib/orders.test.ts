@@ -10,6 +10,7 @@ describe("customerCanCancel (same rule as the API and the app)", () => {
   it("allows meals before the shop accepts them, and not after", () => {
     expect(customerCanCancel(order("pending_payment"))).toBe(true);
     expect(customerCanCancel(order("submitted_to_restaurant"))).toBe(true);
+    expect(customerCanCancel(order("paid"))).toBe(true); // a scheduled order, waiting for its time
     expect(customerCanCancel(order("accepted"))).toBe(false);
     expect(customerCanCancel(order("preparing"))).toBe(false);
   });

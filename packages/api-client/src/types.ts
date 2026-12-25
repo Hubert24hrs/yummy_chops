@@ -130,6 +130,8 @@ export interface Quote {
   estimated_delivery_at: string; scheduled_for: string | null; created_at: string; expires_at: string;
   /** Road distance the delivery fee used, and whether Google measured it. */
   road_distance_km?: number | null; route_source?: "google" | "estimate" | null;
+  /** Items that have, or may have, something the customer's profile says they are allergic to (in their own words). */
+  allergy_warnings?: { item: string; allergies: string[] }[];
 }
 
 export interface Order {
@@ -227,11 +229,19 @@ export interface SellerSummary {
 }
 export interface WalletOverview {
   balance_kobo: Kobo; currency: "NGN"; enabled: boolean;
+  /** Whether customers can add money; missing on older servers, where they can. */
+  topups?: boolean;
   limits: { min_topup_kobo: Kobo; max_topup_kobo: Kobo; max_balance_kobo: Kobo };
   refund_to_wallet: boolean; transactions: WalletTransaction[]; seller: SellerSummary | null;
 }
 export interface TopUpResult {
   provider: string; reference: string; authorization_url: string | null; amount_kobo: Kobo; failover_from?: string;
+}
+/** A rider's withdrawal, as finance sees it. The bank fields are null on requests made before riders gave an account. */
+export interface RiderPayout {
+  id: string; rider_id: string; rider_name: string | null; rider_phone: string | null; amount_kobo: Kobo; status: string;
+  bank_name: string | null; account_number: string | null; account_name: string | null; requested_at: string;
+  decided_by: string | null; reference: string | null;
 }
 export interface SellerPayout {
   id: string; vendor_id: string; amount_kobo: Kobo; bank_name: string; account_number: string; account_name: string;
@@ -339,7 +349,8 @@ export interface Overview {
   platform_revenue_today_kobo: Kobo; active_orders: number;
   stuck_orders: { id: string; short_code: string; status: OrderStatus; minutes_since_update: number }[];
   riders_online: number; riders_busy: number; pending_applications: number; open_tickets: number;
-  pending_refunds: number; flagged_payments: number;
+  pending_refunds: number; /** The provider refused them, or could not be reached: finance tries again. */ failed_refunds?: number;
+  flagged_payments: number;
 }
 
 export interface Application {
@@ -368,6 +379,7 @@ export interface RiderKycSummary {
 export interface Refund {
   id: string; order_id: string; payment_id: string; amount_kobo: Kobo; reason: string; liability: string; stage: string;
   status: string; requested_by: string; decided_by: string | null; decision_note: string | null; created_at: string;
+  decided_at?: string | null; completed_at?: string | null;
   /** "wallet" = refunded instantly into the customer's Yummy Chops wallet. */
   destination?: "original" | "wallet";
 }
@@ -376,6 +388,20 @@ export interface SupportTicket {
   id: string; opened_by: string; order_id: string | null; category: string; description: string;
   missing_item_ids: string[]; status: string; priority: "low" | "normal" | "high" | "urgent"; channel: string;
   resolution: string | null; created_at: string; updated_at: string;
+}
+
+/** A rider's emergency alert that is still open. `escalated` until someone on the team has taken it. */
+export interface Emergency {
+  id: string; status: "open" | "escalated" | "in_progress"; description: string; created_at: string; order_id: string | null;
+  /** Where the rider is, and how long ago that was (null: the phone did not say). */
+  location: GeoPoint | null; location_age_seconds: number | null;
+  rider: { uid: string; name: string | null; phone: string | null; vehicle: string | null };
+}
+
+/** A customer's own ticket, with the team's answer once there is one. */
+export interface MyTicket {
+  id: string; order_id: string | null; category: string; description: string;
+  status: "open" | "in_progress" | "escalated" | "resolved" | "closed"; resolution: string | null; created_at: string; updated_at: string;
 }
 
 export interface RiderProfile {
@@ -395,7 +421,8 @@ export interface LedgerOverview {
 }
 
 export interface Settlement {
-  id: string; restaurant_id: string; period_start: string; period_end: string; orders_count: number; gross_kobo: Kobo;
+  id: string; restaurant_id: string; restaurant_name?: string | null; period_start: string; period_end: string; orders_count: number;
+  gross_kobo: Kobo; bank?: { bank_name: string | null; account_name: string | null; account_last4: string } | null;
   commission_kobo: Kobo; adjustments_kobo: Kobo; net_kobo: Kobo; status: string; payout_reference: string | null;
 }
 
@@ -404,6 +431,11 @@ export interface PricingConfig {
   small_order_threshold_kobo: Kobo; small_order_fee_kobo: Kobo; vat_bps: number; default_commission_bps: number;
   delivery: { base_kobo: Kobo; per_km_kobo: Kobo; min_kobo: Kobo; max_kobo: Kobo; road_factor: string };
   rider_pay: { base_kobo: Kobo; per_km_kobo: Kobo; min_kobo: Kobo };
+  /** Package Delivery: the start price depends on the size; `cod_*` is collecting cash for the sender. */
+  parcel: {
+    base_by_size_kobo: Record<ParcelSize, Kobo>; per_km_kobo: Kobo; min_kobo: Kobo; max_kobo: Kobo; service_fee_kobo: Kobo;
+    rider_bonus_by_size_kobo: Record<ParcelSize, Kobo>; cod_fee_bps: number; cod_fee_min_kobo: Kobo; cod_max_kobo: Kobo;
+  };
   avg_speed_kmh: string; dispatch_buffer_minutes: number;
   zones: { id: string; name: string; center: GeoPoint; radius_km: number; is_active: boolean; surge_bps: number }[];
   plus?: PlusPlanConfig;
@@ -522,6 +554,13 @@ export interface PlusSubscribeResult extends PlusOverview { payment: TopUpResult
 export interface RewardVoucher {
   code: string; description: string; value_kobo: Kobo; min_subtotal_kobo: Kobo; ends_at: string | null;
   source: "campaign" | "points" | "referral" | "referrer";
+}
+/** A promo code the team made (Command Centre, Growth). `value` is basis points for "percent", kobo for "fixed". */
+export interface PromoCode {
+  code: string; description: string; kind: "percent" | "fixed"; value: number; max_discount_kobo: Kobo | null;
+  target: "subtotal" | "delivery_fee"; min_subtotal_kobo: Kobo; funded_by: "platform" | "restaurant";
+  restaurant_id: string | null; starts_at: string | null; ends_at: string | null; usage_limit: number | null;
+  per_customer_limit: number; used_count: number; is_active: boolean;
 }
 export interface PointsEntry {
   id: string; kind: "earned" | "redeemed" | "reversed"; points: number; order_id: string | null;

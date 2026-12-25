@@ -8,6 +8,7 @@ import {
   linkWithCredential,
   linkWithPopup,
   onIdTokenChanged,
+  sendPasswordResetEmail,
   signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
@@ -45,6 +46,8 @@ interface AuthState {
   /** A fresh sign-in token now, e.g. after the account became a rider (the token carries the role). */
   refreshToken: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Emails a link to choose a new password; quiet when the address has no account. */
+  sendPasswordReset: (email: string) => Promise<void>;
   /** Creates an email account; from a guest it links the email to the guest so the account keeps its orders. */
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<SaveResult>;
@@ -54,6 +57,15 @@ interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | null>(null);
+
+async function sendPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(firebaseAuth(), email);
+  } catch (err) {
+    // Whether an address has an account is not for the asker to know.
+    if (!((err as { code?: string })?.code ?? "").includes("user-not-found")) throw err;
+  }
+}
 
 /** Apple sign-in shows only once it is set up (Apple Developer account, Firebase provider): ADR-0032. */
 export const APPLE_SIGN_IN = process.env.NEXT_PUBLIC_APPLE_SIGN_IN === "true";
@@ -158,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn: async (email, password) => {
         await signInWithEmailAndPassword(firebaseAuth(), email, password);
       },
+      sendPasswordReset,
       signUp: async (name, email, password) => {
         const auth = firebaseAuth();
         const current = auth.currentUser;

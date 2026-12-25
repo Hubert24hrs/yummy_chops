@@ -7,6 +7,7 @@ import { ChevronDown, Heart, Info, MapPin, ThumbsUp, Bike } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
+import { ratingPercent } from "@/lib/ratings";
 import { BeautyArt, FoodArt, GroceryArt, MarketArt, PharmacyArt } from "./illustrations";
 
 /** Delivery-area pill (Home and the service pages). A native select grouped by city keeps it accessible everywhere. */
@@ -68,8 +69,9 @@ const ART: Record<string, { palette: string[][]; Art: typeof FoodArt }> = {
   market: { palette: MARKET, Art: MarketArt },
 };
 
-/** Store artwork until partners upload photos: warm gradient, initials and an original illustration. */
-export function MerchantArt({ card, className, compact = false }: { card: Pick<RestaurantCard, "id" | "name" | "vertical" | "cover_url">; className?: string; compact?: boolean }) {
+/** Store artwork until partners upload photos: warm gradient, initials (unless the name is right there) and an
+ * original illustration. */
+export function MerchantArt({ card, className, compact = false, initials: withInitials = true }: { card: Pick<RestaurantCard, "id" | "name" | "vertical" | "cover_url">; className?: string; compact?: boolean; initials?: boolean }) {
   if (card.cover_url) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={card.cover_url} alt="" className={cn("object-cover", className)} />;
@@ -80,12 +82,11 @@ export function MerchantArt({ card, className, compact = false }: { card: Pick<R
   return (
     <div className={cn("relative overflow-hidden", className)} style={{ background: `linear-gradient(135deg, ${b}, ${a})` }} aria-hidden="true">
       <Art className={cn("absolute", compact ? "-bottom-2 -right-2 w-[90%]" : "-bottom-3 -right-3 w-[48%] max-w-[220px]")} />
-      <span className={cn("absolute bottom-2 left-3 font-extrabold text-white drop-shadow", compact ? "text-2xl" : "text-4xl")}>{initials}</span>
+      {withInitials && <span className={cn("absolute bottom-2 left-3 font-extrabold text-white drop-shadow", compact ? "text-2xl" : "text-4xl")}>{initials}</span>}
     </div>
   );
 }
 
-export const ratingPercent = (rating: number) => `${Math.round(rating * 20)}%`;
 
 /** The kind of shop, when it is worth saying: "Shopper" on a market where someone buys for you. */
 export function ShopBadge({ children }: { children: ReactNode }) {
@@ -177,7 +178,7 @@ export function MerchantCard({ card }: { card: RestaurantCard }) {
           {card.badge && <ShopBadge>{card.badge}</ShopBadge>}
         </h3>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-          <ThumbsUp className="size-4 text-secondary" aria-hidden="true" /> {ratingPercent(card.rating)}
+          {card.rating > 0 && <ThumbsUp className="size-4 text-secondary" aria-hidden="true" />} {ratingPercent(card.rating)}
           {card.eta_minutes !== null && <span>· {card.eta_minutes} min</span>}
           {fee && <span className="flex items-center gap-1">· <Bike className="size-4" aria-hidden="true" /> {fee}</span>}
           {card.cuisines.length > 0 && <span>· {card.cuisines.slice(0, 2).join(", ")}</span>}

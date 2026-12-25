@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Button, Card, Field, FullLogo, Input } from "@gudmeal/ui";
+import { Button, Card, Field, ForgotPassword, FullLogo, Input } from "@gudmeal/ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -22,13 +22,13 @@ export default function LoginPage() {
 }
 
 function Login() {
-  const { signIn, signUp, signInWithGoogle } = useAuth();
+  const { signIn, signUp, signInWithGoogle, sendPasswordReset } = useAuth();
   const api = useApi();
   const router = useRouter();
   const next = useSearchParams().get("next") ?? "/";
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [error, setError] = useState<string | null>(null);
-  const { register, handleSubmit, formState } = useForm<Values>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, formState, watch, setError: setFieldError } = useForm<Values>({ resolver: zodResolver(schema) });
 
   // Then on to `next` (same-site paths only). A customer with no saved address first chooses where to deliver: GPS,
   // typing it, or the map, as in the app. Reading the address book never blocks signing in.
@@ -47,8 +47,13 @@ function Login() {
 
   const onSubmit = handleSubmit(async (v) => {
     setError(null);
+    const name = v.name?.trim();
+    if (mode === "signup" && !name) {
+      setFieldError("name", { message: "Enter your name" });
+      return;
+    }
     try {
-      if (mode === "signup") await signUp(v.name?.trim() || "Yummy Chops customer", v.email, v.password);
+      if (mode === "signup") await signUp(name!, v.email, v.password);
       else await signIn(v.email, v.password);
       await done();
     } catch (e) {
@@ -65,7 +70,7 @@ function Login() {
         </div>
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           {mode === "signup" && (
-            <Field label="Your name" htmlFor="name"><Input id="name" autoComplete="name" {...register("name")} /></Field>
+            <Field label="Your name" htmlFor="name" error={formState.errors.name?.message}><Input id="name" autoComplete="name" {...register("name")} /></Field>
           )}
           <Field label="Email" htmlFor="email" error={formState.errors.email?.message}>
             <Input id="email" type="email" autoComplete="email" {...register("email")} />
@@ -76,6 +81,7 @@ function Login() {
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <Button type="submit" block size="lg" loading={formState.isSubmitting}>{mode === "signin" ? "Sign in" : "Create account"}</Button>
         </form>
+        {mode === "signin" && <ForgotPassword email={watch("email") ?? ""} send={sendPasswordReset} />}
         <Button variant="outline" block onClick={async () => { try { await signInWithGoogle(); await done(); } catch (e) { setError(authErrorMessage(e)); } }}>
           Continue with Google
         </Button>

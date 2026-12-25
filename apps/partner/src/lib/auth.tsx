@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   onIdTokenChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -21,12 +22,23 @@ interface AuthState {
   /** Fetches a new sign-in token, e.g. after a new branch was added to the shops this account manages. */
   refreshToken: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Emails a link to choose a new password; quiet when the address has no account. */
+  sendPasswordReset: (email: string) => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
+
+async function sendPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(firebaseAuth(), email);
+  } catch (err) {
+    // Whether an address has an account is not for the asker to know.
+    if (!((err as { code?: string })?.code ?? "").includes("user-not-found")) throw err;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -56,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signIn: async (email, password) => {
       await signInWithEmailAndPassword(firebaseAuth(), email, password);
     },
+    sendPasswordReset,
     signUp: async (name, email, password) => {
       const cred = await createUserWithEmailAndPassword(firebaseAuth(), email, password);
       await updateProfile(cred.user, { displayName: name });

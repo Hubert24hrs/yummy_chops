@@ -72,7 +72,8 @@ export function ImportDialog({ rid, shop, onClose }: { rid: string; shop: boolea
       <div className="space-y-4 text-sm">
         {!done && (
           <ol className="list-decimal space-y-1 pl-5 text-muted">
-            <li>Download the template and fill in one {shop ? "product" : "item"} per line: category, name and price (in naira) are needed; size, brand, description, in stock (yes / no) and tags are optional.</li>
+            <li>Download the template and fill in one {shop ? "product" : "item"} per line: category, name and price (in naira) are needed; size, brand, description, in stock (yes / no) and tags are optional.
+              {!shop && " For food, also fill in type (main, side, drink…), how many people it serves, allergens, and who it is suitable for (halal, vegetarian…): customers and Yummy choose by them."}</li>
             <li>In Excel or Google Sheets, save it as <strong>CSV</strong> (File → Save as / Download → CSV).</li>
             <li>Choose the file below. You see every change before anything is saved. Sending the same sheet again later updates prices instead of adding copies.</li>
           </ol>

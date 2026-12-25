@@ -2,7 +2,7 @@
 
 import { cn } from "./utils";
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
-import { forwardRef, useEffect, useId, useRef } from "react";
+import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import { ORDER_STATUS, formatNaira, type OrderStatus, type Tone } from "@gudmeal/api-client";
 
 // ------------------------------------------------------------------------------------- Button
@@ -133,6 +133,35 @@ export function Field({ label, error, hint, children, htmlFor }: { label: string
       {children}
       {hint && !error && <p className="text-xs text-muted">{hint}</p>}
       {error && <p className="text-xs font-medium text-danger" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** "Forgot password?" under a sign-in form: emails a link to choose a new one. It says the same thing whether or not
+ * the address has an account, so nobody can use it to find out who has one. */
+export function ForgotPassword({ email, send }: { email: string; send: (email: string) => Promise<void> }) {
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ask = async () => {
+    const to = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(to)) {
+      setNote("Enter your email address above first, then press this again.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await send(to);
+      setNote(`If ${to} has an account, an email with a link to choose a new password is on its way. Check your spam folder too.`);
+    } catch {
+      setNote("We couldn't send the email. Check your connection and try again in a few minutes.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 text-sm">
+      <button type="button" className="font-semibold text-primary disabled:opacity-60" onClick={ask} disabled={busy}>Forgot password?</button>
+      {note && <p role="status" className="text-muted">{note}</p>}
     </div>
   );
 }

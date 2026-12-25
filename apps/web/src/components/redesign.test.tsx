@@ -11,7 +11,9 @@ vi.mock("next/navigation", () => ({
 
 const { ServiceBubbles } = await import("./service-bubbles");
 const { routeForScreen } = await import("@/app/assistant/chat");
-const { deliveryLabel, ratingPercent } = await import("./storefront");
+const { deliveryLabel, MerchantCard } = await import("./storefront");
+const { RestaurantCard: ShopCard } = await import("./restaurant-card");
+const { ratingPercent, ratingStars } = await import("@/lib/ratings");
 
 const card = (over: Partial<RestaurantCard> = {}): RestaurantCard => ({
   id: "r1", vertical: "food", city: "lagos", promotions: [], name: "Jollof Junction", slug: "jj", description: "",
@@ -94,5 +96,18 @@ describe("Yummy navigation and store labels", () => {
     expect(deliveryLabel(card())).toBe("₦900");
     expect(deliveryLabel(card({ delivery_fee_kobo: 0 }))).toBe("Free delivery");
     expect(deliveryLabel(card({ delivers_to_location: false }))).toBe("Pickup only");
+  });
+
+  it("a shop nobody has rated yet is new, not the worst one", () => {
+    expect([ratingPercent(0), ratingStars(0)]).toEqual(["New", "New"]);
+    expect(ratingStars(4.75)).toBe("4.8");
+    render(<MerchantCard card={card({ rating: 0, rating_count: 0 })} />);
+    expect(screen.getByRole("link").textContent).toContain("New");
+    expect(screen.getByRole("link").textContent).not.toContain("0%");
+    cleanup();
+    render(<ShopCard card={card({ rating: 0, rating_count: 0 })} />);
+    expect(screen.getByRole("link").textContent).toContain("New");
+    expect(screen.getByRole("link").textContent).not.toContain("0.0");
+    cleanup();
   });
 });

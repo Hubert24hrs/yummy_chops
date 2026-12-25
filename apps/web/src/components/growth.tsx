@@ -76,7 +76,7 @@ export function RewardsSummary({ data, onRedeem, redeeming = false }: {
       <div className="rounded-3xl bg-gradient-to-br from-[#6B2410] to-[#3A0D05] p-6 text-white shadow-card">
         <p className="flex items-center gap-2 text-sm font-semibold text-white/90"><Gift className="size-4" aria-hidden="true" /> Yummy points</p>
         <p className="mt-1 text-5xl font-black tracking-tight" aria-live="polite">{data.points.toLocaleString()}</p>
-        <p className="text-sm text-white/90">Worth {formatNaira(data.points_value_kobo)} · {data.earn.points_per_100_naira} point per ₦100 on completed orders
+        <p className="text-sm text-white/90">Worth {formatNaira(data.points_value_kobo)} · {data.earn.points_per_100_naira} {data.earn.points_per_100_naira === 1 ? "point" : "points"} per ₦100 on completed orders
           {data.earn.plus_multiplier > 1 && ` (${data.earn.plus_multiplier}× with Yummy Chops Plus${data.earn.member ? ", that's you" : ""})`}</p>
         {steps === 0 && redeem.enabled && (
           <div className="mt-4">

@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { ApiError } from "@gudmeal/api-client";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** What `/v1/config/public` answers in each test. */
 let config: Record<string, unknown> = {};
+/** The cities packages can be sent from (`/v1/waybills/origins`) in each test. */
+const LAGOS = { id: "lagos", name: "Lagos", home_pickup: true, dropoff_hubs: [] };
+let origins = [LAGOS];
+const destinations = vi.fn(async (origin: string) => ({
+  origin: { id: origin, name: origin, home_pickup: true }, dropoff_hubs: [], destinations: [], max_kg_by_size: {},
+}));
 const api = {
   request: vi.fn(async () => ({})),
   orders: { summary: vi.fn(async () => ({ completed_count: 0 })), checkout: vi.fn() },
@@ -17,10 +24,8 @@ vi.mock("@/lib/api", () => ({
   publicApi: {
     catalog: { publicConfig: async () => config, areas: async () => [] },
     waybills: {
-      origins: async () => [{ id: "lagos", name: "Lagos", home_pickup: true, dropoff_hubs: [] }],
-      destinations: async () => ({
-        origin: { id: "lagos", name: "Lagos", home_pickup: true }, dropoff_hubs: [], destinations: [], max_kg_by_size: {},
-      }),
+      origins: async () => origins,
+      destinations: (origin: string) => destinations(origin),
     },
   },
 }));
@@ -72,5 +77,44 @@ describe("interstate waybills while no route can be booked (every hub and carrie
       expect(screen.queryByText("Coming soon")).toBeNull();
       cleanup();
     }
+  });
+
+  it("starts from the first open city when nothing can be sent from Lagos yet", async () => {
+    // With one city in the list, picking it again fires no change: the form has to start there by itself.
+    config = { waybills: { bookable: true } };
+    origins = [{ ...LAGOS, id: "enugu", name: "Enugu" }];
+    destinations.mockClear();
+    show(<WaybillForm />);
+    await screen.findByText("Route");
+    await waitFor(() => expect(destinations).toHaveBeenCalledWith("enugu"));
+    expect((screen.getByLabelText("From") as HTMLSelectElement).value).toBe("enugu");
+    origins = [LAGOS];
+  });
+
+  it("a price that ran out is asked for again, and a real carrier is never called a sample", async () => {
+    config = { waybills: { bookable: true } };
+    destinations.mockResolvedValueOnce({
+      origin: { id: "lagos", name: "Lagos", home_pickup: true }, dropoff_hubs: [], max_kg_by_size: {},
+      destinations: [{ city: "abuja", name: "Abuja", from_kobo: 500_000, transit_days: [1, 2], door_delivery: true, collection_hubs: [] }],
+    } as never);
+    api.waybills.quote.mockResolvedValue({
+      id: "q1", eta_text: "in 2 days", breakdown: { linehaul_fee_kobo: 500_000, service_fee_kobo: 20_000, delivery_fee_kobo: 0, vat_kobo: 39_000, total_kobo: 559_000 },
+      details: { origin_city_name: "Lagos", destination_city_name: "Abuja", weight_kg: 1, first_mile: "dropoff", last_mile: "collect", origin_hub_name: "Ikeja hub", destination_hub_name: "Utako hub", carrier_name: "GUO Logistics" },
+    });
+    api.waybills.book.mockRejectedValueOnce(new ApiError(409, "quote_expired", "Your price quote expired; please get a new price"));
+    show(<WaybillForm />);
+    await screen.findByRole("option", { name: /Abuja/ });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "abuja" } });
+    fireEvent.click(screen.getByRole("radio", { name: /drop it at a hub/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /Collect at a hub/ }));
+    for (const [label, value] of [["Sender name", "Ada Obi"], ["Sender phone", "08031234567"], ["Recipient name", "Bola"], ["Recipient phone", "08035550000"]] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Book & pay/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("get a new price");
+    expect(await screen.findByRole("button", { name: "See price" })).toBeTruthy(); // not the same refused price again
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    expect((await screen.findByText(/Carried by GUO Logistics/)).textContent).not.toContain("sample");
   });
 });

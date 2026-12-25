@@ -3,6 +3,7 @@
 import { ApiError } from "@gudmeal/api-client";
 import { Button, Card } from "@gudmeal/ui";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAgentsApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -13,35 +14,30 @@ export function DeleteAccount() {
   const api = useApi();
   const agents = useAgentsApi();
   const { signOut } = useAuth();
-  const [step, setStep] = useState<"idle" | "confirm" | "deleting" | "done">("idle");
+  const router = useRouter();
+  const [step, setStep] = useState<"idle" | "confirm" | "deleting">("idle");
   const [error, setError] = useState<string | null>(null);
 
   const confirm = async () => {
     setStep("deleting");
     setError(null);
     try {
+      // Asked first, so someone who has to keep the account for now keeps their chats too. (An API from before this
+      // check answers 404: deleting itself then says no.)
+      await api.me.checkAccountDeletion().catch((e: unknown) => {
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      });
       // Conversations with Yummy live in the assistant's own service; a failure there must not block the rest.
       await agents.deleteAllThreads().catch(() => undefined);
       await api.me.deleteAccount();
-      setStep("done");
       await signOut().catch(() => undefined);
+      // Signing out turns the visitor into a guest and this card away with the account: another page says it is done.
+      router.replace("/delete-account?deleted=1");
     } catch (e) {
       setStep("confirm");
       setError(e instanceof ApiError && e.message ? e.message : "We couldn't delete your account. Please try again.");
     }
   };
-
-  if (step === "done") {
-    return (
-      <Card className="space-y-2 p-5 text-sm" role="status">
-        <h2 className="font-semibold">Your account has been deleted</h2>
-        <p className="text-muted">
-          Your profile, addresses and saved details are gone. We keep the record of past orders and payments, without
-          your name, phone or address, for as long as the law requires for accounts and tax.
-        </p>
-      </Card>
-    );
-  }
 
   return (
     <Card className="space-y-3 p-5 text-sm">

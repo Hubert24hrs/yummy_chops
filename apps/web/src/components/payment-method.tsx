@@ -83,6 +83,7 @@ export function PaymentMethodPicker({ totalKobo, value, onChange, cash, variant 
   });
 
   const enabled = wallet.data?.enabled ?? false;
+  const canAdd = wallet.data?.topups !== false;
   const balance = wallet.data?.balance_kobo ?? 0;
   const short = totalKobo == null ? 0 : Math.max(0, totalKobo - balance);
   const walletOk = enabled && totalKobo != null && short === 0;
@@ -107,7 +108,8 @@ export function PaymentMethodPicker({ totalKobo, value, onChange, cash, variant 
       note: wallet.isLoading ? "Checking your balance…"
         : !enabled ? "Not available right now"
           : walletOk ? `Balance ${formatNaira(balance)} · pays in one tap`
-            : `Balance ${formatNaira(balance)} · top up ${formatNaira(short)} more`,
+            : canAdd ? `Balance ${formatNaira(balance)} · top up ${formatNaira(short)} more`
+              : `Balance ${formatNaira(balance)} · ${formatNaira(short)} short`,
       ok: walletOk,
     },
   ];
@@ -147,7 +149,7 @@ export function PaymentMethodPicker({ totalKobo, value, onChange, cash, variant 
           </button>
         ))}
       </div>
-      {enabled && !walletOk && !wallet.isLoading && (
+      {enabled && canAdd && !walletOk && !wallet.isLoading && (
         <Link href="/wallet" className="inline-block text-sm font-semibold text-primary underline-offset-2 hover:underline">
           Top up your wallet
         </Link>

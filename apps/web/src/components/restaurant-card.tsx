@@ -4,6 +4,7 @@ import { Badge, cn } from "@gudmeal/ui";
 import { Clock, Star } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { ratingStars } from "@/lib/ratings";
 
 const PALETTES = [
   ["#E0040B", "#F5A21A"], ["#2E8B1E", "#A8D98E"], ["#B4442A", "#F28C5B"], ["#6B2410", "#E8C468"],
@@ -61,9 +62,9 @@ export function RestaurantCard({ card }: { card: Card }) {
           <div className="flex items-start justify-between gap-2">
             <h3 className="font-display text-lg leading-tight">{card.name}</h3>
             <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">
-              <Star className="size-4 fill-accent text-accent" aria-hidden="true" />
-              {card.rating.toFixed(1)}
-              <span className="sr-only">out of 5</span>
+              {card.rating > 0 && <Star className="size-4 fill-accent text-accent" aria-hidden="true" />}
+              {ratingStars(card.rating)}
+              {card.rating > 0 && <span className="sr-only">out of 5</span>}
             </span>
           </div>
           <p className="text-sm text-muted">{card.cuisines.join(" · ")} · {card.area}</p>

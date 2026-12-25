@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const PRICING = {
   version: 7, default_commission_bps: 1500, service_fee_bps: 500, vat_bps: 750, service_fee_min_kobo: 10_000, service_fee_max_kobo: 100_000,
-  small_order_threshold_kobo: 200_000, delivery: { base_kobo: 50_000, per_km_kobo: 10_000 }, rider_pay: { per_km_kobo: 8_000 }, zones: [],
+  small_order_threshold_kobo: 200_000, small_order_fee_kobo: 30_000, zones: [],
+  delivery: { base_kobo: 50_000, per_km_kobo: 15_000, min_kobo: 60_000, max_kobo: 400_000, road_factor: "1.35" },
+  rider_pay: { base_kobo: 40_000, per_km_kobo: 10_000, min_kobo: 50_000 },
+  parcel: {
+    base_by_size_kobo: { small: 100_000, medium: 150_000, large: 250_000 }, per_km_kobo: 15_000, min_kobo: 100_000, max_kobo: 1_500_000,
+    service_fee_kobo: 10_000, rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 50_000 }, cod_fee_bps: 150, cod_fee_min_kobo: 10_000, cod_max_kobo: 10_000_000,
+  },
 };
 const order = (completed: boolean) => ({
   order: {
@@ -18,8 +24,20 @@ const order = (completed: boolean) => ({
 });
 const api = {
   admin: {
-    refunds: vi.fn(async () => [{ id: "rf1", order_id: "order-123456", amount_kobo: 250_000, reason: "Missing item", liability: "restaurant", status: "requested", created_at: "2026-11-24T10:00:00Z" }]),
+    refunds: vi.fn(async (_status?: string): Promise<object[]> => [{ id: "rf1", order_id: "order-123456", amount_kobo: 250_000, reason: "Missing item", liability: "restaurant", status: "requested", created_at: "2026-11-24T10:00:00Z" }]),
     decideRefund: vi.fn(async (_id: string, _approve: boolean, _note?: string) => ({})),
+    retryRefund: vi.fn(async (_id: string) => ({})),
+    refundOutcome: vi.fn(async (_id: string, _made: boolean, _note: string) => ({})),
+    payments: vi.fn(async () => [
+      { id: "p1", order_id: null, purpose: "plus", reference: "YC-PLUS-1", provider: "paystack", amount_kobo: 150_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
+      { id: "p2", order_id: null, purpose: "basket", reference: "YC-B-1", provider: "paystack", amount_kobo: 900_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
+      { id: "p3", order_id: null, purpose: "wallet_topup", reference: "YC-W-1", provider: "paystack", amount_kobo: 500_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
+    ]),
+    overview: vi.fn(async () => ({
+      as_of: "2026-11-24T10:00:00Z", orders_today: 0, orders_by_status: {}, gmv_today_kobo: 0, platform_revenue_today_kobo: 0, active_orders: 0,
+      stuck_orders: [], riders_online: 0, riders_busy: 0, pending_applications: 0, open_tickets: 0, pending_refunds: 0, failed_refunds: 2, flagged_payments: 0,
+    })),
+    analytics: vi.fn(async () => ({ series: [], forecast_next_7_days_orders: 0 })),
     cash: vi.fn(async () => ({
       totals: { cash_with_riders_kobo: 0, wallet_balances_kobo: 0, seller_balances_kobo: 0 }, rider_cash_limit_kobo: 0, riders: [],
       carriers: [{ carrier_id: "car1", name: "ABC Transport", owed_kobo: 500_000 }],
@@ -28,11 +46,27 @@ const api = {
     decideSellerPayout: vi.fn(async (_id: string, _approve: boolean, _ref?: string, _note?: string) => ({})),
     carrierPayout: vi.fn(async (_id: string, _amount: number, _ref: string, _key: string) => ({})),
     ledger: vi.fn(async () => ({ trial_balance: { debits_kobo: 0, credits_kobo: 0 }, accounts: [] })),
-    settlements: vi.fn(async () => []),
-    payouts: vi.fn(async () => [{ id: "rp1", rider_id: "rider-1", amount_kobo: 100_000, status: "requested", requested_at: "2026-11-24T10:00:00Z" }]),
+    settlements: vi.fn(async () => [
+      {
+        id: "st1", restaurant_id: "r1", restaurant_name: "Ofada Hub", period_start: "2026-12-10T23:00:00Z", period_end: "2026-12-17T23:00:00Z",
+        orders_count: 3, net_kobo: 900_000, status: "pending", payout_reference: null,
+        bank: { bank_name: "Zenith Bank", account_name: "OFADA HUB LTD", account_last4: "6789" },
+      },
+    ]),
+    generateSettlements: vi.fn(async (_from: string, _to: string) => []),
+    markSettlementPaid: vi.fn(async (_id: string, _ref: string) => ({})),
+    payouts: vi.fn(async () => [
+      {
+        id: "rp1", rider_id: "rider-1", rider_name: "Chidi Okafor", rider_phone: "+2348055555555", amount_kobo: 100_000, status: "requested",
+        bank_name: "Zenith Bank", account_number: "0123456789", account_name: "CHIDI E OKAFOR", requested_at: "2026-11-24T10:00:00Z",
+      },
+    ]),
     decidePayout: vi.fn(async (_id: string, _approve: boolean, _ref?: string) => ({})),
     pricing: vi.fn(async () => PRICING),
-    flags: vi.fn(async () => ({})),
+    flags: vi.fn(async () => ({
+      pharmacies: { key: "pharmacies", name: "Pharmacies", enabled: false, description: "Customers can see pharmacies and order from them." },
+    })),
+    setFlag: vi.fn(async (_key: string, _on: boolean) => ({})),
     updatePricing: vi.fn(async (_cfg: object) => PRICING),
     order: vi.fn(async () => order(false)),
     riders: vi.fn(async () => []),
@@ -40,6 +74,11 @@ const api = {
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
+const query = { value: "" };
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: (href: string) => { query.value = href.split("?")[1] ?? ""; } }),
+  useSearchParams: () => new URLSearchParams(query.value),
+}));
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
@@ -49,6 +88,8 @@ const { default: CashPage } = await import("./cash/page");
 const { default: FinancePage } = await import("./finance/page");
 const { default: ConfigPage } = await import("./config/page");
 const { default: OrderDetail } = await import("./orders/[id]/page");
+const { default: PaymentsPage } = await import("./payments/page");
+const { default: OverviewPage } = await import("./page");
 
 const known = <T,>(value: T) => Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 function show(page: ReactNode) {
@@ -64,6 +105,7 @@ const settle = () => new Promise((done) => setTimeout(done, 30));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  query.value = "";
 });
 
 describe("money actions in the Command Centre", () => {
@@ -79,6 +121,53 @@ describe("money actions in the Command Centre", () => {
     await waitFor(() => expect(api.admin.decideRefund).toHaveBeenCalledWith("rf1", true, "Checked with the kitchen"));
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(api.admin.decideRefund).toHaveBeenCalledWith("rf1", false, undefined)); // an empty note is still a yes
+  });
+
+  it("a refund the provider refused says why and can be tried again", async () => {
+    query.value = "status=failed";
+    api.admin.refunds.mockResolvedValueOnce([{ id: "rf2", order_id: "order-222222", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "failed",
+      decision_note: "provider error: Insufficient balance", created_at: "2026-11-24T10:00:00Z" }]);
+    show(<RefundsPage />);
+    expect(await screen.findByText(/Insufficient balance/)).toBeTruthy();
+    expect(api.admin.refunds).toHaveBeenCalledWith("failed"); // the link from the overview opens the failed ones
+    window.confirm = vi.fn(() => false);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(api.admin.retryRefund).not.toHaveBeenCalled();
+    window.confirm = vi.fn(() => true);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.admin.retryRefund).toHaveBeenCalledWith("rf2"));
+  });
+
+  it("a refund the provider never settled is settled by hand, with what was found", async () => {
+    query.value = "status=processing";
+    api.admin.refunds.mockResolvedValue([{ id: "rf3", order_id: "order-333333", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "processing",
+      decision_note: "no answer from the payment provider", created_at: "2026-11-24T10:00:00Z", decided_at: "2026-11-24T10:00:00Z" }]);
+    show(<RefundsPage />);
+    answers(null, "   ", "Not in the Paystack dashboard", "Paystack shows it as processed");
+    const notMade = await screen.findByRole("button", { name: "Was not made" });
+    fireEvent.click(notMade); // cancelled
+    fireEvent.click(notMade); // no finding given
+    await settle();
+    expect(api.admin.refundOutcome).not.toHaveBeenCalled();
+    fireEvent.click(notMade);
+    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf3", false, "Not in the Paystack dashboard"));
+    fireEvent.click(screen.getByRole("button", { name: "Was made" }));
+    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf3", true, "Paystack shows it as processed"));
+  });
+
+  it("the overview points at refunds that failed", async () => {
+    show(<OverviewPage />);
+    const link = await screen.findByText(/2 refunds failed/);
+    expect(link.closest("a")!.getAttribute("href")).toBe("/refunds?status=failed");
+    expect(screen.queryByText(/No exceptions right now/)).toBeNull();
+  });
+
+  it("payments that belong to no single order say what they were for", async () => {
+    show(<PaymentsPage />);
+    expect(await screen.findByText("Yummy Chops Plus")).toBeTruthy();
+    expect(screen.getByText("Several orders")).toBeTruthy();
+    expect(screen.getAllByText("Wallet top-up")).toHaveLength(1);
   });
 
   it("a cancelled reason does not reject a seller's withdrawal", async () => {
@@ -117,7 +206,9 @@ describe("money actions in the Command Centre", () => {
 
   it("rejecting a rider's withdrawal asks first, and a cancelled bank reference pays nothing", async () => {
     show(<FinancePage />);
-    const row = within((await screen.findByText("rider-1")).closest("tr")!);
+    const row = within((await screen.findByText("Chidi Okafor")).closest("tr")!);
+    // Everything needed to pay it: the bank, the number, and the name on the account to compare with the rider's.
+    for (const shown of ["+2348055555555", "Zenith Bank", "0123456789", "CHIDI E OKAFOR"]) expect(row.getByText(shown)).toBeTruthy();
     window.confirm = vi.fn(() => false);
     answers(null);
     fireEvent.click(row.getByRole("button", { name: "Reject" }));
@@ -131,12 +222,66 @@ describe("money actions in the Command Centre", () => {
     await waitFor(() => expect(api.admin.decidePayout).toHaveBeenCalledWith("rp1", false, undefined));
   });
 
+  it("a statement covers whole days that are over, names the shop and the account, and a cancelled reference pays nothing", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T23:30:00Z") }); // half past midnight on the 25th in Lagos
+    try {
+      show(<FinancePage />);
+      const to = screen.getByLabelText<HTMLInputElement>("To");
+      // Today is not over: what a shop still sells today would be in a period that has its statement already.
+      expect([screen.getByLabelText<HTMLInputElement>("From").value, to.value, to.max]).toEqual(["2026-12-18", "2026-12-24", "2026-12-24"]);
+      fireEvent.click(screen.getByRole("button", { name: "Generate statements" }));
+      // Up to the midnight after the last day, which is where the next period starts.
+      await waitFor(() => expect(api.admin.generateSettlements).toHaveBeenCalledWith("2026-12-17T23:00:00.000Z", "2026-12-24T23:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+    const row = within((await screen.findByText("Ofada Hub")).closest("tr")!);
+    for (const shown of ["11 Dec – 17 Dec", "Zenith Bank ••6789", "OFADA HUB LTD"]) expect(row.getByText(shown)).toBeTruthy();
+    answers(null);
+    fireEvent.click(row.getByRole("button", { name: "Mark paid" }));
+    await settle();
+    expect(api.admin.markSettlementPaid).not.toHaveBeenCalled();
+    expect(screen.queryByText("A bank reference is required")).toBeNull();
+    answers("TRF-1234");
+    fireEvent.click(row.getByRole("button", { name: "Mark paid" }));
+    await waitFor(() => expect(api.admin.markSettlementPaid).toHaveBeenCalledWith("st1", "TRF-1234"));
+  });
+
   it("says so when someone else changed the settings first", async () => {
     api.admin.updatePricing.mockRejectedValueOnce(new ApiError(409, "conflict", "Pricing changed since version 7"));
     show(<ConfigPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Publish pricing v8" }));
     expect(await screen.findByText("Someone else changed the settings. Reload and try again.")).toBeTruthy();
     expect(api.admin.updatePricing).toHaveBeenCalledWith(expect.objectContaining({ version: 7 })); // the version it loaded
+  });
+
+  it("lets the team set every price, and shows what a trip costs with them", async () => {
+    show(<ConfigPage />);
+    // 5 km apart is about 6.75 km by road: ₦500 + ₦150 × 6.75, to the nearest ₦50; the rider gets ₦400 + ₦100 × 6.75.
+    expect(await screen.findByText(/the customer pays about ₦1,500 for delivery and the rider gets about ₦1,075/)).toBeTruthy();
+    const changed: [string, string][] = [
+      ["Lowest delivery fee (₦)", "700"], ["Highest delivery fee (₦)", "3000"], ["Small-order fee (₦)", "250"], ["Rider pay: start (₦)", "450"],
+      ["Rider pay: lowest (₦)", "600"], ["Medium package: start (₦)", "1800"], ["Extra for the rider, large (₦)", "700"], ["Cash collection fee (%)", "2"],
+    ];
+    for (const [label, value] of changed) fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish pricing v8" }));
+    await waitFor(() => expect(api.admin.updatePricing).toHaveBeenCalledWith({
+      ...PRICING, small_order_fee_kobo: 25_000,
+      delivery: { ...PRICING.delivery, min_kobo: 70_000, max_kobo: 300_000 },
+      rider_pay: { base_kobo: 45_000, per_km_kobo: 10_000, min_kobo: 60_000 },
+      parcel: {
+        ...PRICING.parcel, cod_fee_bps: 200, base_by_size_kobo: { small: 100_000, medium: 180_000, large: 250_000 },
+        rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 70_000 },
+      },
+    }));
+  });
+
+  it("opens and closes a part of Yummy Chops by its plain name", async () => {
+    show(<ConfigPage />);
+    expect(await screen.findByText("Pharmacies")).toBeTruthy();
+    expect(screen.queryByText("pharmacies")).toBeNull(); // the settings' own name for it means nothing to the team
+    fireEvent.click(screen.getByRole("switch", { name: "Pharmacies" }));
+    await waitFor(() => expect(api.admin.setFlag).toHaveBeenCalledWith("pharmacies", true));
   });
 
   it("offers a part refund only for a completed order", async () => {

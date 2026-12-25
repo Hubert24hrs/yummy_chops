@@ -215,7 +215,7 @@ function AddBranchDialog({ business, onClose }: { business: Business; onClose: (
             {place.place.precision !== "rooftop" && place.place.precision !== "street" && (
               <p className="text-sm text-muted">
                 That match is the middle of {place.place.area ?? "the area"}: after adding the branch, put its exact pin
-                in the branch&apos;s Settings, Kitchen location, so riders find it.
+                in the branch&apos;s Settings, Shop location, so riders find it.
               </p>
             )}
           </>
@@ -260,7 +260,7 @@ function EditBranchDialog({ business, branch, onClose }: { business: Business; b
         </Field>
         <p className="text-sm text-muted">
           Moving this branch to a new address? Open its{" "}
-          <Link href={`/r/${branch.restaurant_id}/settings`} className="font-semibold text-primary">Settings, Kitchen location</Link>:
+          <Link href={`/r/${branch.restaurant_id}/settings`} className="font-semibold text-primary">Settings, Shop location</Link>:
           the pin is checked against the address there, like every shop&apos;s.
         </p>
         {save.error && <p role="alert" className="text-sm text-danger">{(save.error as Error).message}</p>}

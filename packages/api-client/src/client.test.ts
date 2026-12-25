@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, createApi, formatDayLabel, formatNaira, idempotentCalls, ORDER_STATUS } from "./index";
+import { ApiError, createApi, formatDayLabel, formatNaira, formatPeriod, formatWhen, idempotentCalls, lagosDay, ORDER_STATUS } from "./index";
 
 function mockFetch(status: number, body: unknown, seen: Request[] = []) {
   return (async (input: URL | RequestInfo, init?: RequestInit) => {
@@ -19,6 +19,20 @@ describe("formatNaira", () => {
     expect(formatDayLabel("2026-11-02")).toBe("2 Nov");
     expect(formatDayLabel("2026-01-31T23:30:00Z")).toBe("31 Jan");
     expect(formatDayLabel("not-a-date")).toBe("not-a-date");
+  });
+
+  it("statements show their days, not the midnight they end at", () => {
+    const at = new Date("2026-12-24T23:30:00Z"); // half past midnight on the 25th in Lagos
+    expect([lagosDay(at), lagosDay(at, -1), lagosDay(at, -7)]).toEqual(["2026-12-25", "2026-12-24", "2026-12-18"]);
+    expect(formatPeriod("2026-12-17T23:00:00Z", "2026-12-24T23:00:00Z")).toBe("18 Dec – 24 Dec");
+    expect(formatPeriod("2026-12-17T23:00:00Z", "2026-12-24T22:59:59Z")).toBe("18 Dec – 24 Dec"); // made before 25 Dec 2026
+    expect(formatPeriod("2026-12-23T23:00:00Z", "2026-12-24T23:00:00Z")).toBe("24 Dec");
+  });
+  it("says the day of a time only when it is not today in Lagos", () => {
+    const now = new Date("2026-12-24T22:30:00Z"); // 11:30 pm in Lagos
+    expect(formatWhen("2026-12-24T22:55:00Z", now)).toMatch(/^11:55 pm$/i);
+    expect(formatWhen("2026-12-24T23:10:00Z", now)).toMatch(/^25 Dec,? 12:10 am$/i); // tomorrow there already
+    expect(formatWhen(null)).toBe("—");
   });
   it("labels every order status", () => {
     expect(Object.keys(ORDER_STATUS)).toHaveLength(17);

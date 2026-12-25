@@ -4,7 +4,7 @@ import { WalletView } from "./wallet-view";
 
 export const metadata: Metadata = {
   title: "Yummy Chops wallet",
-  description: "Top up once and pay for food, pharmacy, beauty, groceries, foodstuff and package deliveries in one tap. Refunds land instantly.",
+  description: "Your balance, your refunds and what you paid with your Yummy Chops wallet.",
   alternates: { canonical: "/wallet" },
   robots: { index: false },
 };

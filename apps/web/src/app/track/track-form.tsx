@@ -4,7 +4,8 @@ import { Button, Field, Input } from "@gudmeal/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export const TRACKING_PATTERN = /^GMW[2-9A-HJ-NP-Z]{8}$/;
+/** YCW: Yummy Chops waybill (GMW: from before the platform's name changed). */
+export const TRACKING_PATTERN = /^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$/;
 
 /** Normalises what people type or paste: spaces, dashes and lower case. */
 export function normaliseTrackingCode(raw: string): string {
@@ -21,14 +22,14 @@ export function TrackForm({ initial = "" }: { initial?: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         const value = normaliseTrackingCode(code);
-        if (!TRACKING_PATTERN.test(value)) return setError("Tracking numbers look like GMW followed by 8 letters and numbers");
+        if (!TRACKING_PATTERN.test(value)) return setError("Tracking numbers look like YCW followed by 8 letters and numbers");
         setError(null);
         router.push(`/track/${value}`);
       }}
     >
       <div className="min-w-56 flex-1">
         <Field label="Tracking number" htmlFor="track-code">
-          <Input id="track-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="GMW7K3P9Q2X" autoCapitalize="characters" />
+          <Input id="track-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="YCW7K3P9Q2X" autoCapitalize="characters" />
         </Field>
       </div>
       <Button type="submit" size="lg">Track</Button>

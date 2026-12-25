@@ -7,9 +7,10 @@ import { Bike, Search, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 import { DishFeed } from "@/components/dish-feed";
-import { deliveryLabel, EmptyBlock, MerchantArt, PromoTag, ratingPercent, SectionTitle } from "@/components/storefront";
+import { deliveryLabel, EmptyBlock, MerchantArt, PromoTag, SectionTitle } from "@/components/storefront";
 import { publicApi } from "@/lib/api";
 import { useLocation } from "@/lib/location";
+import { ratingPercent } from "@/lib/ratings";
 import { SERVICES, serviceCopy } from "@/lib/services";
 
 function DemandRow({ card }: { card: RestaurantCard }) {
@@ -20,7 +21,7 @@ function DemandRow({ card }: { card: RestaurantCard }) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-lg font-extrabold">{card.name}</p>
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
-          <ThumbsUp className="size-4 text-secondary" aria-hidden="true" /> {ratingPercent(card.rating)}
+          {card.rating > 0 && <ThumbsUp className="size-4 text-secondary" aria-hidden="true" />} {ratingPercent(card.rating)}
           {fee && <span className="flex items-center gap-1">· <Bike className="size-4" aria-hidden="true" /> {fee}</span>}
         </p>
         {card.promotions?.[0] && <div className="mt-1.5"><PromoTag>{card.promotions[0].label}</PromoTag></div>}

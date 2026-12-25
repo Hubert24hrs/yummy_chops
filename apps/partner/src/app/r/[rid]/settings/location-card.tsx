@@ -9,7 +9,7 @@ import { useApi } from "@/lib/api";
 const BROWSER_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || undefined;
 
 /**
- * The kitchen's pin. Customers' distances, delivery fees and riders' navigation all start here, so the API checks
+ * The shop's pin. Customers' distances, delivery fees and riders' navigation all start here, so the API checks
  * a new pin against its address, keeps it inside the city's delivery areas and records every change.
  */
 export function LocationCard({ rid }: { rid: string }) {
@@ -36,7 +36,7 @@ export function LocationCard({ rid }: { rid: string }) {
   if (current.error || !current.data) return <ErrorState message={(current.error as Error)?.message ?? "Location unavailable"} onRetry={() => current.refetch()} />;
   const loc = current.data;
   const pins = [
-    { point: loc.location, kind: "kitchen" as const, label: draft ? "Current pin" : "Your kitchen" },
+    { point: loc.location, kind: "kitchen" as const, label: draft ? "Current pin" : "Your shop" },
     ...(draft ? [{ point: draft.location, kind: "place" as const, label: "New pin" }] : []),
     ...(suggested ? [{ point: suggested.location, kind: "home" as const, label: "Address match" }] : []),
   ];
@@ -44,13 +44,17 @@ export function LocationCard({ rid }: { rid: string }) {
   return (
     <Card className="space-y-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">Kitchen location</h3>
+        <h3 className="font-semibold">Shop location</h3>
         {loc.in_service_area ? <Badge tone="success">{loc.zone ?? "In our delivery area"}</Badge> : <Badge tone="danger">Outside our delivery areas</Badge>}
       </div>
       <MapView pins={pins} height={220} connect={false} googleKey={BROWSER_KEY} />
       <div className="text-sm">
         <p className="font-medium">{loc.address}</p>
-        <p className="text-muted">{loc.area} · delivers up to {loc.delivery_radius_km} km (set by Yummy Chops operations)</p>
+        <p className="text-muted">
+          {loc.area} · {loc.in_service_area
+            ? `riders deliver from here to anywhere in ${loc.city.charAt(0).toUpperCase()}${loc.city.slice(1)}`
+            : `riders deliver up to ${loc.delivery_radius_km} km from here`}
+        </p>
       </div>
 
       <AddressSearch

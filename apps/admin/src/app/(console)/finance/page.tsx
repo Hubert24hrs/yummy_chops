@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatPeriod, lagosDay } from "@gudmeal/api-client";
 import { Badge, Button, Card, DataTable, ErrorState, Field, Input, Skeleton, Stat } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -12,21 +12,26 @@ export default function FinancePage() {
   const ledger = useQuery({ queryKey: ["ledger"], queryFn: () => api.admin.ledger() });
   const settlements = useQuery({ queryKey: ["settlements"], queryFn: () => api.admin.settlements() });
   const payouts = useQuery({ queryKey: ["payouts"], queryFn: () => api.admin.payouts("requested") });
-  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-  const [start, setStart] = useState(weekAgo);
-  const [end, setEnd] = useState(new Date().toISOString().slice(0, 10));
+  // Whole days that are over: a day is only ever on one statement, so what a shop still sells today must wait for the next.
+  const yesterday = lagosDay(new Date(), -1);
+  const [start, setStart] = useState(() => lagosDay(new Date(), -7));
+  const [end, setEnd] = useState(yesterday);
+  const midnight = (day: string, days = 0) => new Date(new Date(`${day}T00:00:00+01:00`).getTime() + days * 864e5).toISOString();
   const generate = useMutation({
-    mutationFn: () => api.admin.generateSettlements(new Date(`${start}T00:00:00+01:00`).toISOString(), new Date(`${end}T23:59:59+01:00`).toISOString()),
+    mutationFn: () => api.admin.generateSettlements(midnight(start), midnight(end, 1)),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["settlements"] }),
   });
   const markPaid = useMutation({
-    mutationFn: (id: string) => {
-      const ref = window.prompt("Bank transfer reference") ?? "";
-      if (ref.trim().length < 4) throw new Error("A bank reference is required");
-      return api.admin.markSettlementPaid(id, ref.trim());
+    mutationFn: ({ id, reference }: { id: string; reference: string }) => {
+      if (reference.length < 4) throw new Error("A bank reference is required");
+      return api.admin.markSettlementPaid(id, reference);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["settlements"] }); qc.invalidateQueries({ queryKey: ["ledger"] }); },
   });
+  const paySettlement = (id: string) => {
+    const reference = window.prompt("Bank transfer reference");
+    if (reference !== null) markPaid.mutate({ id, reference: reference.trim() });
+  };
   const payout = useMutation({
     mutationFn: ({ id, approve, reference }: { id: string; approve: boolean; reference?: string }) => api.admin.decidePayout(id, approve, reference),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["payouts"] }); qc.invalidateQueries({ queryKey: ["ledger"] }); },
@@ -62,18 +67,25 @@ export default function FinancePage() {
       <Card className="space-y-4 p-5">
         <h2 className="font-semibold">Restaurant settlements</h2>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="From" htmlFor="from"><Input id="from" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-          <Field label="To" htmlFor="to"><Input id="to" type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
-          <Button onClick={() => generate.mutate()} loading={generate.isPending}>Generate statements</Button>
+          <Field label="From" htmlFor="from"><Input id="from" type="date" value={start} max={yesterday} onChange={(e) => setStart(e.target.value)} /></Field>
+          <Field label="To" htmlFor="to"><Input id="to" type="date" value={end} max={yesterday} onChange={(e) => setEnd(e.target.value)} /></Field>
+          <Button onClick={() => generate.mutate()} loading={generate.isPending} disabled={!start || !end}>Generate statements</Button>
         </div>
+        <p className="text-xs text-muted">Whole days, up to yesterday. What shops sell today goes on the next statement.</p>
         {(generate.error || markPaid.error) && <ErrorState message={((generate.error ?? markPaid.error) as Error).message} />}
         <DataTable rows={settlements.data ?? []} rowKey={(s) => s.id} empty="No statements yet" columns={[
-          { key: "r", header: "Restaurant", render: (s) => s.restaurant_id },
-          { key: "p", header: "Period", render: (s) => `${formatDateTime(s.period_start)} – ${formatDateTime(s.period_end)}` },
+          { key: "r", header: "Restaurant", render: (s) => s.restaurant_name ?? s.restaurant_id },
+          { key: "p", header: "Period", render: (s) => formatPeriod(s.period_start, s.period_end) },
           { key: "o", header: "Orders", render: (s) => s.orders_count },
           { key: "n", header: "Net", render: (s) => <strong>{formatNaira(s.net_kobo)}</strong> },
+          { key: "b", header: "Pay into", render: (s) => (s.bank ? (
+            <div>
+              <p className="text-xs">{`${s.bank.bank_name ?? "Bank"} ••${s.bank.account_last4}`}</p>
+              <p className="text-xs text-muted">{s.bank.account_name}</p>
+            </div>
+          ) : <span className="text-xs text-muted">No bank account yet</span>) },
           { key: "s", header: "Status", render: (s) => <Badge tone={s.status === "paid" ? "success" : "warning"}>{s.status}</Badge> },
-          { key: "a", header: "", render: (s) => (s.status === "pending" ? <Button size="sm" onClick={() => markPaid.mutate(s.id)}>Mark paid</Button> : s.payout_reference) },
+          { key: "a", header: "", render: (s) => (s.status === "pending" ? <Button size="sm" onClick={() => paySettlement(s.id)}>Mark paid</Button> : s.payout_reference) },
         ]} />
       </Card>
 
@@ -81,8 +93,20 @@ export default function FinancePage() {
         <h2 className="font-semibold">Rider withdrawal requests</h2>
         {payout.error && <ErrorState message={(payout.error as Error).message} />}
         <DataTable rows={payouts.data ?? []} rowKey={(p) => p.id} empty="No pending withdrawals" columns={[
-          { key: "r", header: "Rider", render: (p) => p.rider_id },
-          { key: "a", header: "Amount", render: (p) => formatNaira(p.amount_kobo) },
+          { key: "r", header: "Rider", render: (p) => (
+            <div>
+              <p className="font-medium">{p.rider_name ?? p.rider_id}</p>
+              {p.rider_phone && <p className="text-xs text-muted">{p.rider_phone}</p>}
+            </div>
+          ) },
+          { key: "a", header: "Amount", render: (p) => <strong>{formatNaira(p.amount_kobo)}</strong> },
+          { key: "b", header: "Pay into", render: (p) => (p.account_number ? (
+            <div>
+              <p className="font-mono">{p.account_number}</p>
+              <p className="text-xs">{p.bank_name}</p>
+              <p className="text-xs text-muted">{p.account_name}</p>
+            </div>
+          ) : <span className="text-xs text-danger">No bank account was asked for. Reject it, so the rider asks again with one.</span>) },
           { key: "t", header: "Requested", render: (p) => formatDateTime(p.requested_at) },
           { key: "x", header: "", render: (p) => (
             <div className="flex gap-2">
@@ -97,7 +121,7 @@ export default function FinancePage() {
         <h2 className="mb-3 font-semibold">Chart of accounts</h2>
         <div className="grid gap-x-8 gap-y-1 font-mono text-xs sm:grid-cols-2">
           {accounts.map((a) => (
-            <p key={a.account} className="flex justify-between gap-2 border-b border-border py-1"><span>{a.account}</span><span>{formatNaira(a.balance_kobo)}</span></p>
+            <p key={a.account} className="flex justify-between gap-2 border-b border-border py-1"><span className="min-w-0 break-all">{a.account}</span><span className="shrink-0">{formatNaira(a.balance_kobo)}</span></p>
           ))}
         </div>
       </Card>

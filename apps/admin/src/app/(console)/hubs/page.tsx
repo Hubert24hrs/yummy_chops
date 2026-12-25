@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useApi } from "@/lib/api";
 
-const CODE = /^GMW[2-9A-HJ-NP-Z]{8}$/;
+const CODE = /^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$/; // GMW: made before the platform's name changed
 const clean = (raw: string) => raw.toUpperCase().replace(/[\s-]/g, "");
 const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong");
 
@@ -30,7 +30,7 @@ export default function HubsPage() {
 
   const act = useMutation({
     mutationFn: async ({ kind, code, pin }: { kind: "receive" | "arrive" | "collect"; code: string; pin?: string }) => {
-      if (!CODE.test(code)) throw new Error("Tracking numbers look like GMW followed by 8 letters and numbers");
+      if (!CODE.test(code)) throw new Error("Tracking numbers look like YCW followed by 8 letters and numbers");
       if (kind === "receive") return api.admin.receiveWaybill(hubId, code);
       if (kind === "arrive") return api.admin.arriveWaybill(hubId, code);
       if (!pin || !/^\d{4}$/.test(pin)) throw new Error("Enter the recipient's 4-digit collection code");
@@ -80,7 +80,7 @@ export default function HubsPage() {
         <h2 className="font-semibold">Scan a package</h2>
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ kind: "receive", code: clean(scan) }); }}>
           <div className="min-w-56 flex-1">
-            <Field label="Tracking number" htmlFor="scan"><Input id="scan" value={scan} onChange={(e) => setScan(e.target.value)} placeholder="GMW…" /></Field>
+            <Field label="Tracking number" htmlFor="scan"><Input id="scan" value={scan} onChange={(e) => setScan(e.target.value)} placeholder="YCW…" /></Field>
           </div>
           <Button type="submit" loading={act.isPending}>Receive here</Button>
           <Button type="button" variant="outline" onClick={() => act.mutate({ kind: "arrive", code: clean(scan) })}>Arrived here</Button>

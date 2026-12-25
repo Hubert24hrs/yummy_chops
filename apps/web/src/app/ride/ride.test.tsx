@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ApiError } from "@gudmeal/api-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const api = { applications: { rider: vi.fn(async (body: object) => ({ id: "app-1", ...body })) } };
@@ -55,6 +56,17 @@ describe("Become our rider (docs/adr/0027-rider-kyc.md)", () => {
     expect(auth.refreshToken).toHaveBeenCalled(); // the KYC needs a token that says "rider"
     expect(screen.getByRole("link", { name: "Complete your KYC" }).getAttribute("href")).toBe("/ride/kyc");
     expect(screen.getAllByRole("link", { name: /Print the guarantor form/ }).length).toBeGreaterThan(0);
+  });
+
+  it("sends the city they will ride in, and carries on when an earlier try had got through", async () => {
+    api.applications.rider.mockRejectedValueOnce(new ApiError(409, "conflict", "You already have an application under review"));
+    show(<RidePage />);
+    fireEvent.change(screen.getByLabelText("WhatsApp phone number"), { target: { value: "+2348033333333" } });
+    fireEvent.change(screen.getByLabelText("Residential address"), { target: { value: "4 Ogui Road, Enugu" } });
+    fireEvent.change(screen.getByLabelText("City you will ride in"), { target: { value: "Enugu" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign up as a rider" }));
+    await waitFor(() => expect(api.applications.rider).toHaveBeenCalledWith(expect.objectContaining({ city: "Enugu" })));
+    expect(await screen.findByRole("heading", { name: "You're signed up" })).toBeTruthy();
   });
 
   it("does not sign up without a WhatsApp number and an address", async () => {

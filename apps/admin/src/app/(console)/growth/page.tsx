@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useApi } from "@/lib/api";
 import { settingsError } from "@/lib/errors";
+import { PromoCodes } from "./promo-codes";
 
 const SOURCES: Record<string, string> = { points: "Yummy points", referral: "Friend's welcome gift", referrer: "Thanks for inviting" };
 
@@ -38,8 +39,7 @@ export default function GrowthPage() {
       <div>
         <h1 className="font-display text-3xl">Growth</h1>
         <p className="text-sm text-muted">
-          Yummy Chops Plus, Yummy points, referrals and group orders. Amounts are product defaults until the owner confirms them;
-          rewards are platform-funded vouchers that settle through promotions.
+          Promo codes, Yummy Chops Plus, Yummy points, referrals and group orders. Yummy Chops pays for points and referral rewards.
         </p>
       </div>
 
@@ -67,6 +67,8 @@ export default function GrowthPage() {
           </Card>
         </>
       )}
+
+      <PromoCodes />
 
       {plus && pricing.data && (
         <Card className="space-y-4 p-5">

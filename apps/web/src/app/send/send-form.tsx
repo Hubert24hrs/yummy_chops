@@ -9,6 +9,7 @@ import {
   type ParcelQuote,
   type ParcelSize,
   type ParcelStop,
+  type GeoPoint,
   type PlaceArea,
 } from "@gudmeal/api-client";
 import { Button, Field, Input, Select } from "@gudmeal/ui";
@@ -17,13 +18,14 @@ import { CircleDot, MapPin, Package, Timer } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
 import { checkoutProvider, continueAfterCheckout, PaymentMethodPicker, type PayMethod } from "@/components/payment-method";
 import { publicApi, useApi } from "@/lib/api";
-import { codAboveLimit, codLimitText, useCodLimit } from "@/lib/cash-on-delivery";
+import { cashCollectionHint, codAboveLimit, useCashCollection } from "@/lib/cash-on-delivery";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
-import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
+import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
   { id: "small", label: "Small", hint: "Documents, phone, shoes · up to 5 kg" },
@@ -36,7 +38,8 @@ const CATEGORIES: Record<ParcelCategory, string> = {
 };
 const PHONE = /^\+?[0-9 ]{7,20}$/;
 
-interface StopState { area: string; line1: string; name: string; phone: string; notes: string }
+/** `pin`: the exact place from the address search. Without it the stop is the middle of its area. */
+interface StopState { area: string; line1: string; name: string; phone: string; notes: string; pin: GeoPoint | null }
 
 export function SendForm() {
   const api = useApi();
@@ -44,8 +47,8 @@ export function SendForm() {
   const { area } = useLocation();
   const areas = useQuery({ queryKey: ["areas"], queryFn: () => publicApi.catalog.areas() });
   const list: PlaceArea[] = areas.data ?? AREAS.map((a) => ({ name: a.name, city: a.city, lat: a.location.lat, lng: a.location.lng }));
-  const [pickup, setPickup] = useState<StopState>({ area: area.name, line1: "", name: "", phone: "", notes: "" });
-  const [dropoff, setDropoff] = useState<StopState>({ area: "", line1: "", name: "", phone: "", notes: "" });
+  const [pickup, setPickup] = useState<StopState>({ area: area.name, line1: "", name: "", phone: "", notes: "", pin: null });
+  const [dropoff, setDropoff] = useState<StopState>({ area: "", line1: "", name: "", phone: "", notes: "", pin: null });
   const [size, setSize] = useState<ParcelSize>("small");
   const [category, setCategory] = useState<ParcelCategory>("documents");
   const [what, setWhat] = useState("");
@@ -60,7 +63,7 @@ export function SendForm() {
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
   const codKobo = codOn ? Math.round(Number(codNaira.replace(/[^0-9.]/g, "")) * 100) : 0;
-  const codMax = useCodLimit();
+  const cash = useCashCollection();
   const interstateOpen = useInterstateOpen();
 
   useEffect(() => {
@@ -69,6 +72,8 @@ export function SendForm() {
 
   const changed = () => setQuote(null);
   const find = (name: string) => list.find((a) => a.name === name);
+  const nearest = (point: GeoPoint) =>
+    list.reduce<PlaceArea | null>((best, a) => (!best || kmBetween(point, a) < kmBetween(point, best) ? a : best), null);
 
   function validate(): string | null {
     for (const [label, s] of [["pickup", pickup], ["drop-off", dropoff]] as const) {
@@ -83,7 +88,7 @@ export function SendForm() {
         : "Pickup and drop-off must be in the same city. Interstate waybill is coming soon.";
     }
     if (codOn && !(codKobo >= 100)) return "Enter the amount the rider should collect from your buyer";
-    if (codOn) return codAboveLimit(codKobo, codMax);
+    if (codOn) return codAboveLimit(codKobo, cash.maxKobo);
     return null;
   }
 
@@ -91,7 +96,7 @@ export function SendForm() {
     const a = find(s.area)!;
     return {
       name: s.name.trim(), phone: s.phone.trim(), line1: s.line1.trim(), area: a.name,
-      city: CITY_NAMES[a.city as "lagos" | "enugu"] ?? a.city, location: { lat: a.lat, lng: a.lng },
+      city: CITY_NAMES[a.city as "lagos" | "enugu"] ?? a.city, location: s.pin ?? { lat: a.lat, lng: a.lng },
       instructions: s.notes.trim() || null,
     };
   };
@@ -127,14 +132,26 @@ export function SendForm() {
       continueAfterCheckout(res, router.push); // card: provider-hosted page; card data never touches Yummy Chops
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn’t book the delivery. Please try again.");
+      // This price cannot be booked any more: the button asks for a new one.
+      if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) setQuote(null);
       setBusy(false);
     }
   }
 
   const stopFields = (s: StopState, set: (v: StopState) => void, who: "Sender" | "Recipient") => (
     <div className="grid gap-3 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <AddressFinder id={`${who}-find`} onPicked={(found) => {
+          if (!found.serviceable) return setError("That address is outside our delivery area for now.");
+          setError(null);
+          const near = find(found.place.area ?? "") ?? nearest(found.place.location);
+          set({ ...s, pin: found.place.location, area: near?.name ?? s.area, line1: isPrecise(found) ? found.place.formatted_address : s.line1 });
+          changed();
+        }} />
+        {s.pin && <p role="status" className="mt-1 text-sm font-semibold text-success">Exact place set. Choosing another area clears it.</p>}
+      </div>
       <Field label="Area" htmlFor={`${who}-area`}>
-        <Select id={`${who}-area`} value={s.area} onChange={(e) => { set({ ...s, area: e.target.value }); changed(); }}>
+        <Select id={`${who}-area`} value={s.area} onChange={(e) => { set({ ...s, area: e.target.value, pin: null }); changed(); }}>
           <option value="">Choose area</option>
           {(["lagos", "enugu"] as const).map((city) => (
             <optgroup key={city} label={CITY_NAMES[city]}>
@@ -154,7 +171,7 @@ export function SendForm() {
       </Field>
       <div className="sm:col-span-2">
         <Field label="Instructions for the rider (optional)" htmlFor={`${who}-notes`}>
-          <Input id={`${who}-notes`} value={s.notes} onChange={(e) => set({ ...s, notes: e.target.value })} />
+          <Input id={`${who}-notes`} value={s.notes} onChange={(e) => { set({ ...s, notes: e.target.value }); changed(); }} />
         </Field>
       </div>
     </div>
@@ -171,12 +188,12 @@ export function SendForm() {
         </div>
       </div>
 
-      <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-extrabold"><CircleDot className="size-5 text-primary" aria-hidden="true" /> Pickup</h2>
+      <section className="space-y-3" aria-labelledby="pickup-title">
+        <h2 id="pickup-title" className="flex items-center gap-2 text-lg font-extrabold"><CircleDot className="size-5 text-primary" aria-hidden="true" /> Pickup</h2>
         {stopFields(pickup, setPickup, "Sender")}
       </section>
-      <section className="space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-extrabold"><MapPin className="size-5 text-primary" aria-hidden="true" /> Drop-off</h2>
+      <section className="space-y-3" aria-labelledby="dropoff-title">
+        <h2 id="dropoff-title" className="flex items-center gap-2 text-lg font-extrabold"><MapPin className="size-5 text-primary" aria-hidden="true" /> Drop-off</h2>
         {stopFields(dropoff, setDropoff, "Recipient")}
       </section>
 
@@ -231,7 +248,7 @@ export function SendForm() {
           </span>
         </label>
         {codOn && (
-          <Field label="Amount to collect (₦)" htmlFor="cod" hint={`${codLimitText(codMax)}A small collection fee (1.5%, at least ₦100) is added to your booking.`}>
+          <Field label="Amount to collect (₦)" htmlFor="cod" hint={cashCollectionHint(cash)}>
             <Input id="cod" inputMode="decimal" placeholder="e.g. 25000" value={codNaira}
               onChange={(e) => { setCodNaira(e.target.value); changed(); }} />
           </Field>
@@ -246,7 +263,7 @@ export function SendForm() {
       ) : (
         <Link href="/send?mode=interstate" className="block rounded-2xl border border-border p-3 hover:border-primary">
           <p className="font-bold">Sending to another city? <span className="text-primary">Book an interstate waybill →</span></p>
-          <p className="text-sm text-muted">Lagos, Enugu, Abuja and Port Harcourt, with pickup or hub drop-off.</p>
+          <p className="text-sm text-muted">By road through our hubs: a rider picks it up, or you drop it at a hub.</p>
         </Link>
       )}
 
@@ -255,7 +272,7 @@ export function SendForm() {
           <Row label={`Delivery (${quote.distance_km.toFixed(1)} km, ${size})`} value={b.delivery_fee_kobo} />
           <Row label="Booking fee" value={b.service_fee_kobo} />
           {(b.cod_fee_kobo ?? 0) > 0 && <Row label="Cash collection fee" value={b.cod_fee_kobo!} />}
-          <Row label="VAT (7.5%)" value={b.vat_kobo} />
+          <Row label="VAT on fees" value={b.vat_kobo} />
           <div className="my-2 border-t border-border" />
           <Row label="Total" value={b.total_kobo} bold />
           {quote.details.cod_amount_kobo ? (

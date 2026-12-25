@@ -2,18 +2,26 @@
 
 import { ApiError, type ChatApproval, type ChatCard, type ChatResponse } from "@gudmeal/api-client";
 import { Badge, Button, Card, Spinner, cn } from "@gudmeal/ui";
-import { useQuery } from "@tanstack/react-query";
-import { CreditCard, Headset, Mic, Package, Send, ShieldCheck, Store } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { CreditCard, Flag, Headset, Mic, Package, Send, ShieldCheck, Store } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { RequireAuth } from "@/components/require-auth";
 import { useAgentsApi, useApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { normaliseNigerianPhone, rememberedPhone } from "@/lib/contact-phone";
 import { CITY_NAMES, useLocation } from "@/lib/location";
 import { SERVICES, serviceCopy } from "@/lib/services";
 
-interface Turn { role: "user" | "assistant"; text: string; cards?: ChatCard[]; approval?: ChatApproval | null }
+/**
+ * `decided`: the approval this turn asked for, once the customer has answered it.
+ * `written`: what the AI wrote in this turn (not our own words, such as "Please review and approve:"); it can be reported.
+ */
+interface Turn { role: "user" | "assistant"; text: string; written?: string; cards?: ChatCard[]; approval?: ChatApproval | null; decided?: ChatApproval }
+
+const APPROVE = "Please review and approve:";
 
 export function Chat() {
   return (
@@ -29,6 +37,7 @@ function ChatInner() {
   const agents = useAgentsApi();
   const api = useApi();
   const { area } = useLocation();
+  const { user } = useAuth();
   const params = useSearchParams();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -51,7 +60,8 @@ function ChatInner() {
     setThreadId(res.thread_id);
     setTurns((t) => [...t, {
       role: "assistant",
-      text: res.status === "approval_required" ? "Please review and approve:" : (res.reply ?? ""),
+      text: res.status === "approval_required" ? APPROVE : (res.reply ?? ""),
+      written: res.status === "approval_required" ? undefined : res.reply?.trim() || undefined,
       cards: res.cards, approval: res.approval,
     }]);
   }
@@ -63,10 +73,12 @@ function ChatInner() {
     setText("");
     setBusy(true);
     try {
-      const saved = addresses.data?.[0];
+      // With every message, not only the first: the customer may save an address (or its number) during the chat.
+      const saved = (addresses.data ?? (await addresses.refetch()).data)?.[0];
       const city = CITY_NAMES[area.city];
-      const delivery_address = saved ?? { label: area.name, line1: `${area.name}, ${city}`, area: area.name, city, state: city, location: area.location };
-      apply(await agents.chat({ message, thread_id: threadId, channel: "web", delivery_address: threadId ? undefined : delivery_address }));
+      const address = saved ?? { label: area.name, line1: `${area.name}, ${city}`, area: area.name, city, state: city, location: area.location };
+      const contact_phone = normaliseNigerianPhone(saved?.contact_phone) ?? normaliseNigerianPhone(rememberedPhone() ?? user?.phoneNumber);
+      apply(await agents.chat({ message, thread_id: threadId, channel: "web", delivery_address: { ...address, contact_phone } }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Yummy is unavailable right now.");
     } finally {
@@ -77,11 +89,13 @@ function ChatInner() {
   async function decide(approval: ChatApproval, approved: boolean) {
     if (!threadId) return;
     setBusy(true);
-    setTurns((t) => t.map((turn) => (turn.approval === approval ? { ...turn, approval: null, text: approved ? "Approved ✓" : "Declined" } : turn)));
+    setTurns((t) => t.map((turn) => (turn.approval === approval ? { ...turn, approval: null, decided: approval, text: approved ? "Approved ✓" : "Declined" } : turn)));
     try {
       apply(await agents.approve(threadId, approved, approval.tool_call_id));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not send your decision.");
+      setError(e instanceof ApiError ? e.message : "Could not send your decision. Please try again.");
+      // It did not get through: the card comes back, so the customer can decide again.
+      setTurns((t) => t.map((turn) => (turn.approval === null && turn.decided === approval ? { ...turn, approval, decided: undefined, text: APPROVE } : turn)));
     } finally {
       setBusy(false);
     }
@@ -129,6 +143,7 @@ function ChatInner() {
               {turn.text && (turn.role === "assistant" ? <ReplyText text={turn.text} /> : <p className="whitespace-pre-wrap">{turn.text}</p>)}
               {turn.cards?.map((card, j) => <CardView key={j} card={card} />)}
               {turn.approval && <ApprovalCard approval={turn.approval} onDecide={(ok) => decide(turn.approval!, ok)} busy={busy} />}
+              {turn.written && <ReportAnswer answer={turn.written} question={turns.slice(0, i).findLast((t) => t.role === "user")?.text} />}
             </div>
           </div>
         ))}
@@ -147,6 +162,42 @@ function ChatInner() {
         </button>
         <Button type="submit" disabled={!text.trim() || busy} aria-label="Send"><Send className="size-4" /></Button>
       </form>
+    </div>
+  );
+}
+
+const REPORT_REASONS = [
+  ["offensive", "It is offensive or unsafe"],
+  ["wrong", "It is wrong"],
+  ["other", "Something else"],
+] as const;
+
+/** Under each answer the AI wrote: what the customer reports goes to a person on the team, as in the app. */
+function ReportAnswer({ answer, question }: { answer: string; question?: string }) {
+  const api = useApi();
+  const [open, setOpen] = useState(false);
+  const report = useMutation({
+    mutationFn: (reason: (typeof REPORT_REASONS)[number][0]) => api.support.reportAnswer({ reason, answer, question }),
+  });
+  if (report.isSuccess) return <p className="text-xs text-muted">Thank you. Our team will look at this answer.</p>;
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} aria-label="Report this answer"
+        className="ml-auto flex items-center gap-1 rounded-full px-2 py-1 text-xs text-muted hover:bg-surface-muted hover:text-text">
+        <Flag className="size-3.5" aria-hidden="true" /> Report
+      </button>
+    );
+  }
+  return (
+    <div role="group" aria-label="What is wrong with this answer?" className="space-y-2 rounded-md bg-surface-muted p-3">
+      <p className="text-xs"><strong>What is wrong with this answer?</strong> Our team gets the answer and your question.</p>
+      <div className="flex flex-wrap gap-2">
+        {REPORT_REASONS.map(([reason, label]) => (
+          <Button key={reason} size="sm" variant="outline" disabled={report.isPending} onClick={() => report.mutate(reason)}>{label}</Button>
+        ))}
+        <Button size="sm" variant="ghost" disabled={report.isPending} onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+      {report.error && <p role="alert" className="text-xs text-danger">{(report.error as Error).message}</p>}
     </div>
   );
 }
@@ -242,7 +293,7 @@ function CardView({ card }: { card: ChatCard }) {
         <p className="text-2xl font-black">{String(card.balance)}</p>
         {recent.slice(0, 3).map((t, i) => <p key={i} className="text-xs">{t.what}: {t.amount}</p>)}
         {card.cash_on_delivery_balance ? <p className="text-xs">Cash on delivery: {String(card.cash_on_delivery_balance)}</p> : null}
-        <p className="mt-1 text-xs font-bold underline">Open wallet · top up</p>
+        <p className="mt-1 text-xs font-bold underline">Open wallet</p>
       </Link>
     );
   }

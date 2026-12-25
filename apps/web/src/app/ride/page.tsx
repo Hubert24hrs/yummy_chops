@@ -1,5 +1,6 @@
 "use client";
 
+import { ApiError } from "@gudmeal/api-client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, Card, Field, Input, Select } from "@gudmeal/ui";
 import { useMutation } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ const schema = z.object({
   email: z.string().trim().email("Enter a valid email address").max(120),
   residential_address: z.string().trim().min(5, "Enter where you live").max(200),
   vehicle: z.enum(["motorcycle", "bicycle", "car"]),
+  city: z.enum(["Lagos", "Enugu"]),
 });
 type Values = z.infer<typeof schema>;
 
@@ -57,13 +59,17 @@ function RiderForm() {
   const { user, refreshToken } = useAuth();
   const { register, handleSubmit, formState } = useForm<Values>({
     resolver: zodResolver(schema),
-    defaultValues: { vehicle: "motorcycle", email: user?.email ?? "", full_name: user?.displayName ?? "" },
+    defaultValues: { vehicle: "motorcycle", city: "Lagos", email: user?.email ?? "", full_name: user?.displayName ?? "" },
   });
   const submit = useMutation({
     mutationFn: async (v: Values) => {
-      const application = await api.applications.rider({ ...v, city: "Lagos" });
+      try {
+        await api.applications.rider(v);
+      } catch (e) {
+        // "Already under review": an earlier try got through and only its answer was lost. Carry on to the KYC.
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+      }
       await refreshToken(); // the account is now a rider: its sign-in token must say so for the KYC
-      return application;
     },
   });
   if (submit.isSuccess) {
@@ -105,6 +111,12 @@ function RiderForm() {
             <option value="motorcycle">Motorcycle</option>
             <option value="bicycle">Bicycle</option>
             <option value="car">Car</option>
+          </Select>
+        </Field>
+        <Field label="City you will ride in" htmlFor="ct">
+          <Select id="ct" {...register("city")}>
+            <option value="Lagos">Lagos</option>
+            <option value="Enugu">Enugu</option>
           </Select>
         </Field>
         {submit.error && <p role="alert" className="text-sm text-danger">{(submit.error as Error).message}</p>}

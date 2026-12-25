@@ -45,7 +45,7 @@ export function Menu({ detail, openItemId }: { detail: RestaurantDetail; openIte
                       <Price kobo={item.price_kobo} className="font-semibold" />
                       {item.serves > 1 && <Badge tone="info">Serves {item.serves}</Badge>}
                       {item.spice_level >= 2 && <Badge tone="danger"><Flame className="size-3" /> Spicy</Badge>}
-                      {item.dietary.includes("vegetarian") && <Badge tone="success"><Leaf className="size-3" /> Veg</Badge>}
+                      {(item.dietary.includes("vegetarian") || item.dietary.includes("vegan")) && <Badge tone="success"><Leaf className="size-3" /> Veg</Badge>}
                       {!item.is_available && <Badge>Sold out</Badge>}
                     </div>
                   </div>

@@ -25,6 +25,7 @@ const itemSchema = z.object({
   serves: z.coerce.number().int("Use a whole number").min(1, "At least 1 person").max(20, "At most 20 people"),
   tags: z.string(),
   allergens: z.string(),
+  dietary: z.string(),
 });
 type ItemValues = z.input<typeof itemSchema>;
 const csv = (s: string) => s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -126,10 +127,11 @@ function ItemEditor({ rid, vertical, item, categories, onClose }: {
     defaultValues: item ? {
       name: item.name, description: item.description, price_naira: item.price_kobo / 100, category_id: item.category_id,
       kind: item.kind, serves: item.serves, tags: item.tags.join(", "), allergens: item.allergens.join(", "),
+      dietary: item.dietary.join(", ").replaceAll("_", " "),
       brand: item.brand ?? "", unit_label: item.unit_label ?? "", emoji: item.emoji ?? "", requires_prescription: item.requires_prescription ?? false,
     } : {
       name: "", description: "", price_naira: 0, category_id: categories[0]?.id ?? "", kind: words.shop ? "product" : "main", serves: 1,
-      tags: "", allergens: "", brand: "", unit_label: "", emoji: "", requires_prescription: false,
+      tags: "", allergens: "", dietary: "", brand: "", unit_label: "", emoji: "", requires_prescription: false,
     },
   });
   const save = useMutation({
@@ -137,11 +139,12 @@ function ItemEditor({ rid, vertical, item, categories, onClose }: {
       const body = {
         name: v.name, description: v.description, price_kobo: nairaToKobo(v.price_naira), category_id: v.category_id, kind: v.kind,
         serves: v.serves, tags: csv(v.tags), allergens: csv(v.allergens), option_group_ids: item?.option_group_ids ?? [],
-        dietary: item?.dietary ?? [], is_available: item?.is_available ?? true, spice_level: item?.spice_level ?? 0,
+        dietary: csv(v.dietary).map((d) => d.replace(/[\s-]+/g, "_")), is_available: item?.is_available ?? true, spice_level: item?.spice_level ?? 0,
         brand: v.brand || null, unit_label: v.unit_label || null, emoji: v.emoji || null,
         requires_prescription: words.pharmacy && v.requires_prescription,
-        // Not on this form: sent back as they are, or saving would wipe the item's photo, prep time and place in the list.
-        image_url: item?.image_url ?? null, prep_minutes: item?.prep_minutes ?? null, position: item?.position ?? 0,
+        // Not on this form: sent back as they are, or saving would wipe the item's prep time and place in the list.
+        // The photo is left out: it is saved at once when it changes, and the server keeps what a request leaves out.
+        prep_minutes: item?.prep_minutes ?? null, position: item?.position ?? 0,
       };
       return item ? api.partner.updateItem(rid, item.id, body) : api.partner.createItem(rid, body);
     },
@@ -178,7 +181,8 @@ function ItemEditor({ rid, vertical, item, categories, onClose }: {
           <Field label="Serves" htmlFor="s" error={e.serves?.message}><Input id="s" type="number" min={1} max={20} {...register("serves")} /></Field>
         )}
         <Field label="Tags" htmlFor="t" hint="Comma separated — helps search"><Input id="t" {...register("tags")} /></Field>
-        <div className="sm:col-span-2"><Field label="Allergens" htmlFor="a" hint="e.g. peanuts, shellfish, gluten"><Input id="a" {...register("allergens")} /></Field></div>
+        <Field label="Allergens" htmlFor="a" hint="What it contains, e.g. peanuts, shellfish, gluten"><Input id="a" {...register("allergens")} /></Field>
+        <Field label="Suitable for" htmlFor="sf" hint="e.g. halal, vegetarian, vegan, gluten free"><Input id="sf" {...register("dietary")} /></Field>
         {words.pharmacy && (
           <label className="flex items-start gap-2 text-sm sm:col-span-2">
             <input type="checkbox" className="mt-1" {...register("requires_prescription")} />

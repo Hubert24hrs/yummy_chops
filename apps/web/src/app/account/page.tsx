@@ -11,6 +11,7 @@ import { SaveAccountButtons } from "@/components/save-account";
 import { WhatsAppConnect } from "@/components/whatsapp-connect";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { INVALID_PHONE, normaliseNigerianPhone, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 
@@ -106,7 +107,13 @@ function Account() {
         <WhatsAppConnect />
       <Card className="space-y-4 p-5">
         <h2 className="font-semibold">Food preferences</h2>
-        {profile.isLoading ? <Skeleton className="h-28" /> : (
+        {profile.isLoading ? <Skeleton className="h-28" /> : !profile.data ? (
+          // Nothing to edit until what is saved has been read: saving an empty form would wipe the allergies.
+          <div className="space-y-3 text-sm">
+            <p role="alert">{(profile.error as Error | null)?.message ?? "We couldn't load your food preferences."}</p>
+            <Button variant="outline" onClick={() => profile.refetch()} loading={profile.isFetching}>Try again</Button>
+          </div>
+        ) : (
           <>
             <Field label="Allergies" htmlFor="allergens" hint="Comma separated, e.g. peanuts, shellfish. Yummy Chops' assistant never recommends these.">
               <Input id="allergens" value={allergens} onChange={(e) => setAllergens(e.target.value)} />
@@ -118,6 +125,7 @@ function Account() {
             <div className="flex items-center gap-3">
               <Button onClick={() => save.mutate()} loading={save.isPending}>Save preferences</Button>
               {save.isSuccess && <span className="text-sm text-secondary">Saved</span>}
+              {save.error && <span role="alert" className="text-sm text-danger">{(save.error as Error).message}</span>}
             </div>
           </>
         )}
@@ -168,6 +176,32 @@ function currentPosition(): Promise<GeoPoint> {
   });
 }
 
+/** Asks for the number the rider calls when the saved address has none: checkout, group orders and Yummy use it. */
+function RiderNumber({ address }: { address: SavedAddress }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [phone, setPhone] = useState(() => rememberedPhone() ?? "");
+  const contact = normaliseNigerianPhone(phone);
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!contact) throw new Error(INVALID_PHONE);
+      const { id, ...rest } = address;
+      await api.request("PUT", `/v1/me/addresses/${id}`, { body: { ...rest, contact_phone: contact } });
+      rememberPhone(contact);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["addresses"] }),
+  });
+  return (
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <Field label="Phone number for the rider" htmlFor="home-phone">
+        <Input id="home-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0803 000 0000" inputMode="tel" autoComplete="tel" maxLength={20} />
+      </Field>
+      <Button type="submit" variant="outline" loading={save.isPending} disabled={!phone.trim()}>Save number</Button>
+      {save.error && <p role="alert" className="w-full text-sm text-danger">{(save.error as Error).message}</p>}
+    </form>
+  );
+}
+
 /** Home address by GPS (ADR-0032): the browser's position, looked up, shown on the map and saved as "Home". */
 function HomeAddress({ addresses, loading }: { addresses: SavedAddress[] | undefined; loading: boolean }) {
   const api = useApi();
@@ -185,8 +219,8 @@ function HomeAddress({ addresses, loading }: { addresses: SavedAddress[] | undef
       const saved = await api.me.addAddress({
         label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point)?.name ?? null,
         city, state: city, location: point, place_id: found.place.place_id,
-        // The rider's number checkout kept on the old Home stays with the new one.
-        contact_phone: home?.contact_phone ?? null,
+        // The rider's number kept on the old Home stays with the new one; otherwise the one last used here.
+        contact_phone: home?.contact_phone ?? normaliseNigerianPhone(rememberedPhone()),
       });
       if (home) await api.me.deleteAddress(home.id).catch(() => undefined); // the new Home replaces the old one
       return saved;
@@ -210,6 +244,7 @@ function HomeAddress({ addresses, loading }: { addresses: SavedAddress[] | undef
             <span><strong>Home · </strong>{home.line1}{home.area && !home.line1.includes(home.area) ? `, ${home.area}` : ""}</span>
             <Button variant="outline" size="sm" onClick={() => { locate.reset(); setChanging(true); }}>Change</Button>
           </div>
+          {!home.contact_phone && <RiderNumber address={home} />}
         </>
       ) : (
         <>

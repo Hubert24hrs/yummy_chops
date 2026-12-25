@@ -208,8 +208,9 @@ function GoogleCanvas({ apiKey, pins, route, label, onFail, onPinClick, onPinMov
   const mapRef = useRef<{ g: GoogleMapsGlobal; map: InstanceType<GoogleMapsGlobal["maps"]["Map"]> } | null>(null);
   const [ready, setReady] = useState(false);
   const fitted = useRef("");
-  const latest = useRef({ pins, route, onPinClick, onPinMoved });
-  latest.current = { pins, route, onPinClick, onPinMoved };
+  // Parents pass inline callbacks: always the latest, without building the map again on every redraw.
+  const latest = useRef({ pins, route, onPinClick, onPinMoved, onFail });
+  latest.current = { pins, route, onPinClick, onPinMoved, onFail };
   // Only redraw when the data actually changes (the order page polls every few seconds).
   const sig = JSON.stringify([pins, route]);
 
@@ -219,9 +220,9 @@ function GoogleCanvas({ apiKey, pins, route, label, onFail, onPinClick, onPinMov
       if (cancelled || !el.current) return;
       mapRef.current = { g, map: new g.maps.Map(el.current, { disableDefaultUI: true, zoomControl: true, clickableIcons: false, gestureHandling: "cooperative" }) };
       setReady(true);
-    }).catch(() => !cancelled && onFail());
+    }).catch(() => !cancelled && latest.current.onFail());
     return () => { cancelled = true; };
-  }, [apiKey, onFail]);
+  }, [apiKey]);
 
   useEffect(() => {
     const m = mapRef.current;

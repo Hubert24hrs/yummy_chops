@@ -6,7 +6,7 @@ let tell: (user: { uid: string } | null) => void = () => undefined;
 vi.mock("firebase/auth", () => ({
   onIdTokenChanged: (_auth: unknown, listener: typeof tell) => { tell = listener; return () => undefined; },
   GoogleAuthProvider: class {}, createUserWithEmailAndPassword: vi.fn(), signInWithEmailAndPassword: vi.fn(),
-  signInWithPopup: vi.fn(), signOut: vi.fn(), updateProfile: vi.fn(),
+  signInWithPopup: vi.fn(), signOut: vi.fn(), sendPasswordResetEmail: vi.fn(), updateProfile: vi.fn(),
 }));
 vi.mock("./firebase", () => ({ firebaseAuth: () => ({ currentUser: null }) }));
 

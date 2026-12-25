@@ -2,8 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-const agents = { chat: vi.fn(async () => ({ thread_id: "t1", status: "ok", reply: "Jollof with chicken.", cards: [], approval: null })), approve: vi.fn() };
-const api = { me: { addresses: vi.fn(async () => [] as object[]) } };
+const agents = {
+  chat: vi.fn(async (): Promise<object> => ({ thread_id: "t1", status: "ok", reply: "Jollof with chicken.", cards: [], approval: null })),
+  approve: vi.fn(async (_thread: string, _approved: boolean, _call: string): Promise<object> => ({ thread_id: "t1", status: "ok", reply: "Order placed.", cards: [], approval: null })),
+};
+const api = {
+  me: { addresses: vi.fn(async () => [] as object[]) },
+  support: { reportAnswer: vi.fn(async (_body: object): Promise<object> => ({ id: "k1" })) },
+};
 vi.mock("@/lib/api", () => ({ useApi: () => api, useAgentsApi: () => agents }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1" }, loading: false }) }));
 vi.mock("next/navigation", () => ({
@@ -55,6 +61,93 @@ describe("Ask Yummy with a question in the link", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("reporting one of Yummy's answers", () => {
+  // Google Play asks every app with AI answers for this, without leaving the app; the website does the same.
+  const chat = async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    expect(screen.queryByRole("button", { name: "Report this answer" })).toBeNull(); // the greeting is ours, not the AI's
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Jollof with chicken.");
+  };
+
+  it("sends the answer with its question to the team, once", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: "Report this answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "It is offensive or unsafe" }));
+    expect(await screen.findByText("Thank you. Our team will look at this answer.")).toBeTruthy();
+    expect(api.support.reportAnswer.mock.calls).toEqual([
+      [{ reason: "offensive", answer: "Jollof with chicken.", question: "Tell me about the Jollof rice from Mama Put." }],
+    ]);
+    expect(screen.queryByRole("button", { name: "Report this answer" })).toBeNull();
+  });
+
+  it("sends nothing when cancelled, and says when it did not get through", async () => {
+    await chat();
+    fireEvent.click(screen.getByRole("button", { name: "Report this answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.support.reportAnswer).not.toHaveBeenCalled();
+    api.support.reportAnswer.mockRejectedValueOnce(new Error("We couldn't reach Yummy Chops."));
+    fireEvent.click(screen.getByRole("button", { name: "Report this answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "It is wrong" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("couldn't reach");
+    fireEvent.click(screen.getByRole("button", { name: "It is wrong" }));
+    expect(await screen.findByText("Thank you. Our team will look at this answer.")).toBeTruthy();
+  });
+
+  it("offers no report under the order to approve, whose words are ours", async () => {
+    agents.chat.mockResolvedValueOnce({
+      thread_id: "t1", status: "approval_required", reply: null, cards: [],
+      approval: { tool: "place_order", tool_call_id: "c1", preview: { title: "Place this order?", message: "₦4,500" } },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Place this order?");
+    expect(screen.queryByRole("button", { name: "Report this answer" })).toBeNull();
+  });
+});
+
+describe("where Yummy delivers to", () => {
+  const home = { id: "a1", label: "Home", line1: "5 Admiralty Way", area: "Lekki Phase 1", location: { lat: 6.4478, lng: 3.4723 }, contact_phone: null };
+  const asked = () => agents.chat.mock.calls.map((call) => (call as unknown as [{ delivery_address?: Record<string, unknown> }])[0].delivery_address);
+
+  it("goes with every message, from the saved address, with the number the rider calls", async () => {
+    window.localStorage.setItem("gudmeal.contact-phone.v1", "+2348031234567");
+    let arrive: (list: object[]) => void = () => undefined;
+    api.me.addresses.mockImplementationOnce(() => new Promise((done) => { arrive = done; }));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Send" })); // before the address book has arrived
+    arrive([home]);
+    expect(await screen.findByText("Jollof with chicken.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Order it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(agents.chat).toHaveBeenCalledTimes(2));
+    for (const address of asked()) expect(address).toMatchObject({ line1: "5 Admiralty Way", contact_phone: "+2348031234567" });
+    window.localStorage.clear();
+  });
+});
+
+describe("an approval that did not get through", () => {
+  it("can be given again: the card comes back instead of leaving the chat stuck", async () => {
+    agents.chat.mockResolvedValueOnce({
+      thread_id: "t1", status: "approval_required", reply: null, cards: [],
+      approval: { tool: "place_order", tool_call_id: "c1", preview: { title: "Place this order?", message: "₦4,500" } },
+    });
+    agents.approve.mockRejectedValueOnce(new Error("offline"));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+    expect(await screen.findByText("Order placed.")).toBeTruthy();
+    expect(agents.approve).toHaveBeenCalledTimes(2);
+    expect(agents.approve.mock.calls[1]).toEqual(["t1", true, "c1"]);
   });
 });
 

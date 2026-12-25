@@ -60,11 +60,17 @@ describe("Where should we deliver? (after signing in)", () => {
     expect((screen.getByLabelText("Street and house number") as HTMLInputElement).value).toBe("5 Admiralty Way, Lekki Phase 1, Lagos");
 
     fireEvent.change(screen.getByLabelText("Landmark or directions (optional)"), { target: { value: "Blue gate" } });
+    // The number the rider calls is asked for here too: checkout, group orders and Yummy all take it from the address.
+    fireEvent.change(screen.getByLabelText("Phone number for the rider"), { target: { value: "0803 12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this address" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/Enter a Nigerian phone number/);
+    fireEvent.change(screen.getByLabelText("Phone number for the rider"), { target: { value: "0803 123 4567" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this address" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders"));
     expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({
       label: "Home", line1: "5 Admiralty Way, Lekki Phase 1, Lagos", area: "Lekki Phase 1",
       location: { lat: 6.4478, lng: 3.4723 }, place_id: "ChIJ-admiralty", instructions: "Blue gate",
+      contact_phone: "+2348031234567",
     }));
     expect(window.localStorage.getItem("gudmeal.area.v1")).toBe("Lekki Phase 1"); // Home shows that area now
   });

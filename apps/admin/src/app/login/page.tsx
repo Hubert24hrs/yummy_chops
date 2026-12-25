@@ -1,12 +1,12 @@
 "use client";
 
-import { Button, Card, Field, FullLogo, Input } from "@gudmeal/ui";
+import { Button, Card, Field, ForgotPassword, FullLogo, Input } from "@gudmeal/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { authErrorMessage, useAuth } from "@/lib/auth";
 
 export default function LoginPage() {
-  const { signIn } = useAuth();
+  const { signIn, sendPasswordReset } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -31,6 +31,7 @@ export default function LoginPage() {
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <Button type="submit" block size="lg" loading={busy}>Sign in</Button>
         </form>
+        <ForgotPassword email={email} send={sendPasswordReset} />
         <p className="text-center text-xs text-muted">Staff accounts are provisioned by a super admin.</p>
       </Card>
     </div>

@@ -8,6 +8,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useApi } from "@/lib/api";
 
+/** What a payment without an order of its own was for. */
+const PURPOSE: Record<string, string> = { wallet_topup: "Wallet top-up", plus: "Yummy Chops Plus", basket: "Several orders", group_share: "Group order share" };
+
 export default function PaymentsPage() {
   return <Suspense><Payments /></Suspense>;
 }
@@ -32,7 +35,7 @@ function Payments() {
           { key: "ref", header: "Reference", render: (p) => <span className="font-mono text-xs">{p.reference}</span> },
           { key: "order", header: "Order", render: (p) => (p.order_id
             ? <Link className="text-primary" href={`/orders/${p.order_id}`}>{p.order_id.slice(0, 8)}</Link>
-            : <span className="text-muted">Wallet top-up</span>) },
+            : <span className="text-muted">{PURPOSE[p.purpose ?? ""] ?? "No order"}</span>) },
           { key: "provider", header: "Provider", render: (p) => p.provider },
           { key: "amount", header: "Amount", render: (p) => formatNaira(p.amount_kobo) },
           { key: "refunded", header: "Refunded", render: (p) => (p.refunded_kobo ? formatNaira(p.refunded_kobo) : "—") },

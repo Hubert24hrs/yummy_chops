@@ -16,12 +16,14 @@ const card = (over: Partial<RestaurantCard>): RestaurantCard => ({
   delivers_to_location: true, ...over,
 });
 
+/** "shops" on a normal day, "none" on the first day, "down" when the server does not answer. */
+let server: "shops" | "none" | "down" = "shops";
 vi.mock("@/lib/server-api", () => ({
-  safe: async <T,>(p: Promise<T>) => ({ data: await p, error: null }),
+  safe: async <T,>(p: Promise<T>) => (server === "down" ? { data: null, error: "Unavailable" } : { data: await p, error: null }),
   serverApi: {
     catalog: {
       restaurants: async ({ vertical }: { vertical: string }) =>
-        ({
+        server !== "shops" ? [] : ({
           food: [card({ id: "r-jj", promotions: [{ code: "JOLLOF20", label: "20% off at Jollof Junction" }] })],
           beauty: [card({ id: "b-ivie", vertical: "beauty", name: "Ivie & Oak Beauty", delivery_fee_kobo: 170_000 })],
           pharmacy: [card({ id: "p-1", vertical: "pharmacy", name: "Lekki Health Pharmacy" })],
@@ -54,5 +56,16 @@ describe("website home", () => {
       "Live tracking to your door", "Sell on Yummy Chops. Ride with Yummy Chops.", "Supplements & Skin Care", "Market Shopping"]) {
       expect(screen.queryByText(gone), gone).toBeNull();
     }
+  });
+
+  it("says why there are no picks: no partners yet, or a server that does not answer", async () => {
+    server = "none";
+    render(<LocationProvider>{await HomePage()}</LocationProvider>);
+    expect(screen.getByText(/adding our first partners/)).toBeTruthy();
+    cleanup();
+    server = "down";
+    render(<LocationProvider>{await HomePage()}</LocationProvider>);
+    expect(screen.getByText(/loading slowly/)).toBeTruthy();
+    server = "shops";
   });
 });

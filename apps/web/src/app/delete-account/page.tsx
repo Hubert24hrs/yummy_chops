@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
+import { DeletedNotice } from "./deleted-notice";
 
 export const metadata: Metadata = {
   title: "Delete your Yummy Chops account",
@@ -12,6 +14,7 @@ const CARE = "customercare@yummy247.com";
 export default function DeleteAccountPage() {
   return (
     <article className="container-page max-w-3xl space-y-8 py-10 text-sm leading-relaxed">
+      <Suspense><DeletedNotice /></Suspense>
       <header className="space-y-2">
         <h1 className="font-display text-4xl">Delete your Yummy Chops account</h1>
         <p className="text-muted">
@@ -29,8 +32,13 @@ export default function DeleteAccountPage() {
         </ol>
         <p className="text-muted">
           Before you go: an order that is still on its way must be delivered, completed or cancelled first, and money left
-          in your Yummy Chops wallet must be spent (or email us and we will pay it back). Riders and shop or team accounts
-          are closed by email, so we can settle earnings and payouts properly.
+          in your Yummy Chops wallet must be spent (or email us and we will pay it back).
+        </p>
+        <p className="text-muted">
+          <strong className="text-text">Riders and shops:</strong> we close these accounts for you, so we can pay what we owe you first. In
+          the Yummy Chops Rider app, open <strong className="text-text">Your account</strong> at the top right and choose <strong className="text-text">Close my
+          account</strong>. Shops, write to us at the email address above. Then we erase your details, for riders also your NIN,
+          bank account, photos and guarantors.
         </p>
       </section>
 
