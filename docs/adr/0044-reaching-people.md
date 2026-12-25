@@ -15,7 +15,8 @@ and a customer who call each other see each other's private number.
 ## Decision
 
 **1. Nothing that was told is lost.** Every notice stays in the account's list, the newest first, with a dot for what was not opened yet
-(`GET /v1/me/notifications`). An app shows only its own: a rider who also orders food does not find jobs among their orders.
+(`GET /v1/me/notifications`). An app shows only its own: a rider who also orders food does not find jobs among their orders, and an answer
+of ours is where it was asked. Offers of a job are not in the list: they are over after some seconds, and a busy rider gets hundreds.
 
 **2. Few choices, and none that would hide what matters.** People can switch off notices about points and Plus on their phone, e-mail, and
 text messages; WhatsApp they switch on. News about an order, money, or an answer from us always reaches the app. A choice is only
@@ -33,7 +34,7 @@ offered when that way is set up (`notices` in `GET /v1/config/public`).
 | Delivered (with the way to the receipt) | ✓ | ✓ | – | ✓ |
 | A refund that needs bank details | ✓ | ✓ | ✓ | ✓ |
 | Other steps of a refund | ✓ | ✓ | – | ✓ |
-| An answer from customer care | ✓ | ✓ | – | ✓ |
+| An answer from customer care (a shop gets it on the shops' website instead of the app) | ✓ | ✓ | – | ✓ |
 | Points, Plus, jobs, a rider's account | ✓ | – | – | – |
 
 A text message costs money and interrupts, so it only goes to people **without our app**, for news that cannot wait. While the rider is on

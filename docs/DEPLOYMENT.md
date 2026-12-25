@@ -219,7 +219,7 @@ The customer website, the partner dashboard and the Command Centre run on Cloud 
 - **Service.** Public, scales to zero (production keeps one customer-site instance warm), and runs as the
   role-less `gudmeal-web` service account.
 - **API side.** `deploy.sh` sets the API's and Yummy's `CORS_ORIGINS` to the three sites, the payment return page
-  to `<website>/checkout/callback`, and `PUBLIC_WEB_URL` (links in WhatsApp messages).
+  to `<website>/checkout/callback`, and `PUBLIC_WEB_URL` and `PUBLIC_PARTNER_URL` (links in messages).
 - **Firebase.** Add the three `run.app` hosts (the bootstrap script prints them) to Authentication → Settings →
   Authorized domains, or signing in on the sites fails.
 - **App Check.** With `APP_CHECK_SITE_KEY` set, the sites send an App Check token (reCAPTCHA Enterprise) with

@@ -115,6 +115,25 @@ RULES: dict[Notice, NoticeRule] = {
 }
 
 
+def apps_for(kind: Notice, data: Mapping[str, str]) -> tuple[PhoneApp, ...]:
+    """Where a notice belongs. Our answer goes to where they asked: the same person can order food, ride for us and have a
+    shop."""
+    role = data.get("role")
+    if kind == Notice.SUPPORT and role in set(PhoneApp):
+        return (PhoneApp(role),)
+    return RULES[kind].apps
+
+
+def kinds_in(app: PhoneApp) -> list[Notice]:
+    """What the list of an app is made of. Without the offers of a job: they are over after some seconds, and a busy rider
+    gets hundreds."""
+    return [
+        kind
+        for kind, rule in RULES.items()
+        if kind != Notice.JOB_OFFER and (app in rule.apps or kind == Notice.SUPPORT)
+    ]
+
+
 def page_for(data: Mapping[str, str]) -> str:
     """The page of the customers' website that belongs to a notice."""
     if "ticket_id" in data:

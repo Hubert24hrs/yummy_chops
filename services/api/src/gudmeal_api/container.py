@@ -333,6 +333,7 @@ async def build_container(
         channels=channels_from(settings, http, wa_sender),
         identity=identity,
         web_url=settings.public_web_url,
+        partner_url=settings.public_partner_url,
     )
 
     # --- services ----------------------------------------------------------------------------------

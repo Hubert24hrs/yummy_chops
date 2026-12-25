@@ -165,6 +165,7 @@ Off until the owner approves Meta's costs ([DEPLOYMENT.md](DEPLOYMENT.md), secti
 | `CHANNEL_TOKEN_SECRET` | **Secret.** The API and Yummy share it: it proves for whom a chat on WhatsApp speaks. 32 characters or more | a placeholder for this computer | secret `channel-token-secret` |
 | `AGENTS_BASE_URL` | Yummy's address | `http://localhost:8100` | `deploy.sh` |
 | `PUBLIC_WEB_URL` | The customer website, for links in messages | `http://localhost:3000` | `deploy.sh` |
+| `PUBLIC_PARTNER_URL` | The shops' website, for links in e-mails that answer a shop | `http://localhost:3001` | `deploy.sh` |
 
 ### For tests only
 

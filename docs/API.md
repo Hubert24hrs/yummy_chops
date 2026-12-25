@@ -250,14 +250,14 @@ Related fields in other responses:
 
 | Method & path | Who | Purpose |
 |---|---|---|
-| `POST /v1/support/tickets` `{"category", "description", "order_id"?, "lines"?, "payment_reference"?, "role"?, "restaurant_id"?}` | customer, rider, shop | A request. `role` says as what they ask (`customer`, `rider`, `shop`); `lines` are the things of the order it is about (`[{"line", "quantity"}]`) |
+| `POST /v1/support/tickets` `{"category", "description", "order_id"?, "lines"?, "payment_reference"?, "role"?, "restaurant_id"?}` | customer, rider, shop | A request. `role` says as what they ask (`customer`, `rider`, `shop`); `lines` are the things of the order it is about (`[{"line", "quantity"}]`). The very same request within ten minutes is the same one. `customer` only for one's own orders (403) |
 | `GET /v1/support/tickets?role=` · `GET /v1/support/tickets/{id}` | whoever asked | `reference`, `messages`, `status_label`, `refund` (its step in words), `answer_text` (when we answer) and `can` (`reply`, `photo`, `escalate`, `reopen`, `rate`) |
 | `POST …/{id}/reply` `{"text"}` · `…/photos` `{"data"}` · `…/escalate` `{"reason"}` · `…/reopen` `{"text"}` · `…/rating` `{"stars", "comment"?}` | whoever asked | Only what `can` allows now. Photos: JPEG, PNG or WebP as base64, 5 MB each, four at most; read with `GET …/{id}/photos/{number}` |
 | `GET /v1/partner/restaurants/{id}/complaints` · `POST …/complaints/{ticket}/reply` `{"text"}` | shop | Complaints about its orders, without who the customer is; the reply goes to our team |
-| `GET /v1/admin/support/tickets?status=&category=&restaurant_id=&assigned_to=&overdue=&q=&before=` | `support:manage` | The most urgent first. `status=active` is everything still open; alerts only with `category=operations` |
+| `GET /v1/admin/support/tickets?status=&category=&restaurant_id=&assigned_to=&overdue=&q=&before=` | `support:manage` | The most urgent first. `status=active` is everything still open; `q` is a request's number, an order's code or a payment's reference (by name: the customers' search); alerts only with `category=operations`, those about money only with `payments:read` |
 | `GET` · `PATCH /v1/admin/support/tickets/{id}` | `support:manage` | `status`, `resolution` (an answer), `note` (for the team), `assigned_to` (`me`, somebody from `GET /v1/admin/support/people`, or nobody), `priority`, and the refund fields |
 | `GET /v1/admin/support/stats?days=` | `support:manage` | How soon requests were answered and solved, how many in time, the ratings, by kind and by person |
-| `POST /v1/admin/customers/search` `{"q"}` | `users:read` | By phone number, email address, order code or the beginning of a name |
+| `POST /v1/admin/customers/search` `{"q"}` | `users:read` | By phone number, email address, order code or the beginning of a name. A block that outlived its account is a row without a name, with `blocked: true` |
 | `GET /v1/admin/customers/{uid}` | `users:read` | Their last orders, requests, refunds and notices, and whether they are blocked |
 | `PUT /v1/admin/customers/{uid}/blocked` `{"blocked", "reason"}` | `orders:intervene` | No new orders: placing or paying one gets 403 `account_blocked` |
 | `GET /v1/admin/team` · `POST /v1/admin/team/find` `{"email"}` · `PUT /v1/admin/team/{uid}` `{"roles"}` | `users:manage_roles` | Who is on our team; find an account and set its roles on the team |
@@ -280,7 +280,7 @@ Related fields in other responses:
 | `GET /v1/me/for-you?city=&lat=&lng=&limit=` | customer | A section like those of `GET /v1/discover/dishes`: what they order again, their favourite shops, the kinds of food they named; `eyebrow` says why. Empty when they switched personalisation off |
 | `POST /v1/orders/{id}/reorder` `{"cart_only"?}` | customer | A new price for the same things, with `missing`: the names of what the shop no longer sells. With `cart_only` no price: `restaurant_id`, `restaurant_name`, `vertical`, `lines`, `missing`. When nothing is left: 409 `item_unavailable`, with `cart_only` empty `lines` |
 | `PATCH /v1/orders/{id}/instructions` | customer | Also `estate`, `building` and `gate`; an empty text clears a field. Saved addresses have the same three |
-| `GET /v1/me/notifications?app=` | signed in | The latest 50 notices, the newest first, with `read_at`; `app` is `customer` or `rider` |
+| `GET /v1/me/notifications?app=` | signed in | The latest 50 notices, the newest first, with `read_at`; `app` is `customer`, `rider` or `shop` and leaves out what belongs to another one and the offers of a job. A `support` notice has `ticket_id` and `role` in its `data` |
 | `GET /v1/me/notifications/unread?app=` · `POST /v1/me/notifications/read` `{"ids"?, "app"?}` | signed in | `{"unread"}`: how many were not opened, counted up to 100. Without `ids` all are read |
 | `PATCH /v1/me/profile` `{"notices": {"rewards"?, "email"?, "sms"?, "whatsapp"?}}` | signed in | Only what changes. `notices` in `GET /v1/config/public` says which of e-mail, text messages and WhatsApp exist here |
 | `POST /v1/webhooks/calls` `{"caller"}`, header `X-Call-Token` | the phone provider | `{"connect_to", "say"}`: whom to put a caller through to who rang our number, or what to tell them. 404 while masked calls are not set up |

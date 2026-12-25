@@ -15,19 +15,31 @@ import logging
 import re
 import uuid
 from collections import deque
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, NamedTuple, Protocol
 
 from ..domain.models import AssignmentStatus, CustomerProfile, NoticeChoices, Notification, PushDevice
-from ..domain.notices import CAN_BE_QUIET, RULES, Notice, PhoneApp, Way, page_for, sms_text, tag_for
+from ..domain.notices import (
+    CAN_BE_QUIET,
+    RULES,
+    Notice,
+    PhoneApp,
+    Way,
+    apps_for,
+    kinds_in,
+    page_for,
+    sms_text,
+    tag_for,
+)
 from ..domain.order_rules import MOVING
 from ..domain.people import international
 from ..errors import Conflict
 from ..logging_setup import log_event
 from ..repositories import Repositories, to_doc
+from ..repositories.store import Filter
 from .channels import Channels, NotSent
 from .infra import IdentityAdmin, TaskQueue
 
@@ -52,7 +64,11 @@ MANY = 100
 
 
 def _belongs(note: Notification, app: PhoneApp | None) -> bool:
-    return app is None or note.kind is None or app in RULES[Notice(note.kind)].apps
+    return app is None or note.kind is None or app in apps_for(Notice(note.kind), note.data)
+
+
+def _of_app(app: PhoneApp | None) -> list[Filter]:
+    return [] if app is None else [("kind", "in", [kind.value for kind in kinds_in(app)])]
 
 
 def phone_key(installation_id: str) -> str:
@@ -207,6 +223,7 @@ class Notifier:
         channels: Channels | None = None,
         identity: IdentityAdmin | None = None,
         web_url: str = "",
+        partner_url: str = "",
     ) -> None:
         self.repos = repos
         self.tasks = tasks
@@ -214,6 +231,7 @@ class Notifier:
         self.channels = channels or Channels()
         self.identity = identity
         self.web_url = web_url.rstrip("/")
+        self.partner_url = partner_url.rstrip("/")
         self.sent: deque[Notification] = deque(maxlen=500)  # the latest, for tests
 
     async def notify_user(
@@ -255,7 +273,8 @@ class Notifier:
                 await self._hand_over(note)
         except Exception:
             logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
-        log_event(logger, "notification", uid=uid, title=title)
+        # Not the title: it can say what somebody bought.
+        log_event(logger, "notification", uid=uid, kind=kind.value, note_id=note.id)
 
     def _ways(self, kind: Notice, also: Collection[Way]) -> list[Way]:
         if self.tasks is None:
@@ -344,9 +363,9 @@ class Notifier:
     async def inbox(self, uid: str, app: PhoneApp | None = None) -> list[dict[str, Any]]:
         """What this person was told, the newest first; with `app` only what belongs there (a rider orders food too)."""
         found = await self.repos.notifications.find(
-            where=[("recipient_uid", "==", uid)],
+            where=[("recipient_uid", "==", uid), *_of_app(app)],
             order_by=[("created_at", "desc")],
-            limit=50 if app is None else 200,
+            limit=MANY,  # more than are shown: some of our answers may belong to another app
         )
         return [n.model_dump(mode="json", include=INBOX) for n in found if _belongs(n, app)][:50]
 
@@ -357,26 +376,32 @@ class Notifier:
         return [n.model_dump(mode="json", include=INBOX) for n in found]
 
     async def unread(self, uid: str, app: PhoneApp | None = None) -> int:
-        return sum(_belongs(n, app) for n in await self._unread(uid))
+        return len(await self._unread(uid, app))
 
-    async def _unread(self, uid: str) -> list[Notification]:
-        return await self.repos.notifications.find(
-            where=[("recipient_uid", "==", uid), ("read_at", "==", None)], limit=MANY
+    async def _unread(self, uid: str, app: PhoneApp | None) -> list[Notification]:
+        found = await self.repos.notifications.find(
+            where=[("recipient_uid", "==", uid), ("read_at", "==", None), *_of_app(app)], limit=MANY
         )
+        return [n for n in found if _belongs(n, app)]
 
     async def mark_read(
         self, uid: str, ids: Collection[str] | None = None, app: PhoneApp | None = None
     ) -> int:
         """These notices, or all of them, have been seen. Answers how many are left."""
-        now, left = utcnow(), 0
-        for note in await self._unread(uid):
-            if not _belongs(note, app):
-                continue
-            if ids is None or note.id in ids:
-                await self.repos.notifications.update(note.id, {"read_at": now})
-            else:
-                left += 1
-        return left
+        now = utcnow()
+
+        async def seen(notes: Iterable[Notification]) -> None:
+            await asyncio.gather(
+                *(self.repos.notifications.update(n.id, {"read_at": now}) for n in notes if n.read_at is None)
+            )
+
+        if ids is not None:
+            named = await self.repos.notifications.get_many(list(ids))
+            await seen(n for n in named.values() if n.recipient_uid == uid)
+        else:
+            while found := await self._unread(uid, app):
+                await seen(found)
+        return await self.unread(uid, app)
 
     async def about_order(self, uid: str, order_id: str) -> list[dict[str, Any]]:
         """For the team: what this person was told about an order. The newest first."""
@@ -493,8 +518,8 @@ class Notifier:
             return
         if kind in CAN_BE_QUIET and not (await self._choices(note.recipient_uid)).rewards:
             return
-        rule = RULES[kind]
-        phones = await self.phones(note.recipient_uid, rule.apps)
+        rule, apps = RULES[kind], apps_for(kind, note.data)
+        phones = await self.phones(note.recipient_uid, apps)
         if (left := payload.get("phones")) is not None:
             phones = [p for p in phones if p.id in left]
         if not phones:
@@ -509,7 +534,7 @@ class Notifier:
             tag=note.tag
             or note.id,  # the queue may run a task twice: the second copy takes the first one's place
             sound=rule.sound,
-            in_browser=rule.apps == (PhoneApp.SHOP,),
+            in_browser=apps == (PhoneApp.SHOP,),
         )
         try:
             results = await self.sender.send(message, [p.installation_id for p in phones])
@@ -592,17 +617,29 @@ class Notifier:
         if way == Way.SMS and by.sms is not None:
             await by.sms.send(to, sms_text(note.title, note.body))
         elif way == Way.EMAIL and by.email is not None:
-            await by.email.send(to, note.title, note.body, f"{self.web_url}{page_for(note.data)}")
+            await by.email.send(to, note.title, note.body, self._link(note.data))
         elif way == Way.WHATSAPP and by.whatsapp is not None:
             await by.whatsapp.send(to, note.title, note.body)
         else:
             raise NotSent("switched off", again=False)
 
+    def _link(self, data: Mapping[str, str]) -> str | None:
+        """The page an e-mail leads to. A rider's is in their app."""
+        role = data.get("role")
+        if role == PhoneApp.RIDER:
+            return None
+        if role == PhoneApp.SHOP:
+            shop = data.get("restaurant_id")
+            return f"{self.partner_url}/r/{shop}/help" if shop else f"{self.partner_url}/"
+        return f"{self.web_url}{page_for(data)}"
+
     async def _address(self, note: Notification, way: Way, profile: CustomerProfile | None) -> str | None:
         """Where this person gets it, or None: they have the app, gave no number, or never confirmed their address."""
         uid = note.recipient_uid
         if way == Way.SMS:
-            if self.sender is not None and await self.phones(uid, RULES[Notice(note.kind or "")].apps):
+            if self.sender is not None and await self.phones(
+                uid, apps_for(Notice(note.kind or ""), note.data)
+            ):
                 return None
             return international(await self._number(note, profile))
         if way == Way.EMAIL:

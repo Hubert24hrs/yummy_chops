@@ -18,11 +18,12 @@ customer up, and staff roles needed a script.
 **1. One request, one conversation** (`domain/support.py`, `services/support.py`). A request has a reference people can read out
 (`HELP-7K2M9Q`), what it is about, the things of the order it is about, up to four photos, and messages both ways. Whoever asked can
 write more, add a photo, pass it on, open it again (three times, within `support.reopen_days`) and rate how it went. The answer says what
-is possible now (`can`), so clients do not repeat the rules. The same words about the same order within ten minutes are one request: the
-phone sent them twice.
+is possible now (`can`), so clients do not repeat the rules. The same words about the same things of the same order within ten minutes are
+one request: the phone sent them twice, perhaps at the same moment. The same words about another dish are another one.
 
 **2. Customers, riders and shops ask in the same way.** `role` says as what. A list shows the requests of one role only: somebody who
-rides and also orders does not see both mixed. A rider whose account is suspended can still ask.
+rides and also orders does not see both mixed, and our answer goes to the app or website it was asked in. Only the customer of an order
+asks about it as a customer: a complaint counts for the shop or the rider it is about. A rider whose account is suspended can still ask.
 
 **3. In time means something.** The owner's settings say how soon each priority is answered and solved (`support` in the operations
 document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log. The
@@ -30,7 +31,7 @@ person who asked is told honestly when it takes longer. `GET /v1/admin/support/s
 
 **4. Who sees what.** Whoever asked sees their messages and our answers, not our notes or how urgent we find it. The shop sees complaints
 about its orders without who the customer is (phone numbers and email addresses in the text are hidden) and can say what happened; that
-goes to our team, not to the customer. Our team sees everything.
+goes to our team, not to the customer. Our team sees everything, except that alerts about money are for those who look after it.
 
 **5. Money back from a request follows ADR-0041.** The refund belongs to the request, and the customer reads its steps there. When
 finance does not agree, the request opens again with a note, so nobody was promised something that never comes.
@@ -42,7 +43,8 @@ alert (`under_review`, ADR-0040), whoever stopped it.
 
 **7. Finding a customer** (`services/people.py`). By phone number (however it is written), email address, order code or the beginning of a
 name. Their page has the last orders, requests, refunds and what they were told. What they eat and can't eat is not on it. What is
-searched for is sent as a body, because request addresses are logged. Who opened which page is in the server's log.
+searched for is sent as a body, because request addresses are logged. Who searched, how many they found and who opened which page is in
+the server's log. After 30 searches in a row there is one more every 20 seconds: enough to help people, too few to copy the list.
 
 **8. Blocking.** A blocked customer places no new orders and pays for none (403 `account_blocked`, with how to reach us). What is paid
 goes on, and they can write to us. The reason stays with the team, and the audit log has who did it. The block is kept apart from the
@@ -55,7 +57,8 @@ somebody we have blocked. The block outlives a deleted account, without the name
 lifting it on one account lifts it for the number.
 
 **9. The team's own page.** An administrator finds somebody by the address of their account and gives or takes roles on our team; what the
-person is as a rider or at a shop stays. An address nobody has confirmed gets no role. A role that is taken away signs the person out.
+person is as a rider or at a shop stays. An address nobody has confirmed gets no new role; taking one away always works, and signs the
+person out.
 The first administrator still comes from `scripts/staff_roles.py`, and is on the list once they have opened the Command Centre.
 
 ## Consequences

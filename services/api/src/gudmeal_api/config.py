@@ -191,6 +191,7 @@ class Settings(BaseSettings):
     channel_token_secret: SecretStr = SecretStr(DEFAULT_CHANNEL_TOKEN_SECRET)
     agents_base_url: str = "http://localhost:8100"
     public_web_url: str = "http://localhost:3000"
+    public_partner_url: str = "http://localhost:3001"
 
     @property
     def is_cloud(self) -> bool:

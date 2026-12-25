@@ -79,7 +79,7 @@ LIMITS: dict[str, tuple[int, float]] = {
     "support_message": (20, 0.1),  # writing more about a ticket, passing it on, rating
     "support_photo": (12, 0.1),
     "delivery_photo": (12, 0.1),
-    "people_search": (30, 0.5),  # the team looks somebody up; not a way to copy all customers
+    "people_search": (30, 0.05),  # the team looks somebody up: 180 an hour, no way to copy all customers
     "emergency": (20, 0.2),  # a rider in trouble: its own allowance, so earlier tickets never block it
     "rider_report": (15, 0.05),  # "the customer does not answer": each one tells people about it
     "application": (5, 0.01),

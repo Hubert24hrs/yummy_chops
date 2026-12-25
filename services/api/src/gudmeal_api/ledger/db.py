@@ -28,7 +28,8 @@ async def locked[T](session: AsyncSession, table: type[T], key: str) -> T | None
 class Database:
     def __init__(self, url: str, *, echo: bool = False) -> None:
         self.url = url
-        kwargs: dict[str, Any] = {"echo": echo}
+        # Without the values in errors: they are people's words and numbers, and errors go to the log.
+        kwargs: dict[str, Any] = {"echo": echo, "hide_parameters": True}
         if url.startswith("sqlite"):
             if ":memory:" in url or url.endswith("://"):
                 kwargs.update(poolclass=StaticPool, connect_args={"check_same_thread": False})

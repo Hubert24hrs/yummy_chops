@@ -106,6 +106,10 @@ class People:
             for row in rows:
                 found.setdefault(row["uid"], row)
         rows = list(found.values())[:FOUND]
+        # Who looked, and how much they got to see. Not what they typed: that is somebody's name or number.
+        logger.info(
+            "customers searched", extra={"extra_fields": {"staff_uid": principal.uid, "found": len(rows)}}
+        )
         blocked = await self.repos.blocked_customers.get_many([r["uid"] for r in rows])
         marks = {r["uid"]: self.blocks.marks([r["phone"]], [r["email"]]) for r in rows}
         known = {

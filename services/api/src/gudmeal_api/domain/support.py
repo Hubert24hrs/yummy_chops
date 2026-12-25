@@ -242,12 +242,14 @@ def team_view(
     *,
     refund: Mapping[str, Any] | None = None,
     order: Order | None = None,
+    rider_name: str | None = None,
 ) -> dict[str, Any]:
     overdue = is_overdue(ticket, targets, now)
     return {
         **ticket.model_dump(exclude={"photos", "waits_since", "shop_response"}),
         **_shared(ticket, names=True),
         "lines": things_now(ticket, order),
+        "rider_name": rider_name,
         "refund": refund,
         "shop_response": ticket.shop_response.model_dump() if ticket.shop_response else None,
         "waiting_since": waiting_since(ticket),

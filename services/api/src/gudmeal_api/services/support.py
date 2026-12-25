@@ -7,6 +7,7 @@ says what happened with an order it is about. Every change is one transaction, s
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -52,6 +53,7 @@ from ..domain.support import (
     team_view,
     waiting_since,
 )
+from ..domain.watch import MONEY_RULES
 from ..domain.wording import REFUND_STEP, back_to, refund_text
 from ..errors import Conflict, InvalidTransition, NotFound, PermissionDenied, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -215,24 +217,11 @@ class SupportService:
             raise NotFound("We can't find that payment on your account")
         now = utcnow()
         text = data.description or f"{IN_WORDS[data.category]}: {_named(lines)}"
-        newest = await self._of(principal.uid, limit=5)
-        again = next(
-            (
-                t
-                for t in newest
-                if is_active(t)
-                and (t.description, t.order_id, t.category) == (text, data.order_id, data.category)
-                and now - t.created_at < SENT_TWICE
-            ),
-            None,
-        )
-        if again is not None:
-            return await self._own_view(again)
         shop_id = data.restaurant_id if role == "shop" else None
         if order is not None and not order.is_parcel and not order.is_waybill:
             shop_id = order.restaurant_id
         shop = await self.repos.restaurants.get(shop_id) if shop_id else None
-        ticket = _new(
+        asked = _new(
             principal.uid,
             now,
             role=role,
@@ -248,7 +237,7 @@ class SupportService:
             channel=data.channel,
             priority=priority_of(data.category),
         )
-        await self.repos.tickets.create(ticket)
+        ticket = await self._keep(asked)
         if shop_id and is_complaint(ticket):
             await self.notifier.notify_restaurant(
                 shop_id,
@@ -279,8 +268,7 @@ class SupportService:
             channel=data.channel,
             priority="high" if data.reason == "offensive" else "normal",
         )
-        await self.repos.tickets.create(ticket)
-        return await self._own_view(ticket)
+        return await self._own_view(await self._keep(ticket))
 
     async def request_closure(self, principal: Principal) -> dict[str, Any]:
         """A rider, a shop or someone on the team asks for their account to be closed. They cannot delete it themselves:
@@ -310,9 +298,34 @@ class SupportService:
                 f"closed and their details erased. Reach them at: {contact}.",
                 priority="high",
             )
-            await self.repos.tickets.create(asked)
+            asked = await self._keep(asked)
             await self._audit(principal, "account.closure_requested", asked, resource=("user", uid))
         return await self._own_view(asked)
+
+    async def _keep(self, asked: SupportTicket) -> SupportTicket:
+        """A new request, or the very same one from some minutes ago: a phone that got no answer sends it again, and a
+        double tap sends it twice at the same moment. Both would be one more complaint about the shop."""
+        same = json.dumps(
+            [
+                *(asked.opened_by, asked.opened_by_role, asked.order_id, asked.restaurant_id),
+                *(asked.category, asked.description, asked.payment_reference),
+                [(line.line, line.quantity) for line in asked.lines],
+            ]
+        )
+        window = int(asked.created_at.timestamp() // SENT_TWICE.total_seconds())
+        ids = [hashlib.sha256(f"{same}:{at}".encode()).hexdigest()[:32] for at in (window, window - 1)]
+
+        async def fn(tx: Transaction) -> SupportTicket:
+            docs = [await tx.get(self.repos.tickets.path(ticket_id)) for ticket_id in ids]
+            for known in (self.repos.tickets.parse(doc) for doc in docs if doc):
+                if is_active(known) and asked.created_at - known.created_at < SENT_TWICE:
+                    return known
+            # The place is taken when the same words were answered and closed within these minutes.
+            new = asked if docs[0] else asked.model_copy(update={"id": ids[0]})
+            tx.create(self.repos.tickets.path(new.id), to_doc(new))
+            return new
+
+        return await self.repos.store.run_transaction(fn)
 
     async def mine(
         self, principal: Principal, role: Literal["customer", "rider", "shop"] | None = None
@@ -615,6 +628,7 @@ class SupportService:
                 and (restaurant_id is None or t.restaurant_id == restaurant_id)
                 and (assigned_to is None or t.assigned_to == assigned_to)
                 and (not overdue or is_overdue(t, targets, now))
+                and _may_read(principal, t)
             )
 
         kept = [t for t in found if wanted(t)]
@@ -622,13 +636,25 @@ class SupportService:
             kept = by_urgency(kept, targets)
         kept = kept[:SHOWN_AT_ONCE]
         refunds = await self._refunds(kept)
-        return [team_view(t, targets, now, refund=_refund_for(refunds.get(t.id, []))) for t in kept]
+        riders = await self.repos.riders.get_many(sorted({t.rider_id for t in kept if t.rider_id}))
+        return [
+            team_view(
+                t,
+                targets,
+                now,
+                refund=_refund_for(refunds.get(t.id, [])),
+                rider_name=riders[t.rider_id].name if t.rider_id in riders else None,
+            )
+            for t in kept
+        ]
 
     async def get(self, principal: Principal, ticket_id: str) -> dict[str, Any]:
         require(principal, Permission.SUPPORT_MANAGE)
         ticket = await self.repos.tickets.get(ticket_id)
         if ticket is None:
             raise NotFound("Ticket not found")
+        if not _may_read(principal, ticket):
+            raise PermissionDenied("You do not have permission to perform this action")
         return await self._team_view(ticket)
 
     async def update(self, principal: Principal, ticket_id: str, data: TicketUpdate) -> dict[str, Any]:
@@ -957,11 +983,13 @@ class SupportService:
 
     async def _team_view(self, ticket: SupportTicket) -> dict[str, Any]:
         refunds = await self._refunds([ticket])
+        rider = await self.repos.riders.get(ticket.rider_id) if ticket.rider_id else None
         return team_view(
             ticket,
             await self._targets(),
             utcnow(),
             refund=_refund_for(refunds.get(ticket.id, [])),
+            rider_name=rider.name if rider else None,
             order=await self.repos.orders.get(ticket.order_id) if ticket.lines and ticket.order_id else None,
         )
 
@@ -971,7 +999,12 @@ class SupportService:
         if moved is None and not text:
             return
         title, otherwise = moved or (ANSWERED, "")
-        data = {"ticket_id": after.id, **({"order_id": after.order_id} if after.order_id else {})}
+        # With the role: it says to which app the answer goes, and which page a tap opens there.
+        about = {
+            "order_id": after.order_id,
+            "restaurant_id": after.restaurant_id if after.opened_by_role == "shop" else None,
+        }
+        data = {"ticket_id": after.id, "role": after.opened_by_role, **{k: v for k, v in about.items() if v}}
         await self.notifier.notify_user(
             after.opened_by, title, (text or otherwise)[:300], data, kind=Notice.SUPPORT
         )
@@ -1040,13 +1073,18 @@ def _role(principal: Principal, order: Order | None, data: TicketInput) -> Reque
             raise PermissionDenied("You do not have access to this restaurant")
         data.restaurant_id = shop
         return "shop"
-    if data.role == "customer" or order is None or order.customer_id == uid:
+    if order is None or order.customer_id == uid:
         return "customer"
+    if data.role == "customer":  # it would count as a customer's complaint about the shop or the rider
+        raise PermissionDenied("This is not one of your orders")
     if order.rider_id == uid:
         return "rider"
-    if principal.restaurant_role(order.restaurant_id) is not None:
-        return "shop"
-    return "team" if principal.is_staff else "customer"  # a friend in a group order
+    return "shop" if principal.restaurant_role(order.restaurant_id) is not None else "team"
+
+
+def _may_read(principal: Principal, ticket: SupportTicket) -> bool:
+    """What the watch writes about money is for those who look after it, as on the alerts' own page."""
+    return ticket.rule not in MONEY_RULES or principal.can(Permission.PAYMENTS_READ)
 
 
 def _things(order: Order | None, data: TicketInput) -> list[TicketLine]:

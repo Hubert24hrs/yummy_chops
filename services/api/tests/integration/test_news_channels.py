@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from pydantic import SecretStr
 from test_phone_notices import FakeGoogle, register
 
 from conftest import ADDRESS, PRINCIPALS, auth
 from gudmeal_api.domain.notices import Notice, Way
+from gudmeal_api.logging_setup import JsonFormatter
 from gudmeal_api.services.channels import Channels, NotSent
-from gudmeal_api.services.notices import RETRY_AFTER, TASK_SEND_NOTICE
+from gudmeal_api.services.notices import MANY, RETRY_AFTER, TASK_SEND_NOTICE
 
 ADA = PRINCIPALS["customer"].uid
 RIDER = PRINCIPALS["rider1"].uid
@@ -84,6 +87,35 @@ async def test_the_list_and_its_dot(client, container):
     other = (await client.get(f"{url}/unread", headers=auth("customer2"))).json()
     assert other == {"unread": 1}
     assert (await client.get(url)).status_code == 401
+
+
+async def test_a_busy_riders_list_and_dot(client, container):
+    """Hundreds of offers do not hide the news, and more unread news than is counted can all be read."""
+    for n in range(130):
+        await tell(container, Notice.JOB_OFFER, RIDER, assignment_id=f"a{n}")
+    await tell(container, Notice.ORDER, RIDER, order_id="mine")
+    for n in range(MANY + 20):
+        await tell(container, Notice.JOB, RIDER, order_id=f"o{n}")
+    url, me = "/v1/me/notifications", auth("rider1")
+
+    async def unread(app: str) -> int:
+        return (await client.get(f"{url}/unread", params={"app": app}, headers=me)).json()["unread"]
+
+    assert (await unread("customer"), await unread("rider")) == (1, MANY)
+    [mine] = (await client.get(url, params={"app": "customer"}, headers=me)).json()
+    jobs = (await client.get(url, params={"app": "rider"}, headers=me)).json()
+    assert len(jobs) == 50 and {n["kind"] for n in jobs} == {"job"}, "an offer is over after some seconds"
+    r = await client.post(f"{url}/read", json={"ids": [mine["id"]], "app": "customer"}, headers=me)
+    assert r.json() == {"unread": 0}
+    assert (await client.post(f"{url}/read", json={"app": "rider"}, headers=me)).json() == {"unread": 0}
+    assert (await unread("customer"), await unread("rider")) == (0, 0)
+
+
+async def test_the_log_does_not_say_what_somebody_bought(client, container, caplog):
+    caplog.set_level(logging.INFO)
+    await container.notifier.notify_user(ADA, "Paracetamol is sold out", "Leave it out?", kind=Notice.ORDER)
+    written = "\n".join(JsonFormatter().format(line) for line in caplog.records)
+    assert ADA in written and "Paracetamol" not in written
 
 
 # ------------------------------------------------------------------------------------- their choices
@@ -237,6 +269,25 @@ async def test_whatsapp_needs_a_yes_and_a_connected_number(client, container, wa
     await tell(container, Notice.REWARDS)  # orders and answers only
     await send(container)
     assert ways.whatsapp.sent == [("2348030000009", "Some news", "It is about this")]
+
+
+async def test_an_e_mail_leads_to_where_it_was_asked(client, container, ways):
+    for about in (
+        {"order_id": "o1"},
+        {"ticket_id": "t1", "role": "customer"},
+        {"ticket_id": "t2", "role": "shop", "restaurant_id": SHOP},
+        {"ticket_id": "t3", "role": "shop"},
+        {"ticket_id": "t4", "role": "rider"},
+    ):
+        await tell(container, Notice.SUPPORT, **about)
+    await send(container)
+    assert [link for *_, link in ways.email.sent] == [
+        "http://localhost:3000/orders/o1",
+        "http://localhost:3000/support",
+        f"http://localhost:3001/r/{SHOP}/help",
+        "http://localhost:3001/",
+        None,  # theirs is in the rider app
+    ]
 
 
 async def test_what_was_switched_off_stays_off(client, container, ways):

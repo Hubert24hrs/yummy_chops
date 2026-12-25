@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+from test_services_and_parcels import paid_parcel
+
 from conftest import PRINCIPALS, auth, who_is
 
 SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
@@ -55,6 +57,22 @@ async def test_arriving_tells_the_shop_and_then_the_customer(flow, client):
         r = await client.post(f"{path}/arrived", json={"where": "door"}, headers=auth(rider))
         assert r.status_code == 200, r.text
     assert flow.told("customer").count("Your rider is outside") == 1
+
+
+async def test_a_second_rider_is_announced_too(flow, client):
+    """The first one's bike broke down in front of the sender's door."""
+    order = await paid_parcel(client)
+    path = f"/v1/rider/deliveries/{order['id']}"
+    for _ in range(2):
+        rider = await flow.take(order["id"])
+        r = await client.post(f"{path}/arrived", json={"where": "shop"}, headers=auth(rider))
+        assert r.status_code == 200, r.text
+        if flow.told("customer").count("Your rider is here") == 1:
+            r = await client.post(
+                f"{path}/unassign", json={"reason_code": "bike_problem"}, headers=auth(rider)
+            )
+            assert r.status_code == 200, r.text
+    assert flow.told("customer").count("Your rider is here") == 2
 
 
 async def test_standing_at_the_shop_counts_as_arriving(flow, client, container):

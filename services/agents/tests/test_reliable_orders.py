@@ -195,8 +195,7 @@ async def test_why_an_order_was_called_off_and_no_arrival_for_it(stack):
     _, [status] = await ask(stack, "get_order_status", {"order_id": order["id"]})
     told = status["data"]
     assert told["called_off"] == "Jollof Junction could not take your order: the kitchen is closed."
-    # The API still has the time that was worked out for it. It means nothing now.
-    assert (await get(stack, order["id"]))["estimated_delivery_at"]
+    assert (await get(stack, order["id"]))["estimated_delivery_at"] is None
     assert told["estimated_arrival"] is None and "cancel_note" not in told
     _, [tracked] = await ask(stack, "get_delivery_tracking", {"order_id": order["id"]})
     assert tracked["data"]["estimated_arrival"] is None
@@ -271,12 +270,15 @@ async def test_no_approval_is_asked_for_what_can_no_longer_be_cancelled(stack):
     note = (await get(stack, order["id"]))["cancel_note"]
     assert note == "The restaurant has started on it. Write to us if something is wrong."
     assert why_not(*await ask(stack, "cancel_order", {"order_id": order["id"]})) == note
-    # Collected: the API has no more to say about cancelling.
     await stack["container"].repos.orders.update(order["id"], RIDER | {"status": "picked_up"})
+    message = why_not(*await ask(stack, "cancel_order", {"order_id": order["id"]}))
+    assert message == "Your rider already has it. Write to us if something is wrong."
+    # Delivered: the API has no more to say about cancelling.
+    await stack["container"].repos.orders.update(order["id"], {"status": "delivered"})
     assert (await get(stack, order["id"]))["cancel_note"] is None
     message = why_not(*await ask(stack, "cancel_order", {"order_id": order["id"]}))
     assert "can no longer be cancelled here" in message and "Support tab" in message
-    assert (await get(stack, order["id"]))["status"] == "picked_up"
+    assert (await get(stack, order["id"]))["status"] == "delivered"
 
 
 async def test_what_was_called_off_says_why_instead(stack):
@@ -816,7 +818,8 @@ async def test_the_rule_based_mode_says_why_it_cannot_cancel(offline_stack):
     assert body["status"] == "completed"
     assert body["reply"].endswith("The restaurant has started on it. Write to us if something is wrong.")
     await offline_stack["container"].repos.orders.update(order["id"], RIDER | {"status": "picked_up"})
-    assert "It can no longer be cancelled here." in (await chat(offline_stack, "cancel my order"))["reply"]
+    body = await chat(offline_stack, "cancel my order")
+    assert body["reply"].endswith("Your rider already has it. Write to us if something is wrong.")
     assert (await get(offline_stack, order["id"]))["status"] == "picked_up"
 
 

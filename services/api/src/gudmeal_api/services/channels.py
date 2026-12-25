@@ -37,7 +37,7 @@ class SmsSender(Protocol):
 
 
 class EmailSender(Protocol):
-    async def send(self, to: str, subject: str, text: str, link: str) -> None: ...
+    async def send(self, to: str, subject: str, text: str, link: str | None) -> None: ...
 
 
 class TemplateSender(Protocol):
@@ -95,7 +95,7 @@ class SmtpEmail:
         self.username, self.password = username, password
         self.sender, self.reply_to = sender, reply_to
 
-    async def send(self, to: str, subject: str, text: str, link: str) -> None:
+    async def send(self, to: str, subject: str, text: str, link: str | None) -> None:
         message = EmailMessage()
         message["Subject"] = " ".join(subject.split())
         message["From"] = self.sender
@@ -103,7 +103,7 @@ class SmtpEmail:
         if self.reply_to:
             message["Reply-To"] = self.reply_to
         message["Auto-Submitted"] = "auto-generated"
-        message.set_content(f"{text}\n\n{link}\n")
+        message.set_content(f"{text}\n\n{link}\n" if link else f"{text}\n")
         message.add_alternative(_page(subject, text, link), subtype="html")
         try:
             await asyncio.to_thread(self._hand_in, message)
@@ -128,13 +128,14 @@ class SmtpEmail:
             server.send_message(message)
 
 
-def _page(title: str, text: str, link: str) -> str:
-    title, text, link = html.escape(title), html.escape(text), html.escape(link, quote=True)
+def _page(title: str, text: str, link: str | None) -> str:
+    title, text = html.escape(title), html.escape(text)
+    way_in = f'<a href="{html.escape(link, quote=True)}">Open in Yummy Chops</a>' if link else ""
     return (
         '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#222">'
         f'<h1 style="font-size:20px;margin:0 0 12px">{title}</h1>'
         f'<p style="font-size:16px;line-height:1.5;margin:0 0 20px">{text}</p>'
-        f'<p style="margin:0"><a href="{link}">Open in Yummy Chops</a></p></div>'
+        f'<p style="margin:0">{way_in}</p></div>'
     )
 
 

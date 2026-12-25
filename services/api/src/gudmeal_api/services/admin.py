@@ -454,8 +454,10 @@ class AdminService:
             raise ValidationFailed("You cannot remove your own super_admin role")
         roles = sorted({r.value for r in data.roles})
         user: dict[str, Any] = {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)}
-        if STAFF_ROLES & set(data.roles):
-            person = await self.identity.person(uid)
+        if team := STAFF_ROLES & set(data.roles):
+            had = (await self.identity.get_claims(uid)).get("roles") or []
+            # Only for a role that is new to them: taking one away must always work.
+            person = await self.identity.person(uid) if {r.value for r in team} - {*had} else None
             if person is not None and person["email"] and not person["email_verified"]:
                 raise ValidationFailed(
                     "This address is not confirmed yet: somebody else may have typed it. They sign in at yummy247.com "

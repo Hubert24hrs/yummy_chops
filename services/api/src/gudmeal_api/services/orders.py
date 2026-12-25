@@ -1710,12 +1710,12 @@ class OrderService:
                 await self._tell(
                     order,
                     rider_outside(order),
-                    once="outside",
+                    once=f"outside:{order.assignment_id}",
                     until=now + timedelta(minutes=10),
                     also=(Way.SMS,),
                 )
             elif order.is_parcel:
-                await self._tell(order, rider_at_sender(order), once="at-sender")
+                await self._tell(order, rider_at_sender(order), once=f"at-sender:{order.assignment_id}")
             else:
                 await self.notifier.notify_restaurant(
                     order.restaurant_id, *rider_at_shop(order), {"order_id": order.id}
@@ -1731,7 +1731,7 @@ class OrderService:
         until: datetime | None = None,
         also: Collection[Way] = (),
     ) -> None:
-        """News for the customer between two steps, a single time per order."""
+        """News for the customer between two steps, a single time per order and `once`."""
         await self.notifier.notify_user(
             order.customer_id,
             *news,

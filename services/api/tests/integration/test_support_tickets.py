@@ -3,8 +3,9 @@ passing on, opening again, the targets, and what a ticket has to do with a refun
 
 from __future__ import annotations
 
+import asyncio
 import base64
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -110,11 +111,83 @@ async def test_only_complaints_about_the_shop_reach_it(flow, client):
     assert len(flow.told("owner")) == before
 
 
-async def test_a_ticket_sent_twice_is_one(flow, client):
+async def test_a_ticket_sent_twice_is_one(flow, client, container):
     order = await flow.paid_order()
     first = await ask(client, order_id=order["id"])
     assert (await ask(client, order_id=order["id"]))["id"] == first["id"], "a poor connection sent it again"
     assert (await ask(client, order_id=order["id"], description="The drink too"))["id"] != first["id"]
+    for line in (0, 1):  # the same words about another dish are another problem
+        await ask(client, order_id=order["id"], lines=[{"line": line, "quantity": 1}])
+    mine = (await client.get(MINE, headers=auth("customer"))).json()
+    assert [[ln["line"] for ln in t["lines"]] for t in mine] == [[1], [0], [], []]
+    # Once it was answered and closed, the same words are a new problem, also within these minutes.
+    await answer(client, first, status="resolved", resolution="We sent it")
+    again = await ask(client, order_id=order["id"])
+    assert again["id"] != first["id"] and again["status"] == "open"
+    await later(container, again, minutes=11)
+    assert (await ask(client, order_id=order["id"]))["id"] not in (first["id"], again["id"])
+
+
+async def test_a_double_tap_makes_one_request(flow, client, container, monkeypatch):
+    """Both arrive at the same moment, on two servers."""
+    order = await flow.paid_order()
+    before = len(flow.told("owner"))
+    body = {"category": "quality", "description": "The rice was sour", "order_id": order["id"]}
+    a, b = await asyncio.gather(*(client.post(MINE, json=body, headers=auth("customer")) for _ in range(2)))
+    assert (a.status_code, b.status_code) == (201, 201) and a.json()["id"] == b.json()["id"]
+    assert flow.told("owner")[before:] == ["A customer reported a problem"]
+    assert len((await client.get(SHOP, headers=auth("kitchen"))).json()) == 1
+
+
+async def test_nobody_complains_in_the_customers_name(flow, client):
+    """It would count against the rider or the shop."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    body = {"category": "quality", "description": "The rice was sour", "order_id": order["id"]}
+    for who in ("kitchen", rider, "support"):
+        r = await client.post(MINE, json={**body, "role": "customer"}, headers=auth(who))
+        assert r.status_code == 403, who
+    assert (await client.get(SHOP, headers=auth("kitchen"))).json() == []
+    ours = await ask(client, "support", order_id=order["id"])  # somebody of our team, about any order
+    assert (await seen(client, ours, "support"))["opened_by_role"] == "team"
+
+
+async def test_an_answer_goes_to_where_it_was_asked(client):
+    """The owner of a shop orders food too, and may ride."""
+    asked = {
+        "customer": await ask(client, "owner", category="account", description="Change my name"),
+        "shop": await ask(
+            client,
+            "owner",
+            category="payment",
+            description="My payout is late",
+            role="shop",
+            restaurant_id="r-jollof-junction",
+        ),
+        "rider": await ask(client, "rider1", category="payment", description="My pay is short", role="rider"),
+    }
+    for role, ticket in asked.items():
+        await answer(client, ticket, resolution="Done")
+        who = "rider1" if role == "rider" else "owner"
+        for app in ("customer", "shop", "rider"):
+            url = "/v1/me/notifications"
+            listed = (await client.get(url, params={"app": app}, headers=auth(who))).json()
+            got = [n for n in listed if n["data"].get("ticket_id") == ticket["id"]]
+            assert bool(got) == (app == role), (role, app)
+            assert all(n["data"]["role"] == role for n in got)
+        dot = await client.get("/v1/me/notifications/unread", params={"app": role}, headers=auth(who))
+        assert dot.json() == {"unread": 1}, role
+
+
+async def test_alerts_about_money_are_not_for_the_help_desk(client, container):
+    now, text = datetime.now(UTC), "₦9,350 was to be paid, and the payment PAY-REF-1 is not that."
+    alert = "watch-payment_check-p1"
+    await container.watch._raise(alert, "payment_check", "A payment does not fit", text, since=now, now=now)
+    assert await desk(client, category="operations") == []
+    assert (await client.get(f"{DESK}/{alert}", headers=auth("support"))).status_code == 403
+    assert await desk(client, "admin", category="operations") == [alert]
+    assert (await client.get(f"{DESK}/{alert}", headers=auth("admin"))).json()["description"] == text
 
 
 async def test_chosen_things_say_enough(flow, client):
@@ -509,7 +582,10 @@ async def test_who_asks_is_kept_apart(flow, client):
     }
     assert [t["id"] for t in lists["rider"]] == [of_rider["id"]] and lists["customer"] == []
     about = await ask(client, name, category="rider", description="Wrong address", order_id=order["id"])
-    assert (await seen(client, about, "support"))["opened_by_role"] == "rider", "known from the order"
+    known = await seen(client, about, "support")
+    assert known["opened_by_role"] == "rider", "known from the order"
+    [row] = [t for t in (await client.get(DESK, headers=auth("support"))).json() if t["id"] == about["id"]]
+    assert row["rider_name"] == known["rider_name"] == PRINCIPALS[name].name
     for who, body in (
         ("customer", {"role": "rider"}),
         ("customer", {"role": "shop", "restaurant_id": "r-jollof-junction"}),

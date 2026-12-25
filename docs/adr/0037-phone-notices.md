@@ -23,7 +23,7 @@ it sounds, how long it is worth delivering and which older one it replaces.
 | `order` | customer | Your orders | 2 hours | the order |
 | `group_order` | customer | Your orders | 2 hours | the group order |
 | `plus`, `rewards` | customer | Your account | 1 day | that page |
-| `support` | both | Your account | 1 day | customer: Support; rider: the answer |
+| `support` | where it was asked (`role` in its data): customer, rider or the partner website | Your account | 1 day | the request |
 | `application` | both | Your account | 1 day | the text |
 | `job_offer` | rider | New jobs, with its own ring | until the offer ends | the offers |
 | `job` | rider | Your deliveries | 2 hours | the delivery, or the text when it is over |

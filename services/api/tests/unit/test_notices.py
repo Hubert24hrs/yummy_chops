@@ -13,7 +13,16 @@ import pytest
 from firebase_admin import _messaging_encoder, exceptions, messaging
 
 from gudmeal_api.domain.dispatch import acceptance_rate
-from gudmeal_api.domain.notices import JOB_SOUND, JOBS_CHANNEL, RULES, Notice, PhoneApp, tag_for
+from gudmeal_api.domain.notices import (
+    JOB_SOUND,
+    JOBS_CHANNEL,
+    RULES,
+    Notice,
+    PhoneApp,
+    apps_for,
+    kinds_in,
+    tag_for,
+)
 from gudmeal_api.services.notices import FcmSender, PushMessage, PushOutcome, phone_key
 
 ON_PHONES = (PhoneApp.CUSTOMER, PhoneApp.RIDER)
@@ -38,6 +47,16 @@ def test_a_newer_notice_about_the_same_order_takes_the_older_ones_place():
     assert tag_for(Notice.JOB_OFFER, {"assignment_id": "a1"}) == "offer"
     assert tag_for(Notice.PLUS, {"order_id": "o1"}) is None
     assert tag_for(Notice.ORDER, {}) is None
+
+
+def test_our_answer_belongs_to_where_it_was_asked():
+    for app in PhoneApp:
+        assert apps_for(Notice.SUPPORT, {"ticket_id": "t1", "role": app.value}) == (app,)
+        assert Notice.SUPPORT in kinds_in(app)
+    assert apps_for(Notice.SUPPORT, {"ticket_id": "t1"}) == ON_PHONES  # from before it said so
+    assert apps_for(Notice.ORDER, {"role": "rider"}) == (PhoneApp.CUSTOMER,)
+    assert all(Notice.JOB_OFFER not in kinds_in(app) for app in PhoneApp)
+    assert {kind for app in PhoneApp for kind in kinds_in(app)} == {*Notice} - {Notice.JOB_OFFER}
 
 
 def test_a_phones_record_is_named_after_a_fingerprint():

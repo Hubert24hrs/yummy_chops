@@ -265,6 +265,10 @@ async def test_somebody_joins_the_team_and_leaves(client, container, accounts):
     assert (await give("nobody", "support_agent")).status_code == 404
     refused = await give("typed", "support_agent")
     assert refused.status_code == 422 and "not confirmed" in refused.text
+    # Taking a role away always works, also from somebody who got theirs before addresses had to be confirmed.
+    await accounts.set_claims("typed", ["support_agent", "super_admin"], {})
+    assert (await give("typed", "support_agent", "finance_manager")).status_code == 422
+    assert (await give("typed", "support_agent")).json()["roles"] == ["support_agent"]
     for who in ("ops", "support", "customer"):
         assert (await give("new", "support_agent", who=who)).status_code == 403, who
         assert (await client.get("/v1/admin/team", headers=auth(who))).status_code == 403, who
@@ -302,6 +306,24 @@ async def test_nobody_has_this_address(client, accounts):
     assert r.status_code == 404 and "yummy247.com" in r.text
     r = await client.post("/v1/admin/team/find", json={"email": "no address"}, headers=auth("admin"))
     assert r.status_code == 422
+
+
+async def test_who_searched_for_customers_is_in_the_servers_log(flow, client, caplog):
+    await client.patch("/v1/me/profile", json={"display_name": "Ada Obi"}, headers=auth("customer"))
+    with caplog.at_level(logging.INFO, logger="gudmeal_api.services.people"):
+        assert len(await look(client, "ada")) == 1
+    [line] = [r for r in caplog.records if r.message == "customers searched"]
+    assert line.extra_fields == {"staff_uid": PRINCIPALS["support"].uid, "found": 1}  # not what was typed
+
+
+async def test_nobody_copies_the_list_of_customers(client):
+    codes = [
+        (
+            await client.post("/v1/admin/customers/search", json={"q": f"a{n}"}, headers=auth("support"))
+        ).status_code
+        for n in range(35)
+    ]
+    assert set(codes[:30]) == {200} and codes[31:] == [429] * 4
 
 
 async def test_who_opened_a_customers_page_is_in_the_servers_log(flow, client, caplog):
