@@ -1,0 +1,90 @@
+"""The limits the team sets for running orders (`platform_configuration/operations`, ADR-0040): how long a shop has to
+answer, when a rider is called, what counts as late, until when a customer may cancel.
+
+A limit that is `None` follows the server's own setting (environment variable), so that a test server can be quicker than
+production without a document of its own."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ShopLimits(BaseModel):
+    #: How long a shop has to accept an order before it is refunded (RESTAURANT_ACCEPT_TIMEOUT_SECONDS).
+    accept_seconds: int | None = Field(default=None, ge=60, le=3600)
+    #: The team is told when this much of that time has passed without an answer.
+    accept_alert_percent: int = Field(default=50, ge=10, le=100)
+    #: Not ready this long after the promised time: the team is told.
+    prep_late_minutes: int = Field(default=10, ge=0, le=120)
+    #: What a shop may add to its preparation time in total.
+    more_time_max_minutes: int = Field(default=60, ge=0, le=180)
+    rejections_per_day: int = Field(default=3, ge=1, le=100)
+    late_orders_per_week: int = Field(default=5, ge=1, le=100)
+
+
+class RiderLimits(BaseModel):
+    #: A rider is called this long before the food should be ready (DISPATCH_CALL_LEAD_MINUTES).
+    call_lead_minutes: int | None = Field(default=None, ge=0, le=999)
+    #: Riders can collect an order only once the shop marked it ready.
+    pickup_needs_ready: bool = True
+    #: Riders type the code on the shop's order card when they collect.
+    pickup_code: bool = False
+    no_rider_minutes: int = Field(default=10, ge=1, le=120)
+    #: A rider who is not at the shop after this long is asked; after `release_after_minutes` more, another is called.
+    to_shop_minutes: int = Field(default=25, ge=5, le=180)
+    release_after_minutes: int = Field(default=10, ge=1, le=120)
+    release_automatically: bool = True
+    silent_minutes: int = Field(default=10, ge=3, le=120)
+    dropped_jobs_per_week: int = Field(default=3, ge=1, le=100)
+
+
+class DeliveryLimits(BaseModel):
+    #: This long after the promised time the team is told.
+    late_minutes: int = Field(default=15, ge=0, le=240)
+    #: The customer hears of a new arrival time when it moved by this much.
+    tell_customer_minutes: int = Field(default=10, ge=3, le=120)
+    almost_there_minutes: int = Field(default=3, ge=1, le=30)
+    #: No rider for this long: the customer may cancel and gets everything back.
+    no_rider_choice_minutes: int = Field(default=30, ge=5, le=240)
+
+
+class CancellationLimits(BaseModel):
+    #: Customers may still cancel for free this long after the shop accepted (0: only before).
+    free_minutes_after_accept: int = Field(default=0, ge=0, le=60)
+    dispute_hours: int = Field(default=48, ge=1, le=720)
+
+
+class OperationsConfig(BaseModel):
+    version: int = Field(default=1, ge=1)
+    shops: ShopLimits = Field(default_factory=ShopLimits)
+    riders: RiderLimits = Field(default_factory=RiderLimits)
+    delivery: DeliveryLimits = Field(default_factory=DeliveryLimits)
+    cancellations: CancellationLimits = Field(default_factory=CancellationLimits)
+
+    def filled(self, *, accept_seconds: int, call_lead_minutes: int) -> OperationsConfig:
+        """The limits that count: the server's own settings where this document leaves them open."""
+        return self.model_copy(
+            update={
+                "shops": self.shops.model_copy(
+                    update={
+                        "accept_seconds": accept_seconds
+                        if self.shops.accept_seconds is None
+                        else self.shops.accept_seconds
+                    }
+                ),
+                "riders": self.riders.model_copy(
+                    update={
+                        "call_lead_minutes": call_lead_minutes
+                        if self.riders.call_lead_minutes is None
+                        else self.riders.call_lead_minutes
+                    }
+                ),
+            }
+        )
+
+
+def with_defaults(saved: OperationsConfig, used: OperationsConfig) -> dict[str, Any]:
+    """What the settings page gets: the document, and next to it the values that count."""
+    return {**saved.model_dump(mode="json"), "defaults": used.model_dump(mode="json", exclude={"version"})}

@@ -127,6 +127,9 @@ class Settings(BaseSettings):
     unpaid_order_ttl_seconds: int = 1800
     restaurant_accept_timeout_seconds: int = 480
     dispatch_offer_timeout_seconds: int = 45
+    # A rider is called this long before the shop says the food will be ready. 999: as soon as the shop accepts.
+    # (The limits the team can change themselves are in the Command Centre: domain/operations.py.)
+    dispatch_call_lead_minutes: int = 15
     # First search radius around the pickup; it widens by 3 km each round with nobody to ask (up to 30 km).
     dispatch_pickup_radius_km: float = 6.0
     # A rider who missed an offer (it ran out) is asked again for the same job after this long.

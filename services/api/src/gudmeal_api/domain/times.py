@@ -1,0 +1,84 @@
+"""When an order should be ready, when a rider has to be called for it and when it will arrive (ADR-0040). Pure
+functions: the services measure the way and save what comes out."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+
+from .models import Fulfillment, Order
+from .order_state import OrderStatus
+
+S = OrderStatus
+#: At the shop's counter or the sender's door.
+HAND_OVER = timedelta(minutes=3)
+#: A shop that is past its time will need at least this much more: nobody knows how much.
+STILL_COOKING = timedelta(minutes=5)
+#: Each further shop of a trip.
+NEXT_SHOP = timedelta(minutes=5)
+#: What was ready first does not wait longer than this for a rider because another shop takes longer.
+FIRST_WAITS = timedelta(minutes=10)
+
+
+def ready_by(order: Order) -> datetime | None:
+    """When the shop said it would be ready; None before it accepted, and for packages."""
+    if order.accepted_at is None or order.prep_minutes is None or order.is_parcel or order.is_waybill:
+        return None
+    return order.accepted_at + timedelta(minutes=order.prep_minutes)
+
+
+def is_late(order: Order, now: datetime) -> bool:
+    """The shop is past the time it gave."""
+    due = ready_by(order)
+    return due is not None and order.ready_at is None and order.status in COOKING and now > due
+
+
+COOKING = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.RIDER_ASSIGNED})
+
+
+def can_be_collected(order: Order, now: datetime) -> datetime:
+    """When a rider (or the customer) can have it, as far as we know."""
+    if order.ready_at is not None:
+        return order.ready_at
+    due = ready_by(order)
+    if due is None:
+        return now
+    return due if due > now else now + STILL_COOKING
+
+
+def call_rider_at(orders: Sequence[Order], lead_minutes: int, now: datetime) -> datetime:
+    """When to look for a rider for these orders: one, or those of a trip that their shops accepted and nobody collects
+    yet. So that the rider arrives as the last one is ready, but what is ready first does not get cold."""
+    ready = [can_be_collected(o, now) for o in orders]
+    if not ready:
+        return now
+    last = max(ready) - timedelta(minutes=lead_minutes) - NEXT_SHOP * (len(ready) - 1)
+    return min(last, min(ready) + FIRST_WAITS) if len(ready) > 1 else last
+
+
+def arrives_without_rider(orders: Sequence[Order], now: datetime, buffer_minutes: int) -> datetime:
+    """Nobody collects these yet: ready, some minutes until a rider is there, and the ride."""
+    ready = max(max(can_be_collected(o, now), now) for o in orders)
+    ride = max((o.travel_minutes or 0) for o in orders)
+    return ready + timedelta(minutes=buffer_minutes + ride) + NEXT_SHOP * (len(orders) - 1)
+
+
+def arrives_with_rider(
+    now: datetime, stops: Sequence[tuple[float, datetime]], ride_minutes: float
+) -> datetime:
+    """A rider's way: to each place still to collect from (minutes from the one before, and when it can be collected),
+    then `ride_minutes` to the door."""
+    at = now
+    for minutes, ready in stops:
+        at = max(at + timedelta(minutes=minutes), ready) + HAND_OVER
+    return at + timedelta(minutes=ride_minutes)
+
+
+def not_before_wished(orders: Sequence[Order], at: datetime) -> datetime:
+    """An order for later is not brought before its time."""
+    wished = [o.scheduled_for for o in orders if o.scheduled_for is not None and not o.is_parcel]
+    return max([at, *wished])
+
+
+def is_for_collection(order: Order) -> bool:
+    return order.fulfillment == Fulfillment.PICKUP

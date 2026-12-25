@@ -452,6 +452,7 @@ class Quote(Model):
     road_distance_km: float | None = None  # what the delivery fee was priced on
     route_source: Literal["google", "estimate"] | None = None  # measured by Google Routes, or estimated
     eta_minutes: int
+    travel_minutes: int | None = None  # the ride alone, for deliveries
     estimated_delivery_at: datetime
     scheduled_for: datetime | None = None
     pricing_version: int
@@ -473,6 +474,7 @@ class ParcelQuote(Model):
     road_distance_km: float | None = None
     route_source: Literal["google", "estimate"] | None = None
     eta_minutes: int
+    travel_minutes: int | None = None
     estimated_delivery_at: datetime
     scheduled_for: datetime | None = None
     pricing_version: int
@@ -530,18 +532,42 @@ class Order(Model):
     payment: PaymentSummary = Field(default_factory=PaymentSummary)
     rider_id: str | None = None
     rider_name: str | None = None
+    rider_phone: str | None = None  # as it was when they took the order; shown while they are on it
+    rider_vehicle: str | None = None
+    rider_assigned_at: datetime | None = None
     assignment_id: str | None = None
     dispatch_attempts: int = 0
     dispatch_due_at: datetime | None = None  # when the next step of the search for a rider is due
+    search_since: datetime | None = None  # looking for a rider since then; None once there is one
+    submitted_at: datetime | None = None  # when the shop got it
+    accept_by: datetime | None = None  # without an answer by then it is refunded
     prep_minutes: int | None = None
+    prep_promised_minutes: int | None = None  # the first time the shop gave, before it asked for more
+    travel_minutes: int | None = None  # the ride, as quoted
+    checked_lines: list[int] = Field(default_factory=list)  # the items the shop ticked off before "Ready"
+    # When it should arrive (ADR-0040): as we know it now, as it was first promised, and as the customer was last told.
     estimated_delivery_at: datetime | None = None
+    promised_delivery_at: datetime | None = None
+    told_delivery_at: datetime | None = None
     accepted_at: datetime | None = None
     ready_at: datetime | None = None
+    arrived_at_shop_at: datetime | None = None  # the rider, at the shop (or the sender)
     picked_up_at: datetime | None = None
+    near_told_at: datetime | None = None  # the customer heard that the rider is almost there
+    arrived_at_door_at: datetime | None = None
     delivered_at: datetime | None = None
     completed_at: datetime | None = None
     cancelled_at: datetime | None = None
+    cancelled_by: Literal["customer", "restaurant", "rider", "system", "staff"] | None = None
     cancellation_reason: str | None = None
+    cancel_until: datetime | None = (
+        None  # the customer may still call it off for free after the shop accepted
+    )
+    wait_told_at: datetime | None = None  # the customer heard that no rider has been found yet
+    cancel_offered_at: datetime | None = (
+        None  # no rider for long: the customer may cancel and gets everything back
+    )
+    dispute_until: datetime | None = None  # until then the customer may say that it never arrived
     refund_total_kobo: int = 0
     settled_at: datetime | None = None
     reviewed: bool = False
@@ -709,6 +735,8 @@ class DeliveryAssignment(Model):
     expires_at: datetime
     responded_at: datetime | None = None
     decline_reason: str | None = None
+    reason_code: str | None = None  # why the rider said no, or gave the job back (domain/rider_reasons.py)
+    ended_by: Literal["rider", "staff", "watch", "system"] | None = None  # who took the rider off the order
     job: str = (
         ""  # what it is, in the words of the notice: "Pickup at Jollof Junction", "Package pickup in Ikate"
     )
@@ -790,6 +818,7 @@ TicketCategory = Literal[
     "rider",
     "account",
     "ai_answer",  # something Yummy, the assistant, wrote
+    "operations",  # an alert of the order watch, or an incident the team opened (never a customer's own request)
     "other",
 ]
 
@@ -811,6 +840,14 @@ class SupportTicket(Model):
     emergency: bool = False
     location: GeoPoint | None = None
     located_at: datetime | None = None
+    # An alert of the order watch (category "operations", ADR-0040): which rule, what about, and what was done.
+    rule: str | None = None
+    title: str | None = None
+    restaurant_id: str | None = None
+    rider_id: str | None = None
+    facts: dict[str, Any] = Field(default_factory=dict)
+    notes: list[dict[str, Any]] = Field(default_factory=list)  # [{"at", "by", "text"}], staff only
+    assigned_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -42,6 +42,30 @@ class InvalidTransition(Conflict):
     code = "invalid_transition"
 
 
+class NotReady(InvalidTransition):
+    """A rider wants to collect an order the shop has not marked ready."""
+
+    code = "not_ready"
+
+
+class NotYourDelivery(InvalidTransition):
+    """The order was taken off this rider (their app may not know yet)."""
+
+    code = "not_your_delivery"
+
+
+class RiderNotSuitable(Conflict):
+    """The team chose a rider who should not get this order; `details.problems` says why. They may insist."""
+
+    code = "rider_not_suitable"
+
+
+class VersionConflict(Conflict):
+    """Somebody else saved the same document in the meantime."""
+
+    code = "version_conflict"
+
+
 class QuoteExpired(Conflict):
     code = "quote_expired"
 
