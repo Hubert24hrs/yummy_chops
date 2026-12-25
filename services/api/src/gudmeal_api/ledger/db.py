@@ -18,6 +18,13 @@ from .tables import Base
 logger = logging.getLogger(__name__)
 
 
+async def locked[T](session: AsyncSession, table: type[T], key: str) -> T | None:
+    """A row that is about to change, kept from everybody else until this transaction ends. It is read again, also when the
+    transaction knows it already: somebody may have changed it before we got the lock."""
+    await session.flush()
+    return await session.get(table, key, with_for_update=True, populate_existing=True)
+
+
 class Database:
     def __init__(self, url: str, *, echo: bool = False) -> None:
         self.url = url

@@ -603,6 +603,7 @@ REFUND_STEP: dict[str, RefundStep] = {
     "failed": "on_the_way",
     "needs_attention": "needs_details",
     "succeeded": "paid_back",
+    "called_off": "paid_back",
     "rejected": "declined",
 }
 
@@ -636,6 +637,8 @@ def refund_text(status: str, destination: str, *, sent_at: datetime | None, paid
         case "succeeded":
             when = f" {on_day(paid_at)}" if paid_at else ""
             return f"Paid back{when} to {destination}. {BANK_TIME}"
+        case "called_off":
+            return "This money went back to you another way already, so we did not send it a second time."
         case "rejected":
             return "We looked into it and could not approve this refund. Message us from Help if you have questions."
     when = f"Sent {on_day(sent_at)}. It goes back" if sent_at else "It goes back"

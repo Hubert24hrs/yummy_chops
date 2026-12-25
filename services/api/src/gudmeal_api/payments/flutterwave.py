@@ -165,6 +165,7 @@ class FlutterwaveProvider:
             amount_kobo=naira_decimal_to_kobo(data["amount_refunded"])
             if data.get("amount_refunded") is not None
             else None,
+            transaction_id=str(data["tx_id"]) if data.get("tx_id") is not None else None,
         )
 
     async def refund_to_account(

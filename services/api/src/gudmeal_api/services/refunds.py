@@ -124,7 +124,8 @@ class RefundService:
                 order_id, principal.uid
             ):
                 raise NotFound("Order not found")
-        return [_for_payer(row) for row in rows]
+        # One that was called off is not theirs to wait for: what went back instead is on the list.
+        return [_for_payer(row) for row in rows if row["status"] != "called_off"]
 
     async def account_of_payer(
         self, principal: Principal, order_id: str, refund_id: str, data: RefundAccount

@@ -143,6 +143,40 @@ class TestPaystack:
         assert not p.verify_webhook(body, {"x-paystack-signature": sig}, "8.8.8.8")
 
 
+class TestWhichPaymentARefundIsAbout:
+    """So that the number of another payment's refund is never taken for ours."""
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            {"transaction": 4099, "transaction_reference": "YC-1"},  # asked about one, and on its list
+            {"transaction": {"id": 4099, "reference": "YC-1"}},  # in the answer when it is made
+        ],
+    )
+    async def test_paystack(self, names):
+        data = {"id": 77, "status": "processed", "amount": 500, **names}
+        routes = {("GET", "/refund/77"): (200, {"status": True, "data": data})}
+        async with httpx.AsyncClient(transport=transport(routes, [])) as http:
+            said = await PaystackProvider(SK, http=http).refund_status("77")
+        assert (said.reference, said.transaction_id, said.amount_kobo) == ("YC-1", "4099", 500)
+
+    async def test_paystack_may_not_say(self):
+        routes = {("GET", "/refund/77"): (200, {"status": True, "data": {"id": 77, "status": "pending"}})}
+        async with httpx.AsyncClient(transport=transport(routes, [])) as http:
+            said = await PaystackProvider(SK, http=http).refund_status("77")
+        assert (said.reference, said.transaction_id) == (None, None)
+
+    async def test_flutterwave(self):
+        data = {"id": 5, "tx_id": 5708, "flw_ref": "URF_1", "amount_refunded": 5, "status": "completed"}
+        routes = {("GET", "/v3/refunds/5"): (200, {"status": "success", "data": data})}
+        async with httpx.AsyncClient(transport=transport(routes, [])) as http:
+            said = await FlutterwaveProvider("k", "h", http=http).refund_status("5")
+        assert (said.reference, said.transaction_id) == (
+            None,
+            "5708",
+        )  # `flw_ref` names the refund, not the payment
+
+
 class TestFlutterwave:
     async def test_a_refund_that_failed_is_not_reported_as_on_its_way(self):
         answers = {

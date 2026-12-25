@@ -310,11 +310,17 @@ class PaystackProvider:
 
     @staticmethod
     def _refund_result(data: dict[str, Any]) -> RefundResult:
+        # The payment is a number next to its reference, or (when the refund is made) an object with both.
+        payment = data.get("transaction")
+        if not isinstance(payment, dict):
+            payment = {"id": payment, "reference": data.get("transaction_reference")}
         return RefundResult(
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,
             status=_REFUND_MAP.get(str(data.get("status", "")).lower(), "pending"),
             raw={k: data.get(k) for k in ("id", "status", "amount", "currency")},
             amount_kobo=int(data["amount"]) if data.get("amount") is not None else None,
+            reference=str(payment["reference"]) if payment.get("reference") else None,
+            transaction_id=str(payment["id"]) if payment.get("id") is not None else None,
         )
 
     def verify_webhook(self, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None) -> bool:

@@ -205,7 +205,12 @@ class RefundRecord(Base):
     provider_note: Mapped[str | None] = mapped_column(Text)  # what the payment provider said
     ticket_id: Mapped[str | None] = mapped_column(String(64), index=True)  # the support ticket that led to it
     provider_refund_id: Mapped[str | None] = mapped_column(String(120))
+    # The numbers that earlier attempts had at the provider: what it says about those is not about this one.
+    former_numbers: Mapped[list[str] | None] = mapped_column(JSONType)
     sent_at: Mapped[datetime | None] = mapped_column(Moment)  # handed to the payment provider, the last time
+    stopped_at: Mapped[datetime | None] = mapped_column(
+        Moment
+    )  # when it failed, or needed attention, the last time
     sent_to: Mapped[str | None] = mapped_column(
         String(120)
     )  # "GTBank ••••1234", when the customer named an account
@@ -221,7 +226,8 @@ class RefundRecord(Base):
         CheckConstraint("amount_kobo > 0", name="ck_refund_positive"),
         CheckConstraint("destination IN ('original','wallet')", name="ck_refund_destination"),
         CheckConstraint(
-            "status IN ('requested','approved','processing','needs_attention','succeeded','failed','rejected')",
+            "status IN ('requested','approved','processing','needs_attention','succeeded','failed','rejected',"
+            "'called_off')",
             name="ck_refund_status",
         ),
         CheckConstraint("liability IN ('restaurant','platform')", name="ck_refund_liability"),

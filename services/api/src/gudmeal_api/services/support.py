@@ -1149,6 +1149,7 @@ _FAR: tuple[str, ...] = (
     "approved",
     "processing",
     "succeeded",
+    "called_off",
     "rejected",
 )
 

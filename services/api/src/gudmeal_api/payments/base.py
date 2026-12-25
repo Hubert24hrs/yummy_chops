@@ -54,7 +54,10 @@ class RefundResult:
     provider_refund_id: str | None
     status: RefundStatus
     raw: dict[str, Any] = field(default_factory=dict)
-    amount_kobo: int | None = None  # when the provider says so
+    # When the provider says so: how much it is, and which payment it is about (by our reference, and by its own number).
+    amount_kobo: int | None = None
+    reference: str | None = None
+    transaction_id: str | None = None
 
 
 @dataclass(frozen=True)

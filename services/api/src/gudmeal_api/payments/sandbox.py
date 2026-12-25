@@ -142,13 +142,19 @@ class LocalSandboxProvider:
 
     def _refund_is(self, refund_id: str, status: RefundStatus, made: ProviderRefund) -> RefundResult:
         self._made[refund_id] = replace(made, provider_refund_id=refund_id, status=status)
-        return RefundResult(refund_id, status, amount_kobo=made.amount_kobo)
+        return self._result(self._made[refund_id])
+
+    @staticmethod
+    def _result(made: ProviderRefund) -> RefundResult:
+        return RefundResult(
+            made.provider_refund_id, made.status, amount_kobo=made.amount_kobo, reference=made.reference
+        )
 
     async def refund_status(self, provider_refund_id: str) -> RefundResult:
         made = self._made.get(provider_refund_id)
         if made is None:  # from before this server was started again: it was made
             return RefundResult(provider_refund_id, "processed")
-        return RefundResult(provider_refund_id, made.status, amount_kobo=made.amount_kobo)
+        return self._result(made)
 
     async def refund_to_account(
         self, provider_refund_id: str, *, account_number: str, bank_id: str

@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import StringConstraints
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -36,7 +36,7 @@ from ..domain.refunds import (
 from ..errors import NotFound, PaymentProviderError, StillRunning, Unauthenticated, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.audit import AuditLog
-from ..ledger.db import Database
+from ..ledger.db import Database, locked
 from ..ledger.ledger import LedgerService
 from ..ledger.outbox import OutboxRelay, add_outbox_event
 from ..ledger.tables import (
@@ -51,6 +51,7 @@ from ..payments.base import (
     PaymentProvider,
     ProviderOutcomeUnknown,
     RefundResult,
+    RefundStatus,
     SplitInstruction,
     WebhookEvent,
 )
@@ -71,12 +72,23 @@ ASK_ABOUT_REFUNDS_AFTER = timedelta(hours=1)
 SENT_REFUNDS = ("processing", "needs_attention")
 # Refunds that are still owed or on their way: they hold their amount, so it cannot be refunded twice.
 OPEN_REFUNDS = ("requested", "approved", *SENT_REFUNDS)
-# What finance reads on a refund the provider stopped at, and the event that tells the customer.
-REFUND_STOPPED = {
+# Refunds that came to nothing: finance refused it, or the money went back another way before it was sent.
+ENDED_REFUNDS = ("rejected", "called_off")
+# What finance reads on a refund when the provider says how it stands, and the event that tells the customer.
+REFUND_STANDS = {
+    "processing": "the payment provider is processing the refund",
     "failed": "the payment provider could not refund it",
     "needs_attention": "the payment provider needs the customer's bank details to send this refund",
 }
 REFUND_EVENTS = {"failed": "refund.failed", "needs_attention": "refund.needs_details"}
+# The provider's messages about refunds; every other one says that it is working on it.
+REFUND_SAYS: dict[str, RefundStatus] = {
+    "refund.processed": "processed",
+    "refund.failed": "failed",
+    "refund.needs_attention": "needs_attention",
+}
+# Of several attempts at one refund, the one that got furthest says how it stands.
+FURTHEST: tuple[RefundStatus, ...] = ("processed", "pending", "needs_attention", "failed")
 # How a bank ends a dispute when the customer gets the money. "declined" is the other way round.
 GIVEN_TO_THE_CUSTOMER = ("merchant-accepted", "auto-accepted")
 # What a payment is for. Money that arrives for anything else is flagged for finance, never guessed at.
@@ -1072,9 +1084,8 @@ class PaymentService:
             stmt = stmt.where(PaymentRecord.order_id == order_id)
         if payment_id or order_id is None:
             stmt = stmt.where(PaymentRecord.id == payment_id)
-        captured = list(
-            (await s.execute(stmt.order_by(PaymentRecord.created_at).with_for_update())).scalars()
-        )
+        stmt = stmt.order_by(PaymentRecord.created_at).with_for_update()
+        captured = list((await s.execute(stmt.execution_options(populate_existing=True))).scalars())
         if not captured:
             raise ValidationFailed("Order has no captured payment to refund")
         payment = captured[-1]
@@ -1211,7 +1222,7 @@ class PaymentService:
                 await s.execute(
                     select(RefundRecord, PaymentRecord.reference, PaymentRecord.purpose)
                     .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
-                    .where(RefundRecord.order_id == order.id, RefundRecord.status != "rejected")
+                    .where(RefundRecord.order_id == order.id, RefundRecord.status.not_in(ENDED_REFUNDS))
                     .order_by(RefundRecord.created_at)
                 )
             ).all()
@@ -1230,11 +1241,13 @@ class PaymentService:
     ) -> dict[str, Any]:
         require(principal, Permission.REFUNDS_APPROVE)
         async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+            rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
                 raise NotFound("Refund not found")
             if rec.status != "requested":
                 raise ValidationFailed(f"Refund is already {rec.status}")
+            payment = await locked(s, PaymentRecord, rec.payment_id)
+            assert payment is not None
             rec.status = "approved" if approve else "rejected"
             rec.decided_by = principal.uid
             rec.decided_by_name = (principal.name or "")[:120] or None
@@ -1253,47 +1266,88 @@ class PaymentService:
                     "note": (rec.decision_note or "")[:300],
                 },
             )
+            send = approve and await self._fits(s, rec, payment)
             if approve:
                 await self._pay_all_the_same(s, rec)
+            if send:
                 await self._news(s, "refund.approved", rec)
+            elif approve:
+                await self._call_off(s, rec)
             else:
                 await self._news(s, "refund.rejected", rec, decided_by=principal.uid, note=rec.decision_note)
             view = refund_view(rec)
-        if approve:
+        if send:
             return await self.process_refund(refund_id)
         await self.relay.relay_pending()
         return view
 
-    async def retry_refund(self, principal: Principal, refund_id: str) -> dict[str, Any]:
-        """Finance sends a failed refund again (the provider refused it, or could not be reached). A refund that is
-        still with the provider is not sent twice: the provider may already have made it."""
-        require(principal, Permission.REFUNDS_APPROVE)
-        async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
-            if rec is None:
-                raise NotFound("Refund not found")
-            if rec.status != "failed":
-                raise ValidationFailed(f"Only a failed refund can be tried again; this one is {rec.status}")
-            payment = await s.get(PaymentRecord, rec.payment_id, with_for_update=True)
-            assert payment is not None
-            refundable = await self._refundable(s, payment)
-            if rec.amount_kobo > refundable:
-                raise ValidationFailed(
-                    "This payment has since been refunded another way",
-                    details={"refundable_kobo": refundable},
-                )
-            rec.status = "approved"
-            # A new attempt: how the last one ended says nothing about it.
-            rec.provider_refund_id = rec.sent_at = rec.provider_note = None
-            AuditLog.add(
-                s,
-                actor_id=principal.uid,
-                actor_roles=principal.audit_roles(),
-                action="refund.retried",
-                resource_type="refund",
-                resource_id=rec.id,
-                details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
+    @staticmethod
+    async def _fits(s: AsyncSession, rec: RefundRecord, payment: PaymentRecord) -> bool:
+        """The payment still has what this refund gives back, besides what others that are agreed to take from it. Asked
+        under the locks of both, right before money goes out: the customer's bank can take a payment back at any time."""
+        others = await s.scalar(
+            select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
+                RefundRecord.payment_id == payment.id,
+                RefundRecord.id != rec.id,
+                RefundRecord.status.in_(("approved", *SENT_REFUNDS)),
             )
+        )
+        return rec.amount_kobo <= payment.amount_kobo - payment.refunded_kobo - int(others or 0)
+
+    async def _call_off(self, s: AsyncSession, rec: RefundRecord) -> None:
+        """The money went back another way before this refund was sent: nothing goes out for it any more."""
+        rec.status = "called_off"
+        rec.provider_note = "not sent: this money had gone back another way already"
+        AuditLog.add(
+            s,
+            actor_id="system",
+            actor_roles=["system"],
+            action="refund.called_off",
+            resource_type="refund",
+            resource_id=rec.id,
+            details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
+        )
+        await self._news(s, "refund.called_off", rec)
+
+    async def retry_refund(self, principal: Principal, refund_id: str) -> dict[str, Any]:
+        """Finance sends a failed refund again (the provider refused it, or could not be reached). The provider is asked
+        about every attempt before, and has the last word: one that was made after all, or is still being made, is not sent
+        a second time. While it cannot be asked, nothing is sent."""
+        require(principal, Permission.REFUNDS_APPROVE)
+        async with self.db.session() as s:
+            rec = await s.get(RefundRecord, refund_id)
+        if rec is None:
+            raise NotFound("Refund not found")
+        if rec.status != "failed":
+            raise ValidationFailed(f"Only a failed refund can be tried again; this one is {rec.status}")
+        before = await self._attempts_say(rec)
+        if before is not None and before.status != "failed":
+            await self._stands(refund_id, before.status, number=before.provider_refund_id)
+            return await self._refund_now(refund_id)
+        async with self.db.transaction() as s:
+            rec = await locked(s, RefundRecord, refund_id)
+            if rec is None or rec.status != "failed":
+                raise ValidationFailed("Somebody else has just tried this refund again")
+            payment = await locked(s, PaymentRecord, rec.payment_id)
+            assert payment is not None
+            if await self._fits(s, rec, payment):
+                rec.status = "approved"
+                # A new attempt: how the last one ended says nothing about it.
+                before_it = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
+                rec.former_numbers = before_it or None
+                rec.provider_refund_id = rec.sent_at = rec.stopped_at = rec.provider_note = None
+                AuditLog.add(
+                    s,
+                    actor_id=principal.uid,
+                    actor_roles=principal.audit_roles(),
+                    action="refund.retried",
+                    resource_type="refund",
+                    resource_id=rec.id,
+                    details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
+                )
+            else:
+                await self._call_off(s, rec)
+        await self.relay.relay_pending()
         return await self.process_refund(refund_id)
 
     async def settle_unanswered_refund(
@@ -1307,7 +1361,8 @@ class PaymentService:
     ) -> dict[str, Any]:
         """Finance looked a refund up at the payment provider, which never said how it ended (or gave no answer when it
         was sent). Nobody's word is taken for it: the provider is asked first, and what it says counts. Only a refund it
-        knows nothing about, an hour after it was sent, may be called not made (and then be tried again)."""
+        knows nothing about, an hour after it was sent, may be called not made (and then be tried again). Where we can't
+        read the provider's list, only a number that it has for this payment is an answer."""
         require(principal, Permission.REFUNDS_APPROVE)
         note = note.strip()
         if len(note) < 5:
@@ -1320,6 +1375,16 @@ class PaymentService:
             raise ValidationFailed(f"This refund is not waiting for the provider; it is {rec.status}")
         result = await self._ask_about(rec, given=(provider_refund_id or "").strip() or None)
         if result is None:
+            async with self.db.session() as s:
+                payment = await s.get(PaymentRecord, rec.payment_id)
+                assert payment is not None
+            if not self.provider(payment.provider).supports_lists:
+                name = payment.provider.capitalize()
+                raise ValidationFailed(
+                    f"We can't look through {name}'s refunds ourselves. Find this one on {name}'s own pages and give the "
+                    "number that it has there. If it is not there, make it there first",
+                    details={"field": "provider_refund_id"},
+                )
             if utcnow() - _sent(rec) < ASK_ABOUT_REFUNDS_AFTER:
                 raise StillRunning(
                     "This refund was sent less than an hour ago, and the payment provider may still be working on it. "
@@ -1330,20 +1395,18 @@ class PaymentService:
                     "We can't find this refund at the payment provider. Give the number that it has there",
                     details={"field": "provider_refund_id"},
                 )
-            await self._refund_stopped(refund_id, "failed", "the payment provider knows of no such refund")
-        elif result.status == "processed":
-            await self.complete_refund(refund_id)
-        elif result.status in REFUND_STOPPED:
-            await self._refund_stopped(refund_id, result.status)
+            await self._stands(refund_id, "failed", "the payment provider knows of no such refund")
+        else:
+            await self._stands(refund_id, result.status, number=result.provider_refund_id)
             if result.status == "needs_attention":
                 raise StillRunning(
                     "The payment provider waits for the customer's bank details. Ask the customer to add them, or "
                     "enter them here"
                 )
-        else:
-            raise StillRunning("The payment provider is still working on this refund")
+            if result.status == "pending":
+                raise StillRunning("The payment provider is still working on this refund")
         async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+            rec = await locked(s, RefundRecord, refund_id)
             assert rec is not None
             rec.decision_note = "\n".join(x for x in (rec.decision_note, note) if x)[:1000]
             AuditLog.add(
@@ -1377,37 +1440,83 @@ class PaymentService:
             payment = await s.get(PaymentRecord, rec.payment_id)
             assert payment is not None
             reference, _ = await self._at_provider(s, payment)
+            others = await self._numbers_of_charge(s, payment)
         provider = self.provider(payment.provider)
-        known = rec.provider_refund_id
-        if known is None and provider.supports_lists:
+        number = rec.provider_refund_id
+        if number is None and provider.supports_lists:
             listed = await provider.refunds_between(
                 _sent(rec) - timedelta(minutes=10), utcnow() + timedelta(minutes=1)
             )
-            same = [
-                r.provider_refund_id
+            free = [
+                r
                 for r in listed
-                if r.reference == reference and r.amount_kobo == rec.amount_kobo and not r.dispute
+                if (r.reference, r.amount_kobo) == (reference, rec.amount_kobo)
+                and not r.dispute
+                and r.provider_refund_id not in others
             ]
-            ours = await self._numbers_on_record(same)
-            known = next((number for number in same if number not in ours), None)
-        if known is None and given is not None:
-            if await self._numbers_on_record([given]):
+            if free:
+                number = min(free, key=lambda r: FURTHEST.index(r.status)).provider_refund_id
+        if number is None and given is not None:
+            if given in others or await self._numbers_on_record([given]):
                 raise ValidationFailed("That number belongs to another refund")
-            known = given
-        if known is None:
-            return None
-        result = await provider.refund_status(known)
+            return await self._look_up(rec, given, by_hand=True)
+        return await self._look_up(rec, number) if number is not None else None
+
+    async def _look_up(self, rec: RefundRecord, number: str, *, by_hand: bool = False) -> RefundResult:
+        """What the provider has under this number. It counts for a refund only when it is about the same payment and
+        amount; when somebody typed the number, the provider has to say so."""
+        async with self.db.session() as s:
+            payment = await s.get(PaymentRecord, rec.payment_id)
+            assert payment is not None
+            ours = await self._at_provider(s, payment)
+        field = {"field": "provider_refund_id"}
+        try:
+            result = await self.provider(payment.provider).refund_status(number)
+        except PaymentProviderError as exc:
+            if by_hand and exc.details.get("status") in (400, 404, 422):
+                raise ValidationFailed(
+                    "The payment provider has no refund with that number", details=field
+                ) from exc
+            raise
         if result.amount_kobo is not None and result.amount_kobo != rec.amount_kobo:
             raise ValidationFailed(
-                f"Refund {known} at the payment provider is about {format_naira(result.amount_kobo)}, "
-                f"not {format_naira(rec.amount_kobo)}"
+                f"Refund {number} at the payment provider is about {format_naira(result.amount_kobo)}, "
+                f"not {format_naira(rec.amount_kobo)}",
+                details=field,
             )
-        if rec.provider_refund_id is None:
-            async with self.db.transaction() as s:
-                row = await s.get(RefundRecord, rec.id, with_for_update=True)
-                assert row is not None
-                row.provider_refund_id = known
-        return result
+        said = [
+            theirs == known
+            for theirs, known in zip((result.reference, result.transaction_id), ours, strict=True)
+            if theirs and known
+        ]
+        if not all(said):
+            raise ValidationFailed(
+                f"Refund {number} at the payment provider is about another payment", details=field
+            )
+        if by_hand and not said:
+            raise ValidationFailed(
+                f"The payment provider does not say which payment refund {number} is about", details=field
+            )
+        return replace(result, provider_refund_id=number)
+
+    async def _attempts_say(self, rec: RefundRecord) -> RefundResult | None:
+        """How the attempts at a refund stand at the provider: the one that got furthest. None: it knows of none."""
+        numbers = [n for n in (rec.provider_refund_id, *(rec.former_numbers or ())) if n]
+        answers = [await self._look_up(rec, number) for number in numbers]
+        if rec.provider_refund_id is None and rec.sent_at is not None:
+            lost = await self._ask_about(rec)
+            answers += [lost] if lost else []
+        return min(answers, key=lambda r: FURTHEST.index(r.status), default=None)
+
+    @staticmethod
+    async def _numbers_of_charge(s: AsyncSession, payment: PaymentRecord) -> set[str]:
+        """Every number that the refunds of a charge have, or had, at the provider."""
+        rows = await s.execute(
+            select(RefundRecord.provider_refund_id, RefundRecord.former_numbers)
+            .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+            .where(_same_charge(payment))
+        )
+        return {number for now, before in rows for number in (now, *(before or ())) if number}
 
     async def _numbers_on_record(self, numbers: Sequence[str]) -> set[str]:
         async with self.db.session() as s:
@@ -1432,13 +1541,28 @@ class PaymentService:
     ) -> dict[str, Any]:
         """The provider could not tell which account a payment came from, so the customer named one (or our team did for
         them): the same refund goes on, into that account. `payer`: only a refund of this customer's own payment."""
-        async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+        async with self.db.session() as s:
+            rec = await s.get(RefundRecord, refund_id)
             payment = await s.get(PaymentRecord, rec.payment_id) if rec else None
-            if rec is None or payment is None or (payer is not None and payment.customer_id != payer):
-                raise NotFound("Refund not found")
-            if rec.status != "needs_attention":
+        if rec is None or payment is None or (payer is not None and payment.customer_id != payer):
+            raise NotFound("Refund not found")
+        if rec.status == "needs_attention" and rec.provider_refund_id is None:
+            # The answer with its number got lost when it was made. It is looked up while we still know when that was.
+            found = await self._ask_about(rec)
+            if found is None:
+                raise StillRunning(
+                    "The payment provider is still looking into this refund. Please try again in a few minutes"
+                )
+            if (
+                await self._stands(refund_id, found.status, number=found.provider_refund_id)
+                and found.status != "needs_attention"
+            ):
+                return await self._refund_now(refund_id)  # it needs no account any more
+        async with self.db.transaction() as s:
+            rec = await locked(s, RefundRecord, refund_id)
+            if rec is None or rec.status != "needs_attention" or rec.provider_refund_id is None:
                 raise ValidationFailed("This refund does not need bank details")
+            known = rec.provider_refund_id
             provider, before = self.provider(payment.provider), (rec.sent_at, rec.sent_to)
             rec.status = "processing"  # nobody can send it a second time meanwhile
             rec.sent_at = utcnow()
@@ -1453,13 +1577,6 @@ class PaymentService:
                 details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo, "account": rec.sent_to},
             )
         try:
-            known = rec.provider_refund_id
-            if known is None:
-                await self._ask_about(rec)
-                async with self.db.session() as s:
-                    known = (await s.get(RefundRecord, refund_id)).provider_refund_id  # type: ignore[union-attr]
-            if known is None:
-                raise PaymentProviderError("The payment provider does not know this refund")
             result = await provider.refund_to_account(
                 known, account_number=account_number, bank_id=str(bank.get("id") or bank["code"])
             )
@@ -1468,7 +1585,7 @@ class PaymentService:
             return await self._refund_now(refund_id)  # the provider is asked about it later on
         except PaymentProviderError as exc:
             async with self.db.transaction() as s:
-                rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+                rec = await locked(s, RefundRecord, refund_id)
                 if rec is not None and rec.status == "processing":
                     rec.status = "needs_attention"
                     rec.sent_at, rec.sent_to = before
@@ -1478,10 +1595,7 @@ class PaymentService:
                 details={"field": "account_number"},
             ) from exc
         log_event(logger, "refund sent to an account", refund_id=refund_id, name_given=bool(account_name))
-        if result.status == "processed":
-            return await self.complete_refund(refund_id)
-        if result.status in REFUND_STOPPED:
-            await self._refund_stopped(refund_id, result.status)
+        await self._stands(refund_id, result.status)
         return await self._refund_now(refund_id)
 
     async def resume_refunds(self) -> int:
@@ -1524,45 +1638,59 @@ class PaymentService:
         for rec in waiting:
             try:
                 result = await self._ask_about(rec)
-                if result is None:
-                    continue
-                if result.status == "processed":
-                    await self.complete_refund(rec.id)
-                    moved += 1
-                elif result.status in REFUND_STOPPED:
-                    moved += await self._refund_stopped(rec.id, result.status)
+                if result is not None:
+                    moved += await self._stands(rec.id, result.status, number=result.provider_refund_id)
             except Exception:
                 logger.exception("refund not checked", extra={"extra_fields": {"refund_id": rec.id}})
         return moved
 
-    async def look_at_refund(self, refund_id: str) -> None:
-        """Ask the provider how a refund ended, and go on from there."""
+    async def look_at_refund(self, refund_id: str) -> bool:
+        """Ask the provider how a refund stands, and go on from there. Whether that is news."""
         async with self.db.session() as s:
             rec = await s.get(RefundRecord, refund_id)
-        if rec is None or rec.status not in SENT_REFUNDS:
-            return
-        result = await self._ask_about(rec)
-        if result is not None and result.status == "processed":
-            await self.complete_refund(rec.id)
-        elif result is not None and result.status in REFUND_STOPPED:
-            await self._refund_stopped(rec.id, result.status)
+        if rec is None or rec.status not in (*SENT_REFUNDS, "failed"):
+            return False
+        result = await self._attempts_say(rec)
+        if result is None:
+            return False
+        return await self._stands(rec.id, result.status, number=result.provider_refund_id)
 
-    async def _refund_stopped(self, refund_id: str, status: str, note: str | None = None) -> bool:
-        """The provider could not make a refund (`failed`), or cannot go on without the customer's bank details
-        (`needs_attention`: a bank transfer does not always tell it which account the money came from)."""
+    async def _stands(
+        self, refund_id: str, status: RefundStatus, note: str | None = None, *, number: str | None = None
+    ) -> bool:
+        """The only place where a refund that was sent goes on: it stands as the provider says. Made, still going on
+        (`pending`), `failed`, or stopped until the customer names a bank account (`needs_attention`: a bank transfer does
+        not always tell which account the money came from). Whether that is news. `number`: what the provider calls it."""
         async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
-            if rec is None or rec.status not in SENT_REFUNDS or rec.status == status:
+            rec = await locked(s, RefundRecord, refund_id)
+            if rec is None:
                 return False
-            rec.status = status
-            rec.provider_note = (note or REFUND_STOPPED[status])[:1000]
-            await self._news(s, REFUND_EVENTS[status], rec)
+            sent = rec.status in (*SENT_REFUNDS, "failed")
+            if (
+                number is not None
+                and number != rec.provider_refund_id
+                and (sent or not rec.provider_refund_id)
+            ):
+                before = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
+                rec.former_numbers = [n for n in before if n != number] or None
+                rec.provider_refund_id = number
+            new = {"processed": "succeeded", "pending": "processing"}.get(status, status)
+            if not sent or rec.status == new:
+                return False
+            if new == "succeeded":
+                await self._complete(s, rec)
+            else:
+                rec.status = new
+                rec.provider_note = (note or REFUND_STANDS[new])[:1000]
+                if new in REFUND_EVENTS:
+                    rec.stopped_at = utcnow()
+                    await self._news(s, REFUND_EVENTS[new], rec)
         await self.relay.relay_pending()
         return True
 
     async def _note(self, refund_id: str, provider_note: str) -> None:
         async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id)
+            rec = await locked(s, RefundRecord, refund_id)
             assert rec is not None
             rec.provider_note = provider_note[:1000]
 
@@ -1573,56 +1701,45 @@ class PaymentService:
             return refund_view(rec)
 
     async def process_refund(self, refund_id: str) -> dict[str, Any]:
+        """Send a refund that was agreed to. Every refund goes out here, once: under the locks of the refund and of its
+        payment, and only while the payment still has the money."""
         async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
+            rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
                 raise NotFound("Refund not found")
             if rec.status != "approved":
                 return refund_view(rec)
-            payment = await s.get(PaymentRecord, rec.payment_id)
+            payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
-            rec.status = "processing"
-            rec.sent_at = utcnow()
+            send = await self._fits(s, rec, payment)
+            if send:
+                rec.status = "processing"
+                rec.sent_at = utcnow()
+            else:
+                await self._call_off(s, rec)
             provider_name, amount = payment.provider, rec.amount_kobo
             reference, transaction_id = await self._at_provider(s, payment)
+        if not send:
+            await self.relay.relay_pending()
+            return await self._refund_now(refund_id)
         try:
             result = await self.provider(provider_name).refund(
                 reference=reference, provider_transaction_id=transaction_id, amount_kobo=amount
             )
         except ProviderOutcomeUnknown as exc:
             # Sent, but no answer (a timeout, a dropped connection): the provider may have made the refund. It
-            # stays `processing`, holding its amount, until the provider's refund event settles it either way.
+            # stays `processing`, holding its amount, until the provider says how it stands.
             log_event(logger, "refund sent, no answer from the provider", logging.ERROR, refund_id=refund_id)
             await self._note(refund_id, f"no answer from the payment provider: {exc.message}")
-            return await self._refund_now(refund_id)
         except (PaymentProviderError, ValidationFailed) as exc:  # refused, or paid in a way we no longer have
-            await self._refund_stopped(refund_id, "failed", f"provider error: {exc.message}")
-            return await self._refund_now(refund_id)
-        async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id)
-            assert rec is not None
-            rec.provider_refund_id = result.provider_refund_id
-        if result.status == "processed":
-            return await self.complete_refund(refund_id)
-        if result.status in REFUND_STOPPED:
-            await self._refund_stopped(refund_id, result.status)
-        return await self._refund_now(refund_id)  # still with the provider: its event completes it
-
-    async def complete_refund(self, refund_id: str) -> dict[str, Any]:
-        async with self.db.transaction() as s:
-            rec = await s.get(RefundRecord, refund_id, with_for_update=True)
-            if rec is None:
-                raise NotFound("Refund not found")
-            if rec.status == "succeeded":
-                return refund_view(rec)
-            await self._complete(s, rec)
-            view = refund_view(rec)
-        await self.relay.relay_pending()
-        return view
+            await self._stands(refund_id, "failed", f"provider error: {exc.message}")
+        else:  # `pending`: still with the provider, whose message completes it
+            await self._stands(refund_id, result.status, number=result.provider_refund_id)
+        return await self._refund_now(refund_id)
 
     async def _complete(self, s: AsyncSession, rec: RefundRecord) -> None:
         """The customer has the money back: it goes on the books, and the order moves on."""
-        payment = await s.get(PaymentRecord, rec.payment_id, with_for_update=True)
+        payment = await locked(s, PaymentRecord, rec.payment_id)
         assert payment is not None
         order = await self.repos.orders.get(rec.order_id) if rec.order_id else None
         rec.status = "succeeded"
@@ -1709,61 +1826,102 @@ class PaymentService:
         return smaller, int(await s.scalar(rows) or 0)
 
     async def _apply_refund_webhook(self, provider: str, event_type: str, data: dict[str, Any]) -> None:
-        rec = await self._refund_for_event(data)
-        if rec is None:
-            reference = data.get("transaction_reference") or data.get("reference")
-            log_event(
-                logger,
-                "refund event matches no refund",
-                logging.WARNING,
-                event=event_type,
-                reference=reference,
+        """A message about a refund names the payment and the amount. It does not say which attempt it is about, or which of
+        two refunds, and it can come late. So the provider is asked, and what it says counts."""
+        said = REFUND_SAYS.get(event_type, "pending")
+        found = await self._refunds_for_event(provider, data, said)
+        if not found:
+            await self._unmatched_refund(provider, event_type, data)
+            return
+        if (
+            said == "processed" and len(found) == 1
+        ):  # money of this payment did go back: it can only be this one
+            await self._stands(found[0].id, said)
+            return
+        undecided = []
+        for rec in found:
+            answer = await self._answer_about(rec)
+            if answer is None or (answer.status == "pending" and said != "pending"):
+                undecided.append(rec)  # the provider's pages are not as far as its message
+                continue
+            await self._stands(rec.id, answer.status, number=answer.provider_refund_id)
+            if answer.status == said:
+                return
+        if said == "pending":  # "we are working on it" changes nothing by itself
+            return
+        for rec in undecided:  # the message is signed: when nothing else can be meant, it is believed
+            if said == "processed" or not await self._an_earlier_one(rec, said):
+                await self._stands(rec.id, said)
+                return
+
+    async def _answer_about(self, rec: RefundRecord) -> RefundResult | None:
+        try:
+            return await self._ask_about(rec)
+        except ValidationFailed:  # it has something else under this number: the daily check tells our team
+            logger.exception("refund does not match", extra={"extra_fields": {"refund_id": rec.id}})
+            return None
+
+    async def _an_earlier_one(self, rec: RefundRecord, said: RefundStatus) -> bool:
+        """An attempt before this one ended the way the message says, or another refund of the same charge and amount."""
+        for number in rec.former_numbers or ():
+            if (await self._look_up(rec, number)).status == said:
+                return True
+        async with self.db.session() as s:
+            payment = await s.get(PaymentRecord, rec.payment_id)
+            assert payment is not None
+            same = await s.scalar(
+                select(func.count())
+                .select_from(RefundRecord)
+                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                .where(
+                    _same_charge(payment),
+                    RefundRecord.amount_kobo == rec.amount_kobo,
+                    RefundRecord.id != rec.id,
+                    RefundRecord.status == said,
+                )
             )
-            if event_type == "refund.processed" and not await self._is_on_the_books(reference, data):
-                async with self.db.transaction() as s:
-                    add_outbox_event(
-                        s,
-                        "refund.unmatched",
-                        {
-                            "provider": provider,
-                            "reference": reference,
-                            "amount_kobo": _whole(data.get("amount")),
-                        },
-                    )
-                await self.relay.relay_pending()
+        return bool(same)
+
+    async def _unmatched_refund(self, provider: str, event_type: str, data: dict[str, Any]) -> None:
+        reference = data.get("transaction_reference") or data.get("reference")
+        log_event(
+            logger, "refund event matches no refund", logging.WARNING, event=event_type, reference=reference
+        )
+        if event_type != "refund.processed" or await self._is_on_the_books(reference, data):
             return
-        if event_type == "refund.processed":
-            await self.complete_refund(rec.id)
-            return
-        status = event_type.removeprefix("refund.")
-        if status in REFUND_STOPPED:
-            await self._refund_stopped(rec.id, status)
-            return
-        async with self.db.transaction() as s:  # refund.pending: the provider is working on it
-            row = await s.get(RefundRecord, rec.id)
-            if row is not None and row.status in SENT_REFUNDS:
-                row.status = "processing"
-                row.provider_note = "the payment provider is processing the refund"
+        async with self.db.transaction() as s:
+            add_outbox_event(
+                s,
+                "refund.unmatched",
+                {"provider": provider, "reference": reference, "amount_kobo": _whole(data.get("amount"))},
+            )
+        await self.relay.relay_pending()
 
     async def _is_on_the_books(self, reference: Any, data: dict[str, Any]) -> bool:
-        """An event that came again, or the money of a dispute: that refund was put on the books before."""
+        """An event that came again, or the money of a dispute: that refund was put on the books before. What a bank took back
+        of a mixed cart is there once per order."""
         amount = _whole(data.get("amount"))
         if not reference or amount is None:
             return False
         basket = aliased(PaymentRecord)
         baskets = select(basket.id).where(basket.reference == str(reference), basket.purpose == "basket")
         async with self.db.session() as s:
-            found = await s.scalar(
-                select(func.count())
-                .select_from(RefundRecord)
-                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
-                .where(
-                    or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
-                    RefundRecord.status == "succeeded",
-                    RefundRecord.amount_kobo == amount,
+            rows = (
+                await s.execute(
+                    select(RefundRecord.idempotency_key, RefundRecord.amount_kobo, RefundRecord.reason_code)
+                    .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                    .where(
+                        or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
+                        RefundRecord.status == "succeeded",
+                    )
                 )
-            )
-        return bool(found)
+            ).all()
+        disputes: dict[str, int] = {}
+        for key, part, reason in rows:
+            if reason == "chargeback":
+                about = key.rpartition(":")[0]
+                disputes[about] = disputes.get(about, 0) + part
+        return amount in [part for _, part, _ in rows] or amount in disputes.values()
 
     async def _apply_dispute(self, event: WebhookEvent) -> None:
         """A customer asked their bank for the money back. Our team has to answer the bank in time. When the customer gets
@@ -1879,7 +2037,7 @@ class PaymentService:
         if action == "accept" and rec.purpose not in get_args(Purpose):
             raise ValidationFailed("We don't know what this payment is for. Give it back")
         async with self.db.transaction() as s:
-            row = await s.get(PaymentRecord, payment_id, with_for_update=True)
+            row = await locked(s, PaymentRecord, payment_id)
             if row is None or row.status != "flagged":
                 raise ValidationFailed("Somebody else has just decided about this payment")
             row.paid_at = result.paid_at or utcnow()
@@ -1936,35 +2094,46 @@ class PaymentService:
                 view = payment_view(await s.get(PaymentRecord, payment_id))  # type: ignore[arg-type]
         return view
 
-    async def _refund_for_event(self, data: dict[str, Any]) -> RefundRecord | None:
-        """The refund a provider's refund event is about. Paystack's events name the payment
-        (`transaction_reference`) and the amount, not the refund: they match the oldest refund of that payment
-        and amount that is still with the provider. An `id` (other providers, older payloads) is matched first,
-        against the id the provider gave when the refund was made."""
+    async def _refunds_for_event(
+        self, provider: str, data: dict[str, Any], said: RefundStatus
+    ) -> list[RefundRecord]:
+        """The refunds a provider's message can be about, the oldest first. Paystack's messages name the payment
+        (`transaction_reference`) and the amount, not the refund: those of that payment and amount that are with the
+        provider, or that our books call failed when the message says that the money did go back. An `id` (other providers,
+        older payloads) says which one it is."""
+        statuses = (*SENT_REFUNDS, "failed") if said == "processed" else SENT_REFUNDS
         async with self.db.session() as s:
             if data.get("id") is not None:
                 rec = await s.scalar(
-                    select(RefundRecord).where(RefundRecord.provider_refund_id == str(data["id"]))
+                    select(RefundRecord)
+                    .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                    .where(
+                        PaymentRecord.provider == provider,
+                        RefundRecord.provider_refund_id == str(data["id"]),
+                    )
                 )
                 if rec is not None:
-                    return rec
+                    return [rec] if rec.status in statuses else []
             reference = data.get("transaction_reference") or data.get("reference")
             amount = _whole(data.get("amount"))
             if not reference or amount is None:
-                return None
+                return []
             basket = aliased(PaymentRecord)
             baskets = select(basket.id).where(basket.reference == str(reference), basket.purpose == "basket")
-            return await s.scalar(
-                select(RefundRecord)
-                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
-                .where(
-                    or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
-                    RefundRecord.status.in_(SENT_REFUNDS),
-                    RefundRecord.amount_kobo == amount,
+            rows = (
+                await s.scalars(
+                    select(RefundRecord)
+                    .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                    .where(
+                        or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
+                        RefundRecord.status.in_(statuses),
+                        RefundRecord.amount_kobo == amount,
+                    )
+                    .order_by(RefundRecord.created_at)
                 )
-                .order_by(RefundRecord.created_at)
-                .limit(1)
-            )
+            ).all()
+        with_provider = [r for r in rows if r.status in SENT_REFUNDS]
+        return with_provider or list(rows)[:1]
 
     async def refund(self, refund_id: str) -> dict[str, Any]:
         async with self.db.session() as s:
@@ -2025,7 +2194,7 @@ class PaymentService:
                         RefundRecord.order_id.in_(list(order_ids[at : at + 500])),
                         RefundRecord.liability == "restaurant",
                         RefundRecord.stage == "after_completion",
-                        RefundRecord.status.not_in(("requested", "rejected")),
+                        RefundRecord.status.not_in(("requested", *ENDED_REFUNDS)),
                     )
                     .distinct()
                 )
@@ -2226,6 +2395,13 @@ class PaymentService:
                 )
         await self.repos.orders.update(order.id, {"settled_at": utcnow()})
         return created
+
+
+def _same_charge(payment: PaymentRecord) -> ColumnElement[bool]:
+    """The payment itself; of a mixed cart, all the orders that were paid with that one charge."""
+    if payment.parent_id:
+        return PaymentRecord.parent_id == payment.parent_id
+    return PaymentRecord.id == payment.id
 
 
 def _sent(rec: RefundRecord) -> datetime:
