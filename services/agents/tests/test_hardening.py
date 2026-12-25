@@ -361,6 +361,9 @@ def test_the_online_test_server_is_validated_too(monkeypatch):
         ("open_screen", {"screen": "merchant", "merchant_id": "x/../y"}),
         ("open_screen", {"screen": "order", "order_id": "a?b"}),
         ("open_screen", {"screen": "food", "category": "local&x=1"}),
+        ("change_delivery_instructions", {"order_id": "abc123/cancel", "instructions": "Blue gate"}),
+        ("add_more_time", {"order_id": "abc123", "minutes": 5, "restaurant_id": "r1/x"}),
+        ("reject_order", {"order_id": "abc123", "reason": "closed", "sold_out_item_ids": ["x#"]}),
     ],
 )
 def test_ids_hold_only_letters_digits_underscore_and_hyphen(tool, args):

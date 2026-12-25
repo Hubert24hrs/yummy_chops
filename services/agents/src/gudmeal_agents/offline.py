@@ -130,7 +130,26 @@ T: dict[str, dict[str, str]] = {
         "en": "Order {code} from {restaurant}: {label}.",
         "pcm": "Your order {code} from {restaurant}: {label}.",
     },
-    "eta": {"en": "Expected around {time}.", "pcm": "E go reach around {time}."},
+    "eta": {"en": "It should arrive about {time}.", "pcm": "E go reach about {time}."},
+    "ready": {"en": "It should be ready about {time}.", "pcm": "E go ready about {time}."},
+    "late": {
+        "en": "Sorry, that is later than the {time} we promised.",
+        "pcm": "Sorry o, e don pass the {time} wey we promise.",
+    },
+    "rider": {"en": "Your rider is {name}.", "pcm": "Your rider na {name}."},
+    "cancel_hint": {"en": "To cancel, say 'cancel it'.", "pcm": "If you wan cancel am, talk 'cancel it'."},
+    "keep_waiting": {
+        "en": "We keep looking for a rider and will tell you.",
+        "pcm": "We still dey find rider, we go tell you.",
+    },
+    "for_the_rider": {
+        "en": "You can write that for the rider on your order's page. Tap the button below.",
+        "pcm": "You fit write am for the rider for your order page. Tap the button wey dey below.",
+    },
+    "no_cancel": {
+        "en": "It can no longer be cancelled here. Write to us in the Support tab if something is wrong with it.",
+        "pcm": "E no fit cancel again for here. If e get any problem, write us for the Support tab.",
+    },
     "no_orders": {"en": "You don't have any orders yet.", "pcm": "You never get any order yet."},
     "parcel": {
         "en": "To send a package, tap the button and fill in pickup and drop-off. You'll see the exact price before "
@@ -294,7 +313,24 @@ _SERVICES = re.compile(
     r"\b(services?|what (do|can) (you|yummy ?chops?) (do|offer|sell)|wetin (una|you) dey (do|sell)|what you offer|"
     r"what do you offer)\b"
 )
-_TRACK = re.compile(r"\b(where is my|where my|track|tracking|status|rider|eta|don reach|dey come|my order)\b")
+# "I don't want to cancel", "no cancel am".
+_NOT_CANCEL = r"\b(don'?t|do not|not|no|never)( (want|wan|dey|go|to))* cancel\b"
+# Plus, group orders and waybills have their own screens.
+_CANCEL = re.compile(
+    rf"^(?!.*{_NOT_CANCEL}).*\bcancel\b(?!.*\b(plus|membership|subscription|group|waybill)\b)", re.S
+)
+_CANCEL_ORDER = re.compile(r"\bcancel (my |the |this |that )?(last |latest )?order\b")
+_WAIT = re.compile(rf"\b(i'?ll|i will|we'?ll|i go|make i|let me|keep) (keep )?wait(ing)?\b|{_NOT_CANCEL}")
+_FOR_THE_RIDER = re.compile(
+    r"\bdelivery instructions?\b|\binstructions? (for|to) (the|my) (rider|driver)\b|\btell (the |my )?(rider|driver)\b"
+)
+_WHERE = re.compile(r"\bwhere( is|'?s)? my\b")
+_TRACK = re.compile(rf"{_WHERE.pattern}|\b(track|tracking|status|rider|eta|don reach|dey come|my order)\b")
+# "When will it arrive?", "why is my food late?", "abeg when e go reach?"
+_WHEN = re.compile(
+    r"^((please|abeg|biko|ok(ay)?|so|and|but|hi|hello)[, ]+)*(when|why|how long|is)\b.*"
+    r"\b(it|e|my (food|delivery|groceries|things|stuff))\b.*\b(arrive|reach|come|coming|late|ready|taking)\b"
+)
 _PARCEL = re.compile(
     r"\b(package|parcel|courier|dispatch rider|waybill|send (a|my|this|some|am)\b|deliver (a|my|this) "
     r"(package|item|parcel|box)|i (dey )?sell online)"
@@ -634,6 +670,14 @@ class _OfflineAgent:
             if plans_tool and (plans.get("data") or {}).get("plans") and self._can("create_order_draft"):
                 n = int(pick.group(1)) if pick.group(1) else _ORDINAL.get(pick.group(2) or "", 1)
                 return _call("create_order_draft", {"plan_ref": f"plan-{n}"})
+        # "Cancel it" is about the order that was last spoken of. After a plan or a draft it only means "no".
+        told, order = _latest(history, _OFFERS | _ORDER_NEWS)
+        spoken_of = (order.get("data") or {}).get("order_id") if told in _ORDER_NEWS else None
+        if _CANCEL.search(p) and (spoken_of or not offer or _CANCEL_ORDER.search(p)):
+            if self._can("get_order_status"):
+                return _call("get_order_status", {"order_id": spoken_of} if spoken_of else {})
+        if (order.get("data") or {}).get("waiting") and _WAIT.search(p):
+            return AIMessage(content=ACK[lang] + say("keep_waiting", lang))
         if offer and _NO.match(p):  # first: "don't order it" and "no, order it later" name the order too
             return AIMessage(content=ACK[lang] + say("declined", lang))
         if offer and (_YES.match(p) or _ORDER_NOW.search(p)):
@@ -691,7 +735,10 @@ class _OfflineAgent:
             if allergies:
                 args["exclude_allergens"] = allergies
             return _call("plan_meal_within_budget", args)
-        if _PARCEL.search(p) and self._can("open_screen"):
+        if _FOR_THE_RIDER.search(p) and not _PARCEL.search(p) and self._can("open_screen"):
+            page = {"screen": "order", "order_id": spoken_of} if spoken_of else {"screen": "orders"}
+            return _call("open_screen", page)
+        if _PARCEL.search(p) and not _WHERE.search(p) and self._can("open_screen"):
             return _call("open_screen", {"screen": "parcel"})
         if _TRACK.search(p) and _HAS_PAID.search(p) and self._can("get_payment_status"):
             return _call("get_order_status", {"says_paid": True})
@@ -702,6 +749,8 @@ class _OfflineAgent:
                 return _call("get_order_status", {})
         if _SUPPORT.search(p) and self._can("get_support_contacts"):
             return _call("get_support_contacts", {})
+        if _WHEN.search(p) and self._can("get_order_status"):
+            return _call("get_order_status", {})
         beauty = _keyword(text, _BEAUTY)
         if beauty and self._can("search_food_items"):
             return _call("search_food_items", {"query": beauty, "service": "beauty"})
@@ -746,7 +795,7 @@ class _OfflineAgent:
         p = plain(text)
         if "error" in body:
             message = (body["error"] or {}).get("message", "something went wrong")
-            if not re.match(r"I\b", message):
+            if not re.match(r"I\b|\S+ [A-Z]", message):  # "I ..." and the name of a shop keep their capital
                 message = message[0].lower() + message[1:]
             return AIMessage(content=SORRY[lang] + message)
         if body.get("declined"):
@@ -760,6 +809,14 @@ class _OfflineAgent:
         if tool == "create_order_draft" and data.get("order_id") and self._can("confirm_order"):
             if _ORDER_NOW.search(p) or _PLAN_PICK.search(p) or _YES.match(p.strip()):
                 return _call("confirm_order", {"order_id": data["order_id"]})
+        # "Cancel my order": the approval screen while that is possible, else why it isn't.
+        if tool == "get_order_status" and data.get("order_id") and _CANCEL.search(p):
+            if data.get("can_cancel"):
+                if self._can("cancel_order"):
+                    return _call("cancel_order", {"order_id": data["order_id"]})
+            elif not data.get("called_off"):
+                why = data.get("cancel_note") or say("no_cancel", lang)
+                return AIMessage(content=f"{ACK[lang]}{render(tool, data, lang, p)} {why}")
 
         # Somebody who says they paid: ask the provider about the order that still waits for its payment.
         if tool == "get_order_status" and data.get("status") == "pending_payment" and _HAS_PAID.search(p):
@@ -872,19 +929,30 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
             lines.insert(0, f"Fastest to {data.get('near') or 'you'}: {data['fastest']}.")
         lines.append(say("nearby_note", lang))
         return "\n".join(lines)
-    if tool in ("get_order_status", "get_delivery_tracking"):
+    if tool in ("get_order_status", "get_delivery_tracking", "cancel_order"):
         if data.get("message") == "No orders yet" or not data:
             return say("no_orders", lang)
         code = data.get("short_code") or data.get("order_id", "")
         label = data.get("status_label") or data.get("status", "")
-        out = say("status", lang, code=code, restaurant=data.get("restaurant", "Yummy Chops"), label=label)
-        eta = data.get("estimated_arrival") or data.get("eta")
-        if eta:
-            out += " " + say("eta", lang, time=eta)
+        parts = [
+            say("status", lang, code=code, restaurant=data.get("restaurant", "Yummy Chops"), label=label)
+        ]
+        parts += [data[k] for k in ("called_off", "waiting") if data.get(k)]  # in the API's own words
+        if data.get("waiting") and data.get("can_cancel"):
+            parts.append(say("cancel_hint", lang))
+        if data.get("estimated_arrival"):
+            key = "ready" if data.get("fulfillment") == "pickup" else "eta"
+            parts.append(say(key, lang, time=data["estimated_arrival"]))
+            if data.get("late") and data.get("promised_arrival"):
+                parts.append(say("late", lang, time=data["promised_arrival"]))
+        if data.get("rider") and data.get("status") in ("rider_assigned", "picked_up", "in_transit"):
+            parts.append(say("rider", lang, name=data["rider"]))
         if "refund" in text:
-            out += " " + say("refund", lang)
-        return out
+            parts.append(say("refund", lang))
+        return " ".join(parts)
     if tool == "open_screen":
+        if data.get("shown_button") != "Send a package" and _FOR_THE_RIDER.search(text):
+            return say("for_the_rider", lang)
         if data.get("shown_button") == "Send a package":
             about_the_buyer = _HOW_TO_PAY.search(text) and _SELLER.search(text)
             return say("buyer_pays" if about_the_buyer else "parcel", lang)
@@ -991,11 +1059,12 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         return say("payment_in" if data.get("status") == "succeeded" else "payment_waits", lang)
     if tool == "create_support_ticket":
         return say("ticket", lang, id=data.get("ticket_id"))
-    return say("button", lang) if data.get("shown_button") else "Done."
+    return say("button", lang) if data.get("shown_button") else data.get("message") or "Done."
 
 
 _OFFERS = {"plan_meal_within_budget", "create_order_draft", "get_parcel_quote", "reorder"}
 _CLOSERS = {"confirm_order", "book_parcel", "cancel_order"}
+_ORDER_NEWS = {"get_order_status", "get_delivery_tracking", "confirm_order"}  # each about one placed order
 
 
 def _latest(history: list[AnyMessage], names: set[str]) -> tuple[str | None, dict[str, Any]]:

@@ -177,6 +177,35 @@ def parse_deadline(text: str | None, now: datetime) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=LAGOS)
 
 
+def order_line(line: dict[str, Any]) -> str:
+    """'2 × Jollof rice (Choose your protein: Fried chicken)'."""
+    options = f" ({', '.join(line['selection_labels'])})" if line.get("selection_labels") else ""
+    return f"{line['quantity']} × {line['name']}{options}"
+
+
+def arrival(order: dict[str, Any]) -> str | None:
+    """When it should arrive (an order to collect: when it is ready), as long as that is still to come: the API keeps the
+    last time it worked out on an order that is over."""
+    return None if order["status"] in _OVER else lagos_time(order.get("estimated_delivery_at"))
+
+
+def order_news(order: dict[str, Any]) -> dict[str, Any]:
+    """What else the API says about an order, in its own words and only what there is, so that Yummy has no need to make up
+    a reason, a time or a rule."""
+    actions = order.get("actions") or {}
+    news: dict[str, Any] = {
+        "waiting": (order.get("waiting") or {}).get("text"),
+        "called_off": (order.get("cancellation") or {}).get("text"),
+        "can_cancel": actions.get("cancel"),
+        "cancel_note": order.get("cancel_note"),
+        "can_change_instructions": actions.get("edit_instructions"),
+    }
+    # In the shop's own view `late` is about its kitchen, not about the customer's door.
+    if order.get("late") and order.get("audience") != "restaurant":
+        news |= {"late": True, "promised_arrival": lagos_time(order.get("promised_delivery_at"))}
+    return {k: v for k, v in news.items() if v is not None}
+
+
 def order_summary(order: dict[str, Any]) -> dict[str, Any]:
     # The API shows each audience its own view: a rider's has the items but no prices (`breakdown`) and no
     # `lines`. The summary says what is there and leaves the amounts empty.
@@ -192,11 +221,7 @@ def order_summary(order: dict[str, Any]) -> dict[str, Any]:
         "status": order["status"],
         "status_label": order.get("progress", {}).get("label"),
         "restaurant": order.get("restaurant_name"),
-        "items": [
-            f"{ln['quantity']} × {ln['name']}"
-            + (f" ({', '.join(ln['selection_labels'])})" if ln.get("selection_labels") else "")
-            for ln in lines
-        ],
+        "items": [order_line(ln) for ln in lines],
         "subtotal": money("subtotal_kobo"),
         "delivery_fee": money("delivery_fee_kobo"),
         "service_fee": naira(b["service_fee_kobo"] + b["small_order_fee_kobo"]) if b else None,
@@ -205,9 +230,7 @@ def order_summary(order: dict[str, Any]) -> dict[str, Any]:
         "total": money("total_kobo"),
         "total_kobo": b["total_kobo"] if b else None,
         "fulfillment": order.get("fulfillment"),
-        "estimated_arrival": None
-        if order["status"] in _OVER
-        else lagos_time(order.get("estimated_delivery_at")),
+        "estimated_arrival": arrival(order),
         "rider": order.get("rider_name"),
     }
 
@@ -285,7 +308,11 @@ class ItemArg(ToolArgs):
     item_id: ToolId
     quantity: int = Field(default=1, ge=1, le=20)
     choices: list[ChoiceArg] = Field(default_factory=list, max_length=10)
-    notes: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(
+        default=None,
+        max_length=200,
+        description="For the kitchen. An allergy the customer names comes first, written as 'Allergies: peanuts'",
+    )
 
 
 class DraftArgs(ToolArgs):
@@ -318,6 +345,21 @@ class OrderStatusArgs(OptionalOrderArgs):
 class CancelArgs(ToolArgs):
     order_id: ToolId
     reason: str = Field(default="Cancelled via Yummy Chops assistant", max_length=300)
+
+
+class InstructionsArgs(ToolArgs):
+    order_id: ToolId
+    instructions: str | None = Field(
+        default=None,
+        max_length=300,
+        description="How the rider finds the customer: the gate, a landmark, what to do at the door. It replaces what "
+        "the order says now; an empty text removes it",
+    )
+    contact_phone: str | None = Field(
+        default=None,
+        pattern=r"^\+?[0-9 ]{10,19}$",
+        description="Another number for the rider to call, only when the customer gives one",
+    )
 
 
 class ListOrdersArgs(ToolArgs):
@@ -640,6 +682,15 @@ async def get_restaurant_menu(args: MenuArgs, ctx: ToolContext) -> ToolOutput:
     )
 
 
+def with_allergies(lines: list[dict[str, Any]], named: list[str]) -> list[dict[str, Any]]:
+    """The shop reads them in front of the first item's note, as from the checkout of the apps."""
+    if not named or not lines:
+        return lines
+    first, *rest = lines
+    note = " · ".join(n for n in (f"Allergies: {', '.join(named)}", first.get("notes")) if n)
+    return [{**first, "notes": note[:200]}, *rest]
+
+
 async def plan_meal_within_budget(args: MealPlanArgs, ctx: ToolContext) -> ToolOutput:
     addr = await delivery_address(ctx)
     deadline = parse_deadline(args.deliver_before, ctx.now)
@@ -660,7 +711,7 @@ async def plan_meal_within_budget(args: MealPlanArgs, ctx: ToolContext) -> ToolO
         ref = f"plan-{i}"
         stored[ref] = {
             "restaurant_id": p["restaurant_id"],
-            "cart_lines": p["cart_lines"],
+            "cart_lines": with_allergies(p["cart_lines"], args.exclude_allergens),
             "total_kobo": p["breakdown"]["total_kobo"],
         }
         plans.append(
@@ -738,11 +789,14 @@ async def preview_confirm(args: OrderIdArgs, ctx: ToolContext) -> dict[str, Any]
     s = order_summary(order)
     where = deliver_to(order)
     warning = (ctx.artifacts.get("allergy_warnings") or {}).get(args.order_id)
+    notes = [ln.get("notes") or "" for ln in order["lines"]]
+    allergies = next((n for n in notes if n.startswith("Allergies:")), None)
     return {
         "title": f"Place order {s['short_code']} from {s['restaurant']}?",
         "order": s,
         "deliver_to": where,
         "message": (f"{warning} " if warning else "")
+        + (f"The shop is told: {allergies}. " if allergies else "")
         + (f"Delivering to {where}. " if where else "")
         + f"You'll pay {s['total']} securely on the payment page. Card details are never shared with the "
         "assistant.",
@@ -780,7 +834,11 @@ async def get_order_status(args: OrderStatusArgs, ctx: ToolContext) -> ToolOutpu
         order = await my_order(ctx, says_paid=args.says_paid)
     if order is None:
         return ToolOutput({"message": "No orders yet"})
-    s = order_summary(order)
+    return order_answer(order)
+
+
+def order_answer(order: dict[str, Any]) -> ToolOutput:
+    s = {**order_summary(order), **order_news(order)}
     return ToolOutput(s, card={"type": "order_status", "order": s})
 
 
@@ -794,8 +852,10 @@ async def list_my_orders(args: ListOrdersArgs, ctx: ToolContext) -> ToolOutput:
                     "short_code": o["short_code"],
                     "restaurant": o["restaurant_name"],
                     "status": o["status"],
+                    "status_label": o.get("progress", {}).get("label"),
                     "total": naira(o["breakdown"]["total_kobo"]),
                     "placed": lagos_time(o["created_at"]),
+                    **({"called_off": o["cancellation"]["text"]} if o.get("cancellation") else {}),
                 }
                 for o in orders
             ]
@@ -818,16 +878,62 @@ async def reorder(args: OrderIdArgs, ctx: ToolContext) -> ToolOutput:
 
 async def preview_cancel(args: CancelArgs, ctx: ToolContext) -> dict[str, Any]:
     order = await ctx.api.get(f"/v1/orders/{args.order_id}")
+    said = order_news(order)
+    note = said.get("cancel_note")  # until when it is free, or why it is too late
+    if not said.get("can_cancel"):
+        raise ToolError(
+            "cannot_cancel",
+            said.get("called_off")
+            or note
+            or "This order can no longer be cancelled here. Write to us in the Support tab if something is wrong with it.",
+        )
     return {
         "title": f"Cancel order {order['short_code']} from {order['restaurant_name']}?",
-        "message": "If you have already paid and the restaurant has not accepted yet, you'll get a full refund.",
         "order": order_summary(order),
+        **({"message": note} if note else {}),
     }
 
 
 async def cancel_order(args: CancelArgs, ctx: ToolContext) -> ToolOutput:
-    order = await ctx.api.post(f"/v1/orders/{args.order_id}/cancel", {"reason": args.reason})
-    return ToolOutput({"order_id": order["id"], "status": order["status"]})
+    return order_answer(await ctx.api.post(f"/v1/orders/{args.order_id}/cancel", {"reason": args.reason}))
+
+
+async def preview_instructions(args: InstructionsArgs, ctx: ToolContext) -> dict[str, Any]:
+    """The new text and the one it replaces, since the order keeps only the new one. The model does not read the old one:
+    like the street, it stays out of the order summaries."""
+    if args.instructions is None and args.contact_phone is None:
+        raise ToolError(
+            "invalid_arguments", "Nothing to change: give the instructions, the number to call, or both"
+        )
+    order = await ctx.api.get(f"/v1/orders/{args.order_id}")
+    if not order_news(order).get("can_change_instructions"):
+        raise ToolError("cannot_change", "The delivery instructions of this order can no longer be changed.")
+    said = []
+    if args.instructions is not None:
+        new, before = args.instructions.strip(), (order.get("delivery_address") or {}).get("instructions")
+        said.append(f"For the rider: “{new}”." if new else "The instructions for the rider will be removed.")
+        if before:
+            said.append(f"Until now: “{before}”.")
+    if args.contact_phone:
+        said.append(f"The rider calls {args.contact_phone}.")
+    return {
+        "title": f"Change the delivery instructions of order {order['short_code']}?",
+        "message": " ".join(said),
+    }
+
+
+async def change_delivery_instructions(args: InstructionsArgs, ctx: ToolContext) -> ToolOutput:
+    order = await ctx.api.patch(
+        f"/v1/orders/{args.order_id}/instructions",
+        args.model_dump(include={"instructions", "contact_phone"}, exclude_none=True),
+    )
+    return ToolOutput(
+        {
+            "order_id": order["id"],
+            "short_code": order["short_code"],
+            "message": "Saved. The rider sees it with the order.",
+        }
+    )
 
 
 async def get_my_preferences(args: NoArgs, ctx: ToolContext) -> ToolOutput:
@@ -901,10 +1007,12 @@ async def get_delivery_tracking(args: OptionalOrderArgs, ctx: ToolContext) -> To
             "restaurant": order["restaurant_name"],
             "status_label": order.get("progress", {}).get("label"),
             "status": t["status"],
+            "fulfillment": order.get("fulfillment"),
             "rider": t.get("rider_name"),
             "eta_minutes": t.get("eta_minutes"),
-            "estimated_arrival": None if t["status"] in _OVER else lagos_time(t.get("estimated_delivery_at")),
+            "estimated_arrival": arrival(t),
             "has_live_location": bool(t.get("rider_location")),
+            **order_news(order),
         }
     )
 
@@ -983,7 +1091,9 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_order_status",
-            "Get the live status and ETA of an order (without order_id: the one on its way, else the latest).",
+            "How an order is going (without order_id: the one on its way, else the latest): its step, when it should "
+            "arrive, whether it is late or still waits for a rider, why it was called off, and whether the customer "
+            "can still cancel it or change its delivery instructions.",
             OrderStatusArgs,
             get_order_status,
             EVERYONE,
@@ -1008,12 +1118,27 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "cancel_order",
-            "Cancel an order (only before the restaurant accepts). Requires approval.",
+            "Cancel an order. Only while get_order_status says can_cancel: usually until the restaurant or shop "
+            "accepts it, and later on when we can't find a rider. Requires approval.",
             CancelArgs,
             cancel_order,
             EVERYONE,
             requires_approval=True,
             preview=preview_cancel,
+            mutating=True,
+            rate_per_minute=5,
+        )
+    )
+    add(
+        ToolSpec(
+            "change_delivery_instructions",
+            "Change how the rider finds the customer, until the order is delivered: the delivery instructions, the "
+            "number to call, or both. Requires approval.",
+            InstructionsArgs,
+            change_delivery_instructions,
+            EVERYONE,
+            requires_approval=True,
+            preview=preview_instructions,
             mutating=True,
             rate_per_minute=5,
         )
@@ -1053,7 +1178,8 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_delivery_tracking",
-            "Live delivery tracking (rider, ETA) for an order (without order_id: the one on its way).",
+            "Live delivery tracking for an order (without order_id: the one on its way): the rider, the minutes left, "
+            "when it should arrive, and what get_order_status says about waiting and cancelling.",
             OptionalOrderArgs,
             get_delivery_tracking,
             EVERYONE,
@@ -1085,6 +1211,7 @@ __all__ = [
     "delivery_address",
     "lagos_time",
     "naira",
+    "order_line",
     "order_summary",
     "parse_deadline",
     "register",

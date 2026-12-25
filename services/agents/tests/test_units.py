@@ -63,8 +63,10 @@ def test_sensitive_tools_require_approval():
     for name in (
         "confirm_order",
         "cancel_order",
+        "change_delivery_instructions",
         "request_refund_review",
         "accept_order",
+        "add_more_time",
         "reject_order",
         "set_item_availability",
         "request_rider_assignment",

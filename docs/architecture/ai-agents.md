@@ -59,13 +59,13 @@ flowchart TD
 
 | Agent | Who can use it | Example tools |
 |---|---|---|
-| Customer | customers | `search_restaurants`, `search_food_items`, `get_restaurant_menu`, `plan_meal_within_budget`, `create_order_draft`, `confirm_order` (approval), `get_order_status`, `reorder` |
-| Restaurant | restaurant roles | `list_restaurant_orders`, `accept_order` (approval), `set_item_availability`, `get_restaurant_analytics` |
-| Delivery | operations, riders | `get_delivery_tracking`, `get_available_riders` (ops), `request_rider_assignment` (ops, approval) |
-| Payment | customers (own), finance | `get_payment_status`, `verify_payment`, `request_refund_review` (approval) |
-| Support | everyone | `get_order_status`, `create_support_ticket`, `report_order_issue`, `search_help_articles` |
-| Growth | customers, marketing | `get_my_vouchers`, `suggest_promotions` (marketing) |
-| Admin | operations, super admin | `get_admin_overview`, `list_exceptions` |
+| Customer | customers | `search_restaurants`, `search_food_items`, `get_restaurant_menu`, `plan_meal_within_budget`, `create_order_draft`, `confirm_order` (approval), `get_order_status`, `cancel_order` (approval), `change_delivery_instructions` (approval), `reorder` |
+| Restaurant | restaurant roles | `list_restaurant_orders`, `accept_order`, `add_more_time`, `reject_order` and `set_item_availability` (all with approval), `get_restaurant_analytics` |
+| Delivery | customers, operations | `get_delivery_tracking`, `cancel_order` (approval), `change_delivery_instructions` (approval), `list_open_alerts` (team), `get_available_riders` (ops), `request_rider_assignment` (ops, approval) |
+| Payment | customers (own), finance | `get_payment_status`, `cancel_order` (approval), `request_refund_review` (approval), `list_pending_refunds` (finance) |
+| Support | everyone | `get_order_status`, `cancel_order` (approval), `change_delivery_instructions` (approval), `create_support_ticket`, `request_refund_review` (approval), `search_help_articles` |
+| Growth | customers, marketing | `reorder`, `get_plus_membership`, `get_rewards`, `list_vouchers` (marketing) |
+| Admin | our team | `get_admin_overview`, `list_open_alerts`, `list_pending_refunds`, `list_open_tickets` |
 | Analytics | restaurant managers, admins | `get_restaurant_analytics`, `get_admin_analytics` |
 
 ## Safety rules enforced in code
@@ -136,3 +136,27 @@ flowchart TD
   - **Service identity.** Yummy's tool calls to the API carry a service credential (`INTERNAL_AUTH_MODE`: a
     Google-signed OIDC token in the cloud, the shared secret locally) so they pass App Check. The customer's
     own token is still required on every call.
+- **Reliable orders ([ADR-0040](../adr/0040-reliable-orders.md)).** Yummy tells how an order is going in the API's own
+  words, and has three new tools: `change_delivery_instructions`, `add_more_time` and `list_open_alerts`. It now has 48
+  tools.
+  - **How an order is going.** `get_order_status` and `get_delivery_tracking` pass on the step, the expected arrival
+    (and the promised one when it is late), what the order waits for, why it was called off, the rider's name, and
+    whether the customer can still cancel it or change its delivery instructions. What the API does not say is left
+    out, so there is nothing to guess. An order that is over has no arrival time.
+  - **Cancelling** goes by the `actions` of the order. When it can't be cancelled nobody is asked to approve anything:
+    Yummy gives the API's reason. This is checked again when the approval comes in, because the shop may have accepted
+    in the meantime.
+  - **Delivery instructions.** `change_delivery_instructions` (approval) changes the text, the number to call or both.
+    The approval shows the new text and the one it replaces. The model does not read the old one, and the audit keeps
+    neither a text nor a number.
+  - **The kitchen.** `list_restaurant_orders` puts the most urgent order first, and in each order the allergies first.
+    It has the chosen options, the notes, the minutes left to answer, when the food must be ready and what is late, but
+    never the pickup code, a phone number or the customer's name. `add_more_time` (approval) moves the time and tells
+    the customer. `reject_order` (approval) also works after accepting, and switches off what is sold out.
+  - **Allergies named in a chat** reach the shop as well: a plan writes them in front of the note of its first item, as
+    the checkout does, and the approval of the order says so.
+  - **Our team.** `list_open_alerts` is read only, for the roles that may see alerts on the API (support, finance,
+    operations, super admin). When a rider does not suit an order Yummy says why. Assigning them anyway is only possible
+    on the page of the order.
+  - **Offline mode** says the same about an order and can cancel it, with the approval. For the delivery instructions
+    it opens the page of the order.
