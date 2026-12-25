@@ -319,6 +319,54 @@ async def test_a_refund_shows_on_its_ticket(flow, client):
     assert (await seen(client, ticket))["refund"]["status"] == "paid_back"
 
 
+async def test_an_order_that_never_came(flow, client, container):
+    """'I did not receive it' stops the order and is on our team's list by itself. Then all of it goes back, or the order
+    stands."""
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    url, words = f"/v1/orders/{order['id']}/dispute", {"reason": "Nobody came to my door"}
+    assert (await client.post(url, json=words, headers=auth("customer2"))).status_code == 404
+    r = await client.post(url, json=words, headers=auth("customer"))
+    assert (r.status_code, r.json()["status"]) == (200, "disputed"), r.text
+    [ticket] = (await client.get(MINE, headers=auth("customer"))).json()
+    assert (ticket["category"], ticket["order_id"]) == ("not_received", order["id"])
+    assert ticket["description"] == words["reason"] and ticket["reference"].startswith("HELP-")
+    assert await desk(client) == [ticket["id"]]
+    assert (await seen(client, ticket, "support"))["priority"] == "high"  # nobody has eaten yet
+    # The shop does not read it as a complaint about its food.
+    assert (await client.get(SHOP, headers=auth("kitchen"))).json() == []
+
+    solved = {"status": "resolved", "resolution": "The photo shows another door. You get everything back"}
+    await answer(client, ticket, **solved, refund_amount_kobo=order["breakdown"]["total_kobo"])
+    [refund] = (await client.get("/v1/admin/refunds", headers=auth("finance"))).json()
+    assert (refund["reason_code"], refund["ticket_id"]) == ("not_delivered", ticket["id"])
+    r = await client.post(
+        f"/v1/admin/refunds/{refund['id']}/decision", json={"approve": True}, headers=auth("finance")
+    )
+    assert r.status_code == 200, r.text
+    after = await seen(client, ticket)
+    assert (after["status"], after["refund"]["status"]) == ("resolved", "paid_back")
+    assert (await flow.get(order["id"]))["status"] == "refunded"
+    # Its event comes once more: still one ticket.
+    again = {"order_id": order["id"], "event_id": ticket["id"], "actor_type": "customer", "metadata": words}
+    await container.handlers.dispatch("order.disputed", again)
+    assert len((await client.get(MINE, headers=auth("customer"))).json()) == 1
+
+    # Somebody who had asked before does not get a second one, and here it did arrive.
+    other = await flow.paid_order("customer2")
+    await flow.deliver(other["id"], "customer2")
+    asked = await ask(client, "customer2", category="not_received", order_id=other["id"])
+    r = await client.post(f"/v1/orders/{other['id']}/dispute", json={}, headers=auth("customer2"))
+    assert r.json()["status"] == "disputed"
+    assert [t["id"] for t in (await client.get(MINE, headers=auth("customer2"))).json()] == [asked["id"]]
+    r = await client.post(
+        f"/v1/admin/orders/{other['id']}/transition",
+        json={"to": "completed", "reason": "Their neighbour had it"},
+        headers=auth("ops"),
+    )
+    assert (r.status_code, r.json()["status"]) == (200, "completed"), r.text
+
+
 async def test_a_refund_that_finance_refuses_opens_its_ticket_again(flow, client, container):
     order = await flow.paid_order()
     await flow.deliver(order["id"])

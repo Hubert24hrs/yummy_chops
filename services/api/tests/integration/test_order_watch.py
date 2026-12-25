@@ -172,6 +172,26 @@ async def test_somebody_takes_care_of_an_alert(flow, client):
     assert (await client.post(url, json={"status": "resolved"}, headers=auth("support"))).status_code == 409
 
 
+async def test_an_order_under_review_is_not_forgotten(flow, client):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    late = {"reason": "It is not here"}
+    await client.post(f"/v1/orders/{order['id']}/dispute", json=late, headers=auth("customer"))
+    await flow.later(order["id"], hours=3)
+    await flow.sweep()
+    assert "under_review" not in await flow.alerts()
+    await flow.later(order["id"], hours=2)
+    assert (await flow.sweep())["alerts_opened"] == 1
+    alert = (await flow.alerts())["under_review"]
+    assert alert["order_id"] == order["id"] and alert["priority"] == "high"
+    assert (await flow.sweep())["alerts_opened"] == 0
+    decided = {"to": "completed", "reason": "They found it at the gate"}
+    r = await client.post(f"/v1/admin/orders/{order['id']}/transition", json=decided, headers=auth("ops"))
+    assert r.status_code == 200, r.text
+    assert (await flow.sweep())["alerts_ended"] == 1
+    assert "under_review" not in await flow.alerts()
+
+
 async def test_the_team_opens_an_incident(flow, client):
     r = await client.post(
         "/v1/admin/incidents",

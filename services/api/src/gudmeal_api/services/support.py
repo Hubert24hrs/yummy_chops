@@ -53,7 +53,7 @@ from ..domain.support import (
     without_contacts,
 )
 from ..domain.wording import REFUND_STEP, back_to, refund_text
-from ..errors import InvalidTransition, NotFound, PermissionDenied, ValidationFailed
+from ..errors import Conflict, InvalidTransition, NotFound, PermissionDenied, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..logging_setup import log_event
 from ..repositories import Repositories, Transaction, to_doc
@@ -231,7 +231,7 @@ class SupportService:
             shop_id = order.restaurant_id
         shop = await self.repos.restaurants.get(shop_id) if shop_id else None
         ticket = _new(
-            principal,
+            principal.uid,
             now,
             role=role,
             name=await self._name(principal, role),
@@ -267,7 +267,7 @@ class SupportService:
 
         asked = f"The customer asked: “{clip(data.question, 500)}”\n" if data.question else ""
         ticket = _new(
-            principal,
+            principal.uid,
             utcnow(),
             role="customer",
             name=await self._name(principal, "customer"),
@@ -299,7 +299,7 @@ class SupportService:
             reach = [rider.phone if rider else None, principal.phone, principal.email]
             contact = ", ".join(dict.fromkeys(c for c in reach if c)) or "no phone or email on the account"
             asked = _new(
-                principal,
+                uid,
                 utcnow(),
                 role="rider" if "rider" in work else "shop" if "shop" in work else "customer",
                 name=name,
@@ -696,6 +696,36 @@ class SupportService:
             )
         return {"tickets_passed_on": passed_on}
 
+    async def on_order_disputed(self, payload: Mapping[str, Any]) -> None:
+        """A customer says that an order never came: it waits for us, so it is a request like any other. Our team finds it on
+        its list, and the customer can add to it and sees what becomes of it."""
+        if payload.get("actor_type") != ActorType.CUSTOMER.value:
+            return
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None:
+            return
+        theirs = await self._of(order.customer_id)
+        if any(is_active(t) and (t.order_id, t.category) == (order.id, "not_received") for t in theirs):
+            return
+        words = str((payload.get("metadata") or {}).get("reason") or "").strip()
+        ticket = _new(
+            order.customer_id,
+            utcnow(),
+            role="customer",
+            name=order.customer_name,
+            order=order,
+            id=str(payload["event_id"]),  # the event can come twice
+            restaurant_id=None if order.is_parcel or order.is_waybill else order.restaurant_id,
+            restaurant_name=None if order.is_parcel or order.is_waybill else order.restaurant_name,
+            category="not_received",
+            description=(words or IN_WORDS["not_received"])[:2000],
+            priority=priority_of("not_received"),
+        )
+        try:
+            await self.repos.tickets.create(ticket)
+        except Conflict:
+            return
+
     async def on_refund_rejected(self, payload: Mapping[str, Any]) -> None:
         """Finance did not agree to the refund that a ticket promised: it is not solved."""
         if not payload.get("ticket_id"):
@@ -947,7 +977,7 @@ class SupportService:
 
 
 def _new(
-    principal: Principal,
+    uid: str,
     now: datetime,
     *,
     role: Requester,
@@ -958,18 +988,17 @@ def _new(
     about = (
         {"order_id": order.id, "order_code": order.short_code, "rider_id": order.rider_id} if order else {}
     )
-    return SupportTicket(
-        id=uuid.uuid4().hex,
-        reference=f"HELP-{short_code()}",
-        opened_by=principal.uid,
-        opened_by_role=role,
-        opened_by_name=name,
-        waits_since=now,
-        created_at=now,
-        updated_at=now,
-        **about,
-        **fields,
-    )
+    known = {
+        "id": uuid.uuid4().hex,
+        "reference": f"HELP-{short_code()}",
+        "opened_by": uid,
+        "opened_by_role": role,
+        "opened_by_name": name,
+        "waits_since": now,
+        "created_at": now,
+        "updated_at": now,
+    }
+    return SupportTicket(**known | about | fields)
 
 
 def _role(principal: Principal, order: Order | None, data: TicketInput) -> Requester:

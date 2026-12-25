@@ -27,6 +27,7 @@ Rule = Literal[
     "shop_rejections",
     "shop_delays",
     "rider_drops",
+    "under_review",
     "refund_waiting",
     "payment_check",
     "chargeback",
@@ -56,6 +57,8 @@ WATCHED: tuple[OrderStatus, ...] = (
     S.PICKED_UP,
     S.IN_TRANSIT,
 )
+#: An order that was stopped to be looked into, and that nobody has touched for this long, is brought up again.
+REVIEW_TAKES = timedelta(hours=4)
 HIGH_AFTER = timedelta(minutes=10)
 URGENT_AFTER = timedelta(minutes=20)
 

@@ -35,15 +35,20 @@ goes to our team, not to the customer. Our team sees everything.
 **5. Money back from a request follows ADR-0041.** The refund belongs to the request, and the customer reads its steps there. When
 finance does not agree, the request opens again with a note, so nobody was promised something that never comes.
 
-**6. Finding a customer** (`services/people.py`). By phone number (however it is written), email address, order code or the beginning of a
+**6. "I did not receive it" is a request too.** When a customer says so on the order page, the order goes under review and a request
+with their words is opened by itself, high up on our team's list; the customer follows it like any other. The money moves only when our
+team has decided: everything goes back, or the order stands. An order that is under review for four hours without a decision becomes an
+alert (`under_review`, ADR-0040), whoever stopped it.
+
+**7. Finding a customer** (`services/people.py`). By phone number (however it is written), email address, order code or the beginning of a
 name. Their page has the last orders, requests, refunds and what they were told. What they eat and can't eat is not on it. What is
 searched for is sent as a body, because request addresses are logged. Who opened which page is in the server's log.
 
-**7. Blocking.** A blocked customer places no new orders and pays for none (403 `account_blocked`, with how to reach us). What is paid
+**8. Blocking.** A blocked customer places no new orders and pays for none (403 `account_blocked`, with how to reach us). What is paid
 goes on, and they can write to us. The reason stays with the team, and the audit log has who did it. The block is kept apart from the
 profile, which its owner can read and change.
 
-**8. The team's own page.** An administrator finds somebody by the address of their account and gives or takes roles on our team; what the
+**9. The team's own page.** An administrator finds somebody by the address of their account and gives or takes roles on our team; what the
 person is as a rider or at a shop stays. An address nobody has confirmed gets no role. A role that is taken away signs the person out.
 The first administrator still comes from `scripts/staff_roles.py`, and is on the list once they have opened the Command Centre.
 

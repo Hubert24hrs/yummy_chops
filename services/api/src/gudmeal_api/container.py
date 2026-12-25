@@ -548,6 +548,7 @@ def register_handlers(c: Container) -> None:
     h.on("order.cancelled", c.dispatch.on_order_called_off)
     h.on("order.refund_pending", c.dispatch.on_order_called_off)
     h.on("order.disputed", c.dispatch.on_order_called_off)  # staff stopped a delivery on the way
+    h.on("order.disputed", c.support.on_order_disputed)  # the customer says that it never came
     # Interstate waybills: booking follow-up after payment, rider legs moving the shipment, call-offs.
     h.on("waybill.paid", c.waybills.on_paid)
     h.on("order.picked_up", c.waybills.on_leg_event)

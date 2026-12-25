@@ -32,6 +32,7 @@ from ..domain.watch import (
     MONEY_RULES,
     ON_THE_WAY,
     ORDER_RULES,
+    REVIEW_TAKES,
     TRIP_RULES,
     WATCHED,
     Priority,
@@ -125,9 +126,10 @@ class OrderWatch:
                 continue
             found |= raised
             news += opened
-        waiting_money, opened = await self._money(now)
-        found |= waiting_money
-        news += opened
+        for look in (self._reviews, self._money):
+            raised, opened = await look(now)
+            found |= raised
+            news += opened
         ended = 0
         on_the_way = {o.id for o in orders}
         for alert in open_now.values():
@@ -178,6 +180,29 @@ class OrderWatch:
         slow = next((o for o in trip if rules.get(o.id, set()) & lost), None)
         if slow is not None:
             await self.arrivals.renew(slow)
+        return found, opened
+
+    async def _reviews(self, now: datetime) -> tuple[set[str], int]:
+        """Orders that were stopped to be looked into, and about which nobody has decided."""
+        found: set[str] = set()
+        opened = 0
+        for order in await self.repos.orders.find(where=[("status", "==", S.DISPUTED.value)], limit=500):
+            since = order.updated_at + REVIEW_TAKES
+            if now < since:
+                continue
+            alert_id = _alert_id("under_review", order)
+            found.add(alert_id)
+            opened += await self._raise(
+                alert_id,
+                "under_review",
+                "An order waits for a decision",
+                f"Order {order.short_code} is under review, and nobody has decided about it for hours. Refund the customer "
+                "or complete the order on its page.",
+                since=since,
+                now=now,
+                order=order,
+                priority="high",
+            )
         return found, opened
 
     # ============================================================================ helping
@@ -680,12 +705,12 @@ class OrderWatch:
         """Alerts about an order or about money end with their reason; what a rider said, when the order is over. The
         others are for the team to close."""
         rule = alert.rule or ""
-        if rule in ORDER_RULES or rule in MONEY_ENDS:
+        if rule in ORDER_RULES or rule in MONEY_ENDS or rule == "under_review":
             return True
         return rule in ("rider_report", "rider_suspended") and alert.order_id not in on_the_way
 
     async def _why(self, alert: SupportTicket) -> str:
-        if alert.rule in MONEY_RULES:
+        if alert.rule in MONEY_RULES or alert.rule == "under_review":
             return "it has been dealt with"
         order = await self.repos.orders.get(alert.order_id) if alert.order_id else None
         return over_because(alert.rule or "", order) if order else "the order is gone"

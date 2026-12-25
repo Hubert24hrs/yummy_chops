@@ -2137,6 +2137,9 @@ def delivered_but_not_received() -> None:
         "POST", f"/v1/orders/{o['id']}/dispute", "customer", {"reason": "E2E check: nobody came to my door"}
     )
     check("the order is stopped and looked into", o["status"] == "disputed", o["status"])
+    desk = call("GET", "/v1/admin/support/tickets", "support", params={"status": "active"})
+    mine = [t for t in items_of(desk) if t["order_id"] == o["id"]]
+    check("our team has it on its list with the customer's words", len(mine) == 1 and "my door" in str(mine), mine)
     page = call("GET", f"/v1/admin/orders/{o['id']}", "admin")
     moves = {m["to"] for m in page["moves"]}
     check("the team can decide either way", {"completed", "refund_pending"} <= moves, moves)
