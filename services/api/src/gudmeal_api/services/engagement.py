@@ -956,7 +956,8 @@ class SupportService:
                 },
             )
         updated = ticket.model_copy(update=changes)
-        await self.repos.tickets.save(updated)
+        # Only these: what a later version keeps on the request stays there.
+        await self.repos.tickets.update(ticket.id, changes)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),

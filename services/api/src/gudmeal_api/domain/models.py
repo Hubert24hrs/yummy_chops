@@ -7,13 +7,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from .geo import GeoPoint
 from .hours import OpeningHours
-from .notices import PhoneApp
 from .order_state import ActorType, OrderStatus
 
 
@@ -794,11 +793,20 @@ TicketCategory = Literal[
 ]
 
 
+def _known_category(value: Any) -> Any:
+    return value if value in get_args(TicketCategory) else "other"
+
+
+#: On a request that is stored. A later version has more categories: when the server goes back to this one, the list of
+#: requests can still be read.
+StoredCategory = Annotated[TicketCategory, BeforeValidator(_known_category)]
+
+
 class SupportTicket(Model):
     id: str
     opened_by: str
     order_id: str | None = None
-    category: TicketCategory
+    category: StoredCategory
     description: str = Field(max_length=2000)
     missing_item_ids: list[str] = Field(default_factory=list)
     status: Literal["open", "in_progress", "escalated", "resolved", "closed"] = "open"
@@ -849,8 +857,8 @@ class PushDevice(Model):
 
     id: str
     uid: str
-    app: PhoneApp
-    platform: Literal["android", "ios"]
+    app: str  # PhoneApp; a later version also keeps the browsers of shops here
+    platform: str  # android or ios
     installation_id: str
     created_at: datetime
     seen_at: datetime
