@@ -57,7 +57,10 @@ class OfferBell {
 
   /// Google's message about this offer came with the app on the screen, so it did not ring.
   void unshown(String? offerId) {
-    if (offerId != null) _unshown.add(offerId);
+    if (offerId == null) return;
+    _unshown.add(offerId);
+    // A look may have been quicker than the message, and taken an older offer's notice for the one about this offer.
+    if (offerId != _rangFor) _known.remove(offerId);
   }
 
   /// The rider tapped the notice of this offer: they know.

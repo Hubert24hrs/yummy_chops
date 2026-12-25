@@ -431,8 +431,9 @@ class DispatchService:
         """Set the timer for the next step of an order's search, and note on the order when it is due. An order has one
         search: the step planned last is the one that counts, and `sweep` takes over from one that never came."""
         due = utcnow() + timedelta(seconds=seconds)
-        await self.repos.orders.update(order_id, {"dispatch_due_at": due})
+        # The timer first: when it cannot be set, the order still names the step that is being tried again.
         await self.tasks.enqueue(task, {**payload, "due": due.isoformat()}, delay_seconds=seconds)
+        await self.repos.orders.update(order_id, {"dispatch_due_at": due})
 
     async def _best_rider(
         self,

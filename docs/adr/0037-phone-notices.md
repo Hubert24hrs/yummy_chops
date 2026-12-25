@@ -83,8 +83,8 @@ that is under way ("Turn on" or "Not now", once) and has a Notifications line in
 - Text can show on the lock screen, as the phone's owner has set it. Delivery codes are never in a notification.
 - **A phone without a connection cannot be signed out completely.** The server hears of a sign-out, or of a lost phone,
   only from the app: until it is opened with a connection again, that phone may still get its last person's messages.
-  They can name an order, an amount, the person a package goes to, a tracking number, a bank account's holder and last
-  four digits, or an answer from support. Never a delivery code, a customer's address or a card.
+  They can name an order, an amount, the person a package comes from or goes to, a tracking number, a bank account's
+  holder and last four digits, or an answer from support. Never a delivery code, a customer's address or a card.
 - The same event can come twice from Google's queues. Money news and calls to several people carry a key, so they are
   told once; order news replaces the older one about the same order. Google's message cannot replace one that the app
   itself showed while it was open, so the app's own about an order or a delivery goes after ten minutes.

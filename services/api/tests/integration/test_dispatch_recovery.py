@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from conftest import PRINCIPALS, auth, idem
 from gudmeal_api.services import dispatch as dispatch_mod
 
@@ -347,6 +349,26 @@ async def test_only_the_step_planned_last_counts(client, container):
     assert (await container.repos.orders.get(order_id)).dispatch_attempts == rounds + 1
     await container.dispatch.retry(new)  # the queue may run a task twice
     assert (await container.repos.orders.get(order_id)).dispatch_attempts == rounds + 1
+
+
+async def test_a_step_whose_next_timer_was_refused_can_be_tried_again(client, container, monkeypatch):
+    """The queue gives a failed task again a few seconds later. It must not be taken for an old one, or the order would
+    wait minutes for the repair job."""
+    await only_online(container)
+    await paid_parcel(client)
+    [step] = next_steps(container)
+    real = container.dispatch.tasks
+
+    class Down:
+        async def enqueue(self, *_args, **_kw) -> None:
+            raise ConnectionError("the queue did not answer")
+
+    monkeypatch.setattr(container.dispatch, "tasks", Down())
+    with pytest.raises(ConnectionError):
+        await container.dispatch.retry(step)
+    monkeypatch.setattr(container.dispatch, "tasks", real)
+    await container.dispatch.retry(step)
+    assert len(next_steps(container)) == 2
 
 
 async def test_the_repair_job_takes_up_a_search_that_got_lost(client, container):

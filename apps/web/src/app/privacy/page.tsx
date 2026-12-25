@@ -79,7 +79,7 @@ export default function PrivacyPage() {
       <Section id="retention" title="How long we keep it">
         <ul className="list-disc space-y-1 pl-5">
           <li>Your profile, saved addresses, favourites and the notifications we sent you: until you delete your account.</li>
-          <li>Your phone&apos;s address for push notifications: until you sign out or delete your account, or open the app after turning notifications off. If you go on using the app without signing in, your guest account keeps it.</li>
+          <li>Your phone&apos;s address for push notifications: until you sign out, delete your account, or open the app after turning notifications off. After you sign out, the Yummy Chops app goes on as a guest: while notifications are on, that guest account has the address.</li>
           <li>Chats with Yummy: until you delete the conversation or your account.</li>
           <li>Orders, payments, refunds, wallet transactions and our accounting records: for as long as Nigerian tax and accounting law requires (usually six years). When you delete your account we remove your name, phone number and street address from these records.</li>
           <li>Riders&apos; KYC documents: while the rider works with us and afterwards only as long as needed for legal claims and checks.</li>

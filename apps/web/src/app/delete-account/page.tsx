@@ -54,8 +54,8 @@ export default function DeleteAccountPage() {
           <li>Your name, phone number and street address on your past orders and group orders.</li>
         </ul>
         <p className="text-muted">
-          This happens straight away when you confirm. If you go on using the app afterwards, you are a guest: a new guest
-          account then gets your phone&apos;s address for notifications.
+          This happens straight away when you confirm. The app on your phone then goes on as a guest: while notifications
+          are on, a new guest account gets your phone&apos;s address for them.
         </p>
       </section>
 

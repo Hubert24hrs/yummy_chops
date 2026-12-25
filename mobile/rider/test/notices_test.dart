@@ -154,6 +154,21 @@ void main() {
       expect(phone.shown.single.assignmentId, 'b1');
     });
 
+    testWidgets('nor when a look finds the new offer before the message does', (tester) async {
+      toBackground(tester);
+      phone.showByItself(_google); // about a1, which ran out since
+      await bell.look(const []);
+      toFront(tester);
+      await bell.look([_offer('b1')]);
+      expect(phone.shown, isEmpty, reason: 'a notice is there, and it may be the one about b1');
+      bell.unshown('b1');
+      await bell.look([_offer('b1')]);
+      expect(phone.shown.single.assignmentId, 'b1');
+      bell.unshown('b1');
+      await bell.look([_offer('b1')]);
+      expect(phone.shown, hasLength(1), reason: 'it rings once');
+    });
+
     testWidgets('stops when the offer is gone', (tester) async {
       await bell.look([_offer('a1')]);
       await bell.look(const []);
