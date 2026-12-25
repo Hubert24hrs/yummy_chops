@@ -349,10 +349,10 @@ describe("the rider of an order", () => {
     await screen.findByLabelText("Rider");
     fill("Rider", "u2");
     fill("Reason (optional)", "Closest one");
-    api.admin.assignRider.mockRejectedValue(new ApiError(409, "rider_not_suitable", "Tunde Ade may not be right for this delivery", { problems: ["They are offline"] }));
+    api.admin.assignRider.mockRejectedValue(new ApiError(409, "rider_not_suitable", "Tunde Ade may not be right for this delivery. They are offline.", { problems: ["They are offline"] }));
     fireEvent.click(press("Change rider"));
     expect(await screen.findByText("Tunde Ade may not be right for this delivery")).toBeTruthy();
-    expect(screen.getByText("They are offline")).toBeTruthy();
+    expect(screen.getAllByText(/They are offline/)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Change rider" })).toBeNull();
 
     // Somebody else instead: the problems were not about them.

@@ -130,7 +130,8 @@ function ChooseRider({ order }: { order: Order }) {
           </Field>
           {against ? (
             <div role="alert" className="space-y-2 rounded-md bg-accent-soft p-3">
-              <p className="font-semibold">{against.message}</p>
+              {/* The server's message names the reasons too; as a list they are easier to read. */}
+              <p className="font-semibold">{problems.length > 0 ? `${rider?.name} may not be right for this delivery` : against.message}</p>
               <ul className="list-disc pl-5">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
               <Button variant="outline" className="min-h-11" disabled={assign.busy} onClick={() => setSure(true)}>Assign anyway</Button>
             </div>
