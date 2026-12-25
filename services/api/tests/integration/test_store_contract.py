@@ -20,6 +20,11 @@ if os.environ.get("FIRESTORE_EMULATOR_HOST"):
     BACKENDS.append("firestore")
 
 
+@pytest.fixture(autouse=True)
+def as_firestore_would() -> None:
+    """Not here: these collections are made up, so no index is planned for them. The emulator is the judge."""
+
+
 @pytest.fixture(params=BACKENDS)
 async def store(request) -> AsyncIterator[object]:
     if request.param == "memory":
