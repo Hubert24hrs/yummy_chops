@@ -467,6 +467,7 @@ class WaybillDetails(Model):
     milestones: list[WaybillMilestone] = Field(default_factory=list)
     first_mile_order_id: str | None = None
     last_mile_order_id: str | None = None
+    pickup_taken: bool = False  # a rider took the job of collecting it from the sender
     trip_reference: str | None = None  # carrier trip / manifest reference recorded at departure
 
 

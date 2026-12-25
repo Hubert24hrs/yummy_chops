@@ -45,6 +45,26 @@ async def test_a_short_time_to_change_your_mind(flow, client):
     assert r.status_code == 409
 
 
+async def test_free_until_is_only_said_while_it_is_true(flow, client):
+    await flow.limits(cancellations={"free_minutes_after_accept": 10})
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    assert (await flow.get(order["id"]))["cancel_note"].startswith("Free until ")
+    await flow.take(order["id"])  # somebody rides there now
+    seen = await flow.get(order["id"])
+    assert not seen["actions"]["cancel"] and not seen["cancel_note"].startswith("Free until ")
+
+
+async def test_cancelled_twice_because_the_first_answer_was_lost(flow, client):
+    for paid in (False, True):
+        order = await (flow.paid_order() if paid else flow.order())
+        for _ in range(2):
+            r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+            assert r.status_code == 200, r.text
+    r = await client.get(f"/v1/orders/{order['id']}/refunds", headers=auth("customer"))
+    assert len(r.json()["items"] if isinstance(r.json(), dict) else r.json()) == 1
+
+
 async def test_the_riders_number_only_while_they_have_the_order(flow, client):
     order = await flow.paid_order()
     assert (await flow.get(order["id"]))["rider"] is None

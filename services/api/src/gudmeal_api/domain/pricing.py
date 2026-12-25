@@ -483,9 +483,11 @@ def compute_price(
     return PricingResult(breakdown=breakdown, settlement=settlement)
 
 
-def _in_proportion(amount_kobo: int, part: int, whole: int) -> int:
-    """`amount x part / whole`, rounded half-up to the nearest kobo."""
-    return (2 * amount_kobo * part + whole) // (2 * whole) if whole else amount_kobo
+def _in_proportion(amount_kobo: int, part: int, whole: int, *, up: bool) -> int:
+    """`amount x part / whole` in whole kobo."""
+    if not whole:
+        return amount_kobo
+    return -(-amount_kobo * part // whole) if up else amount_kobo * part // whole
 
 
 def after_change(
@@ -493,19 +495,20 @@ def after_change(
 ) -> PricingResult:
     """The price of an order that became smaller after it was paid: something was sold out, or something cheaper comes
     instead (ADR-0046). It follows from the price that was agreed, not from today's settings: the fees and a discount on
-    the food shrink with the food, the delivery stays as it is, and nothing goes up."""
+    the food shrink with the food, the delivery stays as it is, and nothing goes up. Parts of a kobo stay with the order: a
+    friend in a group never gets back more than they paid."""
     old, new = before.subtotal_kobo, sum(line.line_total_kobo for line in lines)
     if new <= 0:
         raise ValidationFailed("Order is empty")
     if new > old:
         raise ValidationFailed("A change never makes an order dearer", details={"most_kobo": old})
     on_food = before.discount_kobo - before.delivery_discount_kobo
-    discount = _in_proportion(on_food, new, old) + before.delivery_discount_kobo
-    service = _in_proportion(before.service_fee_kobo, new, old)
-    small = _in_proportion(before.small_order_fee_kobo, new, old)
+    discount = _in_proportion(on_food, new, old, up=False) + before.delivery_discount_kobo
+    service = _in_proportion(before.service_fee_kobo, new, old, up=True)
+    small = _in_proportion(before.small_order_fee_kobo, new, old, up=True)
     delivery = before.delivery_fee_kobo - before.delivery_discount_kobo
     taxed = before.service_fee_kobo + before.small_order_fee_kobo + delivery
-    vat = _in_proportion(before.vat_kobo, service + small + delivery, taxed)
+    vat = _in_proportion(before.vat_kobo, service + small + delivery, taxed, up=True)
     less = (
         (old - new)
         + (before.service_fee_kobo - service)

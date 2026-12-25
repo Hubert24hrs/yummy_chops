@@ -359,6 +359,26 @@ async def test_cancellation_before_pickup_refunds_and_calls_off_the_rider_job(cl
     assert tracked["label"] == "Cancelled"
 
 
+async def test_the_cancel_button_goes_when_a_rider_is_on_the_way(client, container):
+    order = await book_and_pay(client, await quote(client, last_mile="collect"))
+    leg_id = f"{order['id']}-fm"
+
+    async def button() -> bool:
+        r = await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))
+        return r.json()["actions"]["cancel"]
+
+    assert await button()
+    rider = await accept_leg(client, container, leg_id)
+    assert not await button()
+    r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 409 and "on the way to collect" in r.json()["error"]["message"]
+    r = await client.post(
+        f"/v1/rider/deliveries/{leg_id}/unassign", json={"reason_code": "bike_problem"}, headers=auth(rider)
+    )
+    assert r.status_code == 200, r.text
+    assert await button()
+
+
 async def test_dropoff_waybill_cannot_be_cancelled_once_at_the_hub(client, container):
     order = await book_and_pay(client, await quote(client, first_mile="dropoff"))
     code = order["waybill"]["tracking_code"]

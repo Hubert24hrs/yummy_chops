@@ -14,6 +14,8 @@ from .refunds import PARTS, Part, paid_parts, parts_of
 
 #: `order.cancellation_reason` when the customer called it off because something was sold out.
 SOLD_OUT = "item_sold_out"
+#: What rounding can add up to over all changes of an order.
+PARTS_OF_KOBO = 100
 Answer = Literal["accept", "remove", "cancel_order"]
 #: Who decided: the customer, what they chose at checkout, or nobody in time.
 By = Literal["customer", "rule", "nobody"]
@@ -64,12 +66,21 @@ def _lines_after(order: Order, change: OrderChange, offer: PricedLine | None) ->
     return lines
 
 
-def without(order: Order, change: OrderChange, *, replaced: bool = False) -> Smaller | None:
-    """The order once this is decided: with what the shop offered (`replaced`), or without it. None: nothing is left."""
+def without(
+    order: Order, change: OrderChange, *, replaced: bool = False, most: int | None = None
+) -> Smaller | None:
+    """The order once this is decided: with what the shop offered (`replaced`), or without it. None: nothing is left.
+    `most`: what the payment that covered it still has. Parts of a kobo from earlier changes can add up to one or two more:
+    those stay with the order."""
     lines = _lines_after(order, change, change.replacement if replaced else None)
     if not any(line.line_total_kobo for line in lines):
         return None
     price = after_change(order.breakdown, order.settlement, lines)
+    more = order.breakdown.total_kobo - price.breakdown.total_kobo - most if most is not None else 0
+    if 0 < more <= PARTS_OF_KOBO:
+        kept = {"service_fee_kobo": price.breakdown.service_fee_kobo + more}
+        kept["total_kobo"] = price.breakdown.total_kobo + more
+        price = price.model_copy(update={"breakdown": price.breakdown.model_copy(update=kept)})
     before, now = paid_parts(order), parts_of(price.breakdown)
     return Smaller(
         lines=lines,
@@ -106,7 +117,7 @@ def decided(
             c.model_copy(update={"line": c.line - 1}) if c.state == "waiting" and c.line > change.line else c
             for c in changes
         ]
-    held = _held(order, change)
+    held = _without(order.stock_taken, [change]) or {}
     for item_id, number in (taken or {}).items():
         held[item_id] = held.get(item_id, 0) + number
     return {
@@ -123,29 +134,38 @@ def decided(
 def ends_the_order(order: Order, change: OrderChange, *, by: By, now: datetime) -> dict[str, Any]:
     """The fields that change when the whole order is called off because of it."""
     ended = change.model_copy(update={"state": "order_cancelled", "answered_at": now, "answered_by": by})
-    changes = closed(_put(order.changes, ended), now)
-    return {
-        "changes": changes,
-        "change_due_at": next_step(changes),
-        **({"stock_taken": _held(order, change)} if order.stock_taken is not None else {}),
-    }
+    others = [c for c in order.changes if c.state == "waiting" and c.id != change.id]
+    return _over(_put(order.changes, ended), now, _without(order.stock_taken, [change, *others]))
 
 
-def _held(order: Order, change: OrderChange) -> dict[str, int]:
-    """What the order holds of the things the shop counts, without what was not there: that never goes back to the
-    count (services/stock.py)."""
-    held = dict(order.stock_taken or {})
-    if change.item_id in held:
-        held[change.item_id] = max(0, held[change.item_id] - change.quantity)
-    return held
+def called_off_while_asking(order: Order, now: datetime, held: Mapping[str, int] | None) -> dict[str, Any]:
+    """The fields that change when the order ends for another reason while the customer is asked about something: nobody
+    has to answer any more. `held`: what the order holds of the things the shop counts."""
+    return _over(order.changes, now, _without(held, [c for c in order.changes if c.state == "waiting"]))
 
 
-def closed(changes: Iterable[OrderChange], now: datetime) -> list[OrderChange]:
-    """The order ends for another reason: nobody has to answer any more."""
-    return [
+def _over(changes: Iterable[OrderChange], now: datetime, held: dict[str, int] | None) -> dict[str, Any]:
+    changes = [
         c.model_copy(update={"state": "withdrawn", "answered_at": now}) if c.state == "waiting" else c
         for c in changes
     ]
+    return {
+        "changes": changes,
+        "change_due_at": next_step(changes),
+        **({} if held is None else {"stock_taken": held}),
+    }
+
+
+def _without(held: Mapping[str, int] | None, missing: Iterable[OrderChange]) -> dict[str, int] | None:
+    """What an order holds of the things the shop counts, without what was not there: that never goes back to the count
+    (services/stock.py)."""
+    if held is None:
+        return None
+    left = dict(held)
+    for change in missing:
+        if change.item_id in left:
+            left[change.item_id] = max(0, left[change.item_id] - change.quantity)
+    return left
 
 
 def _put(changes: Iterable[OrderChange], change: OrderChange) -> list[OrderChange]:

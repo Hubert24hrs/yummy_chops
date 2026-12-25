@@ -1019,8 +1019,14 @@ class PaymentService:
                 "Refund exceeds the refundable amount", details={"refundable_kobo": sum(left.values())}
             )
         theirs = next((p.id for p in shares if paid_with is not None and p.reference == paid_with), None)
-        if theirs is not None and not recorded and left[theirs] >= missing:
-            return {theirs: missing}
+        if (
+            theirs is not None and not recorded
+        ):  # their payment first; the others only for what it does not have
+            first = {theirs: min(missing, left.pop(theirs))}
+            missing -= first[theirs]
+            if not missing:
+                return first
+            return first | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
         return recorded | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
 
     async def _create_refund(
@@ -1183,6 +1189,19 @@ class PaymentService:
                 **more,
             },
         )
+
+    async def left_of(self, reference: str) -> int | None:
+        """What a payment still has: no refund of it was made or is on its way."""
+        async with self.db.session() as s:
+            payment = await s.scalar(select(PaymentRecord).where(PaymentRecord.reference == reference))
+            if payment is None:
+                return None
+            pending = await s.scalar(
+                select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
+                    RefundRecord.payment_id == payment.id, RefundRecord.status.in_(OPEN_REFUNDS)
+                )
+            )
+        return max(0, payment.amount_kobo - payment.refunded_kobo - int(pending or 0))
 
     async def taken(self, order: Order) -> Taken:
         """What the refunds of an order gave back already, or will. A payment that was made twice went back by itself, and

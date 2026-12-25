@@ -6,7 +6,7 @@ import html
 import json
 import logging
 import uuid
-from datetime import timedelta
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
@@ -153,37 +153,32 @@ async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 
 @internal.post("/jobs/sweep")
 async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    """Repairs work whose triggering event may have been lost (idempotent)."""
-    settled = 0
-    for order in await c.orders.unsettled_completed(timedelta(minutes=5)):
-        try:
-            if await c.payments.settle_completed_order(order):
-                settled += 1
-        except Exception:  # one order that cannot be settled must not stop the repairs of all the others
-            logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
-    purged = await c.idempotency.purge_expired()
-    repaired = await c.orders.repair_lost_events()
-    resumed = await c.payments.resume_refunds()
-    sent_on = await c.orders.send_on_overdue()
-    stopped = await c.orders.finish_what_stopped()
-    changes = await c.changes.repair()  # sold out, and nobody answered or nobody was paid back (ADR-0046)
-    offers = await c.dispatch.sweep()  # orders waiting for a rider whose next try got lost
-    watched = await c.watch.run()  # what is stuck, late or waiting for the team (ADR-0040)
-    late = await c.support.pass_on_late()  # tickets that wait longer than they should (ADR-0042)
-    notices = await c.notifier.send_forgotten()
-    return {
-        "settled": settled,
-        "idempotency_purged": purged,
-        "orders_sent_on": sent_on,
-        "refunds_resumed": resumed,
-        "jobs_offered": offers,
-        "notices_sent": notices,
-        **late,
-        **changes,
-        **stopped,
-        **watched,
-        **repaired,
+    """Repairs work whose triggering event may have been lost (idempotent). Each step stands alone: when one goes wrong
+    (a payment company that does not answer) it is on the log, and the others are done all the same."""
+    steps: dict[str, Callable[[], Awaitable[int | dict[str, int]]]] = {
+        "settled": c.orders.settle_overdue,
+        "idempotency_purged": c.idempotency.purge_expired,
+        "events_repaired": c.orders.repair_lost_events,
+        "refunds_resumed": c.payments.resume_refunds,
+        "orders_sent_on": c.orders.send_on_overdue,
+        "orders_finished": c.orders.finish_what_stopped,
+        "waybills": c.waybills.repair,
+        "changes": c.changes.repair,  # sold out, and nobody answered or nobody was paid back (ADR-0046)
+        "jobs_offered": c.dispatch.sweep,  # orders waiting for a rider whose next try got lost
+        "watch": c.watch.run,  # what is stuck, late or waiting for the team (ADR-0040)
+        "tickets": c.support.pass_on_late,  # those that wait longer than they should (ADR-0042)
+        "notices_sent": c.notifier.send_forgotten,
     }
+    done, failed = dict[str, int](), 0
+    for name, step in steps.items():
+        try:
+            found = await step()
+        except Exception:
+            logger.exception("sweep step failed", extra={"extra_fields": {"step": name}})
+            failed += 1
+            continue
+        done |= found if isinstance(found, dict) else {name: found}
+    return {**done, "steps_failed": failed}
 
 
 # ------------------------------------------------------------------------------------------------

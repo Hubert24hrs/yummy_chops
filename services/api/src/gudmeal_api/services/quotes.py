@@ -151,13 +151,14 @@ class QuoteService:
         and still have everything in it: nobody pays for what they cannot get."""
         now = datetime.now(UTC)
         shop = await self.repos.restaurants.get(order.restaurant_id)
-        later = order.scheduled_for
+        later, at = order.scheduled_for, now
         if later is not None and later < now + MIN_SCHEDULE_LEAD:
-            later = None  # its time is nearly here: like an order for now
+            # Its time is nearly here: like an order for now, from a shop that has to be open by then.
+            later, at = None, max(now, later)
         try:
             if shop is None:
                 raise RestaurantUnavailable("This restaurant is not available")
-            self._check_availability(shop, order.fulfillment, later, now)
+            self._check_availability(shop, order.fulfillment, later, at)
         except RestaurantUnavailable as exc:
             raise NoLongerAvailable(exc.message, details={"items": []}) from exc
         items = await self.repos.items.get_many([line.item_id for line in order.lines])

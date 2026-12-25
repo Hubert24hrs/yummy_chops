@@ -62,7 +62,7 @@ from .files import EXTENSIONS, FileStore, check_upload, read_upload
 from .infra import IdentityAdmin
 from .limits import OperationsLimits
 from .notices import Notifier
-from .orders import OrderService, short_code
+from .orders import OrderService, off, short_code
 from .payments import PaymentService
 
 logger = logging.getLogger(__name__)
@@ -681,19 +681,22 @@ class SupportService:
                 note = _note(at, "Yummy Chops", f"{why}. {_held_by(current)}".strip())
                 return {**_passed_on(current, at, why), "notes": [*current.notes, note]}
 
-            _, after = await self._change(ticket.id, write)
-            if after.escalated_at is None or after.escalated_at == ticket.escalated_at:
-                continue
-            passed_on += 1
-            log_event(logger, "support ticket late", logging.WARNING, ticket_id=ticket.id)
-            await self.audit.record(
-                actor_id="system",
-                actor_roles=["system"],
-                action="ticket.passed_on",
-                resource_type="support_ticket",
-                resource_id=ticket.id,
-                details={"reason": after.escalation_reason, "priority": after.priority},
-            )
+            try:
+                _, after = await self._change(ticket.id, write)
+                if after.escalated_at is None or after.escalated_at == ticket.escalated_at:
+                    continue
+                passed_on += 1
+                log_event(logger, "support ticket late", logging.WARNING, ticket_id=ticket.id)
+                await self.audit.record(
+                    actor_id="system",
+                    actor_roles=["system"],
+                    action="ticket.passed_on",
+                    resource_type="support_ticket",
+                    resource_id=ticket.id,
+                    details={"reason": after.escalation_reason, "priority": after.priority},
+                )
+            except Exception:  # one odd ticket must not keep the others waiting
+                logger.exception("ticket not passed on", extra={"extra_fields": {"ticket_id": ticket.id}})
         return {"tickets_passed_on": passed_on}
 
     async def on_order_disputed(self, payload: Mapping[str, Any]) -> None:
@@ -911,13 +914,15 @@ class SupportService:
             liability=data.refund_liability,
             lines=data.lines,
         )
+        reason = f"Support ticket {reference_of(ticket)}: {data.resolution or label(ticket)}"
         await self.orders.transition(
             order.id,
             OrderStatus.REFUND_PENDING,
             actor_type=ActorType.STAFF,
             actor_id=principal.uid,
-            reason=f"Support ticket {reference_of(ticket)}: {data.resolution or label(ticket)}",
-            metadata={**refund, "ticket_id": ticket.id},
+            reason=reason,
+            patch=lambda o: off("staff", reason) if o.completed_at is None else {},
+            metadata=lambda o: {**refund(o), "ticket_id": ticket.id},
         )
 
     async def _refunds(self, tickets: Sequence[SupportTicket]) -> dict[str, list[dict[str, Any]]]:

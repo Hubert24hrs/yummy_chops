@@ -115,6 +115,42 @@ async def test_who_may_move_orders(flow, client):
     assert await moves(client, order["id"], "support") == {}  # no buttons that do not work
 
 
+async def test_everybody_hears_that_the_team_called_it_off(flow, client, container):
+    """Whether from the order's page or from a support ticket: the customer, the kitchen and the rider."""
+    for way in ("order page", "ticket"):
+        order = await flow.paid_order()
+        await flow.accept(order["id"])
+        rider = await flow.take(order["id"])
+        before = len(container.notifier.sent)
+        if way == "order page":
+            r = await move(client, order["id"], "refund_pending")
+        else:
+            r = await client.post(
+                "/v1/support/tickets",
+                json={
+                    "order_id": order["id"],
+                    "category": "late_delivery",
+                    "description": "Too long, please stop",
+                },
+                headers=auth("customer"),
+            )
+            r = await client.patch(
+                f"/v1/admin/support/tickets/{r.json()['id']}",
+                json={"status": "resolved", "resolution": "Stopped it", "reason_code": "shop_cannot_fulfil"},
+                headers=auth("ops"),
+            )
+        assert r.status_code == 200, r.text
+        heard: dict[str, list[str]] = {}
+        for n in list(container.notifier.sent)[before:]:
+            heard.setdefault(n.recipient_uid, []).append(f"{n.title}: {n.body}")
+        customer = [text for text in heard["cust-1"] if text.startswith("Order cancelled")]
+        assert len(customer) == 1 and "We are checking your refund" in customer[0], heard["cust-1"]
+        assert any("cancelled" in text for text in heard[PRINCIPALS["owner"].uid]), heard
+        assert (await flow.get(order["id"]))["cancellation"]["text"]
+        r = await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", json={}, headers=auth(rider))
+        assert r.status_code == 409 and "called off" in r.json()["error"]["message"], r.text
+
+
 async def test_a_rider_who_does_not_fit_needs_a_second_yes(flow, client, container):
     order = await flow.paid_order()
     await flow.accept(order["id"])

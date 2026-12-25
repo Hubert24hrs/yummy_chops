@@ -1,14 +1,15 @@
 """Something is sold out after the order (domain/changes.py, `pricing.after_change`): what the order is and costs then, what
 goes back, and who still has to do something."""
 
+import random
 from datetime import timedelta
 
 import pytest
 from test_refund_rules import NOW, SHOP, VOUCHERS, book, line, order
 
 from gudmeal_api.domain.changes import (
+    called_off_while_asking,
     choices,
-    closed,
     decided,
     ends_the_order,
     find,
@@ -20,7 +21,7 @@ from gudmeal_api.domain.models import Fulfillment, Order, OrderChange, PricedLin
 from gudmeal_api.domain.money import apply_bps, naira
 from gudmeal_api.domain.order_rules import may_change_items, open_changes, shop_actions, staff_moves
 from gudmeal_api.domain.order_state import OrderStatus
-from gudmeal_api.domain.pricing import PricingConfig, after_change, compute_price
+from gudmeal_api.domain.pricing import PricingConfig, after_change, compute_price, split_bill
 from gudmeal_api.domain.refunds import paid_parts, parts_of, propose
 from gudmeal_api.errors import ValidationFailed
 from gudmeal_api.ledger.ledger import order_completed
@@ -120,6 +121,40 @@ class TestPrice:
         assert smaller.refund_parts["service"] == priced.breakdown.service_fee_kobo // 4
         assert smaller.refund_parts["vat"] == pytest.approx(smaller.refund_parts["service"] * 0.075, abs=1)
         assert smaller.refund_kobo > naira(2000)
+
+    def test_a_friend_never_gets_back_more_than_they_paid(self):
+        """Everybody pays their own share, and what one of them ordered is sold out: also with odd prices, and when nothing
+        else is shared (they collect it)."""
+        cfg, rnd = PricingConfig(), random.Random(7)
+        for _ in range(3000):
+            prices = {f"m{i}": rnd.randrange(300, 9000, 50) * 100 for i in range(rnd.choice([2, 3, 4]))}
+            lines = [line(who, price) for who, price in prices.items()]
+            paid = compute_price(
+                lines=lines,
+                restaurant=SHOP,
+                fulfillment=Fulfillment.PICKUP,
+                distance_km=None,
+                cfg=cfg,
+                now=NOW,
+            )
+            left = after_change(paid.breakdown, paid.settlement, lines[1:])
+            back = paid.breakdown.total_kobo - left.breakdown.total_kobo
+            theirs = split_bill(prices, paid.breakdown.total_kobo)["m0"]
+            assert theirs - 3 <= back <= theirs, prices
+
+    def test_parts_of_a_kobo_stay_with_the_order(self):
+        """After several changes they can add up: the payment has nothing left for them."""
+        o = cooking()
+        gone = change(o, 1)
+        whole = without(o, gone)
+        assert whole is not None
+        capped = without(o, gone, most=whole.refund_kobo - 2)
+        assert capped is not None and capped.refund_kobo == whole.refund_kobo - 2
+        assert sum(capped.refund_parts.values()) == capped.refund_kobo
+        b = capped.breakdown
+        assert b.total_kobo == whole.breakdown.total_kobo + 2
+        assert b.service_fee_kobo == whole.breakdown.service_fee_kobo + 2
+        assert without(o, gone, most=0) == whole  # more than that is not a matter of rounding
 
     def test_two_steps_give_back_as_much_as_one(self):
         o = cooking("food, ours")
@@ -227,9 +262,18 @@ class TestDecision:
         assert next_step([waiting, paid_back]) == SOON
         assert owes(owed) and not owes(paid_back) and not owes(waiting)
         assert next_step([waiting, owed]) == NOW  # its refund first
-        assert [c.state for c in closed([waiting, owed], NOW)] == ["withdrawn", "removed"]
-        assert next_step(closed([waiting], NOW)) is None
         assert find(after(o, {"changes": [waiting]}), "c0") == waiting
+
+    def test_the_order_ends_while_they_are_asked(self):
+        """Nobody has to answer any more, what is owed still is, and what was not there does not go back to the count."""
+        o = cooking()
+        waiting, owed = change(o, 0, 1), change(o, 1, state="removed", answered_at=NOW, refund_kobo=100)
+        o = after(o, {"changes": [waiting, owed]})
+        fields = called_off_while_asking(o, NOW, {waiting.item_id: 2, "Pepper": 1})
+        assert [c.state for c in fields["changes"]] == ["withdrawn", "removed"]
+        assert fields["change_due_at"] == NOW
+        assert fields["stock_taken"] == {waiting.item_id: 1, "Pepper": 1}
+        assert "stock_taken" not in called_off_while_asking(o, NOW, None)
 
     def test_what_is_refunded_later_is_what_the_order_costs_now(self):
         """Called off after something came off it: the customer gets all of the smaller order back, on top of the first."""

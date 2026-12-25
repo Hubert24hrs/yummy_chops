@@ -1168,8 +1168,10 @@ class DispatchService:
                 continue
             # Between planned steps this is an extra look: it must not add steps or count as a round.
             stopped = utcnow() - (order.dispatch_due_at or order.updated_at) > LOST_AFTER
-            if await self.start(order.id, count_round=stopped):
-                offers += 1
+            try:
+                offers += bool(await self.start(order.id, count_round=stopped))
+            except Exception:  # one odd order must not keep the others waiting
+                logger.exception("no rider looked for", extra={"extra_fields": {"order_id": order.id}})
         return offers
 
     async def shop_phone(self, restaurant_id: str) -> str | None:

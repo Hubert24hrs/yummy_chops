@@ -87,6 +87,10 @@ class _NothingLeft(Exception):
     """Without it there is no order any more."""
 
 
+class _SeenBefore(Exception):
+    """The same report came twice at the same moment, and the other one was faster."""
+
+
 class OrderChanges:
     def __init__(
         self,
@@ -141,18 +145,23 @@ class OrderChanges:
         by: dict[str, Any] = {"actor_type": actor, "actor_id": actor_id}
 
         def still(o: Order) -> None:
+            if find(o, change.id):
+                raise _SeenBefore
             _missing(o, data)
 
-        if order.if_unavailable == "cancel":
-            order = await self._call_off(order, change, by="rule", check=still, **by)
-        elif order.if_unavailable == "remove":
-            change = change.model_copy(update={"answer_by": None})
-            try:
-                order = await self._settle(order, change, "remove", by="rule", check=still, **by)
-            except _NothingLeft:
+        try:
+            if order.if_unavailable == "cancel":
                 order = await self._call_off(order, change, by="rule", check=still, **by)
-        else:
-            order = await self._ask(order, change, minutes, check=still, **by)
+            elif order.if_unavailable == "remove":
+                change = change.model_copy(update={"answer_by": None})
+                try:
+                    order = await self._settle(order, change, "remove", by="rule", check=still, **by)
+                except _NothingLeft:
+                    order = await self._call_off(order, change, by="rule", check=still, **by)
+            else:
+                order = await self._ask(order, change, minutes, check=still, **by)
+        except _SeenBefore:
+            return await self.orders.get(order_id)
         if data.sold_out:
             await self._off_the_menu(line.item_id)
         if actor == A.STAFF:
@@ -205,6 +214,15 @@ class OrderChanges:
         if item.id == line.item_id and data.sold_out:
             raise ValidationFailed(
                 f"You offer {item.name} instead, so it can't be sold out", details={"field": "sold_out"}
+            )
+        # The same dish with another choice: the order has these already, also when they were the last ones.
+        has = _held_by(order, item.id, data.quantity) if item.id == line.item_id else 0
+        if item.stock_left is not None and has:
+            item = item.model_copy(
+                update={
+                    "stock_left": item.stock_left + has,
+                    "is_available": item.is_available or item.stock_left == 0,
+                }
             )
         groups = await self.repos.option_groups.get_many(item.option_group_ids)
         wanted = CartLine(
@@ -355,6 +373,8 @@ class OrderChanges:
     ) -> Order:
         """The order goes on without it, or with what the shop offered. `check`: it was not in the order's list before."""
         now = utcnow()
+        paid_with = await self._paid_with(order, change)
+        most = await self.payments.left_of(paid_with) if paid_with else None
 
         async def fn(tx: Transaction) -> Order:
             data = await tx.get(self.repos.orders.path(order.id))
@@ -364,10 +384,10 @@ class OrderChanges:
             if check:
                 check(o)
             known = change if check else _waiting(o, change.id)
-            left = without(o, known, replaced=answer == "accept")
+            left = without(o, known, replaced=answer == "accept", most=most)
             if left is None:
                 raise _NothingLeft
-            taken = await self._take(tx, known.replacement) if answer == "accept" else None
+            taken = await self._take(tx, o, known) if answer == "accept" else None
             updates = decided(o, known, left, replaced=answer == "accept", by=by, now=now, taken=taken)
             offer = known.replacement if answer == "accept" else None
             event = OrderEvent.note(
@@ -392,22 +412,27 @@ class OrderChanges:
             await self.emitter.emit("order.item_changed", {"order_id": order.id, "change_id": done.id})
         return order
 
-    async def _take(self, tx: Transaction, offer: PricedLine | None) -> dict[str, int] | None:
-        """What comes instead leaves the shop's count, when the shop counts it."""
+    async def _take(self, tx: Transaction, order: Order, change: OrderChange) -> dict[str, int] | None:
+        """What comes instead leaves the shop's count, when the shop counts it. The same dish with another choice does not:
+        the order has it already. Returns what the order holds of it now."""
+        offer = change.replacement
         doc = await tx.get(self.repos.items.path(offer.item_id)) if offer else None
         item = self.repos.items.parse(doc) if doc else None
         if offer is None or item is None or item.stock_left is None:
             return None
-        if item.stock_left < offer.quantity:
+        has = _held_by(order, offer.item_id, change.quantity) if offer.item_id == change.item_id else 0
+        more = max(0, offer.quantity - has)
+        if item.stock_left < more:
             raise ItemUnavailable(
                 f"{offer.name} is sold out now too. Please choose something else",
                 details={"item_id": offer.item_id},
             )
-        left = item.stock_left - offer.quantity
-        tx.update(
-            self.repos.items.path(offer.item_id),
-            {"stock_left": left, **({} if left else availability(False))},
-        )
+        if more:
+            left = item.stock_left - more
+            tx.update(
+                self.repos.items.path(offer.item_id),
+                {"stock_left": left, **({} if left else availability(False))},
+            )
         return {offer.item_id: offer.quantity}
 
     async def _call_off(
@@ -600,6 +625,11 @@ def _missing(order: Order, data: SoldOutInput) -> PricedLine:
     if len(order.changes) >= MOST_CHANGES:
         raise Conflict("Too much has changed in this order. Please contact support")
     return line
+
+
+def _held_by(order: Order, item_id: str, quantity: int) -> int:
+    """How many of these the order took from the shop's count."""
+    return min(quantity, (order.stock_taken or {}).get(item_id, 0))
 
 
 def _known(order: Order, change_id: str) -> OrderChange:

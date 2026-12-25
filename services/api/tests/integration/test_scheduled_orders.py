@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from conftest import auth
+from conftest import auth, idem
 from gudmeal_api.domain.hours import LAGOS, OpeningHours
 from gudmeal_api.services import orders as orders_mod
 
@@ -79,6 +79,20 @@ async def test_a_scheduled_order_that_needs_starting_now_goes_straight_to_the_sh
     assert order["status"] == "submitted_to_restaurant"
     assert not queued(container, orders_mod.TASK_SCHEDULED_RELEASE, order["id"])
     assert len(told_the_shop(container, order["id"])) == 1
+
+
+async def test_it_can_be_paid_just_before_the_shop_opens(flow, client, container):
+    """Wanted soon after opening time, and paid less than half an hour before: the shop is open by then."""
+    now = datetime.now(UTC)
+    opens, closes = (now + timedelta(minutes=m) for m in (20, 240))
+    await shop_hours(container, *(at.astimezone(LAGOS).strftime("%H:%M") for at in (opens, closes)))
+    for wanted, status in ((now + timedelta(minutes=28), 200), (now + timedelta(minutes=12), 409)):
+        order_id = (await flow.order(scheduled_for=now + timedelta(minutes=35)))["id"]
+        await container.repos.orders.update(order_id, {"scheduled_for": wanted})
+        r = await client.post(
+            f"/v1/orders/{order_id}/checkout", json={}, headers={**auth("customer"), **idem()}
+        )
+        assert r.status_code == status, r.text
 
 
 async def test_a_waiting_order_can_be_cancelled_for_a_full_refund(flow, client, container):

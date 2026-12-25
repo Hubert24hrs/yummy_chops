@@ -9,16 +9,17 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from sqlalchemy import update
-from test_group_orders import card, paid_up, pay, place, three_friends
+from test_group_orders import add, card, create, join, paid_up, pay, place, three_friends
 from test_money_fixes import FakePaystack, paid_by_paystack, paystack_event, refund_event, refunds
 from test_refund_journeys import SHOP_ACCOUNT, books, decide, mine, sent_to
+from test_stock import count
 
 from conftest import PRINCIPALS, auth, idem, join_plus, who_is
 from gudmeal_api.domain.models import CustomerProfile
 from gudmeal_api.domain.order_state import ActorType, OrderStatus
 from gudmeal_api.errors import InvalidTransition
 from gudmeal_api.ledger.tables import PaymentRecord
-from gudmeal_api.services.changes import TASK_CHANGE_ANSWER
+from gudmeal_api.services.changes import TASK_CHANGE_ANSWER, SoldOutInput
 
 SHOP = "r-jollof-junction"
 JOLLOF, CHAPMAN, MALT, DODO = "jj-party-jollof", f"{SHOP}-drink-0", f"{SHOP}-drink-3", "jj-dodo"
@@ -577,7 +578,65 @@ async def test_pressed_twice_it_is_reported_once(flow, client):
     assert flow.told("customer").count("Chapman is sold out") == 1
 
 
+async def test_the_same_report_twice_at_the_same_moment(flow, client, container, monkeypatch):
+    """The phone sends it again, and two servers are at it: one Chapman is gone, not two."""
+    order_id = await cooking(flow)
+    await container.repos.orders.update(order_id, {"if_unavailable": "remove"})
+    paid = (await flow.doc(order_id)).breakdown.total_kobo
+    report = SoldOutInput(id="press-0001", line=1, item_id=CHAPMAN, quantity=1)
+    real = container.limits.get
+
+    async def slow():  # while the first one still reads the limits, the second one is handled completely
+        monkeypatch.setattr(container.limits, "get", real)
+        await container.changes.report(PRINCIPALS["kitchen"], order_id, report)
+        return await real()
+
+    monkeypatch.setattr(container.limits, "get", slow)
+    now = await container.changes.report(PRINCIPALS["kitchen"], order_id, report)
+    assert [(line.item_id, line.quantity) for line in now.lines] == [(JOLLOF, 2), (CHAPMAN, 1)]
+    assert [r.amount_kobo for r in await refunds(container, order_id)] == [paid - now.breakdown.total_kobo]
+    await finish(flow, client, order_id)
+    await even(client)
+
+
 # ------------------------------------------------------------------------------------------------ what the shop counts
+@pytest.mark.parametrize("how", ["the shop", "our team", "the customer"])
+async def test_what_is_not_there_never_comes_back(flow, client, container, how):
+    """The order ends while the customer is still asked: the shop has none, so the menu must not offer it again."""
+    await count(client, 2, CHAPMAN)
+    await flow.limits(cancellations={"free_minutes_after_accept": 10})
+    order_id = await cooking(flow)  # with the last two
+    await reported(client, order_id, quantity=1, sold_out=True)
+    if how == "the shop":
+        path, body, who = (
+            f"partner/restaurants/{SHOP}/orders/{order_id}/reject",
+            {"reason": "No gas"},
+            "kitchen",
+        )
+    elif how == "our team":
+        path, who = f"admin/orders/{order_id}/transition", "ops"
+        body = {"to": "refund_pending", "reason": "The shop called: no power"}
+    else:
+        path, body, who = f"orders/{order_id}/cancel", {}, "customer"
+    r = await client.post(f"/v1/{path}", json=body, headers=auth(who))
+    assert r.status_code == 200, r.text
+    item = await container.repos.items.get(CHAPMAN)
+    assert item.stock_left == 1  # the other one was there
+
+
+@pytest.mark.parametrize("counted", [5, 2])
+async def test_another_choice_of_the_same_dish(flow, client, container, counted):
+    """No chicken left, but turkey: the order has its two plates already, also when they were the last ones."""
+    await count(client, counted, JOLLOF)
+    order_id = await cooking(flow)
+    before = (await container.repos.items.get(JOLLOF)).stock_left
+    turkey = {"item_id": JOLLOF, "selections": [{"group_id": f"{SHOP}-protein", "choice_ids": ["turkey"]}]}
+    question = await reported(client, order_id, line=0, item=JOLLOF, replacement=turkey, same_price=True)
+    await answered(client, order_id, question["id"], "accept")
+    assert (await container.repos.items.get(JOLLOF)).stock_left == before == counted - 2
+    assert (await flow.doc(order_id)).stock_taken == {JOLLOF: 2}
+
+
 async def test_the_count_follows(flow, client, container):
     """What was not there never goes back to the count, and what comes instead leaves it."""
     await container.repos.items.update(CHAPMAN, {"stock_left": 5})
@@ -754,6 +813,29 @@ async def test_it_is_called_off_while_they_choose(flow, client, container):
     await even(client)
 
 
+async def test_our_team_calls_it_off_while_they_answer(flow, client, container, monkeypatch):
+    """The same moment, two servers: what goes back is worked out for the order as it is then, not as it was read."""
+    order_id = await cooking(flow)
+    question = await reported(client, order_id)
+    real = container.payments.taken
+
+    async def taken(order):
+        found = await real(order)
+        if (await flow.doc(order_id)).changes[0].state == "waiting":
+            await answered(client, order_id, question["id"], "remove")
+        return found
+
+    monkeypatch.setattr(container.payments, "taken", taken)
+    r = await client.post(
+        f"/v1/admin/orders/{order_id}/transition",
+        json={"to": "refund_pending", "reason": "The shop called: no power"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    amounts = [r.amount_kobo for r in await refunds(container, order_id)]
+    assert sorted(amounts) == [FOR_BOTH, TOTAL - FOR_BOTH]
+
+
 @pytest.mark.parametrize("voucher", ["JOLLOF20", "YUMMYLUNCH", "FREEDELIVERY", "WELCOME500"])
 async def test_a_discount_shrinks_with_the_food(flow, client, container, voucher):
     order_id = await cooking(flow, voucher=voucher)
@@ -828,6 +910,27 @@ async def test_everybody_paid_their_own_share(flow, client, container):
     rewards = (await client.get("/v1/rewards", headers=auth("customer2"))).json()
     [earned] = [entry for entry in rewards["history"] if entry["order_id"] == order_id]
     assert earned["points"] == (before[theirs]["amount_kobo"] - back) // 10_000  # for what they really spent
+
+
+async def test_the_host_is_not_promised_a_friends_money(flow, client, container):
+    g = await create(client)
+    await join(client, g["code"], "customer2")
+    meal = {"item_id": "jj-ofada", "quantity": 1}
+    await add(client, g["id"], "customer", meal)
+    await add(client, g["id"], "customer2", {"item_id": CHAPMAN, "quantity": 2})
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer2", "customer"):
+        await card(client, await pay(client, g["id"], who))
+    await flow.accept(order_id)
+    at = next(i for i, x in enumerate((await flow.doc(order_id)).lines) if x.member_uid == "cust-2")
+    question = await reported(client, order_id, line=at)
+    asked = [n.body for n in container.notifier.sent if n.recipient_uid == "cust-1"][-1]
+    assert "whoever paid for it gets" in asked
+    now = await answered(client, order_id, question["id"], "remove")
+    assert "goes back to whoever paid for it" in now["changes"][0]["text"]
+    r = await client.get(f"/v1/orders/{order_id}/events", headers=auth("customer"))
+    told = [e["text"] for e in r.json()]
+    assert any("goes back to whoever paid for it" in text for text in told), told
 
 
 async def test_a_group_order_that_is_called_off_later(flow, client, container):

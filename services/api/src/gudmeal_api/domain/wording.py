@@ -10,7 +10,7 @@ from .changes import SOLD_OUT, choices
 from .hours import LAGOS
 from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical
 from .money import format_naira
-from .order_rules import AT_THE_SHOP, WAITING, needs_ready, open_changes
+from .order_rules import AT_THE_SHOP, WAITING, free_window, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
 from .refunds import SMALLER_ORDER
 
@@ -218,7 +218,8 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
         at = data.get("arrives_at")
         return f"It takes longer. New time: about {clock(datetime.fromisoformat(at))}" if at else None
     if note in ("sold_out", "sold_out_removed", "sold_out_replaced", "sold_out_found"):
-        return _change_text(note, data, shop)
+        change = next((c for c in order.changes if c.id == data.get("change_id")), None)
+        return _change_text(note, data, shop, theirs=change is not None and paid_by_a_friend(order, change))
     return {
         "looking_for_rider_told": "We are still looking for a rider",
         "cancel_offered": "No rider yet. You may cancel and get all your money back",
@@ -228,7 +229,7 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
     }.get(note)
 
 
-def _change_text(note: str, data: dict[str, Any], shop: str) -> str:
+def _change_text(note: str, data: dict[str, Any], shop: str, *, theirs: bool = False) -> str:
     gone, instead = data.get("gone"), data.get("instead")
     if note == "sold_out":
         return f"{gone} is sold out" + (f". {shop} offers {instead} instead" if instead else "")
@@ -237,7 +238,7 @@ def _change_text(note: str, data: dict[str, Any], shop: str) -> str:
     if note == "sold_out_found":
         return f"{shop} has {gone} after all"
     money = format_naira(int(data.get("refund_kobo") or 0))
-    return f"{gone} was sold out and is off the order. {money} goes back to you"
+    return f"{gone} was sold out and is off the order. {money} goes back to {'whoever paid for it' if theirs else 'you'}"
 
 
 def event_text(event: OrderEvent, order: Order) -> str | None:
@@ -352,13 +353,19 @@ def news_for_customer(order: Order, event: OrderEvent, now: datetime | None = No
     if status == S.PAID and order.release_at is not None and order.release_at > now:
         return "Payment received", f"We send your order to {shop} {at_time(order.release_at, now)}"
     if status == S.REFUND_PENDING:
-        if event.metadata.get("refund_auto_approve") is False:
-            # Staff asked for it, and finance may still say no: no promise yet.
-            return "Refund requested", f"We are checking a refund for your {booking or f'order from {shop}'}"
+        # Somebody of the team asked for it, and finance may still say no: no promise yet.
+        checking = event.metadata.get("refund_auto_approve") is False
         if order.cancelled_at == event.at and cancelled_by(order) in ("shop", "system", "team"):
             why = cancellation(order, "customer")
             assert why is not None
-            return ("Booking cancelled" if booking else "Order cancelled"), f"{why['text']} {MONEY_BACK}"
+            money = (
+                "We are checking your refund and tell you as soon as it is decided."
+                if checking
+                else MONEY_BACK
+            )
+            return ("Booking cancelled" if booking else "Order cancelled"), f"{why['text']} {money}"
+        if checking:
+            return "Refund requested", f"We are checking a refund for your {booking or f'order from {shop}'}"
     if status in (S.PREPARING, S.READY_FOR_PICKUP) and event.from_status == S.RIDER_ASSIGNED:
         return finding_another_rider(order)
     template = NOTIFY_BY_VERTICAL.get(order.vertical, {}).get(status) or CUSTOMER_NOTIFY.get(status)
@@ -447,6 +454,11 @@ def gone(change: OrderChange) -> str:
     return some(change.quantity, change.name)
 
 
+def paid_by_a_friend(order: Order, change: OrderChange) -> bool:
+    """In a group where everybody pays their own share it is a friend's: the money goes back to whoever paid for it."""
+    return order.paid_by_shares and change.member_uid not in (None, order.customer_id)
+
+
 def _instead(offer: PricedLine) -> str:
     return some(offer.quantity, offer.name)
 
@@ -455,7 +467,8 @@ def change_text(order: Order, change: OrderChange, audience: Literal["customer",
     """What became of it so far, for the page of the order."""
     shop, thing, offer = order.restaurant_name, gone(change), change.replacement
     ours = audience == "customer"
-    back = f" {format_naira(change.refund_kobo)} goes back to you." if ours and change.refund_kobo else ""
+    whom = "whoever paid for it" if paid_by_a_friend(order, change) else "you"
+    back = f" {format_naira(change.refund_kobo)} goes back to {whom}." if ours and change.refund_kobo else ""
     match change.state:
         case "waiting" if ours:
             offers = f" They offer {_instead(offer)} instead." if offer else ""
@@ -488,11 +501,14 @@ def please_choose(order: Order, change: OrderChange) -> Words:
     until, offer = clock(change.answer_by), change.replacement
     offers = f"{order.restaurant_name} offers {_instead(offer)} instead. " if offer else ""
     without = next((c for c in choices(order, change) if c["answer"] == "remove"), None)
-    then = (
-        f"we take it off your order and pay you back {format_naira(without['refund_kobo'])}"
-        if without
-        else "we cancel your order, and you get all your money back"
-    )
+    if without is None:
+        whose = "everybody gets their" if order.paid_by_shares else "you get all your"
+        then = f"we cancel your order, and {whose} money back"
+    elif paid_by_a_friend(order, change):
+        money = format_naira(without["refund_kobo"])
+        then = f"we take it off the order, and whoever paid for it gets {money} back"
+    else:
+        then = f"we take it off your order and pay you back {format_naira(without['refund_kobo'])}"
     return (
         f"{change.name} is sold out",
         f"{offers}Please choose what we do by {until}. If we don't hear from you, {then}",
@@ -571,7 +587,7 @@ def cancel_note(order: Order, now: datetime) -> str | None:
         return MONEY_BACK
     if asked := open_changes(order):
         return f"You can still cancel it when you answer about {asked[0].name}."
-    if order.cancel_until is not None and now < order.cancel_until:
+    if order.cancel_until is not None and free_window(order, now):
         return f"Free until {clock(order.cancel_until)}."
     return f"The {word} has started on it. Write to us if something is wrong."
 

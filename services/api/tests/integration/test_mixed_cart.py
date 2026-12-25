@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from sqlalchemy import select
 
 from conftest import auth, idem
@@ -76,6 +78,38 @@ async def test_one_card_payment_pays_an_order_per_shop(flow, client, container):
     assert done["status"] == "completed"
     assert (await flow.get(pills["id"]))["status"] == "submitted_to_restaurant"
     await balances(client)
+
+
+async def test_one_code_at_the_door_for_the_whole_cart(flow, client, container, monkeypatch):
+    """The payment is told for each order at the same time, to two servers."""
+    ids = [o["id"] for o in await two_orders(flow)]
+    reference = (await pay_all(client, ids)).json()["reference"]
+    bus, told = container.emitter.bus, []
+    publish = bus.publish
+
+    async def later(topic, payload):
+        if topic == "payment.succeeded":
+            told.append(payload)
+        else:
+            await publish(topic, payload)
+
+    monkeypatch.setattr(bus, "publish", later)
+    await client.post(f"/v1/dev/sandbox-checkout/{reference}/complete?outcome=success")
+    assert {p["order_id"] for p in told} == set(ids)
+    store = container.repos.store
+    for name in ("get", "set", "query", "run_transaction"):
+
+        def slow(step):
+            async def over_the_network(*args, **kwargs):
+                await asyncio.sleep(0)  # the other server works meanwhile
+                return await step(*args, **kwargs)
+
+            return over_the_network
+
+        monkeypatch.setattr(store, name, slow(getattr(store, name)))
+    await asyncio.gather(*(container.handlers.dispatch("payment.succeeded", p) for p in told))
+    codes = [await flow.codes(order_id) for order_id in ids]
+    assert codes[0]["delivery_code"] == codes[1]["delivery_code"]
 
 
 async def test_one_order_of_the_cart_is_refunded_on_its_own(flow, client, container):

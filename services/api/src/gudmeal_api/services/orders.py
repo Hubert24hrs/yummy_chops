@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from ..domain.changes import closed, next_step
+from ..domain.changes import called_off_while_asking
 from ..domain.geo import haversine_km
 from ..domain.hours import availability, scheduled_start
 from ..domain.models import (
@@ -27,13 +27,13 @@ from ..domain.models import (
     PaymentSummary,
     Vertical,
     Voucher,
-    WaybillStage,
 )
 from ..domain.money import format_naira
 from ..domain.notices import Notice, Way
 from ..domain.order_rules import (
     AT_THE_SHOP,
     MOVING,
+    WITH_THE_SENDER,
     customer_may_cancel,
     dispute_deadline,
     may_edit_instructions,
@@ -112,6 +112,8 @@ PARCEL_MERCHANT_ID = "gm-send"  # pseudo-merchant id for courier jobs (no partne
 SAME_DOOR_KM = 0.1
 MAX_ORDERS_PER_CHECKOUT = 10  # a mixed cart: one order per shop, paid at once (ADR-0030)
 REPAIR_WINDOW = timedelta(days=3)  # how far back the sweep looks for money paid on cancelled orders
+#: The payment company is asked about an unpaid order this long; then it ends without an answer.
+ASK_ABOUT_PAYMENT_FOR = timedelta(days=1)
 #: A rider's tap that could not be sent at once counts from when it was made, but not from longer ago than this.
 TAPS_COUNT_FOR = timedelta(minutes=30)
 
@@ -189,8 +191,8 @@ class OrderService:
         if updates.get("cancelled_at") is not None:
             updates["cancelled_at"] = now  # exactly this step: that is how the texts know what called it off
         if to in (S.REFUND_PENDING, S.CANCELLED) and "changes" not in updates and open_changes(order):
-            changes = closed(order.changes, now)  # it is over: nobody has to answer any more
-            updates |= {"changes": changes, "change_due_at": next_step(changes)}
+            # It is over: nobody has to answer any more.
+            updates |= called_off_while_asking(order, now, updates.get("stock_taken", order.stock_taken))
         _money_guard(order, to)
         _flow_guard(order, to, actor_type)
         _change_guard(order, to, actor_type)
@@ -676,27 +678,34 @@ class OrderService:
         found = await self.repos.orders.find(where=[("trip_id", "==", order.trip_id)], limit=20)
         return sorted(found, key=lambda o: (o.created_at, o.id)) or [order]
 
-    async def _issue_codes(self, order: Order) -> None:
-        # A trip's orders reach the customer together: one delivery code for all of them (ADR-0031).
-        delivery_code = None
-        if order.trip_id:
-            for sibling in await self.trip_orders(order):
-                if sibling.id != order.id:
-                    doc = await self.repos.store.get(self.repos.codes_path(sibling.id))
-                    if doc and doc.get("delivery_code"):
-                        delivery_code = doc["delivery_code"]
-                        break
-        await self.repos.store.set(
-            self.repos.codes_path(order.id),
-            {
-                "order_id": order.id,
-                "customer_id": order.customer_id,
-                "delivery_code": delivery_code or new_code(),
-                "pickup_code": new_code(),
-                "attempts": 0,
-                "locked": False,
-            },
-        )
+    async def issue_codes(self, order: Order) -> None:
+        """The codes that a paid order is handed over with. They are made once, by whoever comes first: its payment, its
+        way to the shop, or the sweep when the server stopped in between."""
+        path = self.repos.codes_path(order.id)
+        # A trip's orders reach the customer together: one delivery code for all of them (ADR-0031). Two servers can be
+        # at it at the same moment, so the others are read where the code is written.
+        together = [o.id for o in await self.trip_orders(order) if o.id != order.id]
+
+        async def fn(tx: Transaction) -> None:
+            if await tx.get(path) is not None:
+                return
+            shared = None
+            for order_id in together:
+                doc = await tx.get(self.repos.codes_path(order_id))
+                shared = shared or (doc or {}).get("delivery_code")
+            tx.create(
+                path,
+                {
+                    "order_id": order.id,
+                    "customer_id": order.customer_id,
+                    "delivery_code": shared or new_code(),
+                    "pickup_code": new_code(),
+                    "attempts": 0,
+                    "locked": False,
+                },
+            )
+
+        await self.repos.store.run_transaction(fn)
 
     async def _notify_merchant(self, order: Order) -> None:
         """New order for the merchant, and the timer that refunds it if nobody confirms it."""
@@ -725,6 +734,10 @@ class OrderService:
             raise NotFound("Order not found")
         if order.is_leg:
             raise InvalidTransition("This is part of a waybill; cancel the waybill instead")
+        if called_off(order):
+            if cancelled_by(order) == "customer":
+                return order  # the answer to their first tap was lost
+            raise InvalidTransition("This order was cancelled already")
         reason = (reason or "Cancelled by customer").strip()[:300]
         if order.is_waybill and order.status == S.PAID:
             return await self._cancel_waybill(principal, order, reason)
@@ -787,51 +800,63 @@ class OrderService:
         amount_kobo: int | None = None,
         liability: Liability | None = None,
         lines: Sequence[RefundLine] = (),
-    ) -> dict[str, Any]:
+    ) -> Callable[[Order], dict[str, Any]]:
         """A refund that somebody of the team asks for; finance has to agree to it, whatever the rules say. Without an
-        amount it is what the rules give for this reason."""
+        amount it is what the rules give for this reason. What comes back works it out for the order as it is at the moment
+        of the step (the customer can take something off it just then), and was tried on `order`: what does not fit is
+        said at once."""
         rules, taken = await self._refund_rules(order)
-        left = sum(left_of(order, taken).values())
-        ended = order.completed_at is not None
-        if reason_code is not None and reason_code not in (AFTERWARDS if ended else WHILE_OPEN):
-            raise ValidationFailed(
-                "Choose a reason that fits an order the customer has received"
-                if ended
-                else "Choose a reason that fits an order that is not finished yet",
-                details={"field": "reason_code"},
-            )
-        code = reason_code or why_it_ends(order)
-        if not ended:
-            if amount_kobo not in (None, left):
+
+        def facts(o: Order) -> dict[str, Any]:
+            left = sum(left_of(o, taken).values())
+            ended = o.completed_at is not None
+            if ended and o.version != order.version:  # with another refund `taken` would not be true any more
+                raise Conflict("This order has just changed. Please look at it again")
+            if reason_code is not None and reason_code not in (AFTERWARDS if ended else WHILE_OPEN):
                 raise ValidationFailed(
-                    "An order that is not completed yet is refunded in full: leave the amount empty",
-                    details={"total_kobo": left, "refundable_kobo": left},
+                    "Choose a reason that fits an order the customer has received"
+                    if ended
+                    else "Choose a reason that fits an order that is not finished yet",
+                    details={"field": "reason_code"},
                 )
-            plan = propose(order, code, rules, taken=taken)
-        elif amount_kobo is None and reason_code is not None:
-            plan = propose(order, code, rules, taken=taken, lines=lines)
-            if left and not plan.amount_kobo:
-                raise ValidationFailed(
-                    "The refund rules give nothing back for this reason. Enter an amount",
-                    details={"field": "refund_amount_kobo", "refundable_kobo": left},
-                )
-        else:
-            plan = by_hand(order, code, amount_kobo or left, rules, taken=taken, lines=lines)
-        if ended and not plan.amount_kobo:
-            raise ValidationFailed("This order was refunded already", details={"refundable_kobo": 0})
-        if liability is not None:
-            plan = plan.model_copy(update={"liability": bearer(order, liability)})
-        return refund_meta(plan, stage_of(order), asked_by=principal.name or "")
+            code = reason_code or why_it_ends(o)
+            if not ended:
+                if amount_kobo not in (None, left):
+                    raise ValidationFailed(
+                        "An order that is not completed yet is refunded in full: leave the amount empty",
+                        details={"total_kobo": left, "refundable_kobo": left},
+                    )
+                plan = propose(o, code, rules, taken=taken)
+            elif amount_kobo is None and reason_code is not None:
+                plan = propose(o, code, rules, taken=taken, lines=lines)
+                if left and not plan.amount_kobo:
+                    raise ValidationFailed(
+                        "The refund rules give nothing back for this reason. Enter an amount",
+                        details={"field": "refund_amount_kobo", "refundable_kobo": left},
+                    )
+            else:
+                plan = by_hand(o, code, amount_kobo or left, rules, taken=taken, lines=lines)
+            if ended and not plan.amount_kobo:
+                raise ValidationFailed("This order was refunded already", details={"refundable_kobo": 0})
+            if liability is not None:
+                plan = plan.model_copy(update={"liability": bearer(o, liability)})
+            return refund_meta(plan, stage_of(o), asked_by=principal.name or "")
+
+        facts(order)
+        return facts
 
     async def _cancel_waybill(self, principal: Principal, order: Order, reason: str) -> Order:
         """Full refund until the package is with a rider or at the hub; after that, support decides."""
         w = order.waybill
         assert w is not None
         leg = await self.repos.orders.get(w.first_mile_order_id) if w.first_mile_order_id else None
-        early = w.stage in (None, WaybillStage.AWAITING_DROPOFF, WaybillStage.PICKUP_SCHEDULED)
-        if not early or (leg is not None and leg.status not in (S.DRAFT, S.READY_FOR_PICKUP, S.CANCELLED)):
+        if w.stage not in WITH_THE_SENDER or (
+            leg is not None and leg.status not in (S.DRAFT, S.READY_FOR_PICKUP, S.CANCELLED)
+        ):
             raise InvalidTransition(
-                "Your package is already with a rider or at the hub; please contact support to cancel"
+                "A rider is on the way to collect your package; please contact support to cancel"
+                if leg is not None and leg.status == S.RIDER_ASSIGNED
+                else "Your package is already with a rider or at the hub; please contact support to cancel"
             )
         return await self.transition(
             order.id,
@@ -957,7 +982,8 @@ class OrderService:
                 patch=lambda o: {**payment_patch, **_after_payment(o, utcnow())},
                 metadata={"reference": payload.get("reference")},
             )
-            await self._issue_codes(order)
+        if order.status == S.PAID:
+            await self.issue_codes(order)
         if order.status == S.PAID and order.is_parcel:
             await self._schedule_parcel_release(order)
             return
@@ -981,6 +1007,7 @@ class OrderService:
         await self._send_to_shop(order)
 
     async def _send_to_shop(self, order: Order) -> None:
+        await self.issue_codes(order)  # a server that stopped right after the payment did not make them
         now = utcnow()
         answer = timedelta(seconds=(await self.limits.get()).shops.accept_seconds or 0)
         order = await self.transition(
@@ -1009,13 +1036,7 @@ class OrderService:
                 due = order.scheduled_for - PARCEL_DISPATCH_LEAD
             if order.updated_at > cutoff or (due is not None and due > cutoff):
                 continue
-            try:
-                await (self.release_parcel if order.is_parcel else self.release_scheduled)(
-                    {"order_id": order.id}
-                )
-                sent += 1
-            except InvalidTransition:  # its own timer, or a cancellation, was a moment faster
-                logger.info("order already moved on", extra={"extra_fields": {"order_id": order.id}})
+            sent += await self._try(self.release_parcel if order.is_parcel else self.release_scheduled, order)
         return sent
 
     async def _reserve_voucher(self, tx: Transaction, order: Order) -> None:
@@ -1163,7 +1184,14 @@ class OrderService:
         if order is None or order.status not in (S.DRAFT, S.PENDING_PAYMENT):
             return
         if order.payment.reference:
-            await self.payments.verify_reference(order.payment.reference, source="reconcile")
+            try:
+                await self.payments.verify_reference(order.payment.reference, source="reconcile")
+            except Exception:
+                # The payment company does not say whether it was paid: we ask again. A day later the order ends all the
+                # same; money that still comes goes back by itself.
+                if order.created_at > utcnow() - ASK_ABOUT_PAYMENT_FOR:
+                    raise
+                logger.exception("payment not checked", extra={"extra_fields": {"order_id": order.id}})
             order = await self.get(order.id)
             if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
                 return
@@ -1306,6 +1334,7 @@ class OrderService:
                 raise InvalidTransition("Only package deliveries skip the merchant")
             _expect(o, {S.PAID})
 
+        await self.issue_codes(order)
         now = utcnow()
         at = order.estimated_delivery_at
         if order.scheduled_for is None or at is None:  # one for later is collected at its time, as quoted
@@ -1731,6 +1760,7 @@ class OrderService:
 
         def may(o: Order) -> None:
             _rider_check(o, principal.uid)
+            _not_over(o)
             if open_changes(o):
                 raise NotReady(
                     "Something is sold out, and the shop is waiting for the customer's answer. Please wait a moment."
@@ -1772,12 +1802,13 @@ class OrderService:
         order = await self.rider_order(principal, order_id, claims="collected")
         if order.status == S.IN_TRANSIT or order.delivered_at is not None:
             return order
+
+        def may(o: Order) -> None:
+            _rider_check(o, principal.uid)
+            _not_over(o)
+
         return await self.transition(
-            order_id,
-            S.IN_TRANSIT,
-            actor_type=A.RIDER,
-            actor_id=principal.uid,
-            check=lambda o: _rider_check(o, principal.uid),
+            order_id, S.IN_TRANSIT, actor_type=A.RIDER, actor_id=principal.uid, check=may
         )
 
     async def rider_deliver(
@@ -1788,6 +1819,7 @@ class OrderService:
             raise InvalidTransition("Hand the package to the hub staff; they confirm it in the hub console")
         if order.delivered_at is not None:
             return order  # the answer to their first tap was lost
+        _not_over(order)
         _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
         # A trip's orders share one delivery code: wrong guesses count against all of them, or each extra order
         # of the cart would give the rider more tries at the same code.
@@ -1891,8 +1923,9 @@ class OrderService:
         now = utcnow()
         if move.needs_confirmation:
             metadata["confirmation"] = await self._confirmed(order, confirmation)
+        refund: Callable[[Order], dict[str, Any]] | None = None
         if to == S.REFUND_PENDING:
-            metadata |= await self.refund_by_team(
+            refund = await self.refund_by_team(
                 principal,
                 order,
                 reason_code=reason_code,
@@ -1911,11 +1944,17 @@ class OrderService:
                 patch["picked_up_at"] = now
         elif to == S.DELIVERED:
             patch = {"delivered_at": now}
+
+        def facts(o: Order) -> dict[str, Any]:
+            if refund is not None:
+                metadata.update(refund(o))
+            return dict(metadata)
+
         step: dict[str, Any] = {
             "actor_type": A.STAFF,
             "actor_id": principal.uid,
             "reason": reason,
-            "metadata": metadata,
+            "metadata": facts,
         }
         before = order.status
         if to == S.READY_FOR_PICKUP:
@@ -1966,7 +2005,7 @@ class OrderService:
 
         - a shop's time to answer is over, and nothing happened;
         - an order was delivered and is not completed (its rider is not free, nobody is paid);
-        - an order was not paid in time and is still open."""
+        - an order was not paid in time and is still open (a group's too: whoever paid their share gets it back)."""
         now = utcnow()
         done = {"answers": 0, "deliveries": 0, "unpaid": 0}
         waiting = await self.repos.orders.find(
@@ -1995,19 +2034,21 @@ class OrderService:
             limit=200,
         )
         for order in unpaid:
-            # A rider job of a waybill starts without a payment; a group order's page has its own time limit.
-            if not order.is_leg and order.group_order_id is None:
+            if not order.is_leg:  # a rider job of a waybill starts without a payment
                 done["unpaid"] += await self._try(self.expire_unpaid, order)
         return done
 
     @staticmethod
     async def _try(step: Callable[[dict[str, Any]], Any], order: Order) -> int:
+        """One step for one order. What goes wrong with it must not keep the others waiting."""
         try:
             await step({"order_id": order.id})
             return 1
         except InvalidTransition:  # its own timer, or a person, was a moment faster
             logger.info("order already moved on", extra={"extra_fields": {"order_id": order.id}})
-            return 0
+        except Exception:
+            logger.exception("order not moved on", extra={"extra_fields": {"order_id": order.id}})
+        return 0
 
     async def unsettled_completed(self, older_than: timedelta = timedelta(minutes=5)) -> list[Order]:
         """Completed orders the ledger has not settled yet (their `order.completed` event was lost or failed)."""
@@ -2020,6 +2061,16 @@ class OrderService:
             limit=500,
         )
         return [o for o in orders if o.completed_at and o.completed_at < cutoff]
+
+    async def settle_overdue(self, older_than: timedelta = timedelta(minutes=5)) -> int:
+        """The sweep: shops and riders get their money for completed orders that were left out."""
+        settled = 0
+        for order in await self.unsettled_completed(older_than):
+            try:
+                settled += await self.payments.settle_completed_order(order)
+            except Exception:
+                logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
+        return settled
 
     async def repair_lost_events(self, older_than: timedelta = timedelta(minutes=5)) -> dict[str, int]:
         """Order events are published after the order is saved; one that is lost would leave money stuck. The
@@ -2134,6 +2185,16 @@ def _when(tapped: datetime | None, after: datetime | None, now: datetime) -> dat
     if tapped is None or not now - TAPS_COUNT_FOR <= tapped <= now:
         return now
     return tapped if after is None or tapped >= after else now
+
+
+def _not_over(order: Order) -> None:
+    """A rider goes on with an order that was stopped a moment ago."""
+    if order.status == S.DISPUTED:
+        raise InvalidTransition(
+            "Our team stopped this order and is looking into it. Please wait for their call"
+        )
+    if called_off(order) or order.status in (S.CANCELLED, S.REFUND_PENDING, S.REFUNDED):
+        raise InvalidTransition("This order was called off. You don't have to do anything more")
 
 
 def _expect(order: Order, allowed: set[OrderStatus]) -> None:

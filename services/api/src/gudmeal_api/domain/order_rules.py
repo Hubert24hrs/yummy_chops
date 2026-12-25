@@ -58,7 +58,8 @@ def customer_may_cancel(order: Order, now: datetime) -> bool:
     if order.status in NOT_PAID:
         return True
     if order.is_waybill:
-        return order.status == S.PAID and order.waybill is not None and order.waybill.stage in WITH_THE_SENDER
+        w = order.waybill
+        return order.status == S.PAID and w is not None and w.stage in WITH_THE_SENDER and not w.pickup_taken
     if order.is_parcel:
         return order.status in (S.PAID, S.READY_FOR_PICKUP) and order.rider_id is None
     if order.status in (S.PAID, S.SUBMITTED_TO_RESTAURANT):
