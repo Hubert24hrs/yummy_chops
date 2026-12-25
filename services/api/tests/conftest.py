@@ -265,6 +265,10 @@ class Flow:
         order = await self.doc(order_id)
         moved = {k: v - back for k, v in order.model_dump().items() if isinstance(v, datetime)}
         await self.c.repos.orders.update(order_id, moved)
+        for alert in await self.c.repos.tickets.find(where=[("order_id", "==", order_id)]):
+            if since := alert.facts.get("since"):
+                facts = alert.facts | {"since": (datetime.fromisoformat(since) - back).isoformat()}
+                await self.c.repos.tickets.update(alert.id, {"facts": facts})
 
     async def sweep(self) -> dict[str, int]:
         r = await self.client.post(

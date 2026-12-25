@@ -303,6 +303,10 @@ CUSTOMER_NOTIFY: dict[OrderStatus, Words] = {
 }
 
 
+#: News that also says when it arrives (services/arrivals.py works it out before they are told).
+SAYS_WHEN = frozenset({S.RESTAURANT_ACCEPTED, S.RIDER_ASSIGNED, S.PICKED_UP})
+
+
 def news_for_customer(order: Order, event: OrderEvent, now: datetime | None = None) -> Words | None:
     """Title and text of what the customer hears about this step, if anything."""
     now = now or event.at
@@ -344,10 +348,11 @@ def news_for_customer(order: Order, event: OrderEvent, now: datetime | None = No
     if status == S.RIDER_ASSIGNED and event.metadata.get("changed_rider"):
         title = "New rider"
     text = body.format(restaurant=shop, rider=order.rider_name or "Your rider")
-    if status in (S.RESTAURANT_ACCEPTED, S.PICKED_UP) and order.estimated_delivery_at is not None:
+    at = order.estimated_delivery_at
+    if status in SAYS_WHEN and at is not None and at > now and order.vertical != Vertical.WAYBILL:
+        it = "It" if status != S.RIDER_ASSIGNED else "Your package" if booking else "Your order"
         verb = "be ready" if order.fulfillment == Fulfillment.PICKUP else "arrive"
-        if order.estimated_delivery_at > now and not booking:
-            text += f". It should {verb} {about(order.estimated_delivery_at, now)}"
+        text += f". {it} should {verb} {about(at, now)}"
     return title, text
 
 

@@ -186,6 +186,7 @@ async def test_the_first_shop_the_first_rider_and_the_first_order(web, empty):
     )
     [offer] = await ok(await web.get("/v1/rider/offers", headers=auth("chika")))
     await ok(await web.post(f"/v1/rider/offers/{offer['id']}/accept", headers=auth("chika")))
+    await ok(await web.post(f"{base}/orders/{order['id']}/ready", headers=auth("ify")))
     await ok(await web.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth("chika")))
     codes = await ok(await web.get(f"/v1/orders/{order['id']}/codes", headers=auth("customer")))
     code = {"code": codes["delivery_code"]}

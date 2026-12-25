@@ -133,7 +133,9 @@ async def test_restaurant_timeout_refunds(flow, client, container):
     ran = await container.tasks.run_all(orders_mod.TASK_RESTAURANT_TIMEOUT)
     assert ran == 1
     final = await flow.get(order["id"])
-    assert final["status"] == "refunded" and final["cancellation_reason"] == "restaurant_timeout"
+    assert final["status"] == "refunded"
+    assert final["cancellation"] == {"by": "system", "text": "Jollof Junction did not answer in time."}
+    assert (await flow.doc(order["id"])).cancellation_reason == "restaurant_timeout"
 
 
 async def test_orphaned_payment_after_expiry_is_refunded(flow, client, container):
@@ -160,6 +162,7 @@ async def _complete_order(flow, client, container) -> dict:
     }
     rider = who[offer.rider_id]
     await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
+    await flow.ready(order["id"])
     await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth(rider))
     code = (await client.get(f"/v1/orders/{order['id']}/codes", headers=auth("customer"))).json()[
         "delivery_code"

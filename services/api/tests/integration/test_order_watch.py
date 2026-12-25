@@ -26,7 +26,7 @@ async def test_a_shop_that_does_not_answer(flow, container):
     order = await flow.paid_order()
     _, about, delay = next(t for t in container.tasks.tasks if t[0] == WATCH)
     assert about == {"order_id": order["id"]}
-    assert 300 <= delay <= 302  # half of the time to answer
+    assert 239 <= delay <= 242  # half of the eight minutes it has
     await container.tasks.run_all(WATCH)
     assert await flow.alerts() == {}  # nothing is wrong yet
     await flow.later(order["id"], minutes=6)

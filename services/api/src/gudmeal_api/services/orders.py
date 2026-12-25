@@ -1,5 +1,5 @@
-"""Order lifecycle orchestration. All status changes go through `transition()` (Firestore transaction). Who may do what, when it
-is late and what people are told: domain/order_rules.py, domain/times.py and domain/wording.py."""
+"""Order lifecycle orchestration. All status changes go through `transition()` (Firestore transaction). Who may do what,
+when it is late and what people are told: domain/order_rules.py, domain/times.py and domain/wording.py."""
 
 from __future__ import annotations
 
@@ -1434,8 +1434,8 @@ class OrderService:
         had = await self.repos.assignments.find(
             where=[("order_id", "==", order_id), ("rider_id", "==", principal.uid)], limit=20
         )
-        if not any(a.status in (AssignmentStatus.ACCEPTED, AssignmentStatus.CANCELLED) for a in had):
-            raise NotFound("Order not found")
+        if not any(a.accepted_at or a.status == AssignmentStatus.ACCEPTED for a in had):
+            raise NotFound("Order not found")  # they were asked at most
         if claims:
             await self.emitter.emit(
                 "rider.claims_order",
@@ -1529,7 +1529,9 @@ class OrderService:
 
         may(order)
         if cfg.pickup_code and needs_ready(order):
-            await self.verify_code(order_id, "pickup_code", code or "")
+            if not code:  # not a wrong one: it does not use up a try
+                raise IncorrectCode("Ask the shop for the pickup code of this order.")
+            await self.verify_code(order_id, "pickup_code", code)
         now = utcnow()
         return await self._collected(
             order,
@@ -1548,9 +1550,11 @@ class OrderService:
             changes["estimated_delivery_at"] = arrives
             changes["told_delivery_at"] = arrives
         order = await self.transition(order.id, S.PICKED_UP, patch=changes, **step)
-        for other in others:  # the same news is about them: they come together
-            if arrives is not None and other.estimated_delivery_at != arrives:
-                await self.repos.orders.update(other.id, {"estimated_delivery_at": arrives})
+        if arrives is not None:
+            for other in others:  # the same news is about them: they come together
+                await self.repos.orders.update(
+                    other.id, {"estimated_delivery_at": arrives, "told_delivery_at": arrives}
+                )
         return order
 
     async def rider_in_transit(self, principal: Principal, order_id: str) -> Order:

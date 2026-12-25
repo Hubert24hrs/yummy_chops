@@ -1,5 +1,5 @@
-"""Rider dispatch: offers with timeouts, acceptance, decline, manual assignment, rider availability & location. A rider gets
-an order, or loses it, in one transaction with their own record and the assignment (ADR-0040)."""
+"""Rider dispatch: offers with timeouts, acceptance, decline, manual assignment, rider availability & location. A rider
+gets an order, or loses it, in one transaction with their own record and the assignment (ADR-0040)."""
 
 from __future__ import annotations
 
@@ -219,6 +219,8 @@ class DispatchService:
     ) -> None:
         """Live tracking of one trip for its customer: where the rider is and when they arrive. The position also tells us
         that they are at a shop, or close to the door."""
+        if accuracy_m is None or accuracy_m <= GOOD_ACCURACY_M:
+            orders = [await self._maybe_there(principal, order, point) for order in orders]
         way = await self.arrivals.with_rider(orders, point, now, live=principal.uid)
         minutes = way.minutes(now)
         target = f"{way.heading_for.lat:.5f},{way.heading_for.lng:.5f}"
@@ -246,19 +248,6 @@ class DispatchService:
                 },
             )
         await self.arrivals.apply(orders, way.arrives_at, now)
-        if accuracy_m is None or accuracy_m <= GOOD_ACCURACY_M:
-            for order in orders:
-                if order.status != S.RIDER_ASSIGNED or order.arrived_at_shop_at is not None:
-                    continue
-                if haversine_km(point, order.restaurant_location) <= AT_THE_SHOP_KM:
-                    try:
-                        await self.orders.rider_arrived(principal, order.id, "shop", noticed=True)
-                    except (
-                        InvalidTransition,
-                        NotFound,
-                        PermissionDenied,
-                    ):  # collected, or given away, just now
-                        logger.info("order moved on", extra={"extra_fields": {"order_id": order.id}})
         close = (await self.limits.get()).delivery.almost_there_minutes
         first = orders[0]
         if (
@@ -275,6 +264,18 @@ class DispatchService:
                 kind=Notice.ORDER,
                 once=f"{first.id}:near",
             )
+
+    async def _maybe_there(self, principal: Principal, order: Order, point: GeoPoint) -> Order:
+        """A rider who stands at the shop has arrived there, whether they press the button or not."""
+        if order.status != S.RIDER_ASSIGNED or order.arrived_at_shop_at is not None:
+            return order
+        if haversine_km(point, order.restaurant_location) > AT_THE_SHOP_KM:
+            return order
+        try:
+            return await self.orders.rider_arrived(principal, order.id, "shop", noticed=True)
+        except (InvalidTransition, NotFound, PermissionDenied):  # collected, or given away, just now
+            logger.info("order moved on", extra={"extra_fields": {"order_id": order.id}})
+            return order
 
     async def pending_offers(self, principal: Principal) -> list[DeliveryAssignment]:
         require_rider(principal)
@@ -665,7 +666,7 @@ class DispatchService:
                     job_id = offer.id
                     tx.update(
                         f"delivery_assignments/{job_id}",
-                        {"status": AssignmentStatus.ACCEPTED.value, "responded_at": now},
+                        {"status": AssignmentStatus.ACCEPTED.value, "responded_at": now, "accepted_at": now},
                     )
                 else:
                     job = _job_for(rider, order, now)
@@ -716,7 +717,10 @@ class DispatchService:
         given, former = await self.repos.store.run_transaction(fn)
         for oid in former:
             await self._stop_tracking(oid)
+        arrives = await self.arrivals.renew_for_news(given[0][0])
         for i, (order, previous, event) in enumerate(given):
+            if arrives is not None:
+                order = order.model_copy(update={"estimated_delivery_at": arrives})
             # The customer hears of the rider once, not for every shop of a mixed cart.
             await self.orders.after_transition(order, previous, event, tell_customer=i == 0)
             await self.notifier.notify_restaurant(
@@ -735,9 +739,7 @@ class DispatchService:
                 {"order_id": theirs[0].id},
                 kind=Notice.JOB,
             )
-        orders = [o for o, _, _ in given]
-        await self.arrivals.renew(orders[0])
-        return orders
+        return [o for o, _, _ in given]
 
     def _without_rider(
         self,
@@ -884,15 +886,17 @@ class DispatchService:
     async def unassign(
         self, principal: Principal, order_id: str, reason: str, code: str | None = None
     ) -> Order:
-        """The rider cannot bring it, or the team takes them off: before it is collected. In a trip: everything of it that
-        this rider has not collected yet."""
+        """The rider cannot bring it, or the team takes them off: before it is collected. In a trip this counts for
+        everything that they have not collected yet, so that one rider brings the rest too. Only when a shop is closed do
+        they keep the other orders (and when an app from before the reasons hands one back)."""
         order = await self.orders.get(order_id)
         if order.rider_id is None or order.status != S.RIDER_ASSIGNED:
             raise InvalidTransition("Order has no rider to unassign before pickup")
         theirs = principal.uid == order.rider_id
         if not theirs:
             require(principal, Permission.DISPATCH_MANUAL)
-        trip = [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
+        only_this = theirs and code in (None, "shop_closed")
+        trip = [] if only_this else [o.id for o in await self.orders.trip_orders(order) if o.id != order_id]
         taken = await self.take_off(
             order.rider_id,
             [order_id, *trip],
@@ -1295,6 +1299,7 @@ class DispatchService:
                 "status": a.status.value,
                 "offered_at": a.offered_at,
                 "responded_at": a.responded_at,
+                "accepted_at": a.accepted_at,
                 "distance_km": a.distance_to_restaurant_km,
                 "reason": a.decline_reason,
                 "by": a.ended_by,
@@ -1351,4 +1356,5 @@ def _job_for(rider: RiderProfile, order: Order, now: datetime) -> DeliveryAssign
         offered_at=now,
         expires_at=now,
         responded_at=now,
+        accepted_at=now,
     )

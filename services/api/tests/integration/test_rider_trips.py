@@ -73,6 +73,8 @@ async def test_one_rider_collects_every_shop_of_the_cart(flow, client, container
         for o in (meal, pills)
     ]
     assert codes[0]["delivery_code"] == codes[1]["delivery_code"]
+    await flow.ready(meal["id"])
+    await flow.ready(pills["id"], shop=PHARMACY, who="ops")
     for stop in pickups:
         r = await client.post(f"/v1/rider/deliveries/{stop['order_id']}/pickup", headers=auth(rider))
         assert r.status_code == 200, r.text

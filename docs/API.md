@@ -76,6 +76,34 @@ provider how it ended. Nothing reaches a shop or a rider before that.
 - A refund goes back the way the customer paid. `needs_attention` is a refund the provider holds until it knows the
   customer's bank account.
 
+## Reliable orders ([ADR-0040](adr/0040-reliable-orders.md))
+
+Everybody gets their own view of an order; what can be done with it now is in `actions` (for the team: `moves`), so clients
+do not repeat the rules.
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /v1/orders/{id}` | customer | Also `actions` (`pay`, `cancel`, `edit_instructions`, `reorder`, `review`, `report_problem`, `not_received`), `cancel_note`, `cancellation` (`by`, `text`), `rider` (`name`, `phone` while they have the order, `vehicle`), `waiting` (still looking for a rider), `late`, `estimated_delivery_at` (kept up to date) and `promised_delivery_at` |
+| `GET /v1/orders/{id}/events` | customer, shop, rider, team | The history: `kind` (`step` or `note`) and `text`, ready to show |
+| `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `arrives_at`, `rider` |
+| `PATCH /v1/orders/{id}/instructions` `{"instructions"?, "contact_phone"?}` | customer | Until it is delivered; the rider is told |
+| `POST /v1/partner/restaurants/{id}/orders/{order}/more-time` `{"minutes"}` | shop | Moves the time it is ready and the arrival, tells the customer and the rider; `shops.more_time_max_minutes` at most in all |
+| `POST …/orders/{order}/ready` `{"checked_lines"?}` | shop | Ready to collect; which lines were ticked while packing |
+| `POST …/orders/{order}/reject` `{"reason", "sold_out_item_ids"?}` | shop | Also after accepting, until a rider has it: the customer gets everything back and those items are switched off |
+| `POST /v1/rider/deliveries/{id}/arrived` `{"where": "shop"\|"door"}` | rider | Tells the shop or the customer. Being at the shop is also noticed by position |
+| `POST /v1/rider/deliveries/{id}/pickup` `{"code"?, "at"?}` | rider | 409 `not_ready` before the shop pressed Ready. `at`: when it was tapped, for a phone without a connection |
+| `POST /v1/rider/deliveries/{id}/report` `{"kind", "note"?}` | rider | `shop_not_ready`, `shop_closed`, `customer_unreachable`, `wrong_address`, `customer_refused`, `other`: an alert for the team; the answer says what to do next |
+| `POST /v1/rider/offers/{id}/decline`, `POST /v1/rider/deliveries/{id}/unassign` | rider | `reason_code`, also `reason` in their own words |
+| `GET /v1/admin/alerts` · `POST /v1/admin/alerts/{id}` `{"status"?, "note"?}` | support, operations; finance for money | What needs a person now, the most urgent first; "I'm on it", "Solved" |
+| `POST /v1/admin/incidents` `{"title", "description", "priority", "order_id"?}` | support, operations | An alert opened by a person |
+| `POST /v1/admin/orders/{id}/assign-rider` `{"rider_uid", "reason"?, "override"?}` | `dispatch:manual` | Also changes the rider before pickup. 409 `rider_not_suitable` with `details.problems`; `override` for a second yes |
+| `POST /v1/admin/orders/{id}/unassign-rider` `{"reason"}` | `dispatch:manual` | Takes the rider off and looks for another one |
+| `POST /v1/admin/orders/{id}/transition` | `orders:intervene` | Only steps in `moves`; `delivered` needs `confirmation` (`kind`: `code`, `called_customer`, `customer_message`, `photo`) |
+| `GET` · `PUT /v1/admin/config/operations` | `config:read` / `config:write` | The limits: how long shops may take to answer, when riders are called, when alerts open; versioned (409 `version_conflict`) and audited |
+
+A rider who repeats a step gets the order as it is now. One who sends a step for an order that went to somebody else gets
+409 `not_your_delivery`, and the team gets an alert.
+
 ## Package Delivery and what the apps ask first
 
 Parcel orders are ordinary orders with `vertical: "parcel"` and a `parcel` object (pickup/drop-off contacts,

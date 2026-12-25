@@ -599,7 +599,7 @@ async def test_an_order_being_refunded_cannot_be_completed_or_settled(flow, clie
     (refund,) = await refunds(container, order["id"])
     assert refund.status == "requested" and refund.amount_kobo == order["breakdown"]["total_kobo"]
     r = await staff_move(client, order["id"], "completed", who="admin")
-    assert r.status_code == 409 and "never completed" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "refund pending" in r.json()["error"]["message"]
     stored = await container.orders.get(order["id"])
     assert await container.payments.settle_completed_order(stored) is False
 

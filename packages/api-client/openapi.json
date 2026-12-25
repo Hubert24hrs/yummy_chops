@@ -29,6 +29,39 @@
         "title": "AcceptingInput",
         "type": "object"
       },
+      "AlertUpdate": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_progress",
+                  "resolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "AlertUpdate",
+        "type": "object"
+      },
       "AnswerReport": {
         "description": "A customer flags something Yummy, the AI assistant, wrote, from the chat itself. Google Play asks every app with\nAI answers for a way to report an offensive one without leaving the app.",
         "properties": {
@@ -70,13 +103,42 @@
         "title": "AnswerReport",
         "type": "object"
       },
+      "ArrivedInput": {
+        "properties": {
+          "where": {
+            "enum": [
+              "shop",
+              "door"
+            ],
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "where"
+        ],
+        "title": "ArrivedInput",
+        "type": "object"
+      },
       "AssignInput": {
         "properties": {
+          "override": {
+            "default": false,
+            "title": "Override",
+            "type": "boolean"
+          },
           "reason": {
-            "maxLength": 300,
-            "minLength": 3,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "rider_uid": {
             "title": "Rider Uid",
@@ -84,8 +146,7 @@
           }
         },
         "required": [
-          "rider_uid",
-          "reason"
+          "rider_uid"
         ],
         "title": "AssignInput",
         "type": "object"
@@ -191,6 +252,26 @@
           }
         },
         "title": "BranchUpdate",
+        "type": "object"
+      },
+      "CancellationLimits": {
+        "properties": {
+          "dispute_hours": {
+            "default": 48,
+            "maximum": 720.0,
+            "minimum": 1.0,
+            "title": "Dispute Hours",
+            "type": "integer"
+          },
+          "free_minutes_after_accept": {
+            "default": 0,
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Free Minutes After Accept",
+            "type": "integer"
+          }
+        },
+        "title": "CancellationLimits",
         "type": "object"
       },
       "Carrier": {
@@ -398,6 +479,50 @@
         "title": "CommissionInput",
         "type": "object"
       },
+      "Confirmation": {
+        "description": "How somebody of the team knows that an order arrived.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "kind": {
+            "enum": [
+              "code",
+              "called_customer",
+              "customer_message",
+              "photo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Confirmation",
+        "type": "object"
+      },
       "CreateOrderInput": {
         "properties": {
           "channel": {
@@ -507,8 +632,57 @@
         "title": "DecisionInput",
         "type": "object"
       },
+      "DeclineInput": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_far",
+                  "busy",
+                  "low_pay",
+                  "bike_problem",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "title": "DeclineInput",
+        "type": "object"
+      },
       "DeliverInput": {
         "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the rider tapped, by the phone's clock",
+            "title": "At"
+          },
           "code": {
             "pattern": "^\\d{4}$",
             "title": "Code",
@@ -701,6 +875,40 @@
           }
         },
         "title": "DeliveryFeeConfig",
+        "type": "object"
+      },
+      "DeliveryLimits": {
+        "properties": {
+          "almost_there_minutes": {
+            "default": 3,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Almost There Minutes",
+            "type": "integer"
+          },
+          "late_minutes": {
+            "default": 15,
+            "maximum": 240.0,
+            "minimum": 0.0,
+            "title": "Late Minutes",
+            "type": "integer"
+          },
+          "no_rider_choice_minutes": {
+            "default": 30,
+            "maximum": 240.0,
+            "minimum": 5.0,
+            "title": "No Rider Choice Minutes",
+            "type": "integer"
+          },
+          "tell_customer_minutes": {
+            "default": 10,
+            "maximum": 120.0,
+            "minimum": 3.0,
+            "title": "Tell Customer Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "DeliveryLimits",
         "type": "object"
       },
       "DepartInput": {
@@ -1481,6 +1689,44 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HandBackInput": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bike_problem",
+                  "accident",
+                  "too_far",
+                  "shop_too_slow",
+                  "shop_closed",
+                  "personal",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "title": "HandBackInput",
+        "type": "object"
+      },
       "Hub": {
         "properties": {
           "accepts_dropoff": {
@@ -1566,6 +1812,81 @@
           "tracking_code"
         ],
         "title": "HubScanInput",
+        "type": "object"
+      },
+      "IncidentInput": {
+        "properties": {
+          "description": {
+            "maxLength": 1500,
+            "minLength": 3,
+            "title": "Description",
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "priority": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "high",
+              "urgent"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description"
+        ],
+        "title": "IncidentInput",
+        "type": "object"
+      },
+      "InstructionsInput": {
+        "description": "What is left out stays as it is; an empty text clears the instructions.",
+        "properties": {
+          "contact_phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          }
+        },
+        "title": "InstructionsInput",
         "type": "object"
       },
       "ItemInput": {
@@ -2141,6 +2462,21 @@
         "title": "MenuSection",
         "type": "object"
       },
+      "MoreTimeInput": {
+        "properties": {
+          "minutes": {
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes"
+        ],
+        "title": "MoreTimeInput",
+        "type": "object"
+      },
       "MultiCheckoutInput": {
         "properties": {
           "order_ids": {
@@ -2198,6 +2534,30 @@
           }
         },
         "title": "OpeningHours",
+        "type": "object"
+      },
+      "OperationsConfig": {
+        "properties": {
+          "cancellations": {
+            "$ref": "#/components/schemas/CancellationLimits"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/DeliveryLimits"
+          },
+          "riders": {
+            "$ref": "#/components/schemas/RiderLimits"
+          },
+          "shops": {
+            "$ref": "#/components/schemas/ShopLimits"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "title": "OperationsConfig",
         "type": "object"
       },
       "OptionChoice": {
@@ -2656,6 +3016,37 @@
           "data"
         ],
         "title": "PhotoInput",
+        "type": "object"
+      },
+      "PickupInput": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the rider tapped, by the phone's clock",
+            "title": "At"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "title": "PickupInput",
         "type": "object"
       },
       "PlusConfig": {
@@ -3188,6 +3579,47 @@
         "title": "QuoteRequest",
         "type": "object"
       },
+      "ReadyInput": {
+        "properties": {
+          "checked_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 500.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Lines"
+          }
+        },
+        "title": "ReadyInput",
+        "type": "object"
+      },
+      "ReasonInput": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "ReasonInput",
+        "type": "object"
+      },
       "RedeemInput": {
         "properties": {
           "points": {
@@ -3269,6 +3701,14 @@
             "minLength": 3,
             "title": "Reason",
             "type": "string"
+          },
+          "sold_out_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Sold Out Item Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -3291,6 +3731,39 @@
           }
         },
         "title": "ReorderInput",
+        "type": "object"
+      },
+      "ReportInput": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "shop_not_ready",
+              "shop_closed",
+              "customer_unreachable",
+              "wrong_address",
+              "customer_refused",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ReportInput",
         "type": "object"
       },
       "RestaurantApplicationInput": {
@@ -3984,6 +4457,75 @@
         "title": "RiderApplicationInput",
         "type": "object"
       },
+      "RiderLimits": {
+        "properties": {
+          "call_lead_minutes": {
+            "anyOf": [
+              {
+                "maximum": 999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Lead Minutes"
+          },
+          "dropped_jobs_per_week": {
+            "default": 3,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Dropped Jobs Per Week",
+            "type": "integer"
+          },
+          "no_rider_minutes": {
+            "default": 10,
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "No Rider Minutes",
+            "type": "integer"
+          },
+          "pickup_code": {
+            "default": false,
+            "title": "Pickup Code",
+            "type": "boolean"
+          },
+          "pickup_needs_ready": {
+            "default": true,
+            "title": "Pickup Needs Ready",
+            "type": "boolean"
+          },
+          "release_after_minutes": {
+            "default": 10,
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Release After Minutes",
+            "type": "integer"
+          },
+          "release_automatically": {
+            "default": true,
+            "title": "Release Automatically",
+            "type": "boolean"
+          },
+          "silent_minutes": {
+            "default": 10,
+            "maximum": 120.0,
+            "minimum": 3.0,
+            "title": "Silent Minutes",
+            "type": "integer"
+          },
+          "to_shop_minutes": {
+            "default": 25,
+            "maximum": 180.0,
+            "minimum": 5.0,
+            "title": "To Shop Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "RiderLimits",
+        "type": "object"
+      },
       "RiderPayConfig": {
         "properties": {
           "base_kobo": {
@@ -4099,6 +4641,75 @@
         "title": "SettlementPeriod",
         "type": "object"
       },
+      "ShopLimits": {
+        "properties": {
+          "accept_alert_percent": {
+            "default": 50,
+            "maximum": 100.0,
+            "minimum": 10.0,
+            "title": "Accept Alert Percent",
+            "type": "integer"
+          },
+          "accept_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accept Seconds"
+          },
+          "late_orders_per_week": {
+            "default": 5,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Late Orders Per Week",
+            "type": "integer"
+          },
+          "more_time_max_minutes": {
+            "default": 60,
+            "maximum": 180.0,
+            "minimum": 0.0,
+            "title": "More Time Max Minutes",
+            "type": "integer"
+          },
+          "prep_late_minutes": {
+            "default": 10,
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "title": "Prep Late Minutes",
+            "type": "integer"
+          },
+          "rejections_per_day": {
+            "default": 3,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Rejections Per Day",
+            "type": "integer"
+          }
+        },
+        "title": "ShopLimits",
+        "type": "object"
+      },
+      "StatusInput": {
+        "properties": {
+          "reason": {
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StatusInput",
+        "type": "object"
+      },
       "SubscribeInput": {
         "properties": {
           "provider": {
@@ -4142,6 +4753,7 @@
               "rider",
               "account",
               "ai_answer",
+              "operations",
               "other"
             ],
             "title": "Category",
@@ -4265,6 +4877,16 @@
       },
       "TransitionInput": {
         "properties": {
+          "confirmation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "liability": {
             "default": "platform",
             "enum": [
@@ -4951,24 +5573,6 @@
         "title": "ZoneConfig",
         "type": "object"
       },
-      "gudmeal_api__api__v1__customer__ReasonInput": {
-        "properties": {
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "title": "ReasonInput",
-        "type": "object"
-      },
       "gudmeal_api__api__v1__partner__AvailabilityInput": {
         "properties": {
           "available": {
@@ -5028,24 +5632,6 @@
           "lng"
         ],
         "title": "LocationInput",
-        "type": "object"
-      },
-      "gudmeal_api__api__v1__rider__ReasonInput": {
-        "properties": {
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 300,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "title": "ReasonInput",
         "type": "object"
       },
       "gudmeal_api__services__locations__LocationInput": {
@@ -5118,6 +5704,156 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/admin/alerts": {
+      "get": {
+        "description": "What needs somebody now: orders that are stuck or late, riders who need help, refunds that wait.",
+        "operationId": "alerts_v1_admin_alerts_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Alerts V1 Admin Alerts Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alerts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/alerts/{alert_id}": {
+      "post": {
+        "operationId": "update_alert_v1_admin_alerts__alert_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "title": "Alert Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Update Alert V1 Admin Alerts  Alert Id  Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Alert",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/analytics": {
       "get": {
         "operationId": "analytics_v1_admin_analytics_get",
@@ -6012,6 +6748,145 @@
         ]
       }
     },
+    "/v1/admin/config/operations": {
+      "get": {
+        "description": "How long a shop has to answer, when a rider is called, what counts as late. `defaults`: the values that count\nwhere the document leaves them open.",
+        "operationId": "get_operations_v1_admin_config_operations_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Get Operations V1 Admin Config Operations Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Operations",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "put_operations_v1_admin_config_operations_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationsConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Put Operations V1 Admin Config Operations Put"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Operations",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/config/pricing": {
       "get": {
         "operationId": "get_pricing_v1_admin_config_pricing_get",
@@ -6579,6 +7454,82 @@
         ]
       }
     },
+    "/v1/admin/incidents": {
+      "post": {
+        "description": "Something the watch cannot see by itself, for the whole team to know about.",
+        "operationId": "open_incident_v1_admin_incidents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Open Incident V1 Admin Incidents Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Incident",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/ledger": {
       "get": {
         "operationId": "ledger_v1_admin_ledger_get",
@@ -6888,6 +7839,7 @@
     },
     "/v1/admin/orders/{order_id}/assign-rider": {
       "post": {
+        "description": "The team chooses the rider, also instead of one who has not collected the order yet. When the rider does not fit:\n409 `rider_not_suitable`, and `details.problems` says why; `override` gives it to them anyway.",
         "operationId": "assign_rider_v1_admin_orders__order_id__assign_rider_post",
         "parameters": [
           {
@@ -7049,6 +8001,91 @@
           }
         },
         "summary": "Transition",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/orders/{order_id}/unassign-rider": {
+      "post": {
+        "description": "Take the rider off an order they have not collected; another one is looked for at once.",
+        "operationId": "unassign_rider_v1_admin_orders__order_id__unassign_rider_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Unassign Rider V1 Admin Orders  Order Id  Unassign Rider Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unassign Rider",
         "tags": [
           "admin"
         ]
@@ -12954,7 +13991,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/gudmeal_api__api__v1__customer__ReasonInput"
+                "$ref": "#/components/schemas/ReasonInput"
               }
             }
           },
@@ -13214,7 +14251,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/gudmeal_api__api__v1__customer__ReasonInput"
+                "$ref": "#/components/schemas/ReasonInput"
               }
             }
           },
@@ -13319,6 +14356,93 @@
           }
         },
         "summary": "Order Events",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/orders/{order_id}/instructions": {
+      "patch": {
+        "description": "How the rider finds the customer, until the order is delivered. The rider who has it is told.",
+        "operationId": "edit_instructions_v1_orders__order_id__instructions_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Edit Instructions V1 Orders  Order Id  Instructions Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Instructions",
         "tags": [
           "customer"
         ]
@@ -16162,6 +17286,100 @@
         ]
       }
     },
+    "/v1/partner/restaurants/{restaurant_id}/orders/{order_id}/more-time": {
+      "post": {
+        "description": "The order takes longer than the shop said: its customer and its rider hear of the new time.",
+        "operationId": "more_time_v1_partner_restaurants__restaurant_id__orders__order_id__more_time_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "restaurant_id",
+            "required": true,
+            "schema": {
+              "title": "Restaurant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoreTimeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response More Time V1 Partner Restaurants  Restaurant Id  Orders  Order Id  More Time Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "More Time",
+        "tags": [
+          "partner"
+        ]
+      }
+    },
     "/v1/partner/restaurants/{restaurant_id}/orders/{order_id}/preparing": {
       "post": {
         "operationId": "preparing_v1_partner_restaurants__restaurant_id__orders__order_id__preparing_post",
@@ -16300,6 +17518,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReadyInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -16330,6 +17565,7 @@
     },
     "/v1/partner/restaurants/{restaurant_id}/orders/{order_id}/reject": {
       "post": {
+        "description": "The shop can't fulfil it: when it arrives, or later on until a rider collected it. The customer gets all their money\nback. `sold_out_item_ids`: what it has no more of; those items are switched off on the menu.",
         "operationId": "reject_v1_partner_restaurants__restaurant_id__orders__order_id__reject_post",
         "parameters": [
           {
@@ -18471,6 +19707,91 @@
         ]
       }
     },
+    "/v1/rider/deliveries/{order_id}/arrived": {
+      "post": {
+        "description": "At the shop (or the sender's), or outside the customer's door: they hear of it.",
+        "operationId": "arrived_v1_rider_deliveries__order_id__arrived_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrivedInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Arrived V1 Rider Deliveries  Order Id  Arrived Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arrived",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
     "/v1/rider/deliveries/{order_id}/deliver": {
       "post": {
         "operationId": "deliver_v1_rider_deliveries__order_id__deliver_post",
@@ -18675,6 +19996,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PickupInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -18703,8 +20041,94 @@
         ]
       }
     },
+    "/v1/rider/deliveries/{order_id}/report": {
+      "post": {
+        "description": "Something is in the way of this delivery. The team sees it at once; `text` says what to do next.",
+        "operationId": "report_problem_v1_rider_deliveries__order_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-firebase-appcheck",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firebase-Appcheck"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Report Problem V1 Rider Deliveries  Order Id  Report Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Problem",
+        "tags": [
+          "rider"
+        ]
+      }
+    },
     "/v1/rider/deliveries/{order_id}/unassign": {
       "post": {
+        "description": "The rider can't bring it: before it is collected, with everything of the trip that is still at its shop.",
         "operationId": "unassign_v1_rider_deliveries__order_id__unassign_post",
         "parameters": [
           {
@@ -18753,7 +20177,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/gudmeal_api__api__v1__rider__ReasonInput"
+                "$ref": "#/components/schemas/HandBackInput"
               }
             }
           },
@@ -19619,7 +21043,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/gudmeal_api__api__v1__rider__ReasonInput"
+                "$ref": "#/components/schemas/DeclineInput"
               }
             }
           },

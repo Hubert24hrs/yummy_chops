@@ -141,5 +141,5 @@ async def test_who_pays_a_group_order(client, container):
             f"/v1/group-orders/{group['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
         )
         assert r.status_code in (200, 201), r.text
-        order = await client.get(f"/v1/orders/{r.json()['order_id']}", headers=auth("customer"))
+        order = await client.get(f"/v1/orders/{r.json()['order']['id']}", headers=auth("customer"))
         assert order.json()["actions"]["pay"] is pays, split

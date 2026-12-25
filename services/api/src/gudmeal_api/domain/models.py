@@ -753,6 +753,7 @@ class DeliveryAssignment(Model):
     offered_at: datetime
     expires_at: datetime
     responded_at: datetime | None = None
+    accepted_at: datetime | None = None  # the job was theirs from here on (never set: they were only asked)
     decline_reason: str | None = None
     reason_code: str | None = None  # why the rider said no, or gave the job back (domain/rider_reasons.py)
     ended_by: Literal["rider", "staff", "watch", "system"] | None = None  # who took the rider off the order

@@ -41,3 +41,4 @@
 | [0037](0037-phone-notices.md) | Notifications on phones: a kind for every message, one record per signed-in phone, a ring of its own for new jobs, jobs for riders whose app went quiet | Accepted (online; not yet confirmed on a phone's screen) |
 | [0038](0038-everything-paid-in-the-app.md) | Everything is paid on the payment page (card, bank transfer or USSD): no wallet, no pay on delivery, riders carry no money | Accepted |
 | [0039](0039-riders-one-id-card.md) | A rider is verified with one photo of one valid ID card, still checked by hand by the team | Accepted |
+| [0040](0040-reliable-orders.md) | Reliable orders: an arrival time that is kept up to date, riders called in time, one rider per job, the order watch with alerts for the team, limits as settings | Accepted |

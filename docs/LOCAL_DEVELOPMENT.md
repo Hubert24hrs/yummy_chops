@@ -181,6 +181,7 @@ offline again at the end.
 | `DEMO_SHOP_AUTOPILOT=true` (only with `--lan`) | Nobody is at the shop's dashboard during a phone test, so a demo shop (restaurant, pharmacy, beauty shop, supermarket or market shopper) accepts an order left unanswered for about 12 seconds and marks it ready about 30 seconds later. Set it to `false` to play the shop yourself in the partner dashboard. Pickup orders are accepted but still handed over by a person, with the customer's code | off: the shop's staff accept |
 | `DISPATCH_PICKUP_RADIUS_KM=40` | Riders up to 40 km from the pickup get the offer at once | 6 km first, then 3 km further each round with nobody to ask, up to 30 km |
 | `DISPATCH_REOFFER_SECONDS=20` | A rider who missed an offer (it ran out) is asked again 20 seconds later | 300 (5 minutes); riders who declined are never asked again |
+| `DISPATCH_CALL_LEAD_MINUTES=999` | A rider is called as soon as a shop accepts, however long it needs | 15: a rider is called 15 minutes before the shop says it is ready, or at once when it is ready earlier (ADR-0040). The team can change it in the Command Centre |
 
 The rider app also runs in a browser (no GPS there, so pin a position):
 `flutter build web --dart-define=USE_FIREBASE_EMULATORS=true --dart-define=RIDER_TEST_LOCATION=6.4478,3.4723` in `mobile/rider`.

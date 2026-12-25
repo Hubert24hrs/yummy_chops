@@ -29,8 +29,11 @@ class TestInTime:
         assert doc.search_since is None and doc.dispatch_due_at is not None
         wait = doc.dispatch_due_at - datetime.now(UTC)
         assert timedelta(minutes=24) < wait < timedelta(minutes=26)
-        await flow.later(order["id"], minutes=26)
-        await container.tasks.run_all(RETRY)
+        _, timer, delay = next(t for t in container.tasks.tasks if t[0] == RETRY)
+        assert 24 * 60 < delay < 26 * 60 and timer["due"] == doc.dispatch_due_at.isoformat()
+        await flow.later(order["id"], minutes=26)  # the timer rings
+        due = (await flow.doc(order["id"])).dispatch_due_at
+        await container.dispatch.retry({"order_id": order["id"], "due": due.isoformat()})
         assert await flow.offer(order["id"]) is not None
         assert (await flow.doc(order["id"])).search_since is not None
 
@@ -51,11 +54,14 @@ class TestInTime:
         assert r.status_code == 200, r.text
         assert (await flow.doc(order["id"])).dispatch_due_at - first > timedelta(minutes=19)
 
-    async def test_the_sweep_does_not_call_one_too_early(self, flow, container):
+    async def test_the_sweep_does_not_call_one_too_early_and_finds_a_lost_timer(self, flow, container):
         order = await flow.paid_order()
         await flow.accept(order["id"], minutes=45)
         await container.dispatch.sweep()
         assert await flow.offer(order["id"]) is None
+        await flow.later(order["id"], minutes=33)  # the timer should have rung three minutes ago
+        await container.dispatch.sweep()
+        assert await flow.offer(order["id"]) is not None
 
 
 async def test_two_searches_at_once_make_one_offer(flow, container):

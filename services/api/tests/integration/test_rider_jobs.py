@@ -68,6 +68,7 @@ async def test_a_rider_with_another_job_here_still_sees_the_delivery_as_a_rider(
         principals["rider1"] = replace(was, roles=was.roles | {"support_agent"})
         [job] = (await client.get("/v1/rider/deliveries", headers=auth("rider1"))).json()
         assert job["audience"] == "rider" and "settlement" not in job
+        await flow.ready(order["id"])
         r = await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth("rider1"))
         assert r.status_code == 200 and r.json()["audience"] == "rider"
     finally:
@@ -103,6 +104,7 @@ async def test_a_shop_that_accepts_late_does_not_turn_the_rider_back(flow, clien
     assert (
         await client.post(f"/v1/rider/offers/{offers[0].id}/accept", headers=auth(who))
     ).status_code == 200
+    await flow.ready(meal["id"])
     for step in ("pickup", "in-transit"):
         r = await client.post(f"/v1/rider/deliveries/{meal['id']}/{step}", headers=auth(who))
         assert r.status_code == 200, r.text

@@ -96,7 +96,9 @@ class ValidationFailed(DomainError):
 
 
 class IncorrectCode(ValidationFailed):
-    """A wrong confirmation code (same error code for clients; only wrong codes count against the code limit)."""
+    """A wrong confirmation code. Only wrong codes count against the code limit."""
+
+    code = "incorrect_code"
 
 
 class VoucherInvalid(ValidationFailed):

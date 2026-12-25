@@ -30,6 +30,12 @@
       { "fieldPath": "restaurant_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "notifications", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "recipient_uid", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "notifications", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "queued_at", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "category", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "emergency", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
     { "collectionGroup": "applications", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "applicant_uid", "order": "ASCENDING" }, { "fieldPath": "type", "order": "ASCENDING" } ] },
     { "collectionGroup": "applications", "queryScope": "COLLECTION", "fields": [

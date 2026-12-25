@@ -239,7 +239,8 @@ async def test_live_eta_uses_routes_but_not_on_every_ping(flow, client, containe
         await client.post("/v1/rider/location", json={"lat": lat, "lng": 3.465}, headers=auth(rider))
     assert fake.count("computeRoutes") - before == 1, "re-measured at most every few minutes"
     t = (await client.get(f"/v1/orders/{order['id']}/tracking", headers=auth("customer"))).json()
-    assert t["eta_source"] == "google" and t["eta_minutes"] == 15 and t["route_polyline"] == "abc"
+    assert t["eta_source"] == "google" and t["route_polyline"] == "abc"
+    assert t["eta_minutes"] == 17  # 15 minutes of road and two to find the door
 
 
 # ------------------------------------------------------------------------------------- kitchens & ops

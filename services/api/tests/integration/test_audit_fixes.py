@@ -43,7 +43,7 @@ async def business_with_branch(client, container, *, open_branch: bool = True) -
 
 
 async def on_a_delivery(flow, client, container) -> tuple[dict, str, str]:
-    """A paid order accepted by the kitchen and by the rider it was offered to: (order, rider name, rider uid)."""
+    """A paid order that is ready, with the rider it was offered to: (order, rider name, rider uid)."""
     order = await flow.paid_order()
     r = await client.post(
         f"/v1/partner/restaurants/{MAIN}/orders/{order['id']}/accept",
@@ -56,6 +56,7 @@ async def on_a_delivery(flow, client, container) -> tuple[dict, str, str]:
     rider = next(name for name, p in PRINCIPALS.items() if p.uid == offer.rider_id)
     r = await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
     assert r.status_code == 200, r.text
+    await flow.ready(order["id"])
     return order, rider, offer.rider_id
 
 

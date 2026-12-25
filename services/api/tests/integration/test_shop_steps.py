@@ -15,7 +15,7 @@ async def test_the_shop_sees_how_long_it_has_to_answer(flow, client):
     order = await flow.paid_order()
     r = await client.get(f"{SHOP}?status=submitted_to_restaurant", headers=auth("kitchen"))
     card = next(o for o in r.json() if o["id"] == order["id"])
-    assert 0 < card["accept_seconds_left"] <= 600
+    assert 0 < card["accept_seconds_left"] <= 480
     assert card["actions"]["accept"] and card["actions"]["reject"] and not card["actions"]["ready"]
     assert card["pickup_code"] is None  # not switched on
     # Neither the customer's number nor the way the server runs the order is in it.
@@ -208,7 +208,11 @@ async def test_the_shop_reads_the_rider_a_code_when_the_team_wants_that(flow, cl
     jobs = (await client.get("/v1/rider/deliveries", headers=auth(rider))).json()
     assert jobs[0]["pickup_code_required"] is True and "pickup_code" not in jobs[0]
     path = f"/v1/rider/deliveries/{order['id']}/pickup"
-    r = await client.post(path, headers=auth(rider))
+    for _ in range(6):  # they have to ask for it; that is not a wrong try
+        r = await client.post(path, headers=auth(rider))
+        assert r.status_code == 422 and "Ask the shop" in r.json()["error"]["message"]
+    wrong = f"{(int(card['pickup_code']) + 1) % 10_000:04d}"
+    r = await client.post(path, json={"code": wrong}, headers=auth(rider))
     assert r.status_code == 422 and r.json()["error"]["code"] == "incorrect_code"
     r = await client.post(path, json={"code": card["pickup_code"]}, headers=auth(rider))
     assert r.status_code == 200 and r.json()["status"] == "picked_up"

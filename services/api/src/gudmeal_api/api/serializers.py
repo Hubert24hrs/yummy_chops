@@ -205,6 +205,7 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
                 "reason_code",
                 "ended_by",
                 "responded_at",
+                "accepted_at",
             },
         ),
         "expires_in_seconds": max(0, int((offer.expires_at - now).total_seconds())),
@@ -212,8 +213,10 @@ def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
 
 
 def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
-    """What the rider of an order needs (`pickup_code`: the shop reads them a code before they may take it). The rider endpoints always answer with this one: a rider may also be the
-    customer, on the shop's staff or on ours, and `order_view` would show them the order as that person."""
+    """What the rider of an order needs (`pickup_code`: the shop reads them a code before they may take it).
+
+    The rider endpoints always answer with this one: a rider may also be the customer, on the shop's staff or on ours, and
+    `order_view` would show them the order as that person."""
     data = order.model_dump(mode="json")
     data["progress"] = _progress(order)
     parcel = order.parcel

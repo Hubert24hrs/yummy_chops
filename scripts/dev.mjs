@@ -76,11 +76,12 @@ const targets = {
       // ...and they follow this computer when it joins another Wi-Fi and gets a new address.
       SANDBOX_FOLLOWS_LAN_ADDRESS: lan ? "true" : "false",
       INTERNAL_SHARED_SECRET: "local-dev-only", CHECK_TOKEN_REVOCATION: "false", CORS_ORIGINS: corsOrigins,
-      // Testing at any hour, anywhere in the city: shops stay open, riders up to 40 km away get offers, and a
-      // missed offer comes back within about a minute.
+      // Testing at any hour, anywhere in the city: shops stay open, riders up to 40 km away get offers, a missed
+      // offer comes back within about a minute, and a rider is called as soon as a shop accepts.
       DEMO_SHOPS_ALWAYS_OPEN: process.env.DEMO_SHOPS_ALWAYS_OPEN ?? "true",
       DISPATCH_PICKUP_RADIUS_KM: process.env.DISPATCH_PICKUP_RADIUS_KM ?? "40",
       DISPATCH_REOFFER_SECONDS: process.env.DISPATCH_REOFFER_SECONDS ?? "20",
+      DISPATCH_CALL_LEAD_MINUTES: process.env.DISPATCH_CALL_LEAD_MINUTES ?? "999",
       // Phone tests (--lan) have nobody at the shop's dashboard: demo shops accept and pack orders by themselves
       // after a few seconds. Set DEMO_SHOP_AUTOPILOT=false to play the shop in the partner dashboard instead.
       DEMO_SHOP_AUTOPILOT: process.env.DEMO_SHOP_AUTOPILOT ?? (lan ? "true" : "false"),

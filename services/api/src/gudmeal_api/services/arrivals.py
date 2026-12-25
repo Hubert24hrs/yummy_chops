@@ -1,5 +1,5 @@
-"""When orders arrive, kept up to date while they are cooked, collected and ridden (ADR-0040). The one place that writes an
-order's expected time and tells the customer when it moves a lot. The rules are in domain/times.py."""
+"""When orders arrive, kept up to date while they are cooked, collected and ridden (ADR-0040). The one place that writes
+an order's expected time and tells the customer when it moves a lot. The rules are in domain/times.py."""
 
 from __future__ import annotations
 
@@ -158,6 +158,17 @@ class Arrivals:
         at = await self.expected(orders, now)
         if at is not None:
             await self.apply(orders, at, now, tell=tell)
+
+    async def renew_for_news(self, order: Order) -> datetime | None:
+        """A rider took it. The news of that says when it arrives, so the customer does not get a second notice about the
+        time. Returns that time."""
+        now = utcnow()
+        orders = await self.together(order)
+        at = await self.expected(orders, now)
+        if at is not None:
+            for o in orders:
+                await self.repos.orders.update(o.id, {"estimated_delivery_at": at, "told_delivery_at": at})
+        return at
 
     async def promise(self, orders: Sequence[Order], at: datetime) -> None:
         """The shops of a trip accept one after another, and each may move the arrival of all: as long as they do, it is
