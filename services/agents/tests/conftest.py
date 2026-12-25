@@ -38,6 +38,11 @@ TOKENS = {
         "tok_cust2_51be20",
         Principal(uid="cust-2", roles=frozenset({"customer"}), name="Bayo", phone="+2348030000002"),
     ),
+    # Signed in with Google: no phone number on the account.
+    "customer3": (
+        "tok_cust3_a1d2e3",
+        Principal(uid="cust-3", roles=frozenset({"customer"}), name="Chi", email="chi@example.com"),
+    ),
     "owner": (
         "tok_owner_c0ffee",
         Principal(

@@ -182,6 +182,10 @@ T: dict[str, dict[str, str]] = {
         "en": "To top up, open your wallet (Profile → Yummy Chops wallet). I can't move money myself.",
         "pcm": "To top up, open your wallet (Profile → Yummy Chops wallet). I no fit move money by myself.",
     },
+    "wallet_topup_closed": {
+        "en": "Adding money to the wallet isn't open yet. Refunds paid into it can pay for your orders.",
+        "pcm": "To add money to the wallet never open yet. Refund wey enter there fit pay for your orders.",
+    },
     "pod": {
         "en": "Yes: pay on delivery lets you pay the rider in cash for restaurant and shop orders once you've completed "
         "your first order (limits apply). Choose 'Pay on delivery' at checkout and Yummy Chops checks if your order "
@@ -225,6 +229,10 @@ T: dict[str, dict[str, str]] = {
         "pcm": "Yummy Chops Plus na {price}:",
     },
     "plus_tap": {"en": "Tap the button to join.", "pcm": "Tap the button make you join."},
+    "plus_off": {
+        "en": "Yummy Chops Plus isn't available right now.",
+        "pcm": "Yummy Chops Plus no dey available now.",
+    },
     "rewards_points": {
         "en": "You have {points} Yummy points (worth {worth}). You earn {rate}.",
         "pcm": "You get {points} Yummy points (e worth {worth}). You dey earn {rate}.",
@@ -271,10 +279,13 @@ def say(key: str, lang: Lang, **kw: Any) -> str:
 
 # ------------------------------------------------------------------------------------------------ intents
 _YES = re.compile(
-    r"^(yes|yeah|yep|yup|ok(ay)?|sure|go ahead|do it|proceed|confirm|place (it|the order)|order (it|am)|oya|"
-    r"abeg do am|ehen|i agree|pay|let'?s go|e se|ese|nagode|daalu|biko)\b"
+    r"^((yes|yeah|yep|yup|ok(ay)?|sure|go ahead|do it|proceed|confirm|place (it|the order)|order (it|am)|oya|"
+    r"abeg do am|ehen|i agree|let'?s go|e se|ese|nagode|daalu)\b|(pay( now| it| for it)?|biko)\W*$)"
 )
-_NO = re.compile(r"^(no|nope|cancel( that)?|don'?t|leave it|forget it|no be am|no need)\b")
+_NO = re.compile(
+    r"^((biko|abeg|please|ok(ay)?|oya)[, ]+)?(no|nope|cancel( that| it)?|don'?t|do not|leave it|forget it|no be am|"
+    r"no need)\b"
+)
 _PLAN_PICK = re.compile(
     r"\b(?:plan|option|number)\s*[-#]?\s*(\d)\b|\bthe (first|second|third) (one|option|plan)\b"
 )
@@ -312,7 +323,7 @@ _GROUP = re.compile(
     r"\b(group orders?|order (with|for) (my )?(friends|colleagues|team|office)|split (the |our )?bill|"
     r"order together)\b"
 )
-_TRACKING_CODE = re.compile(r"\bgmw[2-9a-hj-np-z]{8}\b")
+_TRACKING_CODE = re.compile(r"\b(?:ycw|gmw)[2-9a-hj-np-z]{8}\b")
 _WAYBILL = re.compile(
     r"\b(waybill|interstate|another state|other states?|another city|outside (lagos|enugu))\b"
 )
@@ -528,6 +539,34 @@ def _keyword(text: str, rx: re.Pattern[str]) -> str | None:
     return m.group(0) if m else None
 
 
+_DIET = re.compile(r"\b(vegetarian|veggie|vegan|halal|gluten[- ]free)\b")
+_ALLERGEN = (
+    r"(?:peanuts?|groundnuts?|nuts?|cashews?|almonds?|milk|dairy|lactose|cheese|butter|eggs?|fish|stockfish|okporoko|"
+    r"shellfish|crayfish|shrimps?|prawns?|crabs?|seafood|wheat|gluten|soya?|soybeans?|sesame|beniseed)"
+)
+# "no", "without" and "I don't eat" go before a great many things ("no problem", "I don't eat much"): there only the foods
+# above count. After "allergic to" the customer's own words do, up to the next part of the sentence.
+_WITHOUT = re.compile(
+    r"\b(?:no|without|avoid|(?:don'?t|do not|can'?t|cannot|no dey|no fit|never) (?:eat|chop|take))\s+(?:any\s+)?"
+    rf"({_ALLERGEN}(?:(?:\s*,\s*|\s+(?:and|or)\s+)(?:no\s+)?{_ALLERGEN})*)\b"
+    rf"|\b({_ALLERGEN})\s+(?:allerg\w+|intoleran\w+)\b"
+)
+_ALLERGIC_TO = re.compile(r"\ballerg\w+ to\s+([a-z, ]+)")
+_SENTENCE_GOES_ON = re.compile(
+    r"\b(i|we|my|me|it|so|but|please|abeg|biko|find|get|order|need|want|can|for|under|below|before|by|with|in|at|on|the)\b"
+)
+
+
+def food_needs(text: str) -> tuple[list[str], list[str]]:
+    """The diets and the allergies named in a message, for the meal planner (which knows that groundnuts are peanuts)."""
+    p = plain(text)
+    diets = [d.replace("veggie", "vegetarian").replace("-", "_").replace(" ", "_") for d in _DIET.findall(p)]
+    named = [a or b for a, b in _WITHOUT.findall(p)]
+    named += [_SENTENCE_GOES_ON.split(m, maxsplit=1)[0] for m in _ALLERGIC_TO.findall(p)]
+    words = [w.strip() for part in named for w in re.split(r",|\band\b|\bor\b|\bno\b", part)]
+    return list(dict.fromkeys(diets)), list(dict.fromkeys(w[:40] for w in words if w))[:10]
+
+
 _GENERIC_FOOD = frozenset(
     {"food", "meal", "lunch", "dinner", "breakfast", "chop", "hungry", "nri", "ounje", "abinci"}
 )
@@ -597,15 +636,16 @@ class _OfflineAgent:
             if plans_tool and (plans.get("data") or {}).get("plans") and self._can("create_order_draft"):
                 n = int(pick.group(1)) if pick.group(1) else _ORDINAL.get(pick.group(2) or "", 1)
                 return _call("create_order_draft", {"plan_ref": f"plan-{n}"})
-        if offer and (_YES.match(p) or _ORDER_NOW.search(p)):
+        if offer and _NO.match(p):  # first: "don't order it" and "no, order it later" name the order too
+            return AIMessage(content=ACK[lang] + say("declined", lang))
+        # "Can I pay on delivery?" and "ok, how can I pay?" are questions, not a yes.
+        if offer and not _PAY_ON_DELIVERY.search(p) and (_YES.match(p) or _ORDER_NOW.search(p)):
             if offer == "plan_meal_within_budget" and data.get("plans") and self._can("create_order_draft"):
                 return _call("create_order_draft", {"plan_ref": data["plans"][0]["plan_ref"]})
             if offer == "create_order_draft" and data.get("order_id") and self._can("confirm_order"):
                 return _call("confirm_order", {"order_id": data["order_id"]})
             if offer == "get_parcel_quote" and data.get("quote_id") and self._can("book_parcel"):
                 return _call("book_parcel", {"quote_id": data["quote_id"]})
-        if offer and _NO.match(p):
-            return AIMessage(content=ACK[lang] + say("declined", lang))
 
         # New requests.
         if _GREET.match(p) or _HELP.match(p):
@@ -661,6 +701,11 @@ class _OfflineAgent:
             deadline = parse_deadline(text)
             if deadline:
                 args["deliver_before"] = deadline
+            diets, allergies = food_needs(text)
+            if diets:
+                args["dietary"] = diets
+            if allergies:
+                args["exclude_allergens"] = allergies
             return _call("plan_meal_within_budget", args)
         if _PARCEL.search(p) and self._can("open_screen"):
             return _call("open_screen", {"screen": "parcel"})
@@ -698,7 +743,9 @@ class _OfflineAgent:
         p = plain(text)
         if "error" in body:
             message = (body["error"] or {}).get("message", "something went wrong")
-            return AIMessage(content=SORRY[lang] + message[0].lower() + message[1:])
+            if not re.match(r"I\b", message):
+                message = message[0].lower() + message[1:]
+            return AIMessage(content=SORRY[lang] + message)
         if body.get("declined"):
             return AIMessage(content=ACK[lang] + say("declined", lang))
         data = body.get("data") or {}
@@ -715,17 +762,21 @@ class _OfflineAgent:
 
 
 _WALLET_TOPUP = re.compile(r"\b(top ?up|fund|add money|load)\b")
+_COMING_SOON = {"interstate": "interstate waybills", "pharmacy": "pharmacies"}
 
 
 def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
     """Turn a tool result into a short reply. Numbers are copied verbatim from the tool output."""
     if tool == "list_services":
         lines = [say("services", lang)]
+        soon: list[str] = []
         for s in data.get("services", []):
-            lines.append(f"• {s['name']}: {s['what_it_is']}")
-        soon = next((s.get("coming_soon") for s in data.get("services", []) if s.get("coming_soon")), None)
+            later = s.get("coming_soon") or []
+            soon += later
+            if s["service"] not in later:
+                lines.append(f"• {s['name']}: {s['what_it_is']}")
         if soon:
-            pretty = ", ".join(x.replace("_", " ") for x in soon)
+            pretty = ", ".join(_COMING_SOON.get(x, x.replace("_", " ")) for x in soon)
             lines.append(say("coming_soon", lang, items=pretty))
         return "\n".join(lines)
     if tool == "get_order_totals":
@@ -755,7 +806,8 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
                 if data.get("cheapest_possible_total")
                 else ""
             )
-            return say("plans_none", lang) + extra
+            why = f" {data['notes'][0]}." if data.get("notes") else ""
+            return say("plans_none", lang) + why + extra
         lines = [say("plans", lang, n=len(plans))]
         for i, plan in enumerate(plans, start=1):
             items = ", ".join(plan["items"])
@@ -764,7 +816,8 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         lines.append(say("plans_pick", lang))
         return "\n".join(lines)
     if tool in ("create_order_draft", "reorder"):
-        return say(
+        warning = f"{data['allergy_warning']}\n" if data.get("allergy_warning") else ""
+        return warning + say(
             "draft",
             lang,
             code=data.get("short_code"),
@@ -783,7 +836,8 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
             return say("found_none", lang)
         lines = [say("found", lang)]
         for it in items[:5]:
-            lines.append(f"• {it['name']}: {it['price']} at {it['restaurant']}")
+            contains = f" (contains {', '.join(it['contains'])})" if it.get("contains") else ""
+            lines.append(f"• {it['name']}: {it['price']} at {it['restaurant']}{contains}")
         lines.append(say("found_next", lang))
         return "\n".join(lines)
     if tool == "find_nearby_restaurants":
@@ -799,7 +853,7 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
                 f"about {r['eta_minutes']} min" if r.get("eta_minutes") is not None else None,
                 f"{r['road_distance_km']} km away" if r.get("road_distance_km") is not None else None,
                 f"delivery {r['delivery_fee']}" if r.get("delivery_fee") else None,
-                f"rated {r['rating']}",
+                r["rating"] if isinstance(r["rating"], str) else f"rated {r['rating']}",
             ]
             lines.append(f"• {r['name']} ({r['area']}): " + ", ".join(b for b in bits if b))
         lines.append(say("nearby_note", lang))
@@ -834,6 +888,8 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
                 renew="on" if data.get("auto_renew_from_wallet") else "off",
                 saved=data.get("saved_so_far"),
             )
+        if data.get("available") is False:
+            return say("plus_off", lang)
         lines = [say("plus_join", lang, price=data.get("price"))]
         lines += [f"• {b}" for b in data.get("benefits") or []]
         lines.append(say("plus_tap", lang))
@@ -893,7 +949,7 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
         if data.get("cash_on_delivery_balance"):
             lines.append(say("wallet_cod", lang, amount=data["cash_on_delivery_balance"]))
         if _WALLET_TOPUP.search(text):
-            lines.append(say("wallet_topup", lang))
+            lines.append(say("wallet_topup" if data.get("top_up_limits") else "wallet_topup_closed", lang))
         return "\n".join(lines)
     if tool == "get_waybill_options":
         if data.get("same_city") or data.get("available") is False:
@@ -982,6 +1038,7 @@ def _first_name(system: SystemMessage | None) -> str:
 __all__ = [
     "OfflineModels",
     "detect_language",
+    "food_needs",
     "nearby_args",
     "parse_budget",
     "parse_deadline",

@@ -137,6 +137,48 @@ async def test_nearby_filters_and_sorts_by_rating_and_delivery_fee(stack):
     assert seen["cheap"]["note"].startswith("Times and delivery fees are for comparison")
 
 
+async def test_a_shop_nobody_has_rated_yet_is_new_not_the_worst_one():
+    """Every real shop starts with no ratings (0): Yummy must not say "rated 0.0" about it."""
+    from types import SimpleNamespace
+
+    from gudmeal_agents.offline import render
+    from gudmeal_agents.tools.customer import (
+        NearbyArgs,
+        SearchRestaurantsArgs,
+        find_nearby_restaurants,
+        search_restaurants,
+    )
+
+    shop = {
+        "id": "r-new",
+        "name": "Iya Basira",
+        "area": "Yaba",
+        "cuisines": ["Nigerian"],
+        "rating": 0.0,
+        "rating_count": 0,
+        "is_open": True,
+        "delivers_to_location": True,
+        "eta_minutes": 30,
+        "delivery_fee_kobo": 90_000,
+    }
+
+    class Api:
+        async def get(self, path, **_):
+            return (
+                {"estimates": []}
+                if path == "/v1/delivery/estimates"
+                else [shop, {**shop, "id": "r-old", "rating": 4.6}]
+            )
+
+    ctx = SimpleNamespace(api=Api(), artifacts={"delivery_address": {"area": "Yaba", "location": LEKKI}})
+    near = (await find_nearby_restaurants(NearbyArgs(sort_by="best_rated"), ctx)).data
+    assert [r["rating"] for r in near["restaurants"]] == [4.6, "new, no ratings yet"]
+    found = (await search_restaurants(SearchRestaurantsArgs(query="iya"), ctx)).data
+    assert found["restaurants"][0]["rating"] == "new, no ratings yet"
+    said = render("find_nearby_restaurants", near, "en")
+    assert "rated 4.6" in said and "new, no ratings yet" in said and "rated new" not in said
+
+
 async def test_compare_delivery_times_sorts_by_eta_and_flags_unknown_places(stack):
     client, api, models = stack["client"], stack["api"], stack["models"]
     await add_address(api)

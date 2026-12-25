@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..api_client import ApiError
-from .customer import EVERYONE, LAGOS, chat_channel, delivery_address, lagos_time, naira
+from .customer import EVERYONE, LAGOS, chat_channel, delivery_address, lagos_time, naira, order_to_pay
 from .registry import ToolArgs, ToolContext, ToolError, ToolId, ToolOutput, ToolRegistry, ToolSpec
 
 SERVICE_NAMES = {
@@ -33,7 +33,7 @@ CITY_ALIASES = {
     "port-harcourt": "port-harcourt",
     "ph": "port-harcourt",
 }
-TRACKING_CODE = re.compile(r"^GMW[2-9A-HJ-NP-Z]{8}$")
+TRACKING_CODE = re.compile(r"^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$")  # GMW: made before the platform's name changed
 
 Screen = Literal[
     "home",
@@ -138,7 +138,8 @@ async def list_services(args: NoArgs, ctx: ToolContext) -> ToolOutput:
             "what_it_is": s["tagline"],
             "available": s["available"],
             **({"partners": s["merchants"]} if "merchants" in s else {}),
-            **({"options": s["options"], "coming_soon": s["coming_soon"]} if s["id"] == "parcel" else {}),
+            **({"options": s["options"]} if s["id"] == "parcel" else {}),
+            **({"coming_soon": s["coming_soon"]} if s.get("coming_soon") else {}),
         }
         for s in services
     ]
@@ -201,7 +202,7 @@ class TrackWaybillArgs(ToolArgs):
     tracking_code: str | None = Field(
         default=None,
         max_length=20,
-        description="Waybill tracking number (GMW + 8 characters); latest if empty",
+        description="Waybill tracking number (YCW + 8 characters); latest if empty",
     )
 
 
@@ -278,7 +279,7 @@ async def track_waybill(args: TrackWaybillArgs, ctx: ToolContext) -> ToolOutput:
     code = (args.tracking_code or "").strip().upper().replace("-", "").replace(" ", "")
     if code and not TRACKING_CODE.match(code):
         raise ToolError(
-            "invalid_arguments", "Tracking numbers look like GMW followed by 8 letters and digits"
+            "invalid_arguments", "Tracking numbers look like YCW followed by 8 letters and digits"
         )
     if not code:
         orders = await ctx.api.get("/v1/orders", limit=20)
@@ -313,7 +314,7 @@ async def track_waybill(args: TrackWaybillArgs, ctx: ToolContext) -> ToolOutput:
 
 class OptionalOrderArgs(ToolArgs):
     order_id: ToolId | None = Field(
-        default=None, description="Order to pay for; defaults to the latest order in this chat"
+        default=None, description="Order to pay for; defaults to the one still to be paid"
     )
 
 
@@ -333,9 +334,20 @@ async def get_wallet(args: NoArgs, ctx: ToolContext) -> ToolOutput:
         "wallet_available": w["enabled"],
         "refunds_go_to_wallet": w["refund_to_wallet"],
         "recent": recent,
-        "top_up_limits": f"{naira(w['limits']['min_topup_kobo'])} to {naira(w['limits']['max_topup_kobo'])} per top-up",
-        "note": "Yummy cannot top up or move money. To top up, the customer opens the Wallet screen (open_screen).",
     }
+    if w.get("topups", True):
+        limits = w["limits"]
+        data["top_up_limits"] = (
+            f"{naira(limits['min_topup_kobo'])} to {naira(limits['max_topup_kobo'])} per top-up"
+        )
+        data["note"] = (
+            "Yummy cannot top up or move money. To top up, the customer opens the Wallet screen (open_screen)."
+        )
+    else:
+        data["note"] = (
+            "Customers cannot add money to the wallet yet. It holds refunds, which can pay for orders. "
+            "Yummy cannot move money."
+        )
     if w.get("seller"):
         data["cash_on_delivery_balance"] = naira(w["seller"]["available_kobo"])
     card = {"type": "wallet", "balance": data["balance"], "recent": recent}
@@ -345,7 +357,7 @@ async def get_wallet(args: NoArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def get_payment_options(args: OptionalOrderArgs, ctx: ToolContext) -> ToolOutput:
-    order_id = args.order_id or ctx.artifacts.get("last_order_id")
+    order_id = args.order_id or await order_to_pay(ctx)
     if not order_id:
         raise ToolError("invalid_arguments", "Which order? Create or open an order first.")
     try:

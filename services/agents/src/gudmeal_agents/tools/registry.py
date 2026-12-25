@@ -117,14 +117,16 @@ class RateLimiter:
     def __init__(self) -> None:
         self._events: dict[str, deque[float]] = defaultdict(deque)
 
-    def check(self, key: str, per_minute: int) -> None:
+    def check(self, key: str, per_minute: int, *, count: bool = True) -> None:
+        """Refuses once the minute's places are used. `count=False` only looks, and uses none."""
         now = time.monotonic()
         q = self._events[key]
         while q and now - q[0] > 60:
             q.popleft()
         if len(q) >= per_minute:
             raise ToolError("rate_limited", "Too many requests for this action; please wait a moment")
-        q.append(now)
+        if count:
+            q.append(now)
 
 
 @dataclass
@@ -160,7 +162,9 @@ class ToolRegistry:
         except ValidationError as exc:
             errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()][:5]
             raise ToolError("invalid_arguments", "; ".join(errors)) from exc
-        self.limiter.check(f"{caller.uid}:{name}", spec.rate_per_minute)
+        # Only a look: an action that waits for approval comes through here twice (when it is asked, and again when it is
+        # answered). It counts once, when it runs, and a declined one not at all.
+        self.limiter.check(f"{caller.uid}:{name}", spec.rate_per_minute, count=False)
         return spec, args
 
     async def run(
@@ -169,6 +173,7 @@ class ToolRegistry:
         started = time.perf_counter()
         status, error = "ok", None
         try:
+            self.limiter.check(f"{ctx.caller.uid}:{spec.name}", spec.rate_per_minute)
             return await asyncio.wait_for(spec.handler(args, ctx), timeout=spec.timeout_s)
         except TimeoutError as exc:
             status, error = "timeout", "timeout"

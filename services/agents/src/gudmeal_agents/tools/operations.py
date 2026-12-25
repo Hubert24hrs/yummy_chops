@@ -7,7 +7,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .customer import EVERYONE, chat_channel, naira, order_summary
+from ..api_client import ApiError
+from .customer import EVERYONE, chat_channel, lagos_time, naira, order_summary
 from .registry import ToolArgs, ToolContext, ToolError, ToolId, ToolOutput, ToolRegistry, ToolSpec
 
 RESTAURANT_ROLES = frozenset({"restaurant_owner", "restaurant_manager", "restaurant_staff"})
@@ -25,16 +26,17 @@ HELP_ARTICLES: list[dict[str, str]] = [
     {
         "id": "fees",
         "title": "How delivery and service fees work",
-        "body": "Delivery fees depend on distance (shown before you pay). A service fee of 5% (min ₦100, max ₦1,500) "
-        "applies, plus a small-order fee on orders under ₦3,000. VAT (7.5%) applies to platform fees. "
-        "The total you approve is exactly what you pay.",
+        # The rates come from the settings (`fees_text` of /v1/config/public); this is for when those can't be read.
+        "body": "Delivery fees depend on distance and are shown before you pay. A service fee applies, plus a small-order "
+        "fee on small delivery orders, and VAT on these fees. The total you approve is exactly what you pay.",
     },
     {
         "id": "refunds",
         "title": "Refunds and missing items",
         "body": "If a restaurant rejects or doesn't respond to a paid order, you're refunded in full automatically. "
-        "For missing or wrong items, report the issue within 48 hours; our team reviews it and refunds approved "
-        "amounts to your original payment method, usually within 1–5 business days.",
+        "For missing or wrong items, report the issue within 48 hours; our team reviews it. Approved refunds go back "
+        "the way you paid (a card refund usually takes 1–5 business days), or to your Yummy Chops wallet if you paid "
+        "from it, paid in cash or chose refunds to your wallet.",
     },
     {
         "id": "payment",
@@ -58,7 +60,8 @@ HELP_ARTICLES: list[dict[str, str]] = [
     {
         "id": "schedule",
         "title": "Scheduled and pickup orders",
-        "body": "You can schedule orders from 30 minutes to 7 days ahead, or choose pickup and collect with your pickup "
+        "body": "You can schedule orders from 30 minutes to 7 days ahead, for a time the shop is open. They arrive around "
+        "the time you choose and are paid online. You can also choose pickup and collect with your pickup "
         "code at the counter (no delivery fee).",
     },
 ]
@@ -157,11 +160,24 @@ async def create_support_ticket(args: TicketArgs, ctx: ToolContext) -> ToolOutpu
     )
 
 
+async def _refund_goes_to(order: dict[str, Any], ctx: ToolContext) -> str:
+    """The API's own rule: wallet and cash orders are refunded to the wallet, and card payments too when the customer
+    chose that; otherwise the money goes back to the card."""
+    to_wallet = (order.get("payment") or {}).get("provider") in ("wallet", "cash")
+    if not to_wallet:
+        try:
+            wallet = await ctx.api.get("/v1/wallet")
+            to_wallet = bool(wallet.get("enabled") and wallet.get("refund_to_wallet"))
+        except ApiError:
+            return "back the way you paid, or to your Yummy Chops wallet if you chose that"
+    return "to your Yummy Chops wallet" if to_wallet else "back the way you paid"
+
+
 async def preview_refund(args: RefundReviewArgs, ctx: ToolContext) -> dict[str, Any]:
     order = await ctx.api.get(f"/v1/orders/{args.order_id}")
     return {
         "title": f"Send a refund request for order {order['short_code']}?",
-        "message": "Our team will review it. Approved refunds go back to your original payment method.",
+        "message": f"Our team will review it. If it is approved, the money goes {await _refund_goes_to(order, ctx)}.",
         "order": order_summary(order),
         "reason": args.reason,
     }
@@ -194,7 +210,17 @@ async def search_help_articles(args: HelpArgs, ctx: ToolContext) -> ToolOutput:
         HELP_ARTICLES,
         key=lambda a: -len(words & set(re.findall(r"[a-z]{3,}", (a["title"] + " " + a["body"]).lower()))),
     )
-    return ToolOutput({"articles": scored[:2]})
+    return ToolOutput({"articles": [await _with_the_rates(a, ctx) for a in scored[:2]]})
+
+
+async def _with_the_rates(article: dict[str, str], ctx: ToolContext) -> dict[str, str]:
+    if article["id"] != "fees":
+        return article
+    try:
+        text = (await ctx.api.get("/v1/config/public")).get("fees_text")
+    except ApiError:
+        text = None
+    return {**article, "body": text} if text else article
 
 
 async def get_payment_status(args: OrderArg, ctx: ToolContext) -> ToolOutput:
@@ -268,7 +294,7 @@ async def list_restaurant_orders(args: RestaurantOrdersArgs, ctx: ToolContext) -
                     "short_code": o["short_code"],
                     "status": o["status"],
                     "items": [f"{ln['quantity']} × {ln['name']}" for ln in o["lines"]],
-                    "placed": o["created_at"][11:16],
+                    "placed": lagos_time(o["created_at"]),
                     "your_earning": naira(o.get("restaurant_earning_kobo")),
                 }
                 for o in orders

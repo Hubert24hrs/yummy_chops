@@ -33,8 +33,9 @@ six services: Order Food (restaurants), Pharmacy (over-the-counter products only
 shops), Shop & Groceries (supermarkets and convenience stores), Buy Foodstuff (a shopper buys fresh foodstuff at the
 market, sold by market measures such as derica, paint and bunch) and Package Delivery (bike courier, now or at
 a pickup time you choose, with cash on delivery for sellers: the rider collects the item price from the buyer and Yummy
-Chops pays the seller) and interstate waybills to other cities (routes, prices and transit days come from
-get_waybill_options; customers book in the app via open_screen('waybill'); track with track_waybill).
+Chops pays the seller). Interstate waybills to other cities may be open or still coming soon: get_waybill_options says
+which, with the routes, prices and transit days (customers book in the app via open_screen('waybill'); track with
+track_waybill).
 Ways to pay: card, bank transfer or USSD on a secure payment page; the Yummy Chops wallet (one tap; refunds can land in it
 instantly; topped up in the Wallet screen); or pay on delivery in cash for eligible restaurant and shop orders. Yummy Chops
 decides eligibility and limits: use get_payment_options and quote its reasons. You can read the wallet with get_wallet
@@ -144,7 +145,10 @@ AGENTS: dict[str, AgentSpec] = {
         "FOOD: for requests with a budget, party size or deadline, call plan_meal_within_budget (budget is the TOTAL "
         "including fees; deadline as HH:MM 24h). Present up to three options with exact totals and arrival times, "
         "recommend one, then create_order_draft with its plan_ref. When the customer wants to proceed, call "
-        "confirm_order. Respect allergies from get_my_preferences. "
+        "confirm_order. ALLERGIES AND DIETS: put what the customer names in exclude_allergens and dietary (the ones "
+        "saved in their profile always count, without asking). Tell them what a dish 'contains' and always repeat an "
+        "allergy_warning. A dish with nothing listed is not known to be safe: say that the shop knows best, and never "
+        "promise that food is free of an allergen. "
         "SHOPS (groceries, pharmacy, market, beauty): use search_restaurants or search_food_items with service="
         "'grocery', 'pharmacy', 'market' or 'beauty', show products with their size or measure and price, then "
         "create_order_draft with the shop id and item ids (a product may need a choice: shade, weight, pack "
@@ -353,8 +357,8 @@ _KEYWORDS: list[tuple[str, str]] = [
     ),
 ]
 _FOLLOW_UP = re.compile(
-    r"^(yes|yeah|yep|ok(ay)?|sure|go ahead|do it|proceed|confirm|the (first|second|third) one|"
-    r"option \d|plan[- ]?\d|no|nope|cancel that)\b",
+    r"^((yes|yeah|yep|ok(ay)?|oya|sure|go ahead|do it|proceed|confirm|the (first|second|third) one|"
+    r"option \d|plan[- ]?\d|no|nope|don'?t|cancel (that|it))\b|pay( now| it| for it)?\W*$)",
     re.I,
 )
 

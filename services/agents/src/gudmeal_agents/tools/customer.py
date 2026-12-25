@@ -4,7 +4,7 @@ approval), tracking."""
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -24,12 +24,17 @@ def naira(kobo: int | None) -> str:
     return f"₦{whole:,}" + (f".{frac:02d}" if frac else "")
 
 
-def lagos_time(iso: str | None) -> str | None:
-    """'2026-11-16T18:35:00Z' → '7:35 PM' (Lagos time); portable across platforms."""
+def lagos_time(iso: str | None, now: datetime | None = None) -> str | None:
+    """'2026-11-16T18:35:00Z' → '7:35 PM' (Lagos time), and with the day when that is not today: 'Fri 25 Dec, 12:10 AM'."""
     if not iso:
         return None
     local = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(LAGOS)
-    return local.strftime("%I:%M %p").lstrip("0")
+    today = (now or datetime.now(UTC)).astimezone(LAGOS)
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    if local.date() == today.date():
+        return clock
+    year = "" if local.year == today.year else f" {local.year}"
+    return f"{local:%a} {local.day} {local:%b}{year}, {clock}"
 
 
 def chat_channel(ctx: ToolContext) -> str:
@@ -37,22 +42,121 @@ def chat_channel(ctx: ToolContext) -> str:
     return "whatsapp" if ctx.artifacts.get("channel") == "whatsapp" else "ai_agent"
 
 
+_ADDRESS_KEYS = ("label", "line1", "area", "city", "state", "location", "instructions", "contact_phone")
+
+
+async def saved_addresses(ctx: ToolContext) -> list[dict[str, Any]]:
+    return [{k: a.get(k) for k in _ADDRESS_KEYS} for a in await ctx.api.get("/v1/me/addresses")]
+
+
 async def delivery_address(ctx: ToolContext) -> dict[str, Any]:
     """The address used for planning/quotes: request context first, then the first saved address."""
     if ctx.artifacts.get("delivery_address"):
         return ctx.artifacts["delivery_address"]
-    addresses = await ctx.api.get("/v1/me/addresses")
-    if not addresses:
+    saved = await saved_addresses(ctx)
+    if not saved:
         raise ToolError(
             "no_address",
-            "No delivery address found. Ask the customer to add one in the app "
-            "(or share their location) before planning or ordering.",
+            "No delivery address found. Add it under Profile → Home address (on WhatsApp, share your location), then "
+            "ask me again.",
         )
-    addr = {
-        k: addresses[0].get(k)
-        for k in ("label", "line1", "area", "city", "state", "location", "instructions", "contact_phone")
-    }
+    return saved[0]
+
+
+async def known_address(ctx: ToolContext) -> dict[str, Any]:
+    """The same address, or an empty one: for what also works without (a search)."""
+    try:
+        return await delivery_address(ctx)
+    except (ToolError, ApiError):
+        return {}
+
+
+def _only_an_area(addr: dict[str, Any], ctx: ToolContext) -> bool:
+    """The website and the app send the area chosen on Home ("Lekki Phase 1, Lagos") until the customer saves an address.
+    A place shared on WhatsApp may be named after its area too, but that is the exact spot."""
+    if ctx.artifacts.get("channel") == "whatsapp":
+        return False
+    line1, area, city = (" ".join(str(addr.get(k) or "").lower().split()) for k in ("line1", "area", "city"))
+    return line1 in (area, city, f"{area}, {city}")
+
+
+async def order_address(ctx: ToolContext) -> dict[str, Any]:
+    """Where an order really goes: a place the rider can find, with a number to call when one is on file (the API also
+    tries the customer's account, and refuses a delivery without any)."""
+    addr = dict(await delivery_address(ctx))
+    vague = _only_an_area(addr, ctx)
+    if vague or not addr.get("contact_phone"):
+        saved = await saved_addresses(ctx)
+        if vague:
+            if not saved:
+                raise ToolError(
+                    "no_exact_address",
+                    f"I only know the area ({addr.get('area') or addr.get('line1')}). Add your exact address and a phone "
+                    "number for the rider under Profile → Home address, then ask me again.",
+                )
+            addr = saved[0]
+        if not addr.get("contact_phone"):
+            addr["contact_phone"] = next((a["contact_phone"] for a in saved if a["contact_phone"]), None)
     return addr
+
+
+async def order_from_quote(ctx: ToolContext, quote: dict[str, Any], purpose: str) -> ToolOutput:
+    """The draft for a quote, as every draft is shown: exact prices, and a warning about the customer's allergies."""
+    try:
+        order = await ctx.api.post(
+            "/v1/orders",
+            {"quote_id": quote["id"], "channel": chat_channel(ctx)},
+            idempotency_key=ctx.idempotency_key(purpose),
+        )
+    except ApiError as exc:
+        if exc.details.get("field") == "contact_phone":
+            raise ToolError(
+                "phone_needed",
+                "The rider needs a phone number to reach you. Add it under Profile → Home address, then ask me again.",
+            ) from exc
+        raise
+    summary = order_summary(order)
+    summary["next_step"] = "Show this summary and ask the customer to confirm before calling confirm_order."
+    artifacts: dict[str, Any] = {"last_order_id": order["id"]}
+    warning = allergy_warning(quote)
+    if warning:
+        summary["allergy_warning"] = warning
+        summary["next_step"] = f"Say the allergy warning first. {summary['next_step']}"
+        artifacts["allergy_warnings"] = {
+            **(ctx.artifacts.get("allergy_warnings") or {}),
+            order["id"]: warning,
+        }
+    return ToolOutput(summary, card={"type": "order_draft", "order": summary}, artifacts=artifacts)
+
+
+def allergy_warning(quote: dict[str, Any]) -> str | None:
+    """The API compares every quote with the allergies in the customer's profile."""
+    found = [
+        f"{w['item']} may contain {' and '.join(w['allergies'])}" for w in quote.get("allergy_warnings") or []
+    ]
+    return f"Careful: {'; '.join(found)}, and your profile says you are allergic to it." if found else None
+
+
+# A question about "my order" is about one that is on its way, not a draft or one that is over.
+_UNPAID = frozenset({"draft", "pending_payment"})
+_OVER = frozenset(
+    {"delivered", "completed", "cancelled", "refund_pending", "partially_refunded", "refunded", "disputed"}
+)
+
+
+async def my_order(ctx: ToolContext) -> dict[str, Any] | None:
+    """The order a customer means by "my order": the newest one on its way, else their newest paid one, else the newest.
+    Not simply the last one of this chat: they may have ordered in the app since."""
+    orders = await ctx.api.get("/v1/orders", limit=20)  # newest first
+    paid = [o for o in orders if o["status"] not in _UNPAID]
+    return next((o for o in paid if o["status"] not in _OVER), None) or next(iter(paid or orders), None)
+
+
+async def order_to_pay(ctx: ToolContext) -> str | None:
+    """The order still to be paid: the one of this chat while it is unpaid, else the newest unpaid one."""
+    last = ctx.artifacts.get("last_order_id")
+    unpaid = [o["id"] for o in await ctx.api.get("/v1/orders", limit=20) if o["status"] in _UNPAID]
+    return last if last in unpaid or not unpaid else unpaid[0]
 
 
 def parse_deadline(text: str | None, now: datetime) -> datetime | None:
@@ -200,7 +304,9 @@ class OrderIdArgs(ToolArgs):
 
 
 class OptionalOrderArgs(ToolArgs):
-    order_id: ToolId | None = Field(default=None, description="Omit to use the most recent order")
+    order_id: ToolId | None = Field(
+        default=None, description="Omit for the order that is on its way (else the most recent one)"
+    )
 
 
 class CancelArgs(ToolArgs):
@@ -266,6 +372,11 @@ def _estimate_label(source: str | None) -> str:
     return "measured road route (Google Maps)" if source == "google" else "estimate from distance"
 
 
+def _rating(value: float) -> float | str:
+    """A shop's rating as Yummy may repeat it. Nobody can give less than 1 star, so 0 means no ratings yet."""
+    return value or "new, no ratings yet"
+
+
 async def find_nearby_restaurants(args: NearbyArgs, ctx: ToolContext) -> ToolOutput:
     """Location-aware recommendations: delivers to the customer, then time/rating/price filters and a sort."""
     addr = await delivery_address(ctx)
@@ -314,24 +425,25 @@ async def find_nearby_restaurants(args: NearbyArgs, ctx: ToolContext) -> ToolOut
                 "name": c["name"],
                 "area": c["area"],
                 "cuisines": c["cuisines"],
-                "rating": c["rating"],
+                "rating": _rating(c["rating"]),
                 "price_level": c.get("price_level"),
                 "is_open": c["is_open"],
                 "road_distance_km": e.get("road_distance_km"),
                 "eta_minutes": eta,
                 "delivery_fee": naira(fee) if fee is not None else None,
                 "_fee_kobo": fee if fee is not None else 10**9,
+                "_rating": c["rating"],
                 "times_are": _estimate_label(e.get("source")),
             }
         )
     order = {
-        "fastest": lambda r: (r["eta_minutes"] or 999, -r["rating"]),
+        "fastest": lambda r: (r["eta_minutes"] or 999, -r["_rating"]),
         "closest": lambda r: (r["road_distance_km"] or 999, r["eta_minutes"] or 999),
-        "best_rated": lambda r: (-r["rating"], r["eta_minutes"] or 999),
+        "best_rated": lambda r: (-r["_rating"], r["eta_minutes"] or 999),
         "cheapest_delivery": lambda r: (r["_fee_kobo"], r["eta_minutes"] or 999),
     }[args.sort_by]
     rows.sort(key=order)
-    picked = [{k: v for k, v in r.items() if k != "_fee_kobo"} for r in rows[: args.limit]]
+    picked = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows[: args.limit]]
     return ToolOutput(
         {
             "restaurants": picked,
@@ -407,8 +519,7 @@ async def compare_delivery_times(args: CompareDeliveryArgs, ctx: ToolContext) ->
 
 
 async def search_restaurants(args: SearchRestaurantsArgs, ctx: ToolContext) -> ToolOutput:
-    addr = ctx.artifacts.get("delivery_address")
-    loc = (addr or {}).get("location") or {}
+    loc = (await known_address(ctx)).get("location") or {}
     cards = await ctx.api.get(
         "/v1/restaurants",
         vertical=args.service,
@@ -427,7 +538,7 @@ async def search_restaurants(args: SearchRestaurantsArgs, ctx: ToolContext) -> T
             "name": c["name"],
             "cuisines": c["cuisines"],
             "promotions": [f"{p['label']} (code {p['code']})" for p in c.get("promotions", [])],
-            "rating": c["rating"],
+            "rating": _rating(c["rating"]),
             "is_open": c["is_open"],
             "area": c["area"],
             "eta_minutes": c.get("eta_minutes"),
@@ -441,8 +552,27 @@ async def search_restaurants(args: SearchRestaurantsArgs, ctx: ToolContext) -> T
     return ToolOutput({"restaurants": results}, card={"type": "restaurants", "items": results})
 
 
+def _who_can_eat_it(item: dict[str, Any]) -> dict[str, Any]:
+    """What the shop says is in an item and whom it suits. Nothing listed means nothing is known, not that it is safe."""
+    said = {
+        "contains": item.get("allergens"),
+        "suitable_for": [d.replace("_", " ") for d in item.get("dietary") or []],
+    }
+    return {k: v for k, v in said.items() if v}
+
+
 async def search_food_items(args: SearchFoodArgs, ctx: ToolContext) -> ToolOutput:
-    found = await ctx.api.get("/v1/search", q=args.query, vertical=args.service)
+    # The nearest shops of the customer's own city: a dish from Lagos is no use to somebody in Enugu.
+    addr = await known_address(ctx)
+    loc, city = addr.get("location") or {}, str(addr.get("city") or "").strip().lower()
+    found = await ctx.api.get(
+        "/v1/search",
+        q=args.query,
+        vertical=args.service,
+        lat=loc.get("lat"),
+        lng=loc.get("lng"),
+        city=city if city in ("lagos", "enugu") else None,
+    )
     items = [
         {
             "item_id": r["item"]["id"],
@@ -454,6 +584,7 @@ async def search_food_items(args: SearchFoodArgs, ctx: ToolContext) -> ToolOutpu
             "restaurant": r["restaurant_name"],
             "available": r["item"]["is_available"],
             "needs_choices": bool(r["item"]["option_group_ids"]),
+            **_who_can_eat_it(r["item"]),
         }
         for r in found["items"][: args.limit]
     ]
@@ -473,6 +604,7 @@ async def get_restaurant_menu(args: MenuArgs, ctx: ToolContext) -> ToolOutput:
                 "price": naira(it["price_kobo"]),
                 "available": it["is_available"],
                 "serves": it["serves"],
+                **_who_can_eat_it(it),
             }
             if it["option_group_ids"]:
                 entry["choices"] = [
@@ -529,7 +661,7 @@ async def plan_meal_within_budget(args: MealPlanArgs, ctx: ToolContext) -> ToolO
             {
                 "plan_ref": ref,
                 "restaurant": p["restaurant_name"],
-                "rating": p["restaurant_rating"],
+                "rating": _rating(p["restaurant_rating"]),
                 "items": [f"{ln['quantity']} × {ln['name']}" for ln in p["items"]],
                 "total": naira(p["breakdown"]["total_kobo"]),
                 "delivery_fee": naira(p["breakdown"]["delivery_fee_kobo"]),
@@ -577,23 +709,12 @@ async def create_order_draft(args: DraftArgs, ctx: ToolContext) -> ToolOutput:
         "fulfillment": args.fulfillment,
         "voucher_code": args.voucher_code,
     }
-    addr = None
     if args.fulfillment == "delivery":
-        addr = await delivery_address(ctx)
-        body["delivery_address"] = addr
-    quote = await ctx.api.post("/v1/quotes", body)
-    order = await ctx.api.post(
-        "/v1/orders",
-        {"quote_id": quote["id"], "channel": chat_channel(ctx)},
-        idempotency_key=ctx.idempotency_key("order"),
-    )
-    summary = order_summary(order)
-    summary["next_step"] = "Show this summary and ask the customer to confirm before calling confirm_order."
-    return ToolOutput(
-        summary,
-        card={"type": "order_draft", "order": summary},
-        artifacts={"last_order_id": order["id"], **({"delivery_address": addr} if addr else {})},
-    )
+        body["delivery_address"] = await order_address(ctx)
+    out = await order_from_quote(ctx, await ctx.api.post("/v1/quotes", body), "order")
+    if args.fulfillment == "delivery" and out.artifacts is not None:
+        out.artifacts["delivery_address"] = body["delivery_address"]
+    return out
 
 
 def deliver_to(order: dict[str, Any]) -> str | None:
@@ -610,11 +731,13 @@ async def preview_confirm(args: OrderIdArgs, ctx: ToolContext) -> dict[str, Any]
     order = await ctx.api.get(f"/v1/orders/{args.order_id}")
     s = order_summary(order)
     where = deliver_to(order)
+    warning = (ctx.artifacts.get("allergy_warnings") or {}).get(args.order_id)
     return {
         "title": f"Place order {s['short_code']} from {s['restaurant']}?",
         "order": s,
         "deliver_to": where,
-        "message": (f"Delivering to {where}. " if where else "")
+        "message": (f"{warning} " if warning else "")
+        + (f"Delivering to {where}. " if where else "")
         + f"You'll pay {s['total']} securely on the payment page. Card details are never shared with the "
         "assistant.",
     }
@@ -645,14 +768,9 @@ async def confirm_order(args: OrderIdArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def get_order_status(args: OptionalOrderArgs, ctx: ToolContext) -> ToolOutput:
-    order_id = args.order_id or ctx.artifacts.get("last_order_id")
-    if not order_id:
-        orders = await ctx.api.get("/v1/orders", limit=1)
-        if not orders:
-            return ToolOutput({"message": "No orders yet"})
-        order = orders[0]
-    else:
-        order = await ctx.api.get(f"/v1/orders/{order_id}")
+    order = await ctx.api.get(f"/v1/orders/{args.order_id}") if args.order_id else await my_order(ctx)
+    if order is None:
+        return ToolOutput({"message": "No orders yet"})
     s = order_summary(order)
     return ToolOutput(s, card={"type": "order_status", "order": s})
 
@@ -668,7 +786,7 @@ async def list_my_orders(args: ListOrdersArgs, ctx: ToolContext) -> ToolOutput:
                     "restaurant": o["restaurant_name"],
                     "status": o["status"],
                     "total": naira(o["breakdown"]["total_kobo"]),
-                    "placed": o["created_at"][:16].replace("T", " "),
+                    "placed": lagos_time(o["created_at"]),
                 }
                 for o in orders
             ]
@@ -677,15 +795,16 @@ async def list_my_orders(args: ListOrdersArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def reorder(args: OrderIdArgs, ctx: ToolContext) -> ToolOutput:
-    addr = await delivery_address(ctx)
+    before = await ctx.api.get(f"/v1/orders/{args.order_id}")
+    addr = None  # the API then uses the address of the order before
+    if before.get("fulfillment") == "delivery":
+        try:
+            addr = await order_address(ctx)
+        except ToolError:
+            if not before.get("delivery_address"):
+                raise
     quote = await ctx.api.post(f"/v1/orders/{args.order_id}/reorder", {"delivery_address": addr})
-    order = await ctx.api.post(
-        "/v1/orders",
-        {"quote_id": quote["id"], "channel": chat_channel(ctx)},
-        idempotency_key=ctx.idempotency_key("reorder"),
-    )
-    s = order_summary(order)
-    return ToolOutput(s, card={"type": "order_draft", "order": s}, artifacts={"last_order_id": order["id"]})
+    return await order_from_quote(ctx, quote, "reorder")
 
 
 async def preview_cancel(args: CancelArgs, ctx: ToolContext) -> dict[str, Any]:
@@ -761,13 +880,10 @@ async def list_saved_addresses(args: NoArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def get_delivery_tracking(args: OptionalOrderArgs, ctx: ToolContext) -> ToolOutput:
-    order_id = args.order_id or ctx.artifacts.get("last_order_id")
-    if not order_id:
-        latest = await ctx.api.get("/v1/orders", limit=1)
-        if not latest:
-            return ToolOutput({"message": "No orders yet"})
-        order_id = latest[0]["id"]
-    order = await ctx.api.get(f"/v1/orders/{order_id}")
+    order = await ctx.api.get(f"/v1/orders/{args.order_id}") if args.order_id else await my_order(ctx)
+    if order is None:
+        return ToolOutput({"message": "No orders yet"})
+    order_id = order["id"]
     t = await ctx.api.get(f"/v1/orders/{order_id}/tracking")
     return ToolOutput(
         {
@@ -858,7 +974,7 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_order_status",
-            "Get the live status and ETA of an order (latest order if omitted).",
+            "Get the live status and ETA of an order (without order_id: the one on its way, else the latest).",
             OptionalOrderArgs,
             get_order_status,
             EVERYONE,
@@ -928,7 +1044,7 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_delivery_tracking",
-            "Live delivery tracking (rider, ETA) for an order.",
+            "Live delivery tracking (rider, ETA) for an order (without order_id: the one on its way).",
             OptionalOrderArgs,
             get_delivery_tracking,
             EVERYONE,
@@ -956,4 +1072,12 @@ def register(reg: ToolRegistry) -> None:
     )
 
 
-__all__ = ["delivery_address", "lagos_time", "naira", "order_summary", "parse_deadline", "register"]
+__all__ = [
+    "delivery_address",
+    "lagos_time",
+    "naira",
+    "order_summary",
+    "order_to_pay",
+    "parse_deadline",
+    "register",
+]

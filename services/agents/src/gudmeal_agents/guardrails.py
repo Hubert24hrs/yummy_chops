@@ -18,7 +18,15 @@ INJECTION_PATTERNS = [
 ]
 _INJECTION = re.compile("|".join(f"(?:{p})" for p in INJECTION_PATTERNS), re.I)
 _CARD_CANDIDATE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_CVV_PIN = re.compile(r"\b(cvv|cvc|pin|otp)\b\s*[:=]?\s*\d{3,6}\b", re.I)
+# "PIN: 1234", "my pin is 1234", "pin number 1234", "otp na 12 34 56", "1234 is my pin". Only these words may stand between:
+# "my pin location is 1004 Estate" is an address.
+_PIN_WORDS = r"(?:cvv2?|cvc2?|pin|otp|passcode)"
+_DIGITS = r"\d(?:[ -]?\d){2,7}"
+_CVV_PIN = re.compile(
+    rf"\b{_PIN_WORDS}\b(?:\s+(?:number|code|no\.?))?(?:\s+(?:is|na|be|was))?\s*[:=-]?\s*{_DIGITS}\b"
+    rf"|\b{_DIGITS}\s+(?:is|na)\s+(?:my|the)\s+(?:card\s+)?{_PIN_WORDS}\b",
+    re.I,
+)
 
 
 def _luhn_ok(digits: str) -> bool:
