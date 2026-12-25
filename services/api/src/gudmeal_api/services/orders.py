@@ -334,6 +334,10 @@ class OrderService:
         self.assert_can_view(principal, order)
         return order
 
+    async def all_of_customer(self, uid: str) -> list[Order]:
+        orders = await self.repos.orders.find(where=[("customer_id", "==", uid)])
+        return sorted((o for o in orders if not o.is_leg), key=lambda o: o.created_at, reverse=True)
+
     async def list_for_customer(self, uid: str, limit: int = 20) -> list[Order]:
         orders = await self.repos.orders.find(
             where=[("customer_id", "==", uid)], order_by=[("created_at", "desc")], limit=min(limit, 100)

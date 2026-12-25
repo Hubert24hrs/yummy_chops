@@ -31,7 +31,15 @@ from ..domain.order_rules import may_change_items, open_changes
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.pricing import price_line, too_few
 from ..domain.refunds import SMALLER_ORDER
-from ..domain.wording import change_news, change_news_for_shop, gone, please_choose, some
+from ..domain.wording import (
+    change_news,
+    change_news_for_shop,
+    check_the_offer,
+    for_a_friend,
+    gone,
+    please_choose,
+    some,
+)
 from ..errors import (
     AlreadyDecided,
     Conflict,
@@ -336,6 +344,15 @@ class OrderChanges:
             once=f"{order.id}:sold-out:{change.id}",
             also=(Way.SMS,),
         )
+        if change.member_uid and change.allergies and for_a_friend(order, change):
+            await self.notifier.notify_user(
+                change.member_uid,
+                *check_the_offer(order, change),
+                {"group_order_id": order.group_order_id or ""},
+                kind=Notice.GROUP_ORDER,
+                until=change.answer_by,
+                once=f"{order.id}:sold-out:{change.id}:check",
+            )
         return order
 
     async def _decide(

@@ -24,6 +24,7 @@ from ..domain.wording import (
     cancellation,
     change_text,
     event_text,
+    for_a_friend,
     is_note,
     progress,
     waiting,
@@ -47,6 +48,12 @@ def _progress(order: Order) -> dict[str, Any]:
         }
     step, label = progress(order)
     return {"step": step, "total_steps": 5, "label": label}
+
+
+def about_a_kilometre(order: Order) -> dict[str, float]:
+    """Where a package was collected, without the sender's door."""
+    at = order.restaurant_location
+    return {"lat": round(at.lat, 2), "lng": round(at.lng, 2)}
 
 
 def _area_only(place: dict[str, Any]) -> dict[str, Any]:
@@ -113,7 +120,8 @@ def order_view(order: Order, principal: Principal) -> dict[str, Any]:
 
 def customer_view(order: Order) -> dict[str, Any]:
     now = datetime.now(UTC)
-    data = order.model_dump(mode="json", exclude=_without("settlement", "checked_lines"))
+    what_the_shop_gets = {"payment": {"split_to_business_kobo"}}
+    data = order.model_dump(mode="json", exclude=_without("settlement", "checked_lines") | what_the_shop_gets)
     if order.delivered_at is not None or order.status in CALLED_OFF:
         data["estimated_delivery_at"] = None  # nothing is on its way any more
     return {
@@ -133,7 +141,8 @@ def customer_view(order: Order) -> dict[str, Any]:
 
 def _change(order: Order, change: OrderChange, audience: Literal["customer", "shop"]) -> dict[str, Any]:
     """Something that was sold out after the shop took the order. While the customer can choose they see what each answer
-    pays back; what is sold out for them, and what they are allergic to, is no secret from the kitchen."""
+    pays back; what is sold out for them, and what they are allergic to, is no secret from the kitchen. In a group order
+    it is one from the host, when it is a friend's: the text says that they should ask."""
     data = change.model_dump(
         mode="json", exclude={"asked_by", "line", "member_uid", "refund_parts", "refund_id", "replacement"}
     )
@@ -144,6 +153,8 @@ def _change(order: Order, change: OrderChange, audience: Literal["customer", "sh
     waiting = change.state == "waiting"
     if audience == "shop":
         return {**data, "line": change.line if waiting else None}
+    if for_a_friend(order, change):
+        data["allergies"] = []
     return {**data, "choices": choices(order, change) if waiting else []}
 
 
@@ -239,7 +250,18 @@ def staff_view(order: Order) -> dict[str, Any]:
     }
 
 
-def event_view(event: OrderEvent, order: Order) -> dict[str, Any] | None:
+#: Whose own words somebody reads in an order's history. What a customer writes about the shop or the rider goes to our
+#: team, who pass on what is needed.
+WORDS_OF: dict[str, tuple[ActorType, ...]] = {
+    "customer": (ActorType.CUSTOMER, ActorType.RESTAURANT),
+    "shop": (ActorType.RESTAURANT,),
+    "rider": (),
+}
+
+
+def event_view(
+    event: OrderEvent, order: Order, reader: Literal["customer", "shop", "rider"]
+) -> dict[str, Any] | None:
     """A line of the history in the customer's words. Who on the team did it, their notes and the internal details stay with
     the team; None for what only they need to see."""
     text = event_text(event, order)
@@ -251,7 +273,7 @@ def event_view(event: OrderEvent, order: Order) -> dict[str, Any] | None:
         "from_status": event.from_status,
         "to_status": event.to_status,
         "actor_type": event.actor_type,
-        "reason": event.reason if event.actor_type in (ActorType.CUSTOMER, ActorType.RESTAURANT) else None,
+        "reason": event.reason if event.actor_type in WORDS_OF[reader] else None,
         "at": event.at,
         "kind": "note" if is_note(event) else "step",
         "text": text,

@@ -28,7 +28,15 @@ from ...services.payments import GatewayName
 from ...services.refunds import RefundAccount
 from ...services.support import AnswerReport, TicketInput, TicketRating, TicketReason, TicketText
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
-from ..serializers import event_view, order_view, quote_view, rider_of, team_event_view
+from ..serializers import (
+    about_a_kilometre,
+    customer_view,
+    event_view,
+    order_view,
+    quote_view,
+    rider_of,
+    team_event_view,
+)
 
 router = APIRouter(prefix="/v1", tags=["customer"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
@@ -190,9 +198,16 @@ async def device_problem(data: DeviceProblemInput, c: Ctr, principal: CurrentPri
     c.notifier.phone_problem(principal.uid, data.app, data.platform, data.reason)
 
 
-@router.get("/me/export")
+@router.get("/me/export", dependencies=[Depends(limit("export"))])
 async def export_data(c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.profiles.export(principal, c.orders)
+    """A copy of somebody's own data (NDPA)."""
+    uid = principal.uid
+    return {
+        **await c.profiles.export(principal),
+        "orders": [customer_view(o) for o in await c.orders.all_of_customer(uid)],
+        "group_orders": await c.groups.of_member(uid),
+        "refunds": await c.refunds.all_of_payer(uid),
+    }
 
 
 @router.get("/me/deletion-check", status_code=204)
@@ -336,9 +351,13 @@ async def get_order(order_id: str, c: Ctr, principal: CurrentPrincipal) -> dict[
 async def order_events(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
     order = await c.orders.get_for(principal, order_id)
     events = await c.orders.events(principal, order_id)
-    if principal.is_staff and order.customer_id != principal.uid:
+    if order.customer_id == principal.uid:
+        reader: Literal["customer", "shop", "rider"] = "customer"
+    elif principal.is_staff:
         return [team_event_view(e, order) for e in events]
-    return [view for e in events if (view := event_view(e, order)) is not None]
+    else:
+        reader = "shop" if principal.can_on_restaurant(order.restaurant_id, "orders") else "rider"
+    return [view for e in events if (view := event_view(e, order, reader)) is not None]
 
 
 @router.get("/orders/{order_id}/codes")
@@ -362,10 +381,14 @@ async def order_tracking(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
     minutes = tracking.get("eta_minutes") if underway else None
     if arrives_at is not None:
         minutes = max(1, round((arrives_at - datetime.now(UTC)).total_seconds() / 60))
-    # A shop sees how the delivery is going, but not where the rider is or the customer's exact pin (ADR-0028).
-    sees_map = principal.uid in (order.customer_id, order.rider_id) or principal.can(
-        Permission.ORDERS_READ_ALL
+    # A shop sees how the delivery is going, but not where the rider is or the customer's exact pin (ADR-0028). A rider
+    # knows people's doors only as long as they are on their way there.
+    sees_map = (
+        principal.uid == order.customer_id
+        or principal.can(Permission.ORDERS_READ_ALL)
+        or (principal.uid == order.rider_id and underway)
     )
+    pickup = order.restaurant_location if sees_map or not order.is_parcel else about_a_kilometre(order)
     live = sees_map and underway and tracking.get("active", True)
     return {
         "order_id": order.id,
@@ -379,7 +402,7 @@ async def order_tracking(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
         "route_polyline": tracking.get("route_polyline") if live else None,  # current leg, Google format
         "updated_at": tracking.get("updated_at"),
         "estimated_delivery_at": order.estimated_delivery_at,
-        "pickup_location": order.restaurant_location,
+        "pickup_location": pickup,
         "dropoff_location": order.delivery_address.location if sees_map and order.delivery_address else None,
     }
 

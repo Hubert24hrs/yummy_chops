@@ -50,7 +50,7 @@ from ..domain.order_rules import UNDERWAY
 from ..domain.order_state import ActorType
 from ..domain.pricing import price_line, split_bill
 from ..domain.refunds import ReasonCode
-from ..domain.wording import progress
+from ..domain.wording import group_called_off, progress
 from ..errors import (
     Conflict,
     InvalidTransition,
@@ -309,6 +309,28 @@ class GroupOrderService:
     # ------------------------------------------------------------------------------------------- reads
     async def get(self, principal: Principal, group_id: str) -> dict[str, Any]:
         return await self.view(await self._for_member(principal, group_id), principal.uid)
+
+    async def of_member(self, uid: str) -> list[dict[str, Any]]:
+        """Every group order somebody was in, with their own part of it (for their copy of their data)."""
+        found = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
+        return [
+            {
+                "id": g.id,
+                "restaurant_name": g.restaurant_name,
+                "status": g.status,
+                "is_host": g.host_uid == uid,
+                "lines": [
+                    ln.model_dump(mode="json", exclude={"member_uid"})
+                    for ln in g.lines
+                    if ln.member_uid == uid
+                ],
+                "share": share.model_dump(mode="json", exclude={"uid", "paid_by"})
+                if (share := g.share(uid))
+                else None,
+                "created_at": g.created_at,
+            }
+            for g in sorted(found, key=lambda g: g.created_at, reverse=True)
+        ]
 
     async def mine(self, principal: Principal) -> list[dict[str, Any]]:
         """Group orders I'm in that are still open, waiting for payment, or placed in the last day."""
@@ -739,10 +761,10 @@ class GroupOrderService:
         g = await self.repos.group_orders.get(order.group_order_id)
         if g is None or g.order_id != order.id:
             return
-        reason = (payload.get("metadata") or {}).get("reason") or "The order was cancelled"
         if g.status != "cancelled":
+            why = group_called_off(order)
             g = await self._update(
-                g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": str(reason)})
+                g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": why})
             )
         for p in await self.payments.group_share_payments(order.id):
             left = p["amount_kobo"] - p["refunded_kobo"]

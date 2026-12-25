@@ -350,6 +350,12 @@ class Notifier:
         )
         return [n.model_dump(mode="json", include=INBOX) for n in found if _belongs(n, app)][:50]
 
+    async def all_of(self, uid: str) -> list[dict[str, Any]]:
+        """Everything this person was told and that we still keep, the newest first."""
+        found = await self.repos.notifications.find(where=[("recipient_uid", "==", uid)])
+        found.sort(key=lambda n: n.created_at, reverse=True)
+        return [n.model_dump(mode="json", include=INBOX) for n in found]
+
     async def unread(self, uid: str, app: PhoneApp | None = None) -> int:
         return sum(_belongs(n, app) for n in await self._unread(uid))
 

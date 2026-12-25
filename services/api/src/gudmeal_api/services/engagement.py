@@ -223,17 +223,32 @@ class ProfileService:
     async def delete_address(self, principal: Principal, address_id: str) -> None:
         await self.repos.delete_address(principal.uid, address_id)
 
-    async def export(self, principal: Principal, orders: OrderService) -> dict[str, Any]:
-        """NDPA data-subject access: everything we hold about the customer in the app database."""
+    async def export(self, principal: Principal) -> dict[str, Any]:
+        """NDPA data-subject access: what we hold about the customer in the app database, as they see it in the app. How we
+        work, and what is about somebody else, is left out. (Orders, refunds and group orders: api/v1/customer.py.)"""
+        uid = principal.uid
+        reviews = await self.repos.reviews.find(where=[("customer_id", "==", uid)])
+        membership, rewards = await self.repos.memberships.get(uid), await self.repos.rewards.get(uid)
+        applications = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
         return {
             "profile": await self.get(principal),
             "addresses": await self.addresses(principal),
             "phones": [
                 p.model_dump(mode="json", exclude={"id", "uid"})
-                for p in await self.notifier.phones(principal.uid, PhoneApp)
+                for p in await self.notifier.phones(uid, PhoneApp)
             ],
-            "orders": await orders.list_for_customer(principal.uid, limit=100),
             "tickets": await self.support.mine(principal),
+            "notices": await self.notifier.all_of(uid),
+            "reviews": [r.model_dump(mode="json", exclude={"customer_id", "rider_id"}) for r in reviews],
+            "plus": membership.model_dump(mode="json", include={"member_since", "paid_through", "periods"})
+            if membership
+            else None,
+            "rewards": rewards.model_dump(mode="json", include={"points", "lifetime_points", "referral_code"})
+            if rewards
+            else None,
+            "applications": [
+                a.model_dump(mode="json", exclude={"applicant_uid", "decided_by"}) for a in applications
+            ],
             "exported_at": utcnow(),
         }
 

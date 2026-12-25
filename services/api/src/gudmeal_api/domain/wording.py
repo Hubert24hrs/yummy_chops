@@ -194,6 +194,14 @@ def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) ->
     return {"by": by, "text": text}
 
 
+def group_called_off(order: Order) -> str:
+    """Why a group's order is off, as all its members read it."""
+    if cancelled_by(order) == "customer":
+        return "Cancelled by the host"
+    why = cancellation(order, "customer")
+    return why["text"].rstrip(".") if why else "The order was cancelled"
+
+
 # ---- what happened: the history of an order -------------------------------------------------------------------
 
 
@@ -495,9 +503,14 @@ def gone(change: OrderChange) -> str:
     return some(change.quantity, change.name)
 
 
+def for_a_friend(order: Order, change: OrderChange) -> bool:
+    """In a group order: it is not the host's own, though the host decides."""
+    return change.member_uid not in (None, order.customer_id)
+
+
 def paid_by_a_friend(order: Order, change: OrderChange) -> bool:
     """In a group where everybody pays their own share it is a friend's: the money goes back to whoever paid for it."""
-    return order.paid_by_shares and change.member_uid not in (None, order.customer_id)
+    return order.paid_by_shares and for_a_friend(order, change)
 
 
 def _instead(offer: PricedLine) -> str:
@@ -513,6 +526,8 @@ def change_text(order: Order, change: OrderChange, audience: Literal["customer",
     match change.state:
         case "waiting" if ours:
             offers = f" They offer {_instead(offer)} instead." if offer else ""
+            if offer and change.allergies and for_a_friend(order, change):
+                offers += " It may not suit the friend it is for: ask them before you choose."
             return f"{thing} is sold out at {shop}.{offers}"
         case "waiting":
             until = f" until {clock(change.answer_by)}" if change.answer_by else ""
@@ -553,6 +568,16 @@ def please_choose(order: Order, change: OrderChange) -> Words:
     return (
         f"{change.name} is sold out",
         f"{offers}Please choose what we do by {until}. If we don't hear from you, {then}",
+    )
+
+
+def check_the_offer(order: Order, change: OrderChange) -> Words:
+    """To the friend of a group whose food it is, when what is offered may contain what they can't eat."""
+    host = (order.customer_name or "").split(" ")[0] or "the host"
+    return (
+        f"{change.name} is sold out",
+        f"{order.restaurant_name} offers {_instead(change.replacement)} for you instead. It may contain "
+        f"{' and '.join(change.allergies)}. Tell {host} if you don't want it: they choose for the group",
     )
 
 

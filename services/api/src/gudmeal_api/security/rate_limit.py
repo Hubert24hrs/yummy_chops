@@ -84,6 +84,7 @@ LIMITS: dict[str, tuple[int, float]] = {
     "rider_report": (15, 0.05),  # "the customer does not answer": each one tells people about it
     "application": (5, 0.01),
     "account_delete": (3, 0.01),  # deleting one's own account: a few tries (a refusal, then again later)
+    "export": (5, 0.005),  # a copy of all one's data: read from everywhere
     "kyc_upload": (20, 0.2),
     # Each try asks the bank whose account a number is: a few corrections, not a way to look people up.
     "bank_account": (6, 0.005),

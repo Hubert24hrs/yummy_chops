@@ -2331,17 +2331,17 @@ class PaymentService:
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
 
-    async def refunds_to(self, payer: str, limit: int) -> list[dict[str, Any]]:
-        """The latest refunds to somebody, for the team's page of them."""
+    async def refunds_to(self, payer: str, limit: int | None = None) -> list[dict[str, Any]]:
+        """The refunds to somebody, the latest first, with how they had paid."""
         async with self.db.session() as s:
-            rows = await s.scalars(
-                select(RefundRecord)
+            rows = await s.execute(
+                select(RefundRecord, PaymentRecord.channel)
                 .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
                 .where(PaymentRecord.customer_id == payer)
                 .order_by(RefundRecord.created_at.desc())
                 .limit(limit)
             )
-            return [refund_view(rec) for rec in rows]
+            return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
 
     async def refunds_of_tickets(self, ticket_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
         """The refunds that support tickets led to, with who had paid and how."""
