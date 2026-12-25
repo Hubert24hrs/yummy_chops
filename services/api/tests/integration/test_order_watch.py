@@ -96,20 +96,26 @@ async def test_a_rider_is_found_after_all(flow, container):
 async def test_a_rider_who_does_not_come_is_replaced(flow, client, container):
     """They took the job and stay where they are: they are asked, and after some time another rider gets it."""
     order = await flow.paid_order()
-    await flow.accept(order["id"], minutes=60)
+    await flow.accept(order["id"])
     offer = await flow.offer(order["id"])
-    away = {"lat": 6.4900, "lng": 3.4000}  # some kilometres from the shop
+    now = datetime.now(UTC)
+    away = {  # some kilometres from the shop
+        "last_location": {"lat": 6.4900, "lng": 3.4000},
+        "last_location_at": now,
+        "heard_since": now - timedelta(hours=1),
+    }
     await container.repos.assignments.update(offer.id, {"distance_to_restaurant_km": 6.0})
     first = await flow.take(order["id"])
+    await flow.ready(order["id"])
     uid = PRINCIPALS[first].uid
-    await container.repos.riders.update(uid, {"last_location": away, "last_location_at": datetime.now(UTC)})
+    await container.repos.riders.update(uid, away)
     await flow.later(order["id"], minutes=26)
     await flow.sweep()
     assert (await flow.alerts())["rider_not_at_shop"]["rider"]["name"]
     assert flow.told(first).count("Are you on the way?") == 1
     assert (await flow.doc(order["id"])).rider_id == uid  # asked first
     await flow.later(order["id"], minutes=10)
-    await container.repos.riders.update(uid, {"last_location": away, "last_location_at": datetime.now(UTC)})
+    await container.repos.riders.update(uid, away | {"last_location_at": datetime.now(UTC)})
     await flow.sweep()
     doc = await flow.doc(order["id"])
     assert doc.rider_id is None and (await container.repos.riders.get(uid)).active_order_ids == []
@@ -122,8 +128,9 @@ async def test_a_rider_who_does_not_come_is_replaced(flow, client, container):
 async def test_a_silent_rider_is_not_replaced_without_a_person(flow, container):
     """We do not know where they are: they may be at the shop with a dead phone. The team decides."""
     order = await flow.paid_order()
-    await flow.accept(order["id"], minutes=60)
+    await flow.accept(order["id"])
     rider = await flow.take(order["id"])
+    await flow.ready(order["id"])
     uid = PRINCIPALS[rider].uid
     await container.repos.riders.update(uid, {"last_location_at": datetime.now(UTC) - timedelta(minutes=40)})
     await flow.later(order["id"], minutes=40)

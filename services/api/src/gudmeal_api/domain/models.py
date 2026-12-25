@@ -903,6 +903,7 @@ class DeliveryAssignment(Model):
     unseen: bool = (
         False  # ran out while the rider's app was closed: they may be asked again as soon as it is back
     )
+    trip_id: str | None = None  # the orders of a trip are one job, taken and given back together
     # A mixed cart's trip (ADR-0031): every order the offer covers and the places to collect them from, in order.
     trip_order_ids: list[str] = Field(default_factory=list)
     pickups: list[dict[str, Any]] = Field(default_factory=list)

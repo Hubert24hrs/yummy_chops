@@ -1223,13 +1223,14 @@ class WaybillService:
 
         if await self.repos.store.run_transaction(fn) != S.DRAFT:
             return await self.orders.get(leg_id)
+        at = await self.orders.arrivals.without_rider([leg.model_copy(update={"ready_at": now})], now)
         try:
             return await self.orders.transition(
                 leg_id,
                 S.READY_FOR_PICKUP,
                 actor_type=A.SYSTEM,
                 actor_id="waybills",
-                patch={"ready_at": now},
+                patch={"ready_at": now, "estimated_delivery_at": at, "promised_delivery_at": at},
                 metadata={"leg_of": parent.id, "leg": kind},
             )
         except InvalidTransition:  # another server was a moment faster

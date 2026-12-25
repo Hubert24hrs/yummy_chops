@@ -28,6 +28,11 @@ def taken_at(job: DeliveryAssignment) -> datetime | None:
     return job.responded_at if done else None
 
 
+def how_many(jobs: Iterable[DeliveryAssignment]) -> int:
+    """All orders of a trip are one job."""
+    return len({job.trip_id or job.id for job in jobs})
+
+
 def was_on_time(
     trip: Sequence[Order], job: DeliveryAssignment | None, spare: timedelta, ride: Ride
 ) -> bool | None:
@@ -78,17 +83,20 @@ def figures(
         for trip in trips.values()
         if (found := was_on_time(trip, by_order.get(trip[0].id), spare, ride)) is not None
     ]
-    reasons = Counter(_reason(j) for j in [*declined, *given_back] if j.decline_reason or j.reason_code)
-    offers = len(taken) + len(declined) + len(missed)
+    said = {
+        (j.trip_id or j.id, _reason(j)) for j in [*declined, *given_back] if j.decline_reason or j.reason_code
+    }
+    reasons = Counter(reason for _, reason in sorted(said))
+    offers = how_many(taken) + len(declined) + len(missed)
     return {
         "offers": offers,
-        "accepted": len(taken),
+        "accepted": how_many(taken),
         "declined": len(declined),
         "missed": len(missed),
-        "handed_back": len(given_back),
-        "taken_away": len(taken_away),  # they did not come to the shop, and another rider was called
+        "handed_back": how_many(given_back),
+        "taken_away": how_many(taken_away),  # they did not come to the shop, and another rider was called
         "delivered": sum(len(trip) for trip in trips.values()),
-        "acceptance_rate": share(len(taken), offers),
+        "acceptance_rate": share(how_many(taken), offers),
         "on_time_rate": share(sum(timely), len(timely)),
         "to_shop_minutes": median_minutes(
             (taken_at(by_order[o.id]), o.arrived_at_shop_at) for o in orders if o.id in by_order

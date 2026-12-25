@@ -181,6 +181,29 @@ def test_the_team_hears_of_a_rider_who_does_not_come_or_goes_silent():
     assert rules(order(S.RIDER_ASSIGNED, **fresh), seen_at=ago(60)) == set()
 
 
+def test_a_rider_has_time_to_ride_there_and_no_reason_to_be_early():
+    taken = {"rider_id": "x", "rider_name": "Tunde", "accepted_at": ago(60)}
+    came_late = taken | {"rider_assigned_at": ago(24), "ready_at": ago(40)}
+    assert rules(order(S.RIDER_ASSIGNED, **came_late), seen_at=NOW) == set()
+    assert rules(order(S.RIDER_ASSIGNED, **came_late | {"rider_assigned_at": ago(25)}), seen_at=NOW) == {
+        "rider_not_at_shop"
+    }
+    # They took it an hour ago. It is ready at 12:10, so they leave at 11:55 and are there by 12:20.
+    early = taken | {"rider_assigned_at": ago(60)}
+    assert rules(order(S.RIDER_ASSIGNED, **early, prep_minutes=70), seen_at=NOW) == set()
+    assert "rider_not_at_shop" in rules(order(S.RIDER_ASSIGNED, **early, prep_minutes=50), seen_at=NOW)
+    assert rules(order(S.RIDER_ASSIGNED, **early, prep_minutes=50, ready_at=ago(9)), seen_at=NOW) == set()
+
+
+def test_the_team_hears_of_an_order_that_nobody_collects():
+    ready = {"fulfillment": Fulfillment.PICKUP, "ready_at": ago(60)}
+    [found] = order_findings(order(S.READY_FOR_PICKUP, **ready), CFG, NOW)
+    assert (found.rule, found.priority) == ("not_collected", "normal")
+    assert rules(order(S.READY_FOR_PICKUP, **ready | {"ready_at": ago(59)})) == set()
+    # Ready early for one who said when they come.
+    assert rules(order(S.READY_FOR_PICKUP, **ready, scheduled_for=ago(30))) == set()
+
+
 def test_the_team_hears_of_a_delivery_past_its_time():
     assert rules(order(S.IN_TRANSIT, promised_delivery_at=ago(14))) == set()
     assert rules(order(S.IN_TRANSIT, promised_delivery_at=ago(15))) == {"delivery_late"}

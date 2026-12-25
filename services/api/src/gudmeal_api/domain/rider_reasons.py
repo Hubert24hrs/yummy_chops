@@ -81,6 +81,23 @@ REPORTS: dict[ReportKind, Report] = {
     ),
 }
 
+#: The same before the rider has the order: nobody is at the customer's door yet.
+BEFORE_PICKUP: dict[ReportKind, Report] = {
+    "customer_unreachable": Report(
+        "A rider can't reach the customer",
+        "We asked the customer to answer their phone. Try again in some minutes. Our team can see it too.",
+        customer=(
+            "Your rider is trying to call you",
+            "{rider} can't reach you about order {code}. Please answer your phone.",
+        ),
+    ),
+}
+
+
+def words_for(kind: ReportKind, *, collected: bool) -> Report:
+    return REPORTS[kind] if collected else BEFORE_PICKUP.get(kind, REPORTS[kind])
+
+
 DECLINE_CODES: tuple[str, ...] = get_args(DeclineCode)
 HAND_BACK_CODES: tuple[str, ...] = get_args(HandBackCode)
 REPORT_KINDS: tuple[str, ...] = get_args(ReportKind)

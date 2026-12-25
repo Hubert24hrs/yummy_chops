@@ -57,6 +57,14 @@ def call_rider_at(orders: Sequence[Order], lead_minutes: int, now: datetime) -> 
     return min(last, min(ready) + FIRST_WAITS) if len(ready) > 1 else last
 
 
+def leaves_for_shop(order: Order, lead_minutes: int) -> datetime:
+    """From when its rider should be on the way to the shop: since they took it, but nobody has to wait there long for
+    food that the shop needs more time for."""
+    taken = order.rider_assigned_at or order.updated_at
+    ready = order.ready_at or ready_by(order)
+    return taken if ready is None else max(taken, ready - timedelta(minutes=lead_minutes))
+
+
 def arrives_without_rider(orders: Sequence[Order], now: datetime, buffer_minutes: int) -> datetime:
     """Nobody collects these yet: ready, some minutes until a rider is there, and the ride."""
     ready = max(max(can_be_collected(o, now), now) for o in orders)

@@ -92,6 +92,25 @@ def test_what_became_of_the_jobs():
     assert (found["delivered"], found["on_time_rate"], found["to_shop_minutes"]) == (0, None, None)
 
 
+def test_a_trip_is_one_job_however_many_shops_it_has():
+    given_back = {
+        "status": Status.CANCELLED,
+        "trip_id": "t",
+        "ended_by": "rider",
+        "reason_code": "bike_problem",
+    }
+    found = figures([job(1, **given_back), job(2, **given_back), job(3)], [], SPARE, ride)
+    assert (found["offers"], found["accepted"], found["handed_back"]) == (2, 2, 1)
+    assert found["reasons"] == [{"text": "A problem with the bike", "count": 1}]
+
+
+def test_how_long_the_way_was_is_not_always_known():
+    """Chosen by the team while their app was closed. In time is in time; for the rest nobody can tell whose fault it was."""
+    somewhere = job(1, distance_to_restaurant_km=None)
+    assert was_on_time([order(delivered=50)], somewhere, SPARE, ride) is True
+    assert was_on_time([order(delivered=90)], somewhere, SPARE, ride) is None
+
+
 def test_the_times_of_a_delivery():
     found = figures([job(1)], [order(1), order(2, delivered=None)], SPARE, ride)
     assert (found["delivered"], found["on_time_rate"]) == (1, 1)

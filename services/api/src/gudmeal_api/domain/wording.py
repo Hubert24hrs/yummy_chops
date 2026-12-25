@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from .changes import SOLD_OUT, choices
 from .hours import LAGOS
-from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical
+from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical, WaybillDetails
 from .money import format_naira
 from .order_rules import AT_THE_SHOP, WAITING, free_window, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
@@ -420,6 +420,21 @@ def you_may_cancel(order: Order) -> Words:
     return (
         "Still no rider",
         f"We could not find a rider for your {what} yet. You can keep waiting, or cancel and get all your money back",
+    )
+
+
+def not_collected(order: Order) -> Words:
+    return (
+        "Your order is waiting for you",
+        f"{order.restaurant_name} has your order {order.short_code} ready. Can't you collect it? Write to us in the app",
+    )
+
+
+def still_at_hub(w: WaybillDetails) -> Words:
+    return (
+        "Your package is waiting",
+        f"{w.recipient.name} has not collected waybill {w.tracking_code} at {w.destination_hub_name} yet. Remind them, or "
+        "write to us in the app",
     )
 
 

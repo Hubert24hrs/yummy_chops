@@ -48,6 +48,8 @@ class DeliveryLimits(BaseModel):
     almost_there_minutes: int = Field(default=3, ge=1, le=30)
     #: No rider for this long: the customer may cancel and gets everything back.
     no_rider_choice_minutes: int = Field(default=30, ge=5, le=240)
+    #: An order that its customer collects at the shop: ready for this long, and nobody came.
+    not_collected_minutes: int = Field(default=60, ge=10, le=1440)
 
 
 class CancellationLimits(BaseModel):
@@ -152,6 +154,11 @@ class OperationsConfig(BaseModel):
                 ),
             }
         )
+
+
+def shop_lead_minutes(limits: RiderLimits) -> int:
+    """How long before it is ready a rider has to set out, at most. (A server for tests calls riders hours before.)"""
+    return min(limits.call_lead_minutes or 0, limits.to_shop_minutes)
 
 
 def with_defaults(saved: OperationsConfig, used: OperationsConfig) -> dict[str, Any]:

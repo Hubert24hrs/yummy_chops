@@ -485,6 +485,7 @@ class DispatchService:
                 offered_at=now,
                 expires_at=now + timedelta(seconds=self.offer_timeout),
                 by_notice=asleep,
+                trip_id=order.trip_id,
                 trip_order_ids=[o.id for o in jobs] if len(jobs) > 1 else [],
                 pickups=[
                     {
@@ -1552,6 +1553,7 @@ def _job_for(rider: RiderProfile, order: Order, now: datetime) -> DeliveryAssign
     return DeliveryAssignment(
         id=uuid.uuid4().hex,
         order_id=order.id,
+        trip_id=order.trip_id,
         rider_id=rider.uid,
         status=AssignmentStatus.ACCEPTED,
         attempt=0,
