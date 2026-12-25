@@ -322,3 +322,18 @@ async def test_a_delivery_whose_event_was_lost_is_finished(flow, container):
     doc = await flow.doc(order["id"])
     assert doc.status == "completed" and doc.settled_at
     assert (await container.repos.riders.get(doc.rider_id)).active_order_ids == []
+
+
+async def test_nobody_hears_of_a_delay_of_what_has_just_ended(flow, container):
+    """The delay was worked out from the order as it was a moment before."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    before = await flow.doc(order["id"])
+    now = datetime.now(UTC)
+    later = before.told_delivery_at + timedelta(hours=1)
+    await container.repos.orders.update(order["id"], {"status": "delivered"})
+    await container.arrivals.apply([before], later, now, tell=True)
+    assert "It takes longer" not in flow.told("customer")
+    await container.repos.orders.update(order["id"], {"status": before.status.value})
+    await container.arrivals.apply([before], later, now, tell=True)
+    assert "It takes longer" in flow.told("customer")

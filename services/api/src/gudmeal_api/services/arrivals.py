@@ -21,7 +21,7 @@ from ..domain.times import (
     not_before_wished,
 )
 from ..domain.trips import quickest_order
-from ..domain.watch import ON_THE_WAY, WAITING_FOR_RIDER
+from ..domain.watch import ON_THE_WAY, WAITING_FOR_RIDER, WATCHED
 from ..domain.wording import takes_longer
 from ..maps import MapsService, RouteEstimate
 from ..repositories import Repositories, Transaction, to_doc
@@ -201,6 +201,8 @@ class Arrivals:
         async def fn(tx: Transaction) -> bool:
             docs = [d for d in [await tx.get(p) for p in paths] if d is not None]
             fresh = [Order.model_validate(d) for d in docs]
+            if any(o.status not in WATCHED for o in fresh):
+                return False  # it has just arrived, or was called off
             if any(o.told_delivery_at is not None and at - o.told_delivery_at < limit for o in fresh):
                 return False  # another server told them in the meantime
             for o in fresh:

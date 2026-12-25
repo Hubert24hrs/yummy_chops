@@ -127,7 +127,9 @@ class OrderChanges:
         actor, actor_id = self.orders.shop_actor(principal, order)
         if data.sold_out:
             require_restaurant(principal, order.restaurant_id, "menu", "menu_availability")
-        if data.id and find(order, data.id):
+        if data.id and (known := find(order, data.id)) is not None:
+            if data.sold_out:  # the first time may have ended before this
+                await self._off_the_menu(known.item_id)
             return order
         line = _missing(order, data)
         offer, allergies = None, list[str]()
@@ -566,7 +568,9 @@ class OrderChanges:
                 change_id=change.id,
                 problem=exc.message,
             )
-            await self.repos.orders.update(order.id, {"change_due_at": utcnow() + TRY_AGAIN_AFTER})
+            answers = [c.answer_by for c in open_changes(order) if c.answer_by is not None]
+            due = min([*answers, utcnow() + TRY_AGAIN_AFTER])  # another question may wait next to it
+            await self.repos.orders.update(order.id, {"change_due_at": due})
             return
 
         async def fn(tx: Transaction) -> None:

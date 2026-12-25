@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import update
 from test_group_orders import card, pay, place, three_friends, view
 from test_money_fixes import refunds
-from test_order_changes import cooking, reported
+from test_order_changes import CHAPMAN, cooking, reported, sold_out
 from test_refund_journeys import ask, books, decide
 from test_stock import DRINK, count
 from test_waybills import accept_leg, book_and_pay, hub, quote
@@ -344,3 +344,18 @@ async def test_a_delivery_that_is_told_twice_frees_the_rider(flow, client, conta
     assert (await container.orders.get(leg_id)).status == S.COMPLETED
     assert (await container.orders.get(order_id)).status == S.COMPLETED
     assert (await container.repos.riders.get(PRINCIPALS[rider].uid)).active_order_ids == []
+
+
+async def test_what_is_sold_out_leaves_the_menu_also_when_the_first_try_ended_before(
+    flow, client, container, monkeypatch
+):
+    order_id = await cooking(flow)
+    off = fails_once(monkeypatch, container.changes, "_off_the_menu")
+    more = {"id": "0123456789abcdef", "sold_out": True}
+    with pytest.raises(ConnectionError):
+        await sold_out(client, order_id, **more)
+    assert (await container.repos.items.get(CHAPMAN)).is_available
+    r = await sold_out(client, order_id, **more)
+    assert r.status_code == 200 and len(r.json()["changes"]) == 1 and len(off) == 2
+    assert not (await container.repos.items.get(CHAPMAN)).is_available
+    await container.repos.items.update(CHAPMAN, {"is_available": True, "sold_out_until": None})
