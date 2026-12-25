@@ -3,7 +3,6 @@ when it is late and what people are told: domain/order_rules.py, domain/times.py
 
 from __future__ import annotations
 
-import hmac
 import logging
 import math
 import secrets
@@ -73,6 +72,7 @@ from ..domain.wording import (
     rider_outside,
 )
 from ..errors import (
+    CodeNeeded,
     Conflict,
     IncorrectCode,
     InvalidTransition,
@@ -88,6 +88,7 @@ from ..errors import (
 from ..ledger.audit import AuditLog
 from ..maps import RouteEstimate
 from ..repositories import Repositories, Transaction, to_doc
+from ..security.compare import same_code
 from ..security.rbac import Permission, Principal, require, require_restaurant
 from .arrivals import Arrivals
 from .blocks import ensure_may_order
@@ -1758,12 +1759,12 @@ class OrderService:
         may(order)
         if cfg.pickup_code and needs_ready(order):
             if not code:  # not a wrong one: it does not use up a try
-                raise IncorrectCode("Ask the shop for the pickup code of this order.")
+                raise CodeNeeded("Ask the shop for the pickup code of this order.")
             await self.verify_code(order_id, "pickup_code", code)
         now = utcnow()
         return await self._collected(
             order,
-            _when(tapped_at, order.ready_at or order.rider_assigned_at, now),
+            _when(tapped_at, _latest(order.ready_at, order.rider_assigned_at), now),
             now,
             actor_type=A.RIDER,
             actor_id=principal.uid,
@@ -1772,7 +1773,7 @@ class OrderService:
 
     async def _collected(self, order: Order, at: datetime, now: datetime, **step: Any) -> Order:
         """The rider has it. The customer hears when it arrives, so that is worked out first."""
-        changes: dict[str, Any] = {"picked_up_at": at}
+        changes: dict[str, Any] = {"picked_up_at": at, **_there_by("arrived_at_shop_at", order, at)}
         arrives, others = await self.arrivals.after(order, {**changes, "status": S.PICKED_UP}, now)
         if arrives is not None:
             changes["estimated_delivery_at"] = arrives
@@ -1812,12 +1813,17 @@ class OrderService:
         # of the cart would give the rider more tries at the same code.
         linked = [o.id for o in await self.trip_orders(order) if o.id != order.id]
         await self.verify_code(order_id, "delivery_code", code, linked=linked)
+
+        def brought(o: Order) -> dict[str, Any]:
+            at = _when(tapped_at, o.picked_up_at, utcnow())
+            return {"delivered_at": at, **_there_by("arrived_at_door_at", o, at)}
+
         return await self.transition(
             order_id,
             S.DELIVERED,
             actor_type=A.RIDER,
             actor_id=principal.uid,
-            patch=lambda o: {"delivered_at": _when(tapped_at, o.picked_up_at, utcnow())},
+            patch=brought,
             check=lambda o: _rider_check(o, principal.uid),
         )
 
@@ -1836,17 +1842,18 @@ class OrderService:
 
         async def fn(tx: Transaction) -> str:
             doc = await tx.get(path)
-            if doc is None:
+            expected = str((doc or {}).get(field) or "")
+            if doc is None or not expected:
                 return "missing"
             others: dict[str, dict[str, Any]] = {}
             for oid in linked:
                 other_path = self.repos.codes_path(oid)
                 other = await tx.get(other_path)
-                if other and str(other.get(field, "")) == str(doc.get(field, "")):
+                if other and str(other.get(field) or "") == expected:
                     others[other_path] = other
             if doc.get("locked") or any(o.get("locked") for o in others.values()):
                 return "locked"
-            if hmac.compare_digest(str(doc.get(field, "")), (code or "").strip()):
+            if same_code(expected, code):
                 for p in (path, *others):
                     tx.update(p, {"attempts": 0})
                 return "ok"
@@ -2177,6 +2184,18 @@ def _when(tapped: datetime | None, after: datetime | None, now: datetime) -> dat
     if tapped is None or not now - TAPS_COUNT_FOR <= tapped <= now:
         return now
     return tapped if after is None or tapped >= after else now
+
+
+def _latest(*times: datetime | None) -> datetime | None:
+    return max((t for t in times if t is not None), default=None)
+
+
+def _there_by(
+    field: Literal["arrived_at_shop_at", "arrived_at_door_at"], order: Order, at: datetime
+) -> dict[str, Any]:
+    """Their arrival was noted later than what they did there, which their phone could not send at once."""
+    came: datetime | None = getattr(order, field)
+    return {field: at} if came is not None and came > at else {}
 
 
 def _not_over(order: Order) -> None:

@@ -14,7 +14,7 @@ from ...domain.geo import GeoPoint
 from ...domain.models import Order
 from ...domain.order_state import OrderStatus
 from ...domain.rider_reasons import DeclineCode, HandBackCode, ReportKind, in_words
-from ...errors import IncorrectCode
+from ...errors import CodeNeeded, IncorrectCode
 from ...security.rbac import require_rider
 from ...services.business import BankInput
 from ...services.menu_tools import PhotoInput
@@ -120,10 +120,9 @@ async def _with_code(c: Any, uid: str, step: Callable[[], Awaitable[Order]]) -> 
     c.rate_limiter.check(key, capacity=5, refill_per_second=0.02)
     try:
         order = await step()
-    except IncorrectCode:
-        raise
-    except Exception:
-        c.rate_limiter.give_back(key, capacity=5)
+    except Exception as error:
+        if isinstance(error, CodeNeeded) or not isinstance(error, IncorrectCode):
+            c.rate_limiter.give_back(key, capacity=5)
         raise
     c.rate_limiter.give_back(key, capacity=5)
     return order

@@ -156,6 +156,10 @@ class IncorrectCode(ValidationFailed):
     code = "incorrect_code"
 
 
+class CodeNeeded(IncorrectCode):
+    """No code was given where one is needed. The same answer for the apps, but it is not a guess."""
+
+
 class DearerReplacement(ValidationFailed):
     """A shop offers something that costs more than what is sold out; `details.difference_kobo` says how much. It may
     give the difference itself."""

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from conftest import PRINCIPALS, auth, who_is
+from gudmeal_api.domain.models import Application
 from gudmeal_api.ledger.tables import AuditEvent
 
 
@@ -218,6 +219,49 @@ async def test_a_suspended_rider_loses_the_jobs_they_have_not_collected(flow, cl
     offer = await flow.offer(order["id"])
     assert offer is not None and offer.rider_id != uid
     assert "rider_suspended" not in await flow.alerts()  # nothing of ours is in their hands
+
+
+async def test_where_a_suspended_rider_was_is_not_kept(flow, client, container):
+    async def suspend(name: str):
+        uid = PRINCIPALS[name].uid
+        body = {"status": "suspended", "reason": "Complaints"}
+        r = await client.put(f"/v1/admin/riders/{uid}/status", json=body, headers=auth("ops"))
+        assert r.status_code == 204, r.text
+        return await container.repos.riders.get(uid)
+
+    nowhere = (None, None, None)
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    busy = await flow.take(order["id"])
+    idle = "rider2" if busy == "rider1" else "rider1"
+    assert (await container.repos.riders.get(PRINCIPALS[idle].uid)).last_location is not None
+    was = await suspend(idle)
+    assert (was.last_location, was.last_location_at, was.geohash) == nowhere
+    # One with food in the bag is still seen until it has arrived.
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], busy)
+    assert (await suspend(busy)).last_location is not None
+
+
+async def test_a_rider_who_works_does_not_sign_up_again(flow, client, container):
+    form = {"full_name": "Tunde Bakare", "phone": "+2348033333333", "vehicle": "motorcycle"}
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    r = await client.post("/v1/applications/rider", json=form, headers=auth(rider))
+    assert r.status_code == 409 and "You are a rider already" in r.json()["error"]["message"]
+    # An application from before they worked is still open. Turning it down does not stop them.
+    uid = PRINCIPALS[rider].uid
+    old = Application(id="old", type="rider", applicant_uid=uid, data=form, submitted_at=datetime.now(UTC))
+    await container.repos.applications.create(old)
+    r = await client.post(
+        "/v1/admin/applications/old/decision",
+        json={"approve": False, "reason": "You are a rider already"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    profile = await container.repos.riders.get(uid)
+    assert (profile.status, profile.is_online, profile.active_order_ids) == ("active", True, [order["id"]])
 
 
 async def test_a_suspended_rider_with_an_order_in_their_hands(flow, client):

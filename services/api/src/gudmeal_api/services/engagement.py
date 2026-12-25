@@ -472,6 +472,10 @@ class ApplicationService:
         )
         if any(a.status in ("submitted", "in_review") for a in open_apps):
             raise Conflict("You already have an application under review")
+        if kind == "rider":
+            rider = await self.repos.riders.get(principal.uid)
+            if rider is not None and rider.status == RiderStatus.ACTIVE:
+                raise Conflict("You are a rider already. Sign in to Yummy Chops Rider with this account")
         for path in getattr(data, "document_paths", []):
             if not path.startswith(f"applications/{principal.uid}/"):
                 raise ValidationFailed("Documents must be uploaded to your own application folder")

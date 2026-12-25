@@ -360,14 +360,18 @@ class RiderKycService:
         return uid
 
     async def reject(self, uid: str, *, reviewer_uid: str, note: str | None) -> None:
-        """The sign-up was turned down: the rider cannot go online."""
+        """The sign-up was turned down: the rider cannot go online. (One who works already is only told so: whether they
+        may go on working is decided on their own page.)"""
+        rider = await self.repos.riders.get(uid)
+        if rider is not None and rider.status == RiderStatus.ACTIVE:
+            return
         now = utcnow()
         if await self.repos.rider_kyc.get(uid) is not None:
             await self.repos.rider_kyc.update(
                 uid,
                 {"status": "rejected", "reviewed_at": now, "reviewed_by": reviewer_uid, "review_note": note},
             )
-        if await self.repos.riders.get(uid) is not None:
+        if rider is not None:
             await self.repos.riders.update(uid, {"status": RiderStatus.SUSPENDED.value, "is_online": False})
 
     # ------------------------------------------------------------------------------------------------ helpers

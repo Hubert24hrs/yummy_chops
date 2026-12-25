@@ -130,6 +130,89 @@ async def test_a_phone_with_a_wrong_clock_does_not_rewrite_history(flow, client)
     assert (await flow.doc(order_id)).delivered_at <= datetime.now(UTC)
 
 
+async def test_nobody_collects_food_before_they_have_the_job(flow, client, container):
+    """Ready for 29 minutes when a rider takes it. A tap that says 28 minutes ago can't be right."""
+    order_id, rider, path = await on_the_way(flow, client)
+    await flow.ready(order_id)
+    await flow.later(order_id, minutes=29)
+    took = datetime.now(UTC) - timedelta(minutes=1)
+    await container.repos.orders.update(order_id, {"rider_assigned_at": took})
+    r = await client.post(f"{path}/pickup", json={"at": at(28)}, headers=auth(rider))
+    assert r.status_code == 200, r.text
+    code = (await flow.codes(order_id))["delivery_code"]
+    r = await client.post(f"{path}/deliver", json={"code": code, "at": at(27)}, headers=auth(rider))
+    assert r.status_code == 200, r.text
+    doc = await flow.doc(order_id)
+    assert took < doc.picked_up_at <= doc.delivered_at
+
+
+async def test_an_arrival_noted_later_than_the_tap_is_not_later(flow, client):
+    """No connection inside the shop, nor at the door: the first thing that gets through is that they are there."""
+    order_id, rider, path = await on_the_way(flow, client)
+    await flow.ready(order_id)
+    await flow.later(order_id, minutes=20)
+    code = (await flow.codes(order_id))["delivery_code"]
+    for where, step, tapped in (("shop", "pickup", at(12)), ("door", "deliver", at(3))):
+        r = await client.post(f"{path}/arrived", json={"where": where}, headers=auth(rider))
+        assert r.status_code == 200, r.text
+        body = {"at": tapped} | ({"code": code} if step == "deliver" else {})
+        r = await client.post(f"{path}/{step}", json=body, headers=auth(rider))
+        assert r.status_code == 200, r.text
+    doc = await flow.doc(order_id)
+    ago = lambda t: round((datetime.now(UTC) - t).total_seconds() / 60)  # noqa: E731
+    assert (ago(doc.arrived_at_shop_at), ago(doc.picked_up_at)) == (12, 12)
+    assert (ago(doc.arrived_at_door_at), ago(doc.delivered_at)) == (3, 3)
+
+
+async def test_no_code_is_not_a_wrong_code(flow, client, container):
+    """An app that knows no pickup codes yet, or a rider who has not asked the shop: the tries stay for real codes."""
+    await flow.limits(riders={"pickup_code": True})
+    order_id, rider, path = await on_the_way(flow, client)
+    await flow.ready(order_id)
+    for _ in range(6):
+        r = await client.post(f"{path}/pickup", headers=auth(rider))
+        assert r.status_code == 422 and r.json()["error"]["code"] == "incorrect_code"
+        assert "Ask the shop" in r.json()["error"]["message"]
+    codes = await container.repos.store.get(container.repos.codes_path(order_id))
+    r = await client.post(f"{path}/pickup", json={"code": codes["pickup_code"]}, headers=auth(rider))
+    assert r.status_code == 200, r.text
+
+
+async def test_a_code_typed_in_other_digits(flow, client, container):
+    await flow.limits(riders={"pickup_code": True})
+    order_id, rider, path = await on_the_way(flow, client)
+    await flow.ready(order_id)
+    codes = await container.repos.store.get(container.repos.codes_path(order_id))
+    arabic = str.maketrans("0123456789", "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669")
+    r = await client.post(f"{path}/pickup", json={"code": "12\u00e94"}, headers=auth(rider))
+    assert r.status_code == 422 and r.json()["error"]["message"] == "Incorrect code"
+    for step, code in (("pickup", codes["pickup_code"]), ("deliver", codes["delivery_code"])):
+        wrong = f"{(int(code) + 1) % 10000:04d}".translate(arabic)
+        r = await client.post(f"{path}/{step}", json={"code": wrong}, headers=auth(rider))
+        assert r.status_code == 422, r.text
+        r = await client.post(f"{path}/{step}", json={"code": code.translate(arabic)}, headers=auth(rider))
+        assert r.status_code == 200, r.text
+
+
+async def test_an_order_without_a_code_is_not_confirmed_without_one(flow, client, container):
+    """Nothing given is not the same as the nothing that is on record."""
+    order_id, rider, _ = await on_the_way(flow, client)
+    await flow.ready(order_id)
+    await flow.collect(order_id, rider)
+    await container.repos.store.update(container.repos.codes_path(order_id), {"delivery_code": ""})
+    r = await client.post(
+        f"/v1/admin/orders/{order_id}/transition",
+        json={
+            "to": "delivered",
+            "reason": "The customer called",
+            "confirmation": {"how": "code", "code": ""},
+        },
+        headers=auth("ops"),
+    )
+    assert r.status_code in (409, 422), r.text
+    assert (await flow.doc(order_id)).delivered_at is None
+
+
 async def test_nobody_delivers_what_is_not_theirs_any_more(flow, client, container):
     """The order went to another rider while this one had no connection: they are told, and so is the team."""
     order_id, first, path = await on_the_way(flow, client)

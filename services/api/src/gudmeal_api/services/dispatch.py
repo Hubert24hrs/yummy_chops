@@ -1122,7 +1122,10 @@ class DispatchService:
                 await self.take_off(rider_uid, waiting, by="staff", who=who, reason=reason)
             except InvalidTransition:  # collected, or given away, just now
                 logger.info("orders moved on", extra={"extra_fields": {"rider_id": rider_uid}})
-        return await self.orders.list_for_rider(rider_uid, [S.PICKED_UP, S.IN_TRANSIT], limit=100)
+        carries = await self.orders.list_for_rider(rider_uid, [S.PICKED_UP, S.IN_TRANSIT], limit=100)
+        if not carries:  # with a delivery in progress it goes when that delivery ends
+            await self.repos.riders.update(rider_uid, NO_LOCATION)
+        return carries
 
     async def _on_record(self, action: str, order: Order, who: str, reason: str | None, **facts: Any) -> None:
         """Who got the job, and who lost it and why. The order must move on also when this cannot be written now: its own
