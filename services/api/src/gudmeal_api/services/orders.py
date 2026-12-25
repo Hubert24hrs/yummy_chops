@@ -8,7 +8,7 @@ import logging
 import math
 import secrets
 import uuid
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -55,7 +55,6 @@ from ..domain.refunds import (
     RefundLine,
     RefundPlan,
     Taken,
-    bearer,
     by_hand,
     left_of,
     propose,
@@ -826,20 +825,20 @@ class OrderService:
                         "An order that is not completed yet is refunded in full: leave the amount empty",
                         details={"total_kobo": left, "refundable_kobo": left},
                     )
-                plan = propose(o, code, rules, taken=taken)
+                plan = propose(o, code, rules, taken=taken, liability=liability)
             elif amount_kobo is None and reason_code is not None:
-                plan = propose(o, code, rules, taken=taken, lines=lines)
+                plan = propose(o, code, rules, taken=taken, lines=lines, liability=liability)
                 if left and not plan.amount_kobo:
                     raise ValidationFailed(
                         "The refund rules give nothing back for this reason. Enter an amount",
                         details={"field": "refund_amount_kobo", "refundable_kobo": left},
                     )
             else:
-                plan = by_hand(o, code, amount_kobo or left, rules, taken=taken, lines=lines)
+                plan = by_hand(
+                    o, code, amount_kobo or left, rules, taken=taken, lines=lines, liability=liability
+                )
             if ended and not plan.amount_kobo:
                 raise ValidationFailed("This order was refunded already", details={"refundable_kobo": 0})
-            if liability is not None:
-                plan = plan.model_copy(update={"liability": bearer(o, liability)})
             return refund_meta(plan, stage_of(o), asked_by=principal.name or "")
 
         facts(order)
@@ -1092,92 +1091,75 @@ class OrderService:
         if vdoc is not None:
             tx.update(f"vouchers/{code}", {"used_count": max(0, int(vdoc.get("used_count", 0)) - 1)})
 
-    async def on_refund_succeeded(self, payload: dict[str, Any]) -> None:
-        if not payload.get("order_id"):
-            return  # money that came for no order
-        if payload.get("reason_code") == SMALLER_ORDER:
-            return  # for something that was sold out: the order's price says so already, and it goes on
-        order = await self.get(str(payload["order_id"]))
-        if payload.get("reason_code") == "chargeback":
-            await self._charged_back(order, int(payload["amount_kobo"]))
-        if order.status != S.REFUND_PENDING or payload.get("pending_refunds"):
-            return  # a split group-order refund moves the order on with its last part
-        paid_with = order.payment.reference
-        if payload.get("payment_purpose") == "order" and paid_with not in (
-            None,
-            payload.get("payment_reference"),
-        ):
-            return  # a payment made twice went back; the refund this order waits for is another one
-        full = bool(payload.get("fully_refunded"))
-        total_refunded = int(payload.get("total_refunded_kobo", order.refund_total_kobo))
-        await self.transition(
-            order.id,
-            S.REFUNDED if full else S.PARTIALLY_REFUNDED,
-            actor_type=A.SYSTEM,
-            actor_id="payments",
-            patch={
-                "refund_total_kobo": total_refunded,
-                "payment.status": "refunded" if full else "partially_refunded",
-            },
-            metadata={"refund_id": payload.get("refund_id")},
+    async def on_refund_over(self, payload: dict[str, Any]) -> None:
+        """A refund came to an end: it was paid back, finance refused it, or it was called off as the money was gone."""
+        order_id, why = payload.get("order_id"), payload.get("reason_code")
+        if not order_id or why == SMALLER_ORDER:
+            return  # money that came for no order, or for something that was sold out: the price says so already
+        if why == "chargeback":
+            await self._charged_back(str(order_id), int(payload["amount_kobo"]))
+        await self.refunds_over(str(order_id), payload)
+
+    async def refunds_over(self, order_id: str, ended: Mapping[str, Any] | None = None) -> bool:
+        """An order that waits for its refund goes on when the last part of that has ended; `ended`: the event about it. How
+        much went back is looked up and not taken from the event: two parts of a group's bill can end at the same moment.
+        An order that never arrived and was not paid back in full goes to review: our team asks for the refund again, or
+        completes the order if it did arrive (it cannot go back to the shop or the rider, who were told it is off)."""
+        order = await self.get(order_id)
+        if order.status != S.REFUND_PENDING or not (await self._refund_asked(order))[1]:
+            return False
+        money = await self.payments.gone_back(order)
+        if money.under_way:
+            return False
+        if money.in_full:
+            to = S.REFUNDED
+        elif order.completed_at is None and (money.ended or not money.amount_kobo):
+            to = S.DISPUTED
+        else:
+            to = S.PARTIALLY_REFUNDED if money.amount_kobo else S.COMPLETED
+        patch: dict[str, Any] = {"refund_total_kobo": money.amount_kobo}
+        if money.amount_kobo:
+            patch["payment.status"] = "refunded" if money.in_full else "partially_refunded"
+        ended = ended or {}
+        refused = ended.get("decided_by") if to in (S.COMPLETED, S.DISPUTED) else None
+        try:
+            await self.transition(
+                order.id,
+                to,
+                actor_type=A.STAFF if refused else A.SYSTEM,
+                actor_id=str(refused or "payments"),
+                reason=str(ended.get("note") or "Refund rejected") if refused else None,
+                patch=patch,
+                metadata={"refund_id": ended["refund_id"]} if ended.get("refund_id") else None,
+            )
+        except InvalidTransition:
+            if (await self.get(order_id)).status == S.REFUND_PENDING:
+                raise
+            return False  # the last two parts ended at the same moment, and the other one moved it on
+        return True
+
+    async def _refund_asked(self, order: Order) -> tuple[OrderEvent | None, bool]:
+        """The step that asked for the refund an order waits for, and whether all of that is on record."""
+        events = await self.repos.order_events.find(
+            where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
         )
+        event = _step_to(S.REFUND_PENDING, events)
+        wanted = int(event.metadata.get("refund_amount_kobo") or 0) if event else 0
+        if event is None or not wanted:
+            return event, True
+        return event, await self.payments.refund_on_record(order, event.id, wanted)
 
-    async def _charged_back(self, order: Order, amount_kobo: int) -> None:
+    async def _charged_back(self, order_id: str, amount_kobo: int) -> None:
         """The customer's bank took the money back. The order stays as it is, but it says how much went back."""
-
-        def change(o: Order) -> dict[str, Any] | None:
-            if o.status == S.REFUND_PENDING:
-                return None  # a refund of the order is on its way: that one moves it on
-            back = min(o.breakdown.total_kobo, o.refund_total_kobo + amount_kobo)
-            return {"refund_total_kobo": back} if back != o.refund_total_kobo else None
-
+        back = (await self.payments.gone_back(await self.get(order_id))).amount_kobo
         await self.record(
-            order.id,
-            change,
+            order_id,
+            lambda o: {"refund_total_kobo": back} if back != o.refund_total_kobo else None,
             note="charged_back",
             actor_type=A.SYSTEM,
             actor_id="payments",
             amount_kobo=amount_kobo,
         )
-
-    async def nothing_left_to_refund(self, order_id: str) -> None:
-        """An order was called off, but all of its money had gone back before (its bank had taken it)."""
-        order = await self.get(order_id)
-        if order.status == S.REFUND_PENDING:
-            await self.transition(
-                order_id,
-                S.REFUNDED,
-                actor_type=A.SYSTEM,
-                actor_id="payments",
-                patch={"refund_total_kobo": order.breakdown.total_kobo, "payment.status": "refunded"},
-            )
-
-    async def on_refund_rejected(self, payload: dict[str, Any]) -> None:
-        """Finance refused a refund. An order the customer had received is completed again. One that was called
-        off on the way goes to review: staff ask for the refund again, or complete the order if it did arrive
-        (it cannot go back to the shop or the rider, who were told it is off)."""
-        if not payload.get("order_id"):
-            return
-        order = await self.get(str(payload["order_id"]))
-        if order.status == S.REFUND_PENDING:
-            await self.transition(
-                order.id,
-                S.COMPLETED if order.completed_at else S.DISPUTED,
-                actor_type=A.STAFF,
-                actor_id=str(payload.get("decided_by")),
-                reason=str(payload.get("note") or "Refund rejected"),
-            )
-            if (
-                order.completed_at
-            ):  # they heard that a refund had started (an order under review says so itself)
-                await self.notifier.notify_user(
-                    order.customer_id,
-                    "Refund not approved",
-                    f"We looked into order {order.short_code} and could not approve the refund. "
-                    "Message us from Help if you have questions.",
-                    {"order_id": order.id, "status": S.COMPLETED.value},
-                    kind=Notice.ORDER,
-                )
 
     async def expire_unpaid(self, payload: dict[str, Any]) -> None:
         order = await self.repos.orders.get(str(payload["order_id"]))
@@ -2021,7 +2003,7 @@ class OrderService:
             events = await self.repos.order_events.find(
                 where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
             )
-            event = next((e for e in reversed(events) if e.to_status == S.DELIVERED), None)
+            event = _step_to(S.DELIVERED, events)
             if event is not None:
                 await self.emitter.emit("order.delivered", _event_payload(order, event.from_status, event))
                 done["deliveries"] += 1
@@ -2077,6 +2059,7 @@ class OrderService:
         sweep job calls this (safe to repeat: the refund paths are idempotent):
 
         - an order waiting for a refund that is not on record, or only in part, gets its refund event again;
+        - one whose refund is over, but which was not told so, goes on;
         - money paid for an order that is cancelled, with no refund on record, is refunded like any payment
           that arrives after a cancellation;
         - so is the second payment of an order that was paid twice."""
@@ -2084,19 +2067,19 @@ class OrderService:
         cutoff = now - older_than
         waiting = await self.repos.orders.find(where=[("status", "==", S.REFUND_PENDING.value)], limit=500)
         waiting = [o for o in waiting if o.updated_at < cutoff]
-        restarted = 0
+        restarted = finished = 0
         for order in waiting:
-            events = await self.repos.order_events.find(
-                where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
-            )
-            event = next((e for e in reversed(events) if e.to_status == S.REFUND_PENDING), None)
-            wanted = int(event.metadata.get("refund_amount_kobo") or 0) if event else 0
-            if event is None or (
-                wanted and await self.payments.refund_on_record(order.id, event.id) >= wanted
-            ):
+            event, on_record = await self._refund_asked(order)
+            if event is not None and not on_record:
+                await self.emitter.emit(
+                    "order.refund_pending", _event_payload(order, event.from_status, event)
+                )
+                restarted += 1
                 continue
-            await self.emitter.emit("order.refund_pending", _event_payload(order, event.from_status, event))
-            restarted += 1
+            try:
+                finished += await self.refunds_over(order.id)
+            except Exception:
+                logger.exception("order not moved on", extra={"extra_fields": {"order_id": order.id}})
         cancelled = await self.repos.orders.find(
             where=[("status", "==", S.CANCELLED.value), ("created_at", ">=", now - REPAIR_WINDOW)],
             order_by=[("created_at", "desc")],
@@ -2124,7 +2107,11 @@ class OrderService:
                     ),
                 },
             )
-        return {"refunds_restarted": restarted, "late_payments_refunded": len(held)}
+        return {
+            "refunds_restarted": restarted,
+            "refunds_finished": finished,
+            "late_payments_refunded": len(held),
+        }
 
 
 def refund_meta(plan: RefundPlan, stage: str, *, asked_by: str | None = None) -> dict[str, Any]:
@@ -2200,6 +2187,11 @@ def _not_over(order: Order) -> None:
 def _expect(order: Order, allowed: set[OrderStatus]) -> None:
     if order.status not in allowed:
         raise InvalidTransition(f"Order is {order.status.value}")
+
+
+def _step_to(status: OrderStatus, events: Sequence[OrderEvent]) -> OrderEvent | None:
+    """The last step to this status. A line about something that happened while the order had it is no step."""
+    return next((e for e in reversed(events) if e.to_status == status != e.from_status), None)
 
 
 def _event_payload(order: Order, previous: OrderStatus | None, event: OrderEvent) -> dict[str, Any]:

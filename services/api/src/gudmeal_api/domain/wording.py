@@ -646,8 +646,14 @@ def refund_text(status: str, destination: str, *, sent_at: datetime | None, paid
 
 
 def refund_news(step: str, reason_code: str | None, money: str, what: str, destination: str) -> Words | None:
-    """The notice about a refund. `step`: approved, needs_details, failed or succeeded; `what`: "order AB12CD from Mama
-    Put". It is only called paid when the payment provider said so."""
+    """The notice about a refund. `step`: approved, needs_details, failed, succeeded or rejected; `what`: "order AB12CD from
+    Mama Put". It is only called paid when the payment provider said so."""
+    if step == "rejected":
+        return (
+            "Refund not approved",
+            f"We looked into it and could not approve your refund of {money} for {what}. Message us from Help if you have "
+            "questions.",
+        )
     if step == "approved":
         if reason_code == "duplicate_payment":
             return (

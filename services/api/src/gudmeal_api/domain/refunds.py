@@ -232,9 +232,9 @@ def taken_by(order: Order, refunds: Iterable[Mapping[str, Any]]) -> Taken:
     parts = dict.fromkeys(PARTS, 0)
     lines: dict[int, int] = {}
     for row in refunds:
-        given = row.get("parts") or spread(
-            int(row["amount_kobo"]), {p: max(0, paid[p] - parts[p]) for p in PARTS}
-        )
+        given = row.get("parts")
+        if given is None:
+            given = spread(int(row["amount_kobo"]), {p: max(0, paid[p] - parts[p]) for p in PARTS})
         for part in PARTS:
             parts[part] += int(given.get(part) or 0)
         for each in row.get("lines") or ():
@@ -243,7 +243,15 @@ def taken_by(order: Order, refunds: Iterable[Mapping[str, Any]]) -> Taken:
 
 
 def left_of(order: Order, taken: Taken) -> dict[Part, int]:
-    return {part: max(0, paid - taken.parts.get(part, 0)) for part, paid in paid_parts(order).items()}
+    """What can still go back, by part. All of it together is never more than what is left of the price: an order can
+    become smaller after more of its food was paid back than there is in it now."""
+    paid = paid_parts(order)
+    left = {part: max(0, paid[part] - taken.parts.get(part, 0)) for part in PARTS}
+    most = max(0, sum(paid.values()) - taken.amount_kobo)
+    if sum(left.values()) <= most:
+        return left
+    fits = spread(most, left)
+    return {part: fits.get(part, 0) for part in PARTS}
 
 
 def spread(amount_kobo: int, left: Mapping[Part, int], first: Sequence[Part] = ()) -> dict[Part, int]:
@@ -322,11 +330,13 @@ def propose(
     *,
     taken: Taken | None = None,
     lines: Sequence[RefundLine] = (),
+    liability: Liability | None = None,
 ) -> RefundPlan:
     """What the rules give back for this reason. Without `lines` it is about all of the food. Never more than what earlier
-    refunds left, part by part."""
+    refunds left, part by part. `liability`: when the team decides who bears it, and not the rule."""
     taken = taken or Taken()
     rule = rules.rules[reason_code]
+    who = bearer(order, liability or rule.liability)
     chosen = _chosen(order, lines, taken)
     paid, left = paid_parts(order), left_of(order, taken)
     wanted: dict[Part, int] = {
@@ -343,9 +353,9 @@ def propose(
         amount_kobo=sum(parts.values()),
         parts={part: kobo for part, kobo in parts.items() if kobo},
         lines=chosen,
-        liability=bearer(order, rule.liability),
+        liability=who,
         auto=rule.auto,
-        **_paid_all_the_same(order, reason_code, rule),
+        **_paid_all_the_same(order, reason_code, rule, who),
     )
 
 
@@ -357,6 +367,7 @@ def by_hand(
     *,
     taken: Taken | None = None,
     lines: Sequence[RefundLine] = (),
+    liability: Liability | None = None,
 ) -> RefundPlan:
     """An amount the team chose: at most what is left. It is taken first from what the reason is about."""
     taken = taken or Taken()
@@ -369,7 +380,7 @@ def by_hand(
             else "This order was refunded already",
             details={"field": "refund_amount_kobo", "refundable_kobo": most},
         )
-    plan = propose(order, reason_code, rules, taken=taken, lines=lines)
+    plan = propose(order, reason_code, rules, taken=taken, lines=lines, liability=liability)
     if plan.amount_kobo == amount_kobo:
         return plan
     first = [part for part in PARTS if plan.parts.get(part)]
@@ -378,11 +389,18 @@ def by_hand(
     )
 
 
-def _paid_all_the_same(order: Order, reason_code: ReasonCode, rule: RefundRule) -> dict[str, int]:
-    """The shop that prepared an order which ends now, and the rider who came for it."""
+def _paid_all_the_same(
+    order: Order, reason_code: ReasonCode, rule: RefundRule, who: Liability
+) -> dict[str, int]:
+    """The shop that prepared an order which ends now, and the rider who came for it. A shop that bears the refund gets
+    nothing for the order; its rider was not to blame."""
     if order.completed_at is not None or order.is_waybill or order.is_leg:
         return {}  # completed: they were paid; a waybill's riders are paid for their own jobs
-    prepared = order.accepted_at is not None and (order.ready_at is not None or reason_code != "no_rider")
+    prepared = (
+        who == "platform"
+        and order.accepted_at is not None
+        and (order.ready_at is not None or reason_code != "no_rider")
+    )
     came = order.rider_id is not None and (order.arrived_at_shop_at or order.picked_up_at) is not None
     return {
         "shop_kobo": _percent(order.settlement.restaurant_earning_kobo, rule.pay_shop) if prepared else 0,

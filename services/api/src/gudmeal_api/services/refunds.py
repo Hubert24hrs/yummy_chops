@@ -31,7 +31,7 @@ from ..security.rbac import Permission, Principal, require
 from .business import BankInput, BusinessService
 from .notices import Notifier
 from .orders import OrderService, why_it_ends
-from .payments import PaymentService
+from .payments import PaymentService, Wanted, refund_key
 
 
 class RefundAccount(BankInput):
@@ -63,33 +63,39 @@ class RefundService:
         meta = payload.get("metadata") or payload
         if "refund_amount_kobo" not in meta:
             return
-        order_id, amount = str(payload["order_id"]), int(meta["refund_amount_kobo"] or 0)
-        if amount <= 0:
-            await self.orders.nothing_left_to_refund(order_id)
-            return
-        event_id, by = payload.get("event_id"), payload.get("actor_type")
-        await self.payments.create_refund(
-            order_id=order_id,
-            amount_kobo=amount,
-            reason=str(meta.get("reason") or payload.get("reason") or "Order refund"),
-            liability=meta.get("refund_liability", "platform"),
-            stage=meta.get("refund_stage", "before_completion"),
-            requested_by=str(payload.get("actor_id") or "staff") if by == "staff" else str(by or "system"),
-            requested_by_name=meta.get("refund_asked_by"),
-            idempotency_key=f"order:{order_id}:refund:{event_id or payload.get('payment_id')}",
+        order_id, event_id, by = str(payload["order_id"]), payload.get("event_id"), payload.get("actor_type")
+        made = await self.payments.give_back(
+            Wanted(
+                order_id=order_id,
+                reason=str(meta.get("reason") or payload.get("reason") or "Order refund"),
+                liability=meta.get("refund_liability", "platform"),
+                stage=meta.get("refund_stage", "before_completion"),
+                requested_by=str(payload.get("actor_id") or "staff")
+                if by == "staff"
+                else str(by or "system"),
+                requested_by_name=meta.get("refund_asked_by"),
+                reason_code=meta.get("refund_reason_code"),
+                lines=tuple(meta.get("refund_lines") or ()),
+                shop_kobo=int(meta.get("refund_shop_kobo") or 0),
+                rider_kobo=int(meta.get("refund_rider_kobo") or 0),
+                ticket_id=meta.get("ticket_id"),
+            ),
+            int(meta["refund_amount_kobo"] or 0),
+            refund_key(order_id, str(event_id or payload.get("payment_id"))),
             auto_approve=bool(meta.get("refund_auto_approve")),
             payment_id=None if event_id else payload.get("payment_id"),
-            reason_code=meta.get("refund_reason_code"),
             parts=meta.get("refund_parts"),
-            lines=meta.get("refund_lines") or (),
-            shop_kobo=int(meta.get("refund_shop_kobo") or 0),
-            rider_kobo=int(meta.get("refund_rider_kobo") or 0),
-            ticket_id=meta.get("ticket_id"),
         )
+        if (
+            made is None and event_id
+        ):  # all of its money had gone back before: the customer's bank had taken it
+            await self.orders.refunds_over(order_id)
 
     async def tell(self, step: str, payload: dict[str, Any]) -> None:
-        """Whoever paid hears how their refund is getting on: approved, sent, held up."""
+        """Whoever paid hears how their refund is getting on: approved, sent, held up, or not agreed to."""
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
+        if step == "rejected" and order is not None and order.completed_at is None:
+            return  # an order that never arrived is under review now, and says so itself
         payer = str(payload["customer_id"])
         news = refund_news(
             step,
@@ -135,9 +141,8 @@ class RefundService:
             raise NotFound("Refund not found")
         answer = await self._to_account(principal, refund_id, data, payer=principal.uid)
         if "refund" in answer:
-            answer["refund"] = next(
-                r for r in await self.of_payer(principal, order_id) if r["id"] == refund_id
-            )
+            rows = await self.payments.refunds_for(order_id, principal.uid)
+            answer["refund"] = next(_for_payer(r) for r in rows if r["id"] == refund_id)
         return answer
 
     async def account_by_team(

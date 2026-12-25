@@ -421,11 +421,11 @@ async def test_the_sweep_finishes_a_refund_that_reached_only_some_of_the_payers(
     order_id = (await paid_up(client))["order"]["id"]
     parts, real = [], container.payments._create_refund
 
-    async def stops_after_one(**part):
+    async def stops_after_one(*args, **part):
         parts.append(part)
         if len(parts) > 1:
             raise ConnectionError("the server is gone")
-        return await real(**part)
+        return await real(*args, **part)
 
     with monkeypatch.context() as m:
         m.setattr(container.payments, "_create_refund", stops_after_one)

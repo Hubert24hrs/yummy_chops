@@ -146,7 +146,8 @@ async def test_a_refund_finance_has_not_agreed_to_is_not_promised(flow, client, 
     assert r.status_code == 200, r.text
     await send(container)
     [(_, message)] = google.sent
-    assert message.title == "Refund requested" and "checking" in message.body
+    assert message.title == "Order cancelled" and "We are checking your refund" in message.body
+    assert "money back" not in message.body
 
 
 async def test_nothing_is_queued_without_a_way_to_send(flow, client, container):

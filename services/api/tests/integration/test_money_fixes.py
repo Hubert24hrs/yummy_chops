@@ -589,12 +589,14 @@ async def test_the_sweep_restarts_refunds_and_refunds_late_payments_whose_event_
     monkeypatch.setattr(container.orders.emitter, "emit", real)
     assert await container.orders.repair_lost_events(timedelta(seconds=-60)) == {
         "refunds_restarted": 1,
+        "refunds_finished": 0,
         "late_payments_refunded": 1,
     }
     assert (await flow.get(order["id"]))["status"] == "refunded"
     assert [x.status for x in await refunds(container, late["id"])] == ["succeeded"]
     assert await container.orders.repair_lost_events(timedelta(seconds=-60)) == {
         "refunds_restarted": 0,
+        "refunds_finished": 0,
         "late_payments_refunded": 0,
     }
 

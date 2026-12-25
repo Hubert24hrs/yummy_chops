@@ -122,9 +122,10 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], TransitionRule] = {
     (S.DISPUTED, S.REFUND_PENDING): _rule(A.STAFF, A.SYSTEM),
     (S.REFUND_PENDING, S.REFUNDED): _rule(A.SYSTEM),
     (S.REFUND_PENDING, S.PARTIALLY_REFUNDED): _rule(A.SYSTEM),
-    (S.REFUND_PENDING, S.COMPLETED): _rule(A.STAFF),  # refund rejected after completion
+    # SYSTEM, here and in the next one: the refusal was not the last part of the refund to end.
+    (S.REFUND_PENDING, S.COMPLETED): _rule(A.STAFF, A.SYSTEM),  # refund rejected after completion
     # Refund rejected before the order was ever completed: staff decide what happens to it.
-    (S.REFUND_PENDING, S.DISPUTED): _rule(A.STAFF),
+    (S.REFUND_PENDING, S.DISPUTED): _rule(A.STAFF, A.SYSTEM),
     (S.PARTIALLY_REFUNDED, S.DISPUTED): _rule(A.CUSTOMER, A.STAFF, reason_for=(A.CUSTOMER, A.STAFF)),
     (S.PARTIALLY_REFUNDED, S.REFUND_PENDING): _rule(A.STAFF, A.SYSTEM),
     # A waybill's rider job holds no money of its own, so it is cancelled, not refunded (SYSTEM: called off with its

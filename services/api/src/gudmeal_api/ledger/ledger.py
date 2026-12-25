@@ -159,16 +159,19 @@ def refund_issued(
     liability: Literal["restaurant", "platform"],
     restaurant_id: str,
     parts: Mapping[str, int] | None = None,
+    beyond_kobo: int = 0,
     order: Order | None = None,
 ) -> list[Posting]:
     """Refund the way the customer paid: the money leaves the provider. Until an order completes, its money is the
-    customer's own. Afterwards every part is taken from where the completion put it (ADR-0041); a refund from before
-    the parts were kept takes all of it from whoever bears it."""
+    customer's own. Afterwards every part is taken from where the completion put it (ADR-0041); `beyond_kobo` of it was
+    never in the order's price, so that is the customer's own still. A refund from before the parts were kept takes all of
+    it from whoever bears it."""
     money = Posting(f"cash:{provider}", "credit", amount_kobo)
     if stage == "before_completion":
         return [Posting("liability:customer_funds", "debit", amount_kobo), money]
-    if parts and order is not None and sum(parts.values()) == amount_kobo:
-        result = net([*_taken_back(order, parts, liability), money])
+    if parts is not None and order is not None and sum(parts.values()) + beyond_kobo == amount_kobo:
+        beyond = Posting("liability:customer_funds", "debit", beyond_kobo)
+        result = net([*_taken_back(order, parts, liability), beyond, money])
         validate_postings(result)
         return result
     account = f"liability:restaurant:{restaurant_id}" if liability == "restaurant" else "expense:refunds"
@@ -208,6 +211,15 @@ def _taken_back(order: Order, parts: Mapping[str, int], liability: str) -> list[
 def _share(amount_kobo: int, part: int, whole: int) -> int:
     """`amount × part / whole`, rounded half-up."""
     return (2 * amount_kobo * part + whole) // (2 * whole) if whole > 0 else 0
+
+
+def borne_by_us(order: Order, parts: Mapping[str, int]) -> list[Posting]:
+    """The customer's bank took money back while the order was on its way, and the order arrived all the same. The shop and
+    the rider are paid for it as for any other: what is missing among the customers' money is ours to bear, part by part."""
+    missing = Posting("liability:customer_funds", "credit", sum(parts.values()))
+    result = net([*_taken_back(order, parts, "platform"), missing])
+    validate_postings(result)
+    return result
 
 
 def paid_all_the_same(
@@ -269,6 +281,23 @@ def leg_rider_pay(rider_id: str, amount_kobo: int) -> list[Posting]:
         Posting("expense:waybill_riders", "debit", amount_kobo),
         Posting(rider_account(rider_id), "credit", amount_kobo),
     ]
+
+
+def plus_taken_back(
+    provider: str, amount_kobo: int, *, before_kobo: int, paid_kobo: int, vat_kobo: int
+) -> list[Posting]:
+    """A bank took a payment for Yummy Chops Plus back, or a part of it: out of what the payment put on the books
+    (`vat_kobo` of `paid_kobo` was VAT), `before_kobo` of which went back earlier."""
+    vat = _share(vat_kobo, before_kobo + amount_kobo, paid_kobo) - _share(vat_kobo, before_kobo, paid_kobo)
+    postings = net(
+        [
+            Posting("revenue:plus", "debit", amount_kobo - vat),
+            Posting("liability:vat", "debit", vat),
+            Posting(f"cash:{provider}", "credit", amount_kobo),
+        ]
+    )
+    validate_postings(postings)
+    return postings
 
 
 def plus_paid(provider: str, amount_kobo: int, vat_kobo: int) -> list[Posting]:
@@ -384,6 +413,16 @@ class LedgerService:
                 return existing, False
             raise
         return txn_id, True
+
+    async def credited(self, session: AsyncSession, idempotency_key: str) -> dict[str, int]:
+        """What a transaction that is on the books put into each account; nothing when there is no such one."""
+        rows = await session.execute(
+            select(FinancialAccount.code, LedgerEntry.amount_kobo)
+            .join(LedgerEntry, LedgerEntry.account_id == FinancialAccount.id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(FinancialTransaction.idempotency_key == idempotency_key, LedgerEntry.direction == "credit")
+        )
+        return {code: int(kobo) for code, kobo in rows}
 
     async def lock_account(self, session: AsyncSession, code: str) -> None:
         """Serialise money movements on one account (row lock on PostgreSQL; SQLite locks the database)."""

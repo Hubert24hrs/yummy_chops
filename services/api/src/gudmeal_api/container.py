@@ -532,8 +532,9 @@ def register_handlers(c: Container) -> None:
     h.on("order.item_changed", c.changes.pay_back)
     h.on("order.refund_pending", c.stock.give_back)
     h.on("order.cancelled", c.stock.give_back)
-    h.on("refund.succeeded", c.orders.on_refund_succeeded)
-    for step in ("approved", "needs_details", "failed", "succeeded"):
+    for step in ("succeeded", "rejected", "called_off"):
+        h.on(f"refund.{step}", c.orders.on_refund_over)
+    for step in ("approved", "needs_details", "failed", "succeeded", "rejected"):
         h.on(f"refund.{step}", partial(c.refunds.tell, step))
     h.on("refund.rejected", c.support.on_refund_rejected)
     h.on("payment.disputed", c.watch.on_disputed)
@@ -556,7 +557,6 @@ def register_handlers(c: Container) -> None:
     h.on("order.delivered", c.waybills.on_leg_event)
     h.on("order.refund_pending", c.waybills.on_called_off)
     h.on("order.cancelled", c.waybills.on_called_off)
-    h.on("refund.rejected", c.orders.on_refund_rejected)
     h.on("order.restaurant_accepted", dispatch_start)
     h.on("order.preparing", dispatch_start)
     h.on("order.ready_for_pickup", dispatch_start)

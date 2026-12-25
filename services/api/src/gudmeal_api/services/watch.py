@@ -577,6 +577,13 @@ class OrderWatch:
             await self._end(
                 alert_id, f"the bank gave {money} to the customer" if back else "the money stays with us"
             )
+            if beyond := int(payload.get("beyond_kobo") or 0):
+                await self.books_differ(
+                    f"dispute-{payload['payment_id']}",
+                    f"The customer's bank took {money} of the payment {payload['reference']}, and we had refunded a part of "
+                    f"that before: {format_naira(beyond)} went back twice. The books don't show it. Answer the bank with the "
+                    "refund's number, or write the money off.",
+                )
             return
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         by = payload.get("answer_by")
