@@ -30,6 +30,7 @@ from .models import (
     Voucher,
 )
 from .money import allocate, apply_bps, clamp, format_naira, multiply_decimal
+from .refunds import RefundConfig, check_refund_rules
 
 if TYPE_CHECKING:
     from .logistics import WaybillLane
@@ -118,6 +119,7 @@ class PricingConfig(BaseModel):
     rider_pay: RiderPayConfig = Field(default_factory=RiderPayConfig)
     parcel: ParcelFeeConfig = Field(default_factory=ParcelFeeConfig)
     plus: PlusConfig = Field(default_factory=PlusConfig)  # Yummy Chops Plus plan and member benefits
+    refunds: RefundConfig = Field(default_factory=RefundConfig)  # what goes back for which reason (ADR-0041)
     avg_speed_kmh: Decimal = Field(default=Decimal("18"), gt=0)
     dispatch_buffer_minutes: int = Field(default=8, ge=0)
     zones: list[ZoneConfig] = Field(default_factory=launch_zones)
@@ -154,6 +156,7 @@ def check_prices(cfg: PricingConfig) -> None:
         for size in ParcelSize:
             if by_size.get(size, -1) < 0:
                 raise ValidationFailed(f"Give {name} for {size.value} packages: 0 or more")
+    check_refund_rules(cfg.refunds)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -212,6 +215,18 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
         selection_labels=labels,
         notes=line.notes,
     )
+
+
+def still_sold(line: PricedLine, item: MenuItem | None, groups: Mapping[str, OptionGroup]) -> bool:
+    """Whether the shop still has what an order was made for, with the choices the customer took."""
+    if item is None or not item.is_active or not item.is_available:
+        return False
+    for selection in line.selections:
+        group = groups.get(selection.group_id)
+        on_offer = {c.id for c in group.choices if c.is_available} if group else set()
+        if not on_offer.issuperset(selection.choice_ids):
+            return False
+    return True
 
 
 def menu_fingerprint(lines: list[PricedLine]) -> str:
@@ -431,6 +446,7 @@ def compute_price(
         small_order_fee_kobo=small_fee,
         vat_kobo=vat,
         discount_kobo=discount,
+        delivery_discount_kobo=delivery_discount,
         plus_savings_kobo=plus_savings,
         total_kobo=total,
         discount_funded_by=funded_by,

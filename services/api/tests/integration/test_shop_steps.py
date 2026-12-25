@@ -32,8 +32,8 @@ async def test_accepting_promises_a_time_of_arrival(flow, client):
     seen = await flow.get(order["id"])
     assert when(seen["estimated_delivery_at"]) > when(card["ready_by"])
     assert seen["promised_delivery_at"] == seen["estimated_delivery_at"] and seen["late"] is False
-    notice = flow.c.notifier.sent[-1] if flow.told("customer")[-1] == "Order accepted" else None
-    assert notice is None or "should arrive at about" in notice.body
+    [notice] = [n for n in flow.c.notifier.sent if n.title == "Order accepted"]
+    assert "should arrive at about" in notice.body
 
 
 async def test_more_time_moves_the_arrival_and_tells_customer_and_rider(flow, client):

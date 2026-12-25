@@ -29,11 +29,15 @@ Rule = Literal[
     "rider_drops",
     "refund_waiting",
     "payment_check",
+    "chargeback",
+    "books_differ",
     "manual",
 ]
 Priority = Literal["normal", "high", "urgent"]
 #: Seen by those who look after the money; the rest by those who look after orders and people.
-MONEY_RULES: frozenset[str] = frozenset({"refund_waiting", "payment_check"})
+MONEY_RULES: frozenset[str] = frozenset({"refund_waiting", "payment_check", "chargeback", "books_differ"})
+#: Those that end by themselves, when the refund went out or the payment was decided about.
+MONEY_ENDS: frozenset[str] = frozenset({"refund_waiting", "payment_check"})
 #: Alerts about one order that end by themselves once their reason is gone.
 ORDER_RULES: frozenset[str] = frozenset(
     {"not_accepted", "prep_late", "no_rider", "rider_not_at_shop", "rider_silent", "delivery_late"}

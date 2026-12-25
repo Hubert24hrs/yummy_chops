@@ -69,6 +69,9 @@ class FakePaystack:
         self.refund_times_out = False
         self.payment = "success"  # what Paystack says when asked about a payment
         self.refund = "pending"  # and about a refund
+        self.arrived: int | None = None  # when it is not what was asked for
+        self.refunds: list[dict] = []  # its own list of them
+        self.accounts: list[dict] = []  # the bank accounts it was given for a refund
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -79,15 +82,34 @@ class FakePaystack:
             return httpx.Response(200, json={"status": True, "data": data})
         if path.startswith("/transaction/verify/"):
             ref = path.rsplit("/", 1)[1]
-            data = {"id": 4099, "status": self.payment, "reference": ref, "amount": self.amounts[ref]}
+            amount = self.amounts[ref] if self.arrived is None else self.arrived
+            data = {"id": 4099, "status": self.payment, "reference": ref, "amount": amount}
             return httpx.Response(200, json={"status": True, "data": {**data, "currency": "NGN"}})
+        if path == "/refund" and request.method == "GET":
+            return httpx.Response(200, json={"status": True, "data": self.refunds})
         if path == "/refund":
             if self.refund_times_out:
                 raise httpx.ReadTimeout("no answer", request=request)
             return httpx.Response(200, json={"status": True, "data": {"id": 77, "status": "pending"}})
         if path == "/refund/77":
             return httpx.Response(200, json={"status": True, "data": {"id": 77, "status": self.refund}})
+        if path == "/refund/retry_with_customer_details/77":
+            self.accounts.append(json.loads(request.content)["refund_account_details"])
+            return httpx.Response(200, json={"status": True, "data": {"id": 77, "status": "processing"}})
         return httpx.Response(404, json={"status": False, "message": "not found"})
+
+    def lists(self, ref: str, amount: int, number: int = 77) -> None:
+        """Paystack did make the refund: it is on its list."""
+        now = datetime.now(UTC).isoformat()
+        self.refunds.append(
+            {
+                "id": number,
+                "amount": amount,
+                "transaction_reference": ref,
+                "status": self.refund,
+                "createdAt": now,
+            }
+        )
 
 
 def use_paystack(container, fake: FakePaystack) -> None:
@@ -172,7 +194,7 @@ async def test_a_refund_paystack_cannot_send_without_bank_details_is_shown_to_fi
     for _ in range(2):  # Paystack may say it twice
         assert (await paystack_event(client, "refund.needs-attention", stopped)).status_code == 200
     [row] = await refunds(container, order["id"])
-    assert row.status == "needs_attention" and "bank details" in row.decision_note
+    assert row.status == "needs_attention" and "bank details" in row.provider_note
     assert (await flow.get(order["id"]))["status"] == "refund_pending"
     assert not [n for n in container.notifier.sent if n.title == "Refund sent"]
     overview = (await client.get("/v1/admin/overview", headers=auth("finance"))).json()
@@ -195,7 +217,7 @@ async def test_a_refund_the_provider_did_not_answer_stays_processing(flow, clien
     fake.refund_times_out = True
     await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
     (refund,) = await refunds(container, order["id"])
-    assert refund.status == "processing" and "no answer" in refund.decision_note
+    assert refund.status == "processing" and "no answer" in refund.provider_note
     failed = await paystack_event(
         client, "refund.failed", refund_event(ref, order["breakdown"]["total_kobo"], "failed")
     )
@@ -301,7 +323,7 @@ async def test_the_sweep_asks_about_a_refund_whose_message_never_came(
     assert [x.status for x in await refunds(container, order["id"])] == ["processing"]
     fake.refund = says  # Paystack has settled it, but its message was lost
     assert await container.payments.resume_refunds() == 0  # the message may still come
-    await make_older(container, RefundRecord, "decided_at", timedelta(hours=2))
+    await make_older(container, RefundRecord, "sent_at", timedelta(hours=2))
     assert await container.payments.resume_refunds() == 1
     assert [x.status for x in await refunds(container, order["id"])] == [refund_is]
     assert (await flow.get(order["id"]))["status"] == order_is  # a failed one waits for finance to try again
@@ -327,25 +349,40 @@ async def test_a_refund_tried_again_is_not_judged_by_the_first_attempt(flow, cli
 
 
 async def test_finance_settles_a_refund_the_provider_never_answered(flow, client, container):
+    """Nobody's word is taken for it: Paystack is asked first, and what it says counts."""
     fake = FakePaystack()
-    order, _ = await paid_by_paystack(flow, client, container, fake)
+    order, ref = await paid_by_paystack(flow, client, container, fake)
     fake.refund_times_out = True
     await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
     (refund,) = await refunds(container, order["id"])
     url = f"/v1/admin/refunds/{refund.id}/outcome"
 
-    async def outcome(made: bool, who: str = "finance", note: str = "Looked it up in the Paystack dashboard"):
-        return await client.post(url, json={"made": made, "note": note}, headers=auth(who))
+    async def outcome(
+        made: bool, who: str = "finance", note: str = "Looked it up in the Paystack dashboard", **more
+    ):
+        return await client.post(url, json={"made": made, "note": note, **more}, headers=auth(who))
 
     assert (await outcome(False, who="support")).status_code == 403
     assert (await outcome(False, note=" ")).status_code == 422
-    r = await outcome(False)  # Paystack has no such refund, so it can be sent again
+    r = await outcome(False)  # Paystack may still be working on it
+    assert r.status_code == 409 and r.json()["error"]["code"] == "still_running"
+    await make_older(container, RefundRecord, "sent_at", timedelta(hours=2))
+    r = await outcome(True)  # it knows of no such refund, so nobody can say that it was made
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "provider_refund_id"
+    r = await outcome(False)  # and so it can be sent again
     assert r.status_code == 200 and r.json()["status"] == "failed", r.text
     assert (await client.get("/v1/admin/overview", headers=auth("admin"))).json()["failed_refunds"] == 1
     r = await client.post(f"/v1/admin/refunds/{refund.id}/retry", headers=auth("finance"))
     assert r.json()["status"] == "processing"
-    r = await outcome(True)  # this time Paystack did make it, but its message never came
+
+    # This time Paystack did make it, but its answer was lost. It is on its list.
+    r = await outcome(False)
+    assert r.status_code == 409  # not finished at Paystack
+    fake.refund = "processed"
+    fake.lists(ref, order["breakdown"]["total_kobo"])
+    r = await outcome(False)  # whatever is said here: Paystack paid it
     assert r.status_code == 200 and r.json()["status"] == "succeeded", r.text
+    assert r.json()["provider_refund_id"] == "77"
     assert (await flow.get(order["id"]))["status"] == "refunded"
     assert (await outcome(True)).status_code == 422  # settled once
 

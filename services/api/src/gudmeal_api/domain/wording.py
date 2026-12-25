@@ -24,6 +24,7 @@ SHOP_WORD: dict[Vertical, str] = {
     Vertical.MARKET: "shopper",
 }
 MONEY_BACK = "You get all your money back."
+BANK_TIME = "Your bank can take up to 10 working days to show it."
 
 
 # ---- times ----------------------------------------------------------------------------------------------------
@@ -300,7 +301,6 @@ CUSTOMER_NOTIFY: dict[OrderStatus, Words] = {
     S.PICKED_UP: ("On the way", "{rider} has picked up your order"),
     S.DELIVERED: ("Delivered", "Enjoy your meal from {restaurant}!"),
     S.REFUND_PENDING: ("Refund started", "We're refunding your order from {restaurant}"),
-    S.REFUNDED: ("Refunded", "Your refund has been processed"),
     S.DISPUTED: ("Under review", "Our team is looking into your order from {restaurant}"),
     S.CANCELLED: ("Order cancelled", "Your order from {restaurant} was cancelled"),
 }
@@ -452,3 +452,91 @@ def cancel_note(order: Order, now: datetime) -> str | None:
     if order.cancel_until is not None and now < order.cancel_until:
         return f"Free until {clock(order.cancel_until)}."
     return f"The {word} has started on it. Write to us if something is wrong."
+
+
+# ---- refunds --------------------------------------------------------------------------------------------------
+
+RefundStep = Literal["reviewing", "on_the_way", "needs_details", "paid_back", "declined"]
+#: What a customer sees of the state of a refund.
+REFUND_STEP: dict[str, RefundStep] = {
+    "requested": "reviewing",
+    "approved": "on_the_way",
+    "processing": "on_the_way",
+    "failed": "on_the_way",
+    "needs_attention": "needs_details",
+    "succeeded": "paid_back",
+    "rejected": "declined",
+}
+
+
+def back_to(channel: str | None, sent_to: str | None = None) -> str:
+    """Where a refund goes: "the card you paid with", "GTBank ••••6789"."""
+    if sent_to:
+        return f"your account at {sent_to}"
+    if channel == "card":
+        return "the card you paid with"
+    if channel in ("bank", "bank_transfer", "ussd", "eft", "dedicated_nuban"):
+        return "the bank account you paid from"
+    return "where you paid from"
+
+
+def on_day(at: datetime) -> str:
+    """ "on 25 December", in Nigerian time."""
+    day = at.astimezone(LAGOS)
+    return f"on {day.day} {day.strftime('%B')}"
+
+
+def refund_text(status: str, destination: str, *, sent_at: datetime | None, paid_at: datetime | None) -> str:
+    """What comes next, for the customer who waits for this refund."""
+    match status:
+        case "requested":
+            return "We are checking this refund, and tell you as soon as it is decided."
+        case "failed":
+            return "The bank has not taken it yet. Our team is sorting it out: you don't have to do anything."
+        case "needs_attention":
+            return "The bank could not tell which account you paid from. Add your bank account, and we send it there."
+        case "succeeded":
+            when = f" {on_day(paid_at)}" if paid_at else ""
+            return f"Paid back{when} to {destination}. {BANK_TIME}"
+        case "rejected":
+            return "We looked into it and could not approve this refund. Message us from Help if you have questions."
+    when = f"Sent {on_day(sent_at)}. It goes back" if sent_at else "It goes back"
+    return f"{when} to {destination}. {BANK_TIME}"
+
+
+def refund_news(step: str, reason_code: str | None, money: str, what: str, destination: str) -> Words | None:
+    """The notice about a refund. `step`: approved, needs_details, failed or succeeded; `what`: "order AB12CD from Mama
+    Put". It is only called paid when the payment provider said so."""
+    if step == "approved":
+        if reason_code == "duplicate_payment":
+            return (
+                "You paid twice",
+                f"We got a second payment for {what}. {money} goes back to {destination}. {BANK_TIME}",
+            )
+        if reason_code == "late_payment":
+            return (
+                "Your payment goes back",
+                f"{money} arrived after {what} was cancelled. It goes back to {destination}. {BANK_TIME}",
+            )
+        if reason_code == "payment_mismatch":
+            return (
+                "Your payment goes back",
+                f"{money} arrived for {what}, which is not what was to be paid. It goes back to {destination}, and you "
+                "can pay again.",
+            )
+        return "Refund approved", f"{money} for {what} is on its way to {destination}. {BANK_TIME}"
+    if step == "needs_details":
+        return (
+            "Where should your refund go?",
+            f"The bank could not tell which account you paid from. Add your bank account on the order's page, and we send "
+            f"your {money} there.",
+        )
+    if step == "failed":
+        return (
+            "Your refund takes longer",
+            f"The bank has not taken your refund of {money} for {what} yet. Our team is sorting it out: you don't have to "
+            "do anything.",
+        )
+    if step == "succeeded" and reason_code != "chargeback":
+        return "Refund paid", f"{money} for {what} went back to {destination}. {BANK_TIME}"
+    return None

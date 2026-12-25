@@ -21,7 +21,9 @@ from ..errors import PaymentProviderError
 from ..security.compare import same_secret
 from .base import (
     InitializeResult,
+    ProviderCharge,
     ProviderOutcomeUnknown,
+    ProviderRefund,
     RefundResult,
     SplitInstruction,
     VerifyResult,
@@ -43,6 +45,7 @@ _STATUS_MAP: dict[str, VerifyStatus] = {
 class FlutterwaveProvider:
     name = "flutterwave"
     supports_split = False  # the backup gateway: Yummy Chops receives it all and pays the business out later
+    supports_lists = False  # its lists are not read yet: the daily check leaves it out
 
     def __init__(
         self,
@@ -159,7 +162,21 @@ class FlutterwaveProvider:
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,
             status="processed" if done else "failed" if status.startswith("failed") else "pending",
             raw={k: data.get(k) for k in ("id", "status", "amount_refunded")},
+            amount_kobo=naira_decimal_to_kobo(data["amount_refunded"])
+            if data.get("amount_refunded") is not None
+            else None,
         )
+
+    async def refund_to_account(
+        self, provider_refund_id: str, *, account_number: str, bank_id: str
+    ) -> RefundResult:
+        raise PaymentProviderError("Flutterwave refunds only go back the way they were paid")
+
+    async def charges_between(self, since: datetime, until: datetime) -> list[ProviderCharge]:
+        raise PaymentProviderError("Flutterwave's list of payments is not read yet")
+
+    async def refunds_between(self, since: datetime, until: datetime) -> list[ProviderRefund]:
+        raise PaymentProviderError("Flutterwave's list of refunds is not read yet")
 
     def verify_webhook(self, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None) -> bool:
         provided = headers.get("verif-hash") or ""

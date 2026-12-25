@@ -387,11 +387,11 @@ async def test_a_refund_that_stopped_half_way_reaches_every_payer(client, contai
     order_id = (await paid_up(client))["order"]["id"]
     recorded, real = [], container.payments._create_refund
 
-    async def stops_after_one(**part):
+    async def stops_after_one(*args, **part):
         if recorded:
             raise ConnectionError("the server is gone")
         recorded.append(part)
-        return await real(**part)
+        return await real(*args, **part)
 
     with monkeypatch.context() as m:
         m.setattr(container.payments, "_create_refund", stops_after_one)

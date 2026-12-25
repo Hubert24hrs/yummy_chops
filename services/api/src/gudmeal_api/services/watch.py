@@ -27,6 +27,7 @@ from ..domain.operations import OperationsConfig
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.rider_reasons import REPORTS, ReportKind
 from ..domain.watch import (
+    MONEY_ENDS,
     MONEY_RULES,
     ON_THE_WAY,
     ORDER_RULES,
@@ -37,7 +38,7 @@ from ..domain.watch import (
     over_because,
     priority_after,
 )
-from ..domain.wording import still_looking, you_may_cancel
+from ..domain.wording import clock, on_day, still_looking, you_may_cancel
 from ..errors import InvalidTransition, NotFound, PermissionDenied
 from ..ledger.audit import AuditLog
 from ..ledger.db import Database
@@ -512,17 +513,67 @@ class OrderWatch:
             order = orders.get(p.order_id or "")
             alert_id = f"watch-payment_check-{p.id}"
             found.add(alert_id)
+            came = f" {format_naira(p.received_kobo)} arrived." if p.received_kobo is not None else ""
             opened += await self._raise(
                 alert_id,
                 "payment_check",
                 "A payment does not fit",
-                f"The payment {p.reference} does not match what was to be paid"
-                f"{f' for order {order.short_code}' if order else ''}. Check it with the payment provider.",
+                f"{format_naira(p.amount_kobo)} was to be paid{f' for order {order.short_code}' if order else ''}, and "
+                f"the payment {p.reference} is not that.{came} Decide about it on the Payments page.",
                 since=p.updated_at,
                 now=now,
                 order=order,
             )
         return found, opened
+
+    async def on_disputed(self, payload: dict[str, Any]) -> None:
+        """A customer asked their bank for the money back. The bank wants an answer in time, given on the provider's pages."""
+        now, state = utcnow(), str(payload["state"])
+        alert_id = f"watch-chargeback-{payload['payment_id']}"
+        if state == "closed":
+            back = payload.get("taken_back")
+            money = format_naira(int(payload["amount_kobo"]))
+            await self._end(
+                alert_id, f"the bank gave {money} to the customer" if back else "the money stays with us"
+            )
+            return
+        order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
+        by = payload.get("answer_by")
+        until = f" Answer by {clock(_when(by))} {on_day(_when(by))}." if by else ""
+        await self._raise(
+            alert_id,
+            "chargeback",
+            "A customer's bank wants the money back",
+            f"The payment {payload['reference']}{f' for order {order.short_code}' if order else ''} is disputed: "
+            f"{format_naira(int(payload['amount_kobo']))}.{until} Answer on the payment provider's Disputes page, with "
+            "what the order's page says about the delivery.",
+            since=now,
+            now=now,
+            order=order,
+            priority="urgent",
+        )
+
+    async def on_unmatched_refund(self, payload: dict[str, Any]) -> None:
+        """The provider paid a refund that is not on our books: somebody made it on the provider's own pages."""
+        amount = payload.get("amount_kobo")
+        await self.books_differ(
+            f"refund-{payload['reference']}-{amount}",
+            f"The payment provider refunded {format_naira(int(amount)) if amount else 'money'} of the payment "
+            f"{payload['reference']}, and we know nothing about it. Refund on our own pages only: what is refunded at "
+            "the provider is missing on the books.",
+        )
+
+    async def books_differ(self, what: str, text: str) -> bool:
+        now = utcnow()
+        return await self._raise(
+            f"watch-books_differ-{what}"[:120],
+            "books_differ",
+            "The books don't match the payment provider",
+            text,
+            since=now,
+            now=now,
+            priority="high",
+        )
 
     # ============================================================================ alerts
     async def _open_alerts(self) -> list[SupportTicket]:
@@ -622,7 +673,7 @@ class OrderWatch:
         """Alerts about an order or about money end with their reason; what a rider said, when the order is over. The
         others are for the team to close."""
         rule = alert.rule or ""
-        if rule in ORDER_RULES or rule in MONEY_RULES:
+        if rule in ORDER_RULES or rule in MONEY_ENDS:
             return True
         return rule in ("rider_report", "rider_suspended") and alert.order_id not in on_the_way
 
@@ -797,6 +848,11 @@ def _was_late(order: Order, by: timedelta) -> bool:
     if order.ready_at is None or order.accepted_at is None or order.prep_promised_minutes is None:
         return False
     return order.ready_at > order.accepted_at + timedelta(minutes=order.prep_promised_minutes) + by
+
+
+def _when(value: Any) -> datetime:
+    at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
 def _week(at: datetime) -> str:

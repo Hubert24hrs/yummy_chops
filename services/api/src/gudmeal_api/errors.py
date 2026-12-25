@@ -60,6 +60,18 @@ class RiderNotSuitable(Conflict):
     code = "rider_not_suitable"
 
 
+class StillRunning(Conflict):
+    """The payment provider has not finished with it: nobody can say yet how it ended."""
+
+    code = "still_running"
+
+
+class NoLongerAvailable(Conflict):
+    """An order that waits for its payment cannot be made any more; `details.items` names what is sold out."""
+
+    code = "no_longer_available"
+
+
 class VersionConflict(Conflict):
     """Somebody else saved the same document in the meantime."""
 

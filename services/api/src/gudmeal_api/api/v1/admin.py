@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
@@ -14,10 +14,12 @@ from ...domain.operations import OperationsConfig
 from ...domain.order_rules import staff_moves
 from ...domain.order_state import OrderStatus
 from ...domain.pricing import PricingConfig
+from ...domain.refunds import Liability, ReasonCode, RefundLine
 from ...security.rbac import Permission, require
 from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.engagement import TicketResolution
 from ...services.orders import Confirmation
+from ...services.refunds import RefundAccount
 from ...services.rider_kyc import KycDecisionInput
 from ...services.watch import AlertUpdate, IncidentInput
 from ..deps import Ctr, CurrentPrincipal
@@ -29,8 +31,12 @@ router = APIRouter(prefix="/v1/admin", tags=["admin"])
 class TransitionInput(BaseModel):
     to: OrderStatus
     reason: str = Field(min_length=3, max_length=500)
-    refund_amount_kobo: int | None = Field(default=None, gt=0)
-    liability: Literal["restaurant", "platform"] = "platform"
+    refund_amount_kobo: int | None = Field(
+        default=None, gt=0
+    )  # without one: what the rules give for the reason
+    liability: Liability | None = None  # without one: whom the rule for the reason names
+    reason_code: ReasonCode | None = None
+    lines: list[RefundLine] = Field(default_factory=list, max_length=50)  # what the refund is about
     confirmation: Confirmation | None = None  # how we know that the customer has it, for "delivered"
 
 
@@ -53,6 +59,17 @@ class RefundDecisionInput(BaseModel):
 class RefundOutcomeInput(BaseModel):
     made: bool
     note: str = Field(max_length=500)
+    # Its number at the provider, when we never got one.
+    provider_refund_id: str | None = Field(default=None, max_length=120)
+
+
+class FlaggedPaymentInput(BaseModel):
+    action: Literal["accept", "refund"]
+    note: str = Field(max_length=500)
+
+
+class CheckInput(BaseModel):
+    day: date
 
 
 class StatusInput(BaseModel):
@@ -136,6 +153,8 @@ async def transition(order_id: str, data: TransitionInput, c: Ctr, principal: Cu
         data.refund_amount_kobo,
         data.liability,
         data.confirmation,
+        reason_code=data.reason_code,
+        lines=data.lines,
     )
     return staff_view(order)
 
@@ -259,13 +278,88 @@ async def retry_refund(refund_id: str, c: Ctr, principal: CurrentPrincipal) -> A
 async def refund_outcome(
     refund_id: str, data: RefundOutcomeInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
-    """How a refund the provider never settled turned out, looked up in the provider's dashboard (finance)."""
-    return await c.payments.settle_unanswered_refund(principal, refund_id, made=data.made, note=data.note)
+    """How a refund the provider never settled turned out, looked up in the provider's dashboard (finance). The provider is
+    asked as well, and what it says counts: 409 `still_running` while it has not finished."""
+    return await c.payments.settle_unanswered_refund(
+        principal, refund_id, made=data.made, note=data.note, provider_refund_id=data.provider_refund_id
+    )
+
+
+@router.post("/refunds/{refund_id}/bank-details")
+async def refund_bank_details(
+    refund_id: str, data: RefundAccount, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """The customer told us their account for a refund in `needs_attention` (finance). Without `confirm` only the name on
+    the account comes back; with it the refund is sent there."""
+    return await c.refunds.account_by_team(principal, refund_id, data)
+
+
+@router.get("/orders/{order_id}/refund-proposal")
+async def refund_proposal(
+    order_id: str,
+    c: Ctr,
+    principal: CurrentPrincipal,
+    reason_code: ReasonCode | None = None,
+    lines: Annotated[str, Query(max_length=400, pattern=r"^(\d+:\d+(,\d+:\d+)*)?$")] = "",
+) -> Any:
+    """What the refund rules give back for a reason, what is left of the order, and the reasons to choose from. `lines`:
+    the things it is about as place:quantity, for example `0:1,2:3`."""
+    chosen = [tuple(map(int, each.split(":"))) for each in lines.split(",") if each]
+    return await c.refunds.proposal(
+        principal, order_id, reason_code, [RefundLine(line=at, quantity=n) for at, n in chosen]
+    )
 
 
 @router.get("/payments")
 async def payments(c: Ctr, principal: CurrentPrincipal, status: str | None = None) -> Any:
     return await c.payments.list_payments(principal, status)
+
+
+@router.post("/payments/{payment_id}/resolve")
+async def resolve_payment(
+    payment_id: str, data: FlaggedPaymentInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """A payment that is not what we asked for (`flagged`; finance): `accept` it when exactly the right amount came after
+    all, or `refund` everything that arrived."""
+    return await c.payments.resolve_flagged(principal, payment_id, action=data.action, note=data.note)
+
+
+@router.get("/checks")
+async def money_checks(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """The daily comparisons of our books with the payment provider, the latest first."""
+    return await c.money_checks.recent(principal)
+
+
+@router.post("/checks")
+async def check_again(data: CheckInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Compare one day again (finance)."""
+    return await c.money_checks.again(principal, data.day)
+
+
+@router.get("/reports/money")
+async def money_report(
+    c: Ctr,
+    principal: CurrentPrincipal,
+    first: Annotated[date, Query(alias="from")],
+    last: Annotated[date, Query(alias="to")],
+) -> Any:
+    """What came in, what went out and what is left, for whole days in Nigerian time."""
+    return await c.reports.money(principal, first, last)
+
+
+@router.get("/reports/transactions.csv", response_class=Response)
+async def transactions_csv(
+    c: Ctr,
+    principal: CurrentPrincipal,
+    first: Annotated[date, Query(alias="from")],
+    last: Annotated[date, Query(alias="to")],
+) -> Response:
+    """Every line of the books of a period, for the accountant."""
+    return Response(
+        await c.reports.transactions_csv(principal, first, last),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="yummy-chops-{first}-{last}.csv"'},
+    )
 
 
 @router.get("/ledger")

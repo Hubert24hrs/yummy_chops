@@ -32,6 +32,7 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
+from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..logging_setup import log_event
@@ -41,7 +42,7 @@ from .business import BranchInput, BusinessService
 from .catalog import slugify
 from .infra import IdentityAdmin
 from .notices import Notifier
-from .orders import OrderService, refund_meta
+from .orders import OrderService
 from .rider_kyc import RiderKycService
 
 logger = logging.getLogger(__name__)
@@ -681,7 +682,10 @@ class TicketResolution(BaseModel):
     status: Literal["in_progress", "escalated", "resolved", "closed"]
     resolution: str | None = Field(default=None, max_length=2000)
     refund_amount_kobo: int | None = Field(default=None, gt=0)
-    refund_liability: Literal["restaurant", "platform"] = "platform"
+    # Without one, the rule for the reason says who bears it.
+    refund_liability: Liability | None = None
+    reason_code: ReasonCode | None = None
+    lines: list[RefundLine] = Field(default_factory=list, max_length=50)
 
 
 URGENT = {"rider", "payment"}
@@ -932,40 +936,30 @@ class SupportService:
             "updated_at": utcnow(),
             "assigned_to": principal.uid,
         }
-        if data.refund_amount_kobo:
+        if data.refund_amount_kobo or data.reason_code:
             if not ticket.order_id:
                 raise ValidationFailed("Refunds need an order")
             require(principal, Permission.REFUNDS_REQUEST)
             order = await self.orders.get(ticket.order_id)
-            refundable = order.breakdown.total_kobo - order.refund_total_kobo
-            if data.refund_amount_kobo > refundable:
-                raise ValidationFailed(
-                    "Refund amount exceeds the refundable balance", details={"refundable_kobo": refundable}
-                )
             if not order.completed_at:
                 # Refunding now stops the order (the kitchen and the rider are told to stop), and in full.
                 require(principal, Permission.ORDERS_INTERVENE)
-                if data.refund_amount_kobo != refundable:
-                    raise ValidationFailed(
-                        "An order that is not finished yet is refunded in full",
-                        details={"refundable_kobo": refundable},
-                    )
-            target = OrderStatus.REFUND_PENDING
+            usual = FROM_CATEGORY.get(ticket.category) if order.completed_at else None
+            refund = await self.orders.refund_by_team(
+                principal,
+                order,
+                reason_code=data.reason_code or usual,
+                amount_kobo=data.refund_amount_kobo,
+                liability=data.refund_liability,
+                lines=data.lines,
+            )
             await self.orders.transition(
                 order.id,
-                target,
+                OrderStatus.REFUND_PENDING,
                 actor_type=ActorType.STAFF,
                 actor_id=principal.uid,
                 reason=f"Support ticket {ticket.id}: {data.resolution or ticket.category}",
-                metadata={
-                    **refund_meta(
-                        data.refund_amount_kobo,
-                        data.refund_liability,
-                        "after_completion" if order.completed_at else "before_completion",
-                        auto=False,
-                    ),
-                    "ticket_id": ticket.id,
-                },
+                metadata={**refund, "ticket_id": ticket.id},
             )
         updated = ticket.model_copy(update=changes)
         await self.repos.tickets.save(updated)

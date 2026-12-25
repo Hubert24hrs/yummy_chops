@@ -418,6 +418,9 @@ class PriceBreakdown(Model):
     small_order_fee_kobo: int = 0
     vat_kobo: int = 0
     discount_kobo: int = 0
+    delivery_discount_kobo: int = (
+        0  # how much of the discount was on the delivery fee, the rest is on the food
+    )
     linehaul_fee_kobo: int = 0  # waybill: carrying the package between cities
     pickup_fee_kobo: int = 0  # waybill: rider collects from the sender's address
     plus_savings_kobo: int = 0  # Yummy Chops Plus: fees and VAT the member did not pay (informational)

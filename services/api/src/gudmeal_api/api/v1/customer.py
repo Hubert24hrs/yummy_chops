@@ -23,6 +23,7 @@ from ...services.engagement import (
     TicketInput,
 )
 from ...services.payments import GatewayName
+from ...services.refunds import RefundAccount
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 from ..serializers import event_view, order_view, quote_view, rider_of
 
@@ -434,6 +435,29 @@ async def my_receipts(
 ) -> list[dict[str, Any]]:
     """The receipts the customer has printed, newest first."""
     return [r.model_dump(mode="json") for r in await c.receipts.list(principal, limit_)]
+
+
+@router.get("/orders/{order_id}/refunds")
+async def order_refunds(order_id: str, c: Ctr, principal: CurrentPrincipal) -> list[dict[str, Any]]:
+    """How the customer's refunds of an order are getting on: `status` is `reviewing`, `on_the_way`, `needs_details` (send
+    the bank details), `paid_back` or `declined`; `text` says what comes next. In a group everybody sees their own."""
+    return await c.refunds.of_payer(principal, order_id)
+
+
+@router.post(
+    "/orders/{order_id}/refunds/{refund_id}/bank-details", dependencies=[Depends(limit("bank_account"))]
+)
+async def refund_bank_details(
+    order_id: str, refund_id: str, data: RefundAccount, c: Ctr, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """The account for a refund that `needs_details`. Without `confirm` only the name on the account comes back; with it
+    the refund is sent there. We keep the bank and the last four digits."""
+    return await c.refunds.account_of_payer(principal, order_id, refund_id, data)
+
+
+@router.get("/banks")
+async def banks(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, str]]:
+    return await c.businesses.banks()
 
 
 @router.get("/orders/{order_id}/payments")

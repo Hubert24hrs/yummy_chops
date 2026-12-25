@@ -6,7 +6,7 @@ credits. Postings are idempotent by key, so retries (webhooks, events, jobs) nev
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -158,16 +158,78 @@ def refund_issued(
     stage: Literal["before_completion", "after_completion"],
     liability: Literal["restaurant", "platform"],
     restaurant_id: str,
+    parts: Mapping[str, int] | None = None,
+    order: Order | None = None,
 ) -> list[Posting]:
-    """Refund the way the customer paid: the money leaves the provider."""
+    """Refund the way the customer paid: the money leaves the provider. Until an order completes, its money is the
+    customer's own. Afterwards every part is taken from where the completion put it (ADR-0041); a refund from before
+    the parts were kept takes all of it from whoever bears it."""
+    money = Posting(f"cash:{provider}", "credit", amount_kobo)
     if stage == "before_completion":
-        debit_account = "liability:customer_funds"
-    elif liability == "restaurant":
-        debit_account = f"liability:restaurant:{restaurant_id}"
-    else:
-        debit_account = "expense:refunds"
+        return [Posting("liability:customer_funds", "debit", amount_kobo), money]
+    if parts and order is not None and sum(parts.values()) == amount_kobo:
+        result = net([*_taken_back(order, parts, liability), money])
+        validate_postings(result)
+        return result
+    account = f"liability:restaurant:{restaurant_id}" if liability == "restaurant" else "expense:refunds"
+    return [Posting(account, "debit", amount_kobo), money]
+
+
+def _taken_back(order: Order, parts: Mapping[str, int], liability: str) -> list[Posting]:
+    """Where the parts of a completed order's refund come from. A shop at fault gives back what it earned on the food:
+    our commission on that food, and our part of a voucher, go back with it. The rest is ours to bear, as the shop never
+    had it."""
+    food, delivery = parts.get("food", 0), parts.get("delivery", 0)
+    service, vat = parts.get("service", 0), parts.get("vat", 0)
+    b, s = order.breakdown, order.settlement
+    postings = [Posting("liability:vat", "debit", vat)]
+    if order.is_waybill:  # its fees are not kept apart in the books
+        return [*postings, Posting("expense:refunds", "debit", food + delivery + service)]
+    postings += [
+        Posting("revenue:service_fee", "debit", service),
+        Posting("expense:refunds", "debit", delivery),
+    ]
+    if liability != "restaurant" or not food:
+        return [*postings, Posting("expense:refunds", "debit", food)]
+    paid = b.subtotal_kobo - (b.discount_kobo - b.delivery_discount_kobo)  # for all of the food
+    ours = s.platform_funded_discount_kobo
+    if b.discount_funded_by == "platform":
+        ours -= b.delivery_discount_kobo
+    voucher = _share(ours, food, paid)
+    commission = min(_share(s.commission_kobo, food, paid), food + voucher)
     return [
-        Posting(debit_account, "debit", amount_kobo),
+        *postings,
+        Posting(f"liability:restaurant:{order.restaurant_id}", "debit", food + voucher - commission),
+        Posting("revenue:commission", "debit", commission),
+        Posting("expense:promotions", "credit", voucher),
+    ]
+
+
+def _share(amount_kobo: int, part: int, whole: int) -> int:
+    """`amount × part / whole`, rounded half-up."""
+    return (2 * amount_kobo * part + whole) // (2 * whole) if whole > 0 else 0
+
+
+def paid_all_the_same(
+    *, restaurant_id: str, shop_kobo: int, rider_id: str | None, rider_kobo: int
+) -> list[Posting]:
+    """An order ended early, and neither the shop that cooked it nor the rider who came was to blame: Yummy Chops pays
+    them, as the order itself earns them nothing."""
+    postings = [
+        Posting("expense:compensation", "debit", shop_kobo + rider_kobo),
+        Posting(f"liability:restaurant:{restaurant_id}", "credit", shop_kobo),
+    ]
+    if rider_id:
+        postings.append(Posting(rider_account(rider_id), "credit", rider_kobo))
+    result = net(postings)
+    validate_postings(result)
+    return result
+
+
+def provider_fee(provider: str, amount_kobo: int) -> list[Posting]:
+    """What the payment provider kept of a payment for itself."""
+    return [
+        Posting("expense:provider_fees", "debit", amount_kobo),
         Posting(f"cash:{provider}", "credit", amount_kobo),
     ]
 

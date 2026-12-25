@@ -41,6 +41,21 @@ from ..domain.order_rules import (
     waited_too_long,
 )
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus, assert_transition
+from ..domain.refunds import (
+    AFTERWARDS,
+    WHILE_OPEN,
+    Liability,
+    ReasonCode,
+    RefundConfig,
+    RefundLine,
+    RefundPlan,
+    Taken,
+    bearer,
+    by_hand,
+    left_of,
+    propose,
+    stage_of,
+)
 from ..domain.times import ready_by
 from ..domain.watch import TASK_WATCH_ORDER
 from ..domain.wording import (
@@ -105,6 +120,8 @@ def new_code() -> str:
 
 
 Patch = dict[str, Any] | Callable[[Order], dict[str, Any]]
+#: What an event says besides the new status; it can depend on the order as it is when it changes.
+Facts = dict[str, Any] | Callable[[Order], dict[str, Any]]
 
 
 class Confirmation(BaseModel):
@@ -153,7 +170,7 @@ class OrderService:
         actor_id: str,
         reason: str | None = None,
         patch: Patch | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Facts | None = None,
         now: datetime,
     ) -> tuple[dict[str, Any], OrderEvent]:
         assert_transition(order.status, to, actor_type, reason)
@@ -173,7 +190,7 @@ class OrderService:
             actor_id=actor_id,
             reason=reason,
             at=now,
-            metadata=metadata or {},
+            metadata=metadata(order) if callable(metadata) else metadata or {},
         )
         return updates, event
 
@@ -192,7 +209,7 @@ class OrderService:
         actor_id: str,
         reason: str | None = None,
         patch: Patch | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Facts | None = None,
         check: Callable[[Order], None] | None = None,
     ) -> Order:
         """Move an order on. `patch`: the fields that change with it; `check`: a last look at the order as it is now."""
@@ -230,7 +247,14 @@ class OrderService:
     async def after_transition(
         self, order: Order, previous: OrderStatus, event: OrderEvent, *, tell_customer: bool = True
     ) -> None:
-        await self.emitter.emit(f"order.{order.status.value}", _event_payload(order, previous, event))
+        try:  # its news first: what follows from this step can have news of its own ("Your refund takes longer")
+            await self._tell_about(order, previous, event, tell_customer=tell_customer)
+        finally:
+            await self.emitter.emit(f"order.{order.status.value}", _event_payload(order, previous, event))
+
+    async def _tell_about(
+        self, order: Order, previous: OrderStatus, event: OrderEvent, *, tell_customer: bool
+    ) -> None:
         if order.is_leg:
             return  # internal rider job of a waybill: the waybill sends the customer its own updates
         if stop := news_for_shop(order, previous):
@@ -497,6 +521,8 @@ class OrderService:
                 raise InvalidTransition("Everyone pays their own share from the group order")
         if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
             raise InvalidTransition(f"Order is already {order.status.value}")
+        if not (order.is_parcel or order.is_waybill):
+            await self.quotes.check_still_there(order)
         if order.status == S.DRAFT:
             order = await self.transition(
                 order_id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid
@@ -546,6 +572,8 @@ class OrderService:
                 "order_ids": ids,
                 "orders": [{k: placed[k] for k in ("order_id", "status", "amount_kobo")}],
             }
+        for order in orders:
+            await self.quotes.check_still_there(order)
         orders = [
             await self.transition(o.id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid)
             if o.status == S.DRAFT
@@ -691,9 +719,74 @@ class OrderService:
             actor_id=principal.uid,
             reason=reason,
             patch=lambda o: _off("customer", "no_rider" if waited_too_long(o) else reason),
-            metadata=refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=await self._all_back(
+                order,
+                lambda o: (
+                    "no_rider"
+                    if waited_too_long(o)
+                    else "customer_cancelled"
+                    if o.accepted_at is None
+                    else "cancelled_after_accept"
+                ),
+            ),
             check=still,
         )
+
+    async def _all_back(
+        self, order: Order, why: Callable[[Order], ReasonCode]
+    ) -> Callable[[Order], dict[str, Any]]:
+        """An order ends early and the customer gets the money back: what the refund rules say about it, for the order as
+        it is at that moment."""
+        rules, taken = await self._refund_rules(order)
+        return lambda o: refund_meta(propose(o, why(o), rules, taken=taken), stage_of(o))
+
+    async def _refund_rules(self, order: Order) -> tuple[RefundConfig, Taken]:
+        return (await self.repos.get_pricing_config()).refunds, await self.payments.taken(order)
+
+    async def refund_by_team(
+        self,
+        principal: Principal,
+        order: Order,
+        *,
+        reason_code: ReasonCode | None,
+        amount_kobo: int | None = None,
+        liability: Liability | None = None,
+        lines: Sequence[RefundLine] = (),
+    ) -> dict[str, Any]:
+        """A refund that somebody of the team asks for; finance has to agree to it, whatever the rules say. Without an
+        amount it is what the rules give for this reason."""
+        rules, taken = await self._refund_rules(order)
+        left = sum(left_of(order, taken).values())
+        ended = order.completed_at is not None
+        if reason_code is not None and reason_code not in (AFTERWARDS if ended else WHILE_OPEN):
+            raise ValidationFailed(
+                "Choose a reason that fits an order the customer has received"
+                if ended
+                else "Choose a reason that fits an order that is not finished yet",
+                details={"field": "reason_code"},
+            )
+        code = reason_code or why_it_ends(order)
+        if not ended:
+            if amount_kobo not in (None, left):
+                raise ValidationFailed(
+                    "An order that is not completed yet is refunded in full: leave the amount empty",
+                    details={"total_kobo": left, "refundable_kobo": left},
+                )
+            plan = propose(order, code, rules, taken=taken)
+        elif amount_kobo is None and reason_code is not None:
+            plan = propose(order, code, rules, taken=taken, lines=lines)
+            if left and not plan.amount_kobo:
+                raise ValidationFailed(
+                    "The refund rules give nothing back for this reason. Enter an amount",
+                    details={"field": "refund_amount_kobo", "refundable_kobo": left},
+                )
+        else:
+            plan = by_hand(order, code, amount_kobo or left, rules, taken=taken, lines=lines)
+        if ended and not plan.amount_kobo:
+            raise ValidationFailed("This order was refunded already", details={"refundable_kobo": 0})
+        if liability is not None:
+            plan = plan.model_copy(update={"liability": bearer(order, liability)})
+        return refund_meta(plan, stage_of(order), asked_by=principal.name or "")
 
     async def _cancel_waybill(self, principal: Principal, order: Order, reason: str) -> Order:
         """Full refund until the package is with a rider or at the hub; after that, support decides."""
@@ -712,7 +805,7 @@ class OrderService:
             actor_id=principal.uid,
             reason=reason,
             patch=lambda o: _off("customer", reason),
-            metadata=refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=await self._all_back(order, lambda _: "customer_cancelled"),
             check=lambda o: _expect(o, {S.PAID}),
         )
 
@@ -804,7 +897,7 @@ class OrderService:
                 {
                     "order_id": order_id,
                     "payment_id": payload.get("payment_id"),
-                    **refund_meta(int(payload["amount_kobo"]), "platform", "before_completion", auto=True),
+                    **_whole_payment(order, int(payload["amount_kobo"])),
                 },
             )
             return
@@ -941,7 +1034,11 @@ class OrderService:
             tx.update(f"vouchers/{code}", {"used_count": max(0, int(vdoc.get("used_count", 0)) - 1)})
 
     async def on_refund_succeeded(self, payload: dict[str, Any]) -> None:
+        if not payload.get("order_id"):
+            return  # money that came for no order
         order = await self.get(str(payload["order_id"]))
+        if payload.get("reason_code") == "chargeback":
+            await self._charged_back(order, int(payload["amount_kobo"]))
         if order.status != S.REFUND_PENDING or payload.get("pending_refunds"):
             return  # a split group-order refund moves the order on with its last part
         paid_with = order.payment.reference
@@ -964,10 +1061,42 @@ class OrderService:
             metadata={"refund_id": payload.get("refund_id")},
         )
 
+    async def _charged_back(self, order: Order, amount_kobo: int) -> None:
+        """The customer's bank took the money back. The order stays as it is, but it says how much went back."""
+
+        def change(o: Order) -> dict[str, Any] | None:
+            if o.status == S.REFUND_PENDING:
+                return None  # a refund of the order is on its way: that one moves it on
+            back = min(o.breakdown.total_kobo, o.refund_total_kobo + amount_kobo)
+            return {"refund_total_kobo": back} if back != o.refund_total_kobo else None
+
+        await self.record(
+            order.id,
+            change,
+            note="charged_back",
+            actor_type=A.SYSTEM,
+            actor_id="payments",
+            amount_kobo=amount_kobo,
+        )
+
+    async def nothing_left_to_refund(self, order_id: str) -> None:
+        """An order was called off, but all of its money had gone back before (its bank had taken it)."""
+        order = await self.get(order_id)
+        if order.status == S.REFUND_PENDING:
+            await self.transition(
+                order_id,
+                S.REFUNDED,
+                actor_type=A.SYSTEM,
+                actor_id="payments",
+                patch={"refund_total_kobo": order.breakdown.total_kobo, "payment.status": "refunded"},
+            )
+
     async def on_refund_rejected(self, payload: dict[str, Any]) -> None:
         """Finance refused a refund. An order the customer had received is completed again. One that was called
         off on the way goes to review: staff ask for the refund again, or complete the order if it did arrive
         (it cannot go back to the shop or the rider, who were told it is off)."""
+        if not payload.get("order_id"):
+            return
         order = await self.get(str(payload["order_id"]))
         if order.status == S.REFUND_PENDING:
             await self.transition(
@@ -1298,6 +1427,9 @@ class OrderService:
         sold_out = [i for i in dict.fromkeys(sold_out_item_ids) if i in ordered]
         if sold_out:
             require_restaurant(principal, order.restaurant_id, "menu", "menu_availability")
+        all_back = await self._all_back(
+            order, lambda o: "shop_rejected" if o.accepted_at is None else "shop_cannot_fulfil"
+        )
         order = await self.transition(
             order_id,
             S.REFUND_PENDING,
@@ -1305,8 +1437,8 @@ class OrderService:
             actor_id=actor_id,
             reason=reason,
             patch=lambda o: _off("restaurant" if actor == A.RESTAURANT else "staff", reason),
-            metadata={
-                **refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=lambda o: {
+                **all_back(o),
                 **({"sold_out_item_ids": sold_out} if sold_out else {}),
             },
             check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT, *AT_THE_SHOP}),
@@ -1416,7 +1548,7 @@ class OrderService:
             actor_id="scheduler",
             reason="Restaurant did not respond in time",
             patch=lambda o: _off("system", "restaurant_timeout"),
-            metadata=refund_meta(order.breakdown.total_kobo, "platform", "before_completion", auto=True),
+            metadata=await self._all_back(order, lambda _: "shop_timeout"),
         )
 
     async def _completed(self, now: datetime) -> dict[str, Any]:
@@ -1654,8 +1786,11 @@ class OrderService:
         to: OrderStatus,
         reason: str,
         refund_amount_kobo: int | None = None,
-        liability: Literal["restaurant", "platform"] = "platform",
+        liability: Liability | None = None,
         confirmation: Confirmation | None = None,
+        *,
+        reason_code: ReasonCode | None = None,
+        lines: Sequence[RefundLine] = (),
     ) -> Order:
         """The team takes a step for somebody else. Only the steps of `staff_moves`, always with a reason, always on
         record; an order is only delivered when somebody confirmed that it arrived."""
@@ -1678,20 +1813,16 @@ class OrderService:
         if move.needs_confirmation:
             metadata["confirmation"] = await self._confirmed(order, confirmation)
         if to == S.REFUND_PENDING:
-            left = order.breakdown.total_kobo - order.refund_total_kobo
-            amount = refund_amount_kobo or left
-            if amount <= 0 or amount > left:
-                raise ValidationFailed("Refund amount exceeds the refundable balance")
-            stage = "after_completion" if order.completed_at else "before_completion"
-            if stage == "before_completion":
-                if refund_amount_kobo is not None and refund_amount_kobo != order.breakdown.total_kobo:
-                    raise ValidationFailed(
-                        "An order that is not completed yet is refunded in full: leave the amount empty",
-                        details={"total_kobo": order.breakdown.total_kobo},
-                    )
-                amount = order.breakdown.total_kobo  # pre-completion refunds are always full
+            metadata |= await self.refund_by_team(
+                principal,
+                order,
+                reason_code=reason_code,
+                amount_kobo=refund_amount_kobo,
+                liability=liability,
+                lines=lines,
+            )
+            if order.completed_at is None:
                 patch = _off("staff", reason)
-            metadata.update(refund_meta(amount, liability, stage, auto=False))
         elif to == S.CANCELLED:
             patch = _off("staff", reason)
         elif to == S.COMPLETED:
@@ -1725,7 +1856,7 @@ class OrderService:
             **{
                 k: v
                 for k, v in metadata.items()
-                if k in ("confirmation", "refund_amount_kobo", "refund_liability")
+                if k in ("confirmation", "refund_amount_kobo", "refund_liability", "refund_reason_code")
             },
         )
         return order
@@ -1830,7 +1961,9 @@ class OrderService:
             )
             event = next((e for e in reversed(events) if e.to_status == S.REFUND_PENDING), None)
             wanted = int(event.metadata.get("refund_amount_kobo") or 0) if event else 0
-            if event is None or await self.payments.refund_on_record(order.id, event.id) >= wanted:
+            if event is None or (
+                wanted and await self.payments.refund_on_record(order.id, event.id) >= wanted
+            ):
                 continue
             await self.emitter.emit("order.refund_pending", _event_payload(order, event.from_status, event))
             restarted += 1
@@ -1839,13 +1972,16 @@ class OrderService:
             order_by=[("created_at", "desc")],
             limit=500,
         )
-        held = await self.payments.unrefunded_payments([o.id for o in cancelled if o.updated_at < cutoff])
-        twice = await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
-        paid_with = {oid: o.payment.reference for oid, o in (await self.repos.orders.get_many(twice)).items()}
+        orders = {o.id: o for o in cancelled if o.updated_at < cutoff}
+        held = await self.payments.unrefunded_payments(list(orders))
+        twice = await self.repos.orders.get_many(
+            await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
+        )
+        orders |= twice
         held += [
             p
-            for p in await self.payments.unrefunded_payments(list(paid_with))
-            if paid_with[p["order_id"]] not in (None, p["reference"])
+            for p in await self.payments.unrefunded_payments(list(twice))
+            if twice[p["order_id"]].payment.reference not in (None, p["reference"])
         ]
         for payment in held:
             await self.emitter.emit(
@@ -1853,24 +1989,53 @@ class OrderService:
                 {
                     "order_id": payment["order_id"],
                     "payment_id": payment["id"],
-                    **refund_meta(
-                        payment["amount_kobo"] - payment["refunded_kobo"],
-                        "platform",
-                        "before_completion",
-                        auto=True,
+                    **_whole_payment(
+                        orders[payment["order_id"]], payment["amount_kobo"] - payment["refunded_kobo"]
                     ),
                 },
             )
         return {"refunds_restarted": restarted, "late_payments_refunded": len(held)}
 
 
-def refund_meta(amount_kobo: int, liability: str, stage: str, *, auto: bool) -> dict[str, Any]:
+def refund_meta(plan: RefundPlan, stage: str, *, asked_by: str | None = None) -> dict[str, Any]:
+    """A refund as the event says it. `asked_by`: the member of the team who wants it; finance has to agree then."""
     return {
-        "refund_amount_kobo": amount_kobo,
-        "refund_liability": liability,
+        "refund_amount_kobo": plan.amount_kobo,
+        "refund_reason_code": plan.reason_code,
+        "refund_parts": dict(plan.parts),
+        "refund_lines": [line.model_dump() for line in plan.lines],
+        "refund_liability": plan.liability,
         "refund_stage": stage,
-        "refund_auto_approve": auto,
+        "refund_auto_approve": plan.auto and asked_by is None,
+        "refund_shop_kobo": plan.shop_kobo,
+        "refund_rider_kobo": plan.rider_kobo,
+        **({"refund_asked_by": asked_by} if asked_by else {}),
     }
+
+
+def _whole_payment(order: Order, amount_kobo: int) -> dict[str, Any]:
+    """A payment that no order needs: it came after the order was cancelled, or the order was paid already."""
+    late = order.status == S.CANCELLED
+    return refund_meta(
+        RefundPlan(
+            reason_code="late_payment" if late else "duplicate_payment",
+            amount_kobo=amount_kobo,
+            liability="platform",
+            auto=True,
+        ),
+        "before_completion",
+    )
+
+
+def why_it_ends(order: Order) -> ReasonCode:
+    """The team refunds an order without saying why: how far it had come says most of it."""
+    if order.completed_at is not None:
+        return "other"
+    if order.picked_up_at is not None or order.delivered_at is not None:
+        return "not_delivered"
+    if order.ready_at is not None:
+        return "cancelled_after_preparation"
+    return "customer_cancelled" if order.accepted_at is None else "cancelled_after_accept"
 
 
 def _off(by: Literal["customer", "restaurant", "rider", "system", "staff"], reason: str) -> dict[str, Any]:
@@ -1906,6 +2071,7 @@ def _event_payload(order: Order, previous: OrderStatus | None, event: OrderEvent
         "metadata": {**event.metadata, "reason": event.reason},
         "fulfillment": order.fulfillment.value,
         "actor_type": event.actor_type.value,
+        "actor_id": event.actor_id,
     }
 
 
@@ -1946,4 +2112,4 @@ def _rider_check(order: Order, uid: str) -> None:
         raise PermissionDenied("This delivery is assigned to another rider")
 
 
-__all__ = ["ACTIVE_FULFILMENT", "Confirmation", "OrderService", "refund_meta"]
+__all__ = ["ACTIVE_FULFILMENT", "Confirmation", "OrderService", "why_it_ends"]

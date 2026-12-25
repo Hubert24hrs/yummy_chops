@@ -13,6 +13,7 @@ from ..domain.hours import is_open, scheduled_start
 from ..domain.models import (
     Fulfillment,
     OptionGroup,
+    Order,
     Quote,
     QuoteRequest,
     Restaurant,
@@ -28,9 +29,11 @@ from ..domain.pricing import (
     menu_fingerprint,
     price_line,
     ride_minutes,
+    still_sold,
 )
 from ..errors import (
     ItemUnavailable,
+    NoLongerAvailable,
     NotFound,
     OutOfDeliveryArea,
     RestaurantUnavailable,
@@ -107,18 +110,24 @@ class QuoteService:
         membership = await self.repos.memberships.get(customer_id)
         return plan if membership_active(membership, now) else None
 
-    def _check_availability(self, restaurant: Restaurant, req: QuoteRequest, now: datetime) -> datetime:
+    def _check_availability(
+        self,
+        restaurant: Restaurant,
+        fulfillment: Fulfillment,
+        scheduled_for: datetime | None,
+        now: datetime,
+    ) -> datetime:
         if restaurant.status != RestaurantStatus.ACTIVE:
             raise RestaurantUnavailable("This restaurant is not available")
         if not restaurant.is_accepting_orders:
             raise RestaurantUnavailable(f"{restaurant.name} is not accepting orders right now")
-        if req.fulfillment == Fulfillment.DELIVERY and not restaurant.supports_delivery:
+        if fulfillment == Fulfillment.DELIVERY and not restaurant.supports_delivery:
             raise RestaurantUnavailable(f"{restaurant.name} does not offer delivery")
-        if req.fulfillment == Fulfillment.PICKUP and not restaurant.supports_pickup:
+        if fulfillment == Fulfillment.PICKUP and not restaurant.supports_pickup:
             raise RestaurantUnavailable(f"{restaurant.name} does not offer pickup")
         target = now
-        if req.scheduled_for is not None:
-            sched = req.scheduled_for if req.scheduled_for.tzinfo else req.scheduled_for.replace(tzinfo=UTC)
+        if scheduled_for is not None:
+            sched = scheduled_for if scheduled_for.tzinfo else scheduled_for.replace(tzinfo=UTC)
             if sched < now + MIN_SCHEDULE_LEAD or sched > now + MAX_SCHEDULE_AHEAD:
                 raise ValidationFailed("Scheduled orders must be between 30 minutes and 7 days ahead")
             target = sched
@@ -127,6 +136,32 @@ class QuoteService:
                 f"{restaurant.name} is closed at the requested time", details={"restaurant_id": restaurant.id}
             )
         return target
+
+    async def check_still_there(self, order: Order) -> None:
+        """An order is paid some time after it was made, or a day later from a page left open. The shop must still take it,
+        and still have everything in it: nobody pays for what they cannot get."""
+        now = datetime.now(UTC)
+        shop = await self.repos.restaurants.get(order.restaurant_id)
+        later = order.scheduled_for
+        if later is not None and later < now + MIN_SCHEDULE_LEAD:
+            later = None  # its time is nearly here: like an order for now
+        try:
+            if shop is None:
+                raise RestaurantUnavailable("This restaurant is not available")
+            self._check_availability(shop, order.fulfillment, later, now)
+        except RestaurantUnavailable as exc:
+            raise NoLongerAvailable(exc.message, details={"items": []}) from exc
+        items = await self.repos.items.get_many([line.item_id for line in order.lines])
+        chosen = {s.group_id for line in order.lines for s in line.selections}
+        groups = await self.repos.option_groups.get_many(sorted(chosen)) if chosen else {}
+        gone = [x.name for x in order.lines if not still_sold(x, items.get(x.item_id), groups)]
+        if gone:
+            names = " and ".join(filter(None, (", ".join(gone[:-1]), gone[-1])))
+            raise NoLongerAvailable(
+                f"{names} {'is' if len(gone) == 1 else 'are'} sold out at {shop.name} now. Please order again without "
+                f"{'it' if len(gone) == 1 else 'them'}.",
+                details={"items": gone},
+            )
 
     async def price_request(
         self,
@@ -147,7 +182,7 @@ class QuoteService:
             raise NotFound("Restaurant not found")
         if restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
             raise RestaurantUnavailable("Pharmacies are not open on Yummy Chops yet")
-        target = self._check_availability(restaurant, req, now)
+        target = self._check_availability(restaurant, req.fulfillment, req.scheduled_for, now)
 
         item_ids = [ln.item_id for ln in req.lines]
         items = await self.repos.items.get_many(item_ids)

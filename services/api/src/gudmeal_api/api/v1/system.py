@@ -7,7 +7,7 @@ import json
 import logging
 import uuid
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Query, Request
@@ -116,6 +116,12 @@ async def demo_shops(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     return {"moved": await run_demo_shops(c)}
 
 
+@internal.post("/jobs/daily-check")
+async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
+    """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041). Safe to repeat."""
+    return await c.money_checks.daily()
+
+
 @internal.post("/jobs/sweep")
 async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Repairs work whose triggering event may have been lost (idempotent)."""
@@ -168,6 +174,7 @@ button{{width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;font-
 </head><body><div class="card"><div>Local payment sandbox</div><div class="amt">{format_naira(charge.amount_kobo)}</div>
 <div>Reference <code>{ref}</code></div>
 <form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=success"><button class="pay">Approve payment</button></form>
+<form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=success&amp;channel=bank_transfer"><button class="fail">Approve as a bank transfer (a refund asks for the account)</button></form>
 <form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=failure"><button class="fail">Decline</button></form>
 <p class="note">Development only. No real money moves. Approving sends a signed webhook through the same
 verification and ledger pipeline used for Paystack.</p></div></body></html>""")
@@ -175,12 +182,16 @@ verification and ledger pipeline used for Paystack.</p></div></body></html>""")
 
 @dev.post("/sandbox-checkout/{reference}/complete", response_model=None)
 async def sandbox_complete(
-    reference: str, outcome: str, request: Request, c: Ctr
+    reference: str,
+    outcome: str,
+    request: Request,
+    c: Ctr,
+    channel: Literal["card", "bank_transfer"] = "card",
 ) -> RedirectResponse | HTMLResponse:
     if c.sandbox is None:
         raise NotFound("Sandbox disabled")
     success = outcome == "success"
-    body, signature, callback = c.sandbox.complete(reference, success=success)
+    body, signature, callback = c.sandbox.complete(reference, success=success, channel=channel)
     await c.payments.handle_webhook("local_sandbox", body, {"x-sandbox-signature": signature}, "127.0.0.1")
     if _from_another_device(request) and urlparse(callback).hostname in ("localhost", "127.0.0.1"):
         # A phone on the same Wi-Fi as the laptop (testing the app) cannot open the laptop's localhost callback;

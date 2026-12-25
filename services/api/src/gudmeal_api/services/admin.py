@@ -54,7 +54,7 @@ S = OrderStatus
 LAGOS_OFFSET = timedelta(hours=1)
 PRICING_PATH = "platform_configuration/pricing"  # the document Repositories.get_pricing_config reads
 # What a shop's statement adds up: its earnings, refunds it bears, and shares it has had already by split payment.
-SETTLEMENT_KINDS = ("order_settlement", "refund", "split_settled")
+SETTLEMENT_KINDS = ("order_settlement", "refund", "split_settled", "compensation")
 UNPAID_SETTLEMENTS = ("pending", "approved")
 
 

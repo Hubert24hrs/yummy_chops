@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -21,7 +21,9 @@ from ..errors import PaymentProviderError
 from ..security.compare import same_secret
 from .base import (
     InitializeResult,
+    ProviderCharge,
     ProviderOutcomeUnknown,
+    ProviderRefund,
     RefundResult,
     RefundStatus,
     SplitInstruction,
@@ -52,7 +54,13 @@ _EVENT_MAP = {
     "refund.pending": "refund.pending",
     "refund.processing": "refund.pending",
     "refund.needs-attention": "refund.needs_attention",
+    # The customer asked their bank for the money back.
+    "charge.dispute.create": "dispute.opened",
+    "charge.dispute.remind": "dispute.reminder",
+    "charge.dispute.resolve": "dispute.closed",
 }
+PER_PAGE = 100
+MOST_PAGES = 200
 
 # Paystack's own words for a refund that has ended or stopped; anything else is still on its way.
 _REFUND_MAP: dict[str, RefundStatus] = {
@@ -65,6 +73,7 @@ _REFUND_MAP: dict[str, RefundStatus] = {
 class PaystackProvider:
     name = "paystack"
     supports_split = True
+    supports_lists = True
 
     def __init__(
         self,
@@ -152,12 +161,12 @@ class PaystackProvider:
 
     # ---- businesses' bank accounts (split payments) ----------------------------------------------------------------
     async def list_banks(self) -> list[dict[str, str]]:
-        """Nigerian banks and their Paystack codes, for a business to pick its settlement bank."""
+        """Nigerian banks with their codes, for people to pick theirs. `id` is what Paystack's refunds go by."""
         body = await self._request(
             "GET", "/bank", params={"country": "nigeria", "currency": "NGN", "perPage": 100}
         )
         return [
-            {"code": str(b["code"]), "name": str(b["name"])}
+            {"code": str(b["code"]), "name": str(b["name"]), "id": str(b.get("id") or "")}
             for b in body.get("data") or []
             if b.get("code") and b.get("name") and b.get("active", True) and not b.get("is_deleted")
         ]
@@ -203,7 +212,6 @@ class PaystackProvider:
     async def verify(self, reference: str) -> VerifyResult:
         body = await self._request("GET", f"/transaction/verify/{reference}")
         data = body.get("data") or {}
-        paid_at = data.get("paid_at") or data.get("paidAt")
         return VerifyResult(
             reference=str(data.get("reference", "")),
             status=_STATUS_MAP.get(str(data.get("status", "")).lower(), "unknown"),
@@ -211,7 +219,7 @@ class PaystackProvider:
             currency=str(data.get("currency", "")).upper(),
             provider_transaction_id=str(data["id"]) if data.get("id") is not None else None,
             channel=data.get("channel"),
-            paid_at=datetime.fromisoformat(paid_at.replace("Z", "+00:00")) if paid_at else None,
+            paid_at=_moment(data.get("paid_at") or data.get("paidAt")),
             gateway_message=data.get("gateway_response"),
             raw={
                 k: data.get(k)
@@ -233,12 +241,80 @@ class PaystackProvider:
         body = await self._request("GET", f"/refund/{quote(provider_refund_id, safe='')}")
         return self._refund_result(body.get("data") or {})
 
+    async def refund_to_account(
+        self, provider_refund_id: str, *, account_number: str, bank_id: str
+    ) -> RefundResult:
+        body = await self._request(
+            "POST",
+            f"/refund/retry_with_customer_details/{quote(provider_refund_id, safe='')}",
+            json={
+                "refund_account_details": {
+                    "currency": "NGN",
+                    "account_number": account_number,
+                    "bank_id": bank_id,
+                }
+            },
+        )
+        return self._refund_result(body.get("data") or {})
+
+    async def _list(self, path: str, since: datetime, until: datetime, **params: Any) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for page in range(1, MOST_PAGES + 1):
+            found = (
+                await self._request(
+                    "GET",
+                    path,
+                    params={
+                        "perPage": PER_PAGE,
+                        "page": page,
+                        "from": since.isoformat(),
+                        "to": until.isoformat(),
+                        **params,
+                    },
+                )
+            ).get("data") or []
+            rows += found
+            if len(found) < PER_PAGE:
+                return rows
+        raise PaymentProviderError("Paystack's list is longer than we can read", details={"path": path})
+
+    async def charges_between(self, since: datetime, until: datetime) -> list[ProviderCharge]:
+        # Paystack looks at when a payment was started; a bank transfer can arrive hours later.
+        rows = await self._list("/transaction", since - timedelta(days=2), until, status="success")
+        charges = [
+            ProviderCharge(
+                reference=str(row.get("reference") or ""),
+                amount_kobo=int(row.get("amount") or 0),
+                currency=str(row.get("currency") or "").upper(),
+                fee_kobo=int(row.get("fees") or 0),
+                paid_at=paid_at,
+            )
+            for row in rows
+            if (paid_at := _moment(row.get("paid_at") or row.get("paidAt"))) is not None
+        ]
+        return [c for c in charges if since <= c.paid_at < until]
+
+    async def refunds_between(self, since: datetime, until: datetime) -> list[ProviderRefund]:
+        return [
+            ProviderRefund(
+                provider_refund_id=str(row["id"]),
+                reference=str(row.get("transaction_reference") or ""),
+                amount_kobo=int(row.get("amount") or 0),
+                status=_REFUND_MAP.get(str(row.get("status", "")).lower(), "pending"),
+                created_at=_moment(row.get("createdAt") or row.get("created_at")) or since,
+                dispute=bool(row.get("dispute")),
+            )
+            for row in await self._list("/refund", since, until)
+            if row.get("id") is not None
+        ]
+
     @staticmethod
     def _refund_result(data: dict[str, Any]) -> RefundResult:
         return RefundResult(
             provider_refund_id=str(data["id"]) if data.get("id") is not None else None,
             status=_REFUND_MAP.get(str(data.get("status", "")).lower(), "pending"),
             raw={k: data.get(k) for k in ("id", "status", "amount", "currency")},
+            amount_kobo=int(data["amount"]) if data.get("amount") is not None else None,
         )
 
     def verify_webhook(self, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None) -> bool:
@@ -262,6 +338,9 @@ class PaystackProvider:
             # the processor's refund_reference tells two refunds of one payment apart.
             reference = data.get("transaction_reference") or reference
             ident = data.get("id") or data.get("refund_reference") or digest
+        elif name.startswith("charge.dispute."):
+            # A dispute keeps its id: a second reminder, or an answer after it was opened again, is news all the same.
+            ident = f"{data.get('id')}:{digest}"
         else:
             ident = data.get("id") or reference or digest
         keys = (
@@ -273,6 +352,8 @@ class PaystackProvider:
             "transaction_reference",
             "refund_reference",
         )
+        if name.startswith("charge.dispute."):
+            keys = ("id", "refund_amount", "currency", "status", "resolution", "category", "dueAt", "due_at")
         return WebhookEvent(
             provider=self.name,
             event_type=_EVENT_MAP.get(name, "other"),
@@ -281,3 +362,9 @@ class PaystackProvider:
             reference=str(reference) if reference else None,
             data={k: data.get(k) for k in keys},
         )
+
+
+def _moment(value: Any) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))

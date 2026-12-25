@@ -46,6 +46,7 @@ from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.order_state import ActorType
 from ..domain.pricing import price_line, split_bill
+from ..domain.refunds import ReasonCode
 from ..errors import (
     Conflict,
     InvalidTransition,
@@ -694,6 +695,7 @@ class GroupOrderService:
                 leftover,
                 key=f"group:{order.group_order_id}:excess:{payment_id}",
                 reason="Group order share was already paid or the order was called off",
+                code="late_payment" if order.status == S.CANCELLED else "duplicate_payment",
             )
         if all_paid and g is not None:
             await self.orders.on_payment_succeeded(
@@ -737,6 +739,7 @@ class GroupOrderService:
                     left,
                     key=f"group:{g.id}:cancelled:{p['id']}",
                     reason="Group order cancelled before everyone paid",
+                    code="customer_cancelled",
                 )
         for share in g.shares:
             note = (
@@ -786,7 +789,7 @@ class GroupOrderService:
             )
 
     async def _refund_payment(
-        self, order_id: str, payment_id: str, amount: int, *, key: str, reason: str
+        self, order_id: str, payment_id: str, amount: int, *, key: str, reason: str, code: ReasonCode
     ) -> None:
         try:
             await self.payments.create_refund(
@@ -799,6 +802,7 @@ class GroupOrderService:
                 idempotency_key=key,
                 auto_approve=True,
                 payment_id=payment_id,
+                reason_code=code,
             )
         except ValidationFailed as exc:  # already refunded by another path (cancellation vs late payment)
             logger.warning("group share refund skipped: %s", exc.message)

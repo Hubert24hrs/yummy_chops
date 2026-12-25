@@ -6,6 +6,7 @@ import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,12 +62,15 @@ from .services.infra import (
 from .services.limits import OperationsLimits
 from .services.membership import MembershipService
 from .services.menu_tools import MenuToolsService
+from .services.money_checks import MoneyChecks
 from .services.notices import TASK_SEND_NOTICE, FcmSender, Notifier
 from .services.orders import OrderService
 from .services.parcels import ParcelService
 from .services.payments import PaymentService
 from .services.quotes import QuoteService
 from .services.receipts import ReceiptService
+from .services.refunds import RefundService
+from .services.reports import ReportService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
 from .services.switches import Switches
@@ -116,6 +120,9 @@ class Container:
     membership: MembershipService
     rewards: RewardsService
     receipts: ReceiptService
+    refunds: RefundService
+    money_checks: MoneyChecks
+    reports: ReportService
     groups: GroupOrderService
     whatsapp: WhatsAppService
     orders: OrderService
@@ -402,6 +409,9 @@ async def build_container(
         membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
         rewards=RewardsService(repos, notifier=notifier, audit=audit),
         receipts=ReceiptService(repos),
+        refunds=RefundService(repos, payments, orders, businesses, notifier),
+        money_checks=MoneyChecks(db, ledger, payments, watch),
+        reports=ReportService(db),
         whatsapp=WhatsAppService(
             repos,
             settings=settings,
@@ -452,24 +462,6 @@ async def build_container(
 
 
 def register_handlers(c: Container) -> None:
-    async def refund_from_event(payload: dict[str, Any]) -> None:
-        meta = payload.get("metadata") or payload
-        amount = meta.get("refund_amount_kobo")
-        if not amount:
-            return
-        key = payload.get("event_id") or payload.get("payment_id")
-        await c.payments.create_refund(
-            order_id=str(payload["order_id"]),
-            amount_kobo=int(amount),
-            reason=str(meta.get("reason") or payload.get("reason") or "Order refund"),
-            liability=meta.get("refund_liability", "platform"),
-            stage=meta.get("refund_stage", "before_completion"),
-            requested_by="system",
-            idempotency_key=f"order:{payload['order_id']}:refund:{key}",
-            auto_approve=bool(meta.get("refund_auto_approve")),
-            payment_id=payload.get("payment_id") if not payload.get("event_id") else None,
-        )
-
     async def dispatch_start(payload: dict[str, Any]) -> None:
         if payload.get("fulfillment") == "delivery":
             await c.dispatch.start(str(payload["order_id"]))
@@ -484,9 +476,15 @@ def register_handlers(c: Container) -> None:
 
     h = c.handlers
     h.on("payment.succeeded", c.orders.on_payment_succeeded)
-    h.on("payment.orphaned", refund_from_event)
-    h.on("order.refund_pending", refund_from_event)
+    h.on("payment.orphaned", c.refunds.from_event)
+    # The friends of a group hear that it is called off before they hear where their money is.
+    h.on("order.refund_pending", c.groups.on_refund_pending)
+    h.on("order.refund_pending", c.refunds.from_event)
     h.on("refund.succeeded", c.orders.on_refund_succeeded)
+    for step in ("approved", "needs_details", "failed", "succeeded"):
+        h.on(f"refund.{step}", partial(c.refunds.tell, step))
+    h.on("payment.disputed", c.watch.on_disputed)
+    h.on("refund.unmatched", c.watch.on_unmatched_refund)
     h.on("plus.paid", c.membership.on_paid)
     h.on("order.completed", c.rewards.on_order_completed)
     h.on("order.refunded", c.rewards.on_order_refunded)
@@ -494,7 +492,6 @@ def register_handlers(c: Container) -> None:
     # Group orders: share payments, and refunds of paid shares when the order is called off unpaid.
     h.on("group_share.paid", c.groups.on_share_paid)
     h.on("order.cancelled", c.groups.on_order_called_off)
-    h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.cancelled", c.dispatch.on_order_called_off)
     h.on("order.refund_pending", c.dispatch.on_order_called_off)
     h.on("order.disputed", c.dispatch.on_order_called_off)  # staff stopped a delivery on the way

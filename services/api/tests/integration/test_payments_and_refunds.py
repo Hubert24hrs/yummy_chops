@@ -219,7 +219,10 @@ async def test_missing_item_partial_refund_needs_finance_approval(flow, client, 
     assert final["status"] == "partially_refunded" and final["refund_total_kobo"] == item["line_total_kobo"]
     after = await balances(client)
     key = "liability:restaurant:r-jollof-junction"
-    assert before[key] - after[key] == item["line_total_kobo"]  # restaurant bears the missing item
+    # The shop gives back what it earned on the missing item; our commission on it goes back as well.
+    commission = item["line_total_kobo"] * 15 // 100
+    assert before[key] - after[key] == item["line_total_kobo"] - commission
+    assert before["revenue:commission"] - after["revenue:commission"] == commission
 
     audit = (
         await client.get(f"/v1/admin/audit?resource_id={refunds[0]['id']}", headers=auth("admin"))
