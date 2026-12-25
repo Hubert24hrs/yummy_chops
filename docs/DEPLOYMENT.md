@@ -55,8 +55,13 @@ The bootstrap script prints them.
 ## 2. Firebase rules and indexes
 
 ```bash
-cd firebase && firebase deploy --only firestore,storage --project yummy-chops-dev
+(cd firebase && npx firebase-tools@14 deploy --only firestore:rules,storage --project yummy-chops-dev)
+infra/scripts/firestore-indexes.sh yummy-chops-dev
 ```
+
+The second one waits until every index is built. **An API that is newer than the indexes answers some pages with an error**
+(Firestore refuses a question whose index is missing or half built), so it comes before the API, with every release. It
+deletes nothing: the version before may still need an index that this one does not.
 
 ## 3. CI/CD
 
@@ -83,17 +88,24 @@ GitHub Environment settings (per environment):
 | Variable | the settings of §4a and §4b (`WHATSAPP_…`, `TERMII_BASE_URL`, `SMS_SENDER_ID`, `SMTP_…`, `EMAIL_FROM`, `CALL_MASKING_NUMBER`) | optional paid services; each is off while its variables are empty |
 | Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT` | Workload Identity Federation (no JSON keys) |
 
-The deploy job builds five images with Cloud Build (API, agents and the three websites), runs
-`alembic upgrade head` as a Cloud Run job, then runs `infra/scripts/deploy.sh`: resource limits, autoscaling
-bounds, the Cloud SQL connector, Secret Manager bindings and the five Cloud Run services.
+The deploy job builds five images with Cloud Build (API, agents and the three websites), puts the Firestore indexes in
+place, runs `alembic upgrade head` as a Cloud Run job, then runs `infra/scripts/deploy.sh`: resource limits, autoscaling
+bounds, the Cloud SQL connector, Secret Manager bindings and the five Cloud Run services. Run `infra/scripts/jobs.sh`
+afterwards yourself (section 4): the deployer's account may not hand out roles. (The job itself has not been used yet: the
+online test server is deployed by hand, section 8.)
 
 ## 4. After the first deploy
 
-Run the follow-up commands printed by the bootstrap script: Cloud Run invoker for `gudmeal-tasks`, the
-Pub/Sub push subscription to `/internal/events` (with dead-letter topic) and Cloud Scheduler jobs for
-`relay-outbox`, `reconcile-payments`, `sweep`, `renew-plus` (daily: reminds Plus members before their membership
-ends) and `daily-check` (every night: compares yesterday with the payment provider, works out the records of shops and
-riders, and deletes old photos of deliveries; ADR-0041, ADR-0043). Then set the Paystack webhook URL to
+```bash
+infra/scripts/jobs.sh yummy-chops-dev europe-west1
+```
+
+It lets `gudmeal-tasks` call the API, makes the Pub/Sub push subscription to `/internal/events` (with a place for events
+that were given up, section 4c) and the Cloud Scheduler jobs `relay-outbox`, `reconcile-payments`, `sweep`, `renew-plus`
+(daily: reminds Plus members before their membership ends) and `daily-check` (every night: compares yesterday with the
+payment provider, works out the records of shops and riders, and deletes old photos of deliveries; ADR-0041, ADR-0043).
+**Run it again with every release:** what is there is brought up to date, and a new job starts. When the nightly check has
+not run for 36 hours, finance finds an alert about it. Then set the Paystack webhook URL to
 `https://<api-url>/v1/webhooks/paystack` and (optionally) restrict by Paystack's source IPs via
 `PAYSTACK_WEBHOOK_IP_ALLOWLIST`.
 
@@ -194,8 +206,8 @@ environment from before 2026-12-25 needs the three new secrets first: run `boots
 
   Read them with `gcloud pubsub subscriptions pull gudmeal-events-dead --limit 20`: the log of the API has the reason under the same time. Most are made
   good by the server itself: the sweep looks every five minutes for orders, refunds and riders that wait for something.
-- **An environment from before 2026-12-25** also needs `gcloud pubsub subscriptions update gudmeal-events-push --ack-deadline 60 --min-retry-delay 10s
-  --max-retry-delay 300s`: with the ten seconds of before, an event that takes longer was sent a second time while the first was still at work.
+- **An environment from before 2026-12-26** gets this subscription, 60 seconds for each event (with the ten of before, one that takes longer was
+  sent a second time while the first was still at work) and the nightly check from `infra/scripts/jobs.sh` (section 4).
 - **Slow questions.** The API writes "slow query" to its log when a database takes 0.7 seconds or more: the statement or the collection and the
   fields, never the values. In Logs Explorer: `jsonPayload.message="slow query"`. Query Insights is switched on for new Cloud SQL instances; for one that is there:
   `gcloud sql instances patch gudmeal-sql --insights-config-query-insights-enabled`.
@@ -380,6 +392,19 @@ Back to an API from before migration 0007 (ADR-0038): that version does not know
 details. After moving the traffic, run `UPDATE refund_records SET status = 'processing' WHERE status = 'needs_attention'`
 on the database; finance can settle them there as before.
 
+Back to an API from before migration 0008 (ADR-0041): it does not know refunds of payments without an order, nor refunds
+that were called off. After moving the traffic, run on the database:
+
+```sql
+UPDATE refund_records SET order_id = 'payment:' || payment_id WHERE order_id IS NULL;
+UPDATE refund_records SET status = 'rejected' WHERE status = 'called_off';
+```
+
+Leave the migration, the Firestore indexes and the jobs as they are: the old version does not mind the new columns, and
+the job it does not have (`daily-check`) only writes a 404 to the log. Orders, requests, notices and ratings that the new
+version wrote are read by the one before it; what it does not know (a sold-out question, a shop's count) stands still until
+the new version is back. Deploy the Command Centre of the same version together with the API.
+
 ## 8. The online test server (`yummy-chops-dev`, ADR-0026)
 
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
@@ -387,9 +412,15 @@ sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov
 then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
 `gudmeal-agents-…`). Last redeployed on 25 Dec 2026 at `5a08959` (the platform audit, with migration 0006). Testers' apps: https://yummy-chops-dev.web.app.
 
-**The order of a release**: open a pull request first (CI runs the database migrations and the PostgreSQL tests only
-for pull requests and `main`); then the migration, the API and Yummy; then merge to `main`, which publishes the
-websites; then the testers' apps. A website or app that is newer than the server offers things the server refuses.
+**The order of a release**:
+
+1. Open a pull request (CI runs the database migrations and the PostgreSQL tests only for pull requests and `main`).
+2. `infra/scripts/firestore-indexes.sh yummy-chops-dev`, when `firebase/firestore.indexes.json` changed. It waits.
+3. The migration (`alembic upgrade head`), when `services/api/migrations` changed.
+4. The API and Yummy, then `infra/scripts/jobs.sh yummy-chops-dev europe-west1`.
+5. Merge to `main`, which publishes the websites: **right after the API**, above all the Command Centre. An older one
+   asks the new API for steps it no longer has (in between, a rider is taken off an order by giving it to another rider).
+6. The testers' apps. An app or website that is newer than the server offers things the server refuses.
 
 **Redeploying after a code change** (no new settings): build the images from committed code only, so no local `.env`
 is uploaded, then swap the image, which keeps every setting and secret (`deploy.sh` would replace them all):
@@ -400,7 +431,8 @@ gcloud builds submit <folder>/services/api --tag europe-west1-docker.pkg.dev/yum
 gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/gudmeal-api:<sha> --project yummy-chops-dev --region europe-west1
 ```
 
-(the same for `gudmeal-agents`; run `alembic upgrade head` first when `services/api/migrations` changed). Roll back
+(the same for `gudmeal-agents`; the indexes and `alembic upgrade head` come first, as above). The API needs
+`--timeout 300` once (since 2026-12-26: the nightly check asks the payment provider for a whole day). Roll back
 with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100` (section 7 says what else
 belongs to it).
 
@@ -425,11 +457,11 @@ The first set-up, as it was done:
    --availability-type ZONAL`), databases `gudmeal` and `gudmeal_agents`, users with generated passwords, and the
    secrets `api-database-url`, `agents-database-url`, `agents-checkpoint-url`, `api-code-pepper`,
    `channel-token-secret`, plus `paystack-secret-key` from `.env.paystack` (then delete that file).
-3. Firestore indexes: `cd firebase && firebase deploy --only firestore --project yummy-chops-dev`.
+3. Firestore rules and indexes (section 2).
 4. Images with Cloud Build (`gudmeal-api`, `gudmeal-agents`), `alembic upgrade head` as a Cloud Run job, then
    `WEB_URL=https://yummy247.com PARTNER_URL=https://partner.yummy247.com ADMIN_URL=https://admin.yummy247.com
    DEPLOY_WEBSITES=false infra/scripts/deploy.sh development yummy-chops-dev europe-west1 gudmeal <tag>`.
-5. Section 4's invoker, Pub/Sub push and Scheduler jobs, plus `demo-shops` every minute
+5. Section 4's invoker, Pub/Sub push and Scheduler jobs (`jobs.sh` now), plus `demo-shops` every minute
    (`/internal/jobs/demo-shops`); run `/internal/jobs/seed-demo` once (a one-off Scheduler job, `gcloud scheduler
    jobs run`). Paystack test webhook: `https://<api-url>/v1/webhooks/paystack`.
 6. `services/api/.venv/Scripts/python services/api/scripts/online_accounts.py yummy-chops-dev` (staff logins).

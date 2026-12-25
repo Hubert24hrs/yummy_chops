@@ -49,8 +49,8 @@ customer's bank took it back meanwhile).
   person has to agree. Rules live in the prices document (`refunds.rules`). `domain/refunds.py` is the only place that turns
   them into amounts.
 - The person who asks for a refund is never the one who agrees to it, as long as somebody else on the team may.
-- `succeeded` is written only after the provider said so: by its message, by its answer to the ten-minute job (which asks about
-  every refund that was sent more than an hour ago), or when finance looks and the provider confirms. The order's status, the
+- `succeeded` is written only after the provider said so: by its message, by its answer to the sweep (which asks about a refund
+  an hour after it was sent, and then once an hour), or when finance looks and the provider confirms. The order's status, the
   ledger and the customer's notice follow from that one step.
 - One refund is one transfer: it is sent under one key. A refund that waits for bank details goes on with them and is never
   replaced by a new one. A failed one that is tried again gets a new number; the old ones stay in `former_numbers`, and the provider is
@@ -71,7 +71,8 @@ last week whose check could not be finished or never ran:
 2. The provider's fee is booked, once per payment.
 3. All debits must equal all credits.
 
-The result is a row in `check_runs`. A difference opens the alert `books_differ`, which ends when the day is in order: payments
+The result is a row in `check_runs`. When no check ran for 36 hours, the alert `books_differ` says so. A difference opens the same
+alert, which ends when the day is in order: payments
 `missing_at_provider`, `unknown_payment`, `payment_differs`; refunds `unknown_refund`, `refund_differs`, `refund_missing_at_provider`,
 `refund_of_another_payment` (the number on our books belongs to another payment), `refunded_twice` (an earlier attempt was made after
 all), `refund_by_hand` (made on the provider's own pages); and `books_do_not_balance`, `not_compared`. Finance reads the runs and asks

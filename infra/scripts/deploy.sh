@@ -97,11 +97,12 @@ fi
 # because --set-env-vars replaces every setting on each deploy (the hours have a default in the API's config.py).
 SUPPORT_ENV="SUPPORT_PHONE=${SUPPORT_PHONE:-};SUPPORT_WHATSAPP=${SUPPORT_WHATSAPP:-}${SUPPORT_HOURS:+;SUPPORT_HOURS=$SUPPORT_HOURS}"
 
+# --timeout 300: nobody waits for a page that long, but the job of the night does (jobs.sh gives it as much).
 echo "==> Deploying gudmeal-api ($ENVIRONMENT, min=$MIN max=$MAX)"
 gcloud run deploy gudmeal-api --project "$PROJECT" --region "$REGION" \
   --image "$IMG/gudmeal-api:$TAG" \
   --service-account "gudmeal-api@$PROJECT.iam.gserviceaccount.com" \
-  --cpu 1 --memory 512Mi --concurrency 40 --timeout 60 \
+  --cpu 1 --memory 512Mi --concurrency 40 --timeout 300 \
   --min-instances "$MIN" --max-instances "$MAX" \
   --set-cloudsql-instances "$SQL" \
   --allow-unauthenticated \
@@ -145,5 +146,6 @@ cat <<EOF
   Command Centre    $ADMIN_URL
   API               $API_URL
   Yummy (agents)     $AGENTS_URL
+Next: infra/scripts/jobs.sh $PROJECT $REGION (the events and jobs of this version; safe to run again)
 Roll back a service with: gcloud run services update-traffic <service> --to-revisions=<previous>=100 --region $REGION --project $PROJECT
 EOF

@@ -73,7 +73,13 @@ although the order came to nothing is `expense:compensation`.
 refunds, both ways: what the provider has and we don't, and what we have and the provider doesn't. It puts right what the provider
 settled without us hearing of it, books what the provider kept (`expense:provider_fees`), and checks that debits equal credits.
 Anything else is written down and becomes an alert (`books_differ`), which ends when the day is checked again and is in order. A day
-whose check could not be finished, or never ran, is checked on the nights after it, for a week.
+whose check could not be finished, or never ran, is checked on the nights after it, for a week. A payment that went back since
+(Paystack calls it `reversed`) is still a payment, and before one is reported missing the provider is asked about it by name. The
+check is started from outside: when none ran for 36 hours, the sweep tells finance.
+
+**7a. Asking the provider about refunds never keeps an order waiting.** The sweep does it last. It asks about each refund at most once
+an hour, those not asked for the longest time first, and a round ends after 20 seconds: a provider that does not answer costs one
+round, not the riders and late orders that the same sweep looks after.
 
 **8. A report for the accountant** (`/v1/admin/reports/money`): income, costs, VAT, what is owed, for any period, and every line of
 the books as a CSV file.
@@ -82,6 +88,6 @@ the books as a CSV file.
 
 - Migration 0008 (columns on `refund_records` and `payment_records`, the table `check_runs`). Refunds from before have no parts and are
   booked as they were.
-- A new Cloud Scheduler job, `daily-check`.
+- A new Cloud Scheduler job, `daily-check` (`infra/scripts/jobs.sh`), which may take five minutes.
 - Flutterwave gives no lists here, so days with payments through it are not compared. Paystack's are.
 - Money still takes as long as the bank takes: up to 10 working days for a card. No rule changes that.

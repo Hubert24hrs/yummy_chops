@@ -64,6 +64,8 @@ jobs:
           fi
           gcloud builds submit --project "$PROJECT" --config infra/cloudbuild/cloudbuild.yaml \
             --substitutions "_REGION=$REGION,_REPO=$REPO,_TAG=$TAG,_API_URL=$API_URL,_AGENTS_URL=$AGENTS_URL,_WEB_URL=$WEB_URL,_PARTNER_URL=$PARTNER_URL,_ADMIN_URL=$ADMIN_URL,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-$PROJECT.firebaseapp.com},_FIREBASE_PROJECT_ID=$PROJECT,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_CHECK_SITE_KEY=$APP_CHECK_SITE_KEY,_MAPS_BROWSER_KEY=$MAPS_BROWSER_KEY" .
+      - name: Firestore indexes (Firestore refuses a question whose index is not there yet)
+        run: infra/scripts/firestore-indexes.sh "$PROJECT"
       - name: Run database migrations (Cloud Run job)
         run: |
           gcloud run jobs deploy gudmeal-migrate --project "$PROJECT" --region "$REGION" \
