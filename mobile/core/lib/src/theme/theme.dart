@@ -18,7 +18,7 @@ ThemeData buildGudMealTheme(Brightness brightness) {
     tertiary: dark ? GmDark.accent : GmLight.accent,
     onTertiary: dark ? GmDark.text : GmLight.text,
     error: dark ? GmDark.danger : GmLight.danger,
-    onError: Colors.white,
+    onError: dark ? GmDark.onPrimary : GmLight.onPrimary,
     surface: dark ? GmDark.surface : GmLight.surface,
     onSurface: dark ? GmDark.text : GmLight.text,
     onSurfaceVariant: dark ? GmDark.muted : GmLight.muted,

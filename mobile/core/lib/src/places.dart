@@ -155,7 +155,9 @@ class LiveTracking {
   const LiveTracking({
     required this.orderId,
     required this.status,
+    this.phase,
     this.riderName,
+    this.rider,
     this.riderLocation,
     this.etaMinutes,
     this.etaSource,
@@ -168,7 +170,12 @@ class LiveTracking {
 
   final String orderId;
   final String status;
+
+  /// Where the rider is: 'to_shop' (on the way to it, or to the sender), 'at_shop' or 'to_you'. Null without a rider,
+  /// and on servers from before ADR-0040.
+  final String? phase;
   final String? riderName;
+  final OrderRider? rider;
   final GeoPoint? riderLocation;
   final int? etaMinutes;
   final String? etaSource;
@@ -188,7 +195,9 @@ class LiveTracking {
   factory LiveTracking.fromJson(Map<String, dynamic> j) => LiveTracking(
         orderId: j['order_id'] as String,
         status: j['status'] as String,
+        phase: j['phase'] as String?,
         riderName: j['rider_name'] as String?,
+        rider: j['rider'] is Map ? OrderRider.fromJson(Map<String, dynamic>.from(j['rider'] as Map)) : null,
         riderLocation: _point(j['rider_location']),
         etaMinutes: (j['eta_minutes'] as num?)?.toInt(),
         etaSource: j['eta_source'] as String?,

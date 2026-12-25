@@ -30,14 +30,22 @@ String formatLagosWhen(DateTime? t, {DateTime? now}) {
   if (t == null) return '—';
   final day = t.toUtc().add(const Duration(hours: 1));
   final today = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 1));
-  final same = day.year == today.year && day.month == today.month && day.day == today.day;
-  return same ? formatLagosTime(t) : formatLagosDateTime(t);
+  return _sameDay(day, today) ? formatLagosTime(t) : formatLagosDateTime(t);
 }
+
+/// By the phone's own clock: "2:20 PM" when it is today, "25 Dec, 2:20 PM" on any other day.
+String formatLocalWhen(DateTime? t, {DateTime? now}) {
+  if (t == null) return '—';
+  final at = t.toLocal();
+  return (_sameDay(at, (now ?? DateTime.now()).toLocal()) ? _time : _dateTime).format(at);
+}
+
+bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
 enum StatusTone { neutral, info, progress, success, warning, danger }
 
 const orderStatusLabels = <String, (String, StatusTone)>{
-  'draft': ('Draft', StatusTone.neutral),
+  'draft': ('Awaiting payment', StatusTone.warning),
   'pending_payment': ('Awaiting payment', StatusTone.warning),
   'paid': ('Paid', StatusTone.info),
   'submitted_to_restaurant': ('Sent to the shop', StatusTone.info),

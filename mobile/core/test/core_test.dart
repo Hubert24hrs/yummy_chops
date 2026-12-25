@@ -72,6 +72,14 @@ void main() {
       expect(formatLagosWhen(DateTime.utc(2026, 12, 24, 23, 10), now: now), '25 Dec, 12:10 AM');
       expect(formatLagosWhen(null), '—');
     });
+    test('by the clock of the phone, a time has its day only when it is not today', () {
+      final now = DateTime(2026, 12, 25, 14); // two in the afternoon, wherever this runs
+      expect(formatLocalWhen(DateTime(2026, 12, 25, 14, 20).toUtc(), now: now), '2:20 PM');
+      expect(formatLocalWhen(DateTime(2026, 12, 25, 0, 5).toUtc(), now: now.toUtc()), '12:05 AM');
+      expect(formatLocalWhen(DateTime(2026, 12, 26, 0, 5).toUtc(), now: now), '26 Dec, 12:05 AM');
+      expect(formatLocalWhen(DateTime(2025, 12, 25, 14, 20).toUtc(), now: now), '25 Dec, 2:20 PM');
+      expect(formatLocalWhen(null), '—');
+    });
     test('naira from kobo', () {
       expect(formatNaira(1000000), '₦10,000');
       expect(formatNaira(150050), '₦1,500.50');

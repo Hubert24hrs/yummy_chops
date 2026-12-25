@@ -44,6 +44,15 @@ class ApiException implements Exception {
   /// True when the price the customer was shown can no longer be used: they need a new one.
   bool get needsNewQuote => code == 'quote_expired' || code == 'price_changed';
 
+  /// True when a rider wants to collect an order that the shop has not marked ready yet.
+  bool get isNotReady => code == 'not_ready';
+
+  /// True when the code is wrong, or when one is needed and none was sent (the message says which).
+  bool get isWrongCode => code == 'incorrect_code';
+
+  /// True when the delivery is no longer this rider's: their list of deliveries has to be loaded again.
+  bool get isNotYourDelivery => code == 'not_your_delivery';
+
   @override
   String toString() => message;
 }
@@ -400,6 +409,24 @@ class GudMealApi {
   Future<List<Order>> myOrders() => _call(() => _dio.get('/v1/orders'), (d) => _list(d).map(Order.fromJson).toList());
   Future<Order> order(String id) => _call(() => _dio.get('/v1/orders/$id'), (d) => Order.fromJson(_map(d)));
 
+  /// What happened with an order, the oldest first.
+  Future<List<OrderEvent>> orderEvents(String id) =>
+      _call(() => _dio.get('/v1/orders/$id/events'), (d) => _list(d).map(OrderEvent.fromJson).toList());
+
+  /// How the rider finds the customer, until the order is delivered; the rider who has it is told. What is left out
+  /// stays as it is, an empty text clears the instructions.
+  Future<Order> updateInstructions(String id, {String? instructions, String? contactPhone}) => _call(
+      () => _dio.patch('/v1/orders/$id/instructions', data: {'instructions': ?instructions, 'contact_phone': ?contactPhone}),
+      (d) => Order.fromJson(_map(d)));
+
+  /// "I did not receive this order".
+  Future<Order> dispute(String id, {String? reason}) =>
+      _call(() => _dio.post('/v1/orders/$id/dispute', data: {'reason': ?reason}), (d) => Order.fromJson(_map(d)));
+
+  /// The same items again, at today's prices, to the same address unless [address] is given.
+  Future<Quote> reorder(String id, {DeliveryAddress? address}) => _call(
+      () => _dio.post('/v1/orders/$id/reorder', data: {'delivery_address': ?address?.toJson()}), (d) => Quote.fromJson(_map(d)));
+
   /// The receipt of an order that has been paid for (ADR-0019); `order_not_paid` until then.
   Future<Receipt> receipt(String orderId) =>
       _call(() => _dio.get('/v1/orders/$orderId/receipt'), (d) => Receipt.fromJson(_map(d)));
@@ -593,15 +620,46 @@ class GudMealApi {
         return _list(d).map((json) => offerFromJson(json, receivedAt)).toList();
       });
   Future<Order> acceptOffer(String id) => _call(() => _dio.post('/v1/rider/offers/$id/accept'), (d) => Order.fromJson(_map(d)));
-  Future<void> declineOffer(String id, String reason) => _call(() => _dio.post('/v1/rider/offers/$id/decline', data: {'reason': reason}), (_) {});
+
+  /// [code]: one of `declineReasons`; [reason]: what the rider writes next to it.
+  Future<void> declineOffer(String id, String? reason, {String? code}) =>
+      _call(() => _dio.post('/v1/rider/offers/$id/decline', data: {'reason_code': ?code, 'reason': ?reason}), (_) {});
   Future<List<Order>> activeDeliveries() => _call(() => _dio.get('/v1/rider/deliveries'), (d) => _list(d).map(Order.fromJson).toList());
+
+  /// The rider's earlier jobs, the latest first: without the customer's number and address.
+  Future<List<Order>> pastDeliveries() => _call(
+      () => _dio.get('/v1/rider/deliveries', queryParameters: {'active': false}), (d) => _list(d).map(Order.fromJson).toList());
+
   /// The rider's planned trips (shops in the fastest order, then the customer); empty when nothing is active.
   Future<List<RiderTrip>> riderTrips() => _call(
       () => _dio.get('/v1/rider/trip'), (d) => _list(_map(d)['trips'] ?? const []).map(RiderTrip.fromJson).toList());
-  Future<Order> pickup(String orderId) => _call(() => _dio.post('/v1/rider/deliveries/$orderId/pickup'), (d) => Order.fromJson(_map(d)));
+
+  /// Gives a job back that is not collected yet; another rider is looked for. [code]: one of `handBackReasons`;
+  /// [reason]: what the rider writes next to it. In a trip this gives back every order that is not collected yet, but
+  /// only this one for 'shop_closed' and without a code.
+  Future<void> handBack(String orderId, {String? code, String? reason}) =>
+      _call(() => _dio.post('/v1/rider/deliveries/$orderId/unassign', data: {'reason_code': ?code, 'reason': ?reason}), (_) {});
+
+  /// The rider is at the shop or the sender's ([where] 'shop'), or outside the customer's door ('door'): they hear of it.
+  Future<Order> arrived(String orderId, String where) =>
+      _call(() => _dio.post('/v1/rider/deliveries/$orderId/arrived', data: {'where': where}), (d) => Order.fromJson(_map(d)));
+
+  /// The rider has collected the order. [code]: what the shop reads to them, when `Order.pickupCodeRequired`. [at]:
+  /// when they tapped, for a tap that could not be sent at once (the server uses the last 30 minutes).
+  /// See [ApiException.isNotReady] and [ApiException.isWrongCode].
+  Future<Order> pickup(String orderId, {String? code, DateTime? at}) => _call(
+      () => _dio.post('/v1/rider/deliveries/$orderId/pickup', data: {'code': ?code, 'at': ?at?.toUtc().toIso8601String()}),
+      (d) => Order.fromJson(_map(d)));
   Future<Order> inTransit(String orderId) => _call(() => _dio.post('/v1/rider/deliveries/$orderId/in-transit'), (d) => Order.fromJson(_map(d)));
-  Future<Order> deliver(String orderId, String code) =>
-      _call(() => _dio.post('/v1/rider/deliveries/$orderId/deliver', data: {'code': code}), (d) => Order.fromJson(_map(d)));
+
+  /// The customer has it: [code] is theirs, [at] as for [pickup].
+  Future<Order> deliver(String orderId, String code, {DateTime? at}) => _call(
+      () => _dio.post('/v1/rider/deliveries/$orderId/deliver', data: {'code': code, 'at': ?at?.toUtc().toIso8601String()}),
+      (d) => Order.fromJson(_map(d)));
+
+  /// Something is in the way ([kind]: one of `problemReports`): the team sees it at once. Returns what to do next.
+  Future<String> reportProblem(String orderId, String kind, {String? note}) => _call(
+      () => _dio.post('/v1/rider/deliveries/$orderId/report', data: {'kind': kind, 'note': ?note}), (d) => '${_map(d)['text'] ?? ''}');
   Future<Earnings> earnings() => _call(() => _dio.get('/v1/rider/earnings'), (d) => Earnings.fromJson(_map(d)));
   Future<List<BankOption>> riderBanks() => _call(() => _dio.get('/v1/rider/banks'), (d) => _list(d).map(BankOption.fromJson).toList());
 

@@ -155,6 +155,11 @@ abstract class PricedLine with _$PricedLine {
     required int quantity,
     required int lineTotalKobo,
     @Default(<String>[]) List<String> selectionLabels,
+    /// To put the same into the cart again: the price of one, what its choices add to that, the choices and the note.
+    @Default(0) int unitPriceKobo,
+    @Default(0) int optionsUnitPriceKobo,
+    @Default(<OptionSelection>[]) List<OptionSelection> selections,
+    String? notes,
   }) = _PricedLine;
   factory PricedLine.fromJson(Map<String, dynamic> json) => _$PricedLineFromJson(json);
 }
@@ -198,6 +203,9 @@ abstract class Quote with _$Quote {
     required DateTime expiresAt,
     /// Items that have, or may have, something the customer's profile says they are allergic to.
     @Default(<AllergyWarning>[]) List<AllergyWarning> allergyWarnings,
+    /// "Order again" (`GudMealApi.reorder`): the shop it is from, and the names of what the shop no longer sells.
+    @Default('') String restaurantId,
+    @Default(<String>[]) List<String> missing,
   }) = _Quote;
   factory Quote.fromJson(Map<String, dynamic> json) => _$QuoteFromJson(json);
 }
@@ -219,6 +227,59 @@ abstract class OrderProgress with _$OrderProgress {
     @Default(<String>[]) List<String> steps,
   }) = _OrderProgress;
   factory OrderProgress.fromJson(Map<String, dynamic> json) => _$OrderProgressFromJson(json);
+}
+
+/// What the customer may do with an order now, decided by the server (ADR-0040): a button is shown only for what is
+/// true. An answer that says nothing about it allows nothing.
+@freezed
+abstract class OrderActions with _$OrderActions {
+  const factory OrderActions({
+    @Default(false) bool pay,
+    @Default(false) bool cancel,
+    @Default(false) bool editInstructions,
+    @Default(false) bool reorder,
+    @Default(false) bool review,
+    @Default(false) bool reportProblem,
+    /// "I did not receive this order" (`GudMealApi.dispute`).
+    @Default(false) bool notReceived,
+  }) = _OrderActions;
+  factory OrderActions.fromJson(Map<String, dynamic> json) => _$OrderActionsFromJson(json);
+}
+
+/// Why an order was called off, in words for its reader. [by]: 'customer', 'shop', 'rider', 'system' or 'team'; null
+/// when it was not kept (old orders).
+@freezed
+abstract class OrderCancellation with _$OrderCancellation {
+  const factory OrderCancellation({String? by, @Default('') String text}) = _OrderCancellation;
+  factory OrderCancellation.fromJson(Map<String, dynamic> json) => _$OrderCancellationFromJson(json);
+}
+
+/// Who brings an order. The customer gets the [phone] only while the rider has their order.
+@freezed
+abstract class OrderRider with _$OrderRider {
+  const factory OrderRider({String? name, String? phone, String? vehicle}) = _OrderRider;
+  factory OrderRider.fromJson(Map<String, dynamic> json) => _$OrderRiderFromJson(json);
+}
+
+/// What the customer waits for longer than usual ('rider': no rider has taken the order yet), in the server's words.
+@freezed
+abstract class OrderWaiting with _$OrderWaiting {
+  const factory OrderWaiting({@Default('rider') String kind, DateTime? since, @Default('') String text}) = _OrderWaiting;
+  factory OrderWaiting.fromJson(Map<String, dynamic> json) => _$OrderWaitingFromJson(json);
+}
+
+/// A line of an order's history. [kind]: 'step' for a new status, 'note' for something that happened in between (the
+/// rider arrived, the shop needs longer). [text] is ready to show; empty on servers from before ADR-0040.
+@freezed
+abstract class OrderEvent with _$OrderEvent {
+  const factory OrderEvent({
+    @Default('') String id,
+    @Default('') String toStatus,
+    @Default('step') String kind,
+    DateTime? at,
+    @Default('') String text,
+  }) = _OrderEvent;
+  factory OrderEvent.fromJson(Map<String, dynamic> json) => _$OrderEventFromJson(json);
 }
 
 @freezed
@@ -261,6 +322,33 @@ abstract class Order with _$Order {
     String? restaurantPhone,
     /// Orders paid together from one mixed cart share a trip: one rider, one delivery code (ADR-0030).
     String? tripId,
+    // Reliable orders (ADR-0040): missing in answers from before.
+    /// The customer's view: which buttons there are, and the words next to Cancel or in its place.
+    OrderActions? actions,
+    String? cancelNote,
+    OrderCancellation? cancellation,
+    OrderRider? rider,
+    OrderWaiting? waiting,
+    /// It will arrive later than promised.
+    @JsonKey(name: 'late') @Default(false) bool isLate,
+    /// When it should arrive, as first promised; [estimatedDeliveryAt] is kept up to date.
+    DateTime? promisedDeliveryAt,
+    /// Until then the shop can answer.
+    DateTime? acceptBy,
+    /// Until then the customer can say that it never arrived.
+    DateTime? disputeUntil,
+    /// When the rider got to the shop (or the sender), and to the customer's door.
+    DateTime? arrivedAtShopAt,
+    DateTime? arrivedAtDoorAt,
+    /// Rider view: whether the shop marked it ready, and when it said it would be. Null when the server does not say:
+    /// only `ready == false` means that the rider has to wait.
+    bool? ready,
+    DateTime? readyBy,
+    DateTime? pickedUpAt,
+    /// Rider view: the job can be given back (until the order is collected).
+    @Default(false) bool canHandBack,
+    /// Rider view: collecting needs the code that the shop reads to the rider.
+    @Default(false) bool pickupCodeRequired,
   }) = _Order;
   factory Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 }
@@ -610,8 +698,17 @@ abstract class GroupShareView with _$GroupShareView {
 
 @freezed
 abstract class GroupOrderRef with _$GroupOrderRef {
-  const factory GroupOrderRef({required String id, @Default('') String shortCode, required String status, @Default(0) int totalKobo}) =
-      _GroupOrderRef;
+  const factory GroupOrderRef({
+    required String id,
+    @Default('') String shortCode,
+    required String status,
+    @Default(0) int totalKobo,
+
+    /// Where the order is, in the words for customers, and when it arrives (null when it is over). For everybody in the
+    /// group: only the host can open the order itself.
+    OrderProgress? progress,
+    DateTime? estimatedDeliveryAt,
+  }) = _GroupOrderRef;
   factory GroupOrderRef.fromJson(Map<String, dynamic> json) => _$GroupOrderRefFromJson(json);
 }
 
@@ -638,6 +735,7 @@ abstract class GroupOrder with _$GroupOrder {
     @Default(false) bool isHost,
     @Default('') String hostName,
     required GroupRestaurant restaurant,
+    @Default('food') String vertical,
     @Default('delivery') String fulfillment,
     String? deliveryArea,
     @Default(<GroupMemberView>[]) List<GroupMemberView> members,
@@ -659,19 +757,18 @@ abstract class GroupOrder with _$GroupOrder {
   factory GroupOrder.fromJson(Map<String, dynamic> json) => _$GroupOrderFromJson(json);
 }
 
-/// Shown on group cards and screens: what the group is waiting for.
+/// Shown on group cards and screens: what the group is waiting for, and where its order is once that is paid.
 String groupStatusLabel(GroupOrder g) => switch (g.status) {
       'open' => 'Collecting orders',
       'locked' => 'Cart locked by the host',
       'cancelled' => 'Cancelled',
       'expired' => 'Expired',
-      _ => switch (g.order?.status) {
-          'pending_payment' => 'Waiting for everyone to pay',
-          'draft' => g.splitMode == 'host' ? 'Waiting for the host to pay' : 'Order placed',
-          final s? => s.replaceAll('_', ' '),
-          null => 'Order placed',
-        },
+      _ when groupIsUnpaid(g) => g.splitMode == 'host' ? 'Waiting for the host to pay' : 'Waiting for everyone to pay',
+      _ => g.order?.progress?.label ?? g.order?.status.replaceAll('_', ' ') ?? 'Order placed',
     };
+
+/// The order is placed, and nobody, or not everybody, has paid for it yet.
+bool groupIsUnpaid(GroupOrder g) => const ['draft', 'pending_payment'].contains(g.order?.status);
 
 // ------------------------------------------------------------------------------------------ WhatsApp (phase 5)
 
@@ -789,6 +886,10 @@ abstract class TripStop with _$TripStop {
     @Default(<TripItem>[]) List<TripItem> items,
     String? status,
     @Default(false) bool ready,
+    /// When the shop said it would be ready.
+    DateTime? readyBy,
+    /// The rider is, or was, there.
+    @Default(false) bool arrived,
     @Default(false) bool done,
     String? instructions,
     double? legKm,
