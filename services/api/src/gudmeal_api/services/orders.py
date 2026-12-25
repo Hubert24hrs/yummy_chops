@@ -945,10 +945,28 @@ class OrderService:
 
     async def last_step(self, order_id: str, status: OrderStatus) -> OrderEvent | None:
         """How it got to this status the last time."""
-        events = await self.repos.order_events.find(
+        return _step_to(status, await self._events(order_id))
+
+    async def _events(self, order_id: str) -> list[OrderEvent]:
+        return await self.repos.order_events.find(
             where=[("order_id", "==", order_id)], order_by=[("at", "asc")]
         )
-        return _step_to(status, events)
+
+    async def _did_so(
+        self, principal: Principal, order: Order, to: OrderStatus, reason: str | None = None
+    ) -> bool:
+        """Whether this is the step this person took last, with nobody else taking one since. On a weak connection the
+        answer to a tap gets lost, and they tap again: that is no mistake to tell them about."""
+        steps = [
+            e
+            for e in await self._events(order.id)
+            if e.from_status != e.to_status and e.actor_type != A.SYSTEM
+        ]
+        return bool(
+            steps
+            and (steps[-1].to_status, steps[-1].actor_id) == (to, principal.uid)
+            and reason in (None, steps[-1].reason)
+        )
 
     # ============================================================================ payment hooks
     async def on_payment_succeeded(self, payload: dict[str, Any]) -> None:
@@ -1043,8 +1061,8 @@ class OrderService:
         verticals = [
             v.value for v in Vertical if v != Vertical.WAYBILL
         ]  # a waybill stays paid while it waits
-        paid = await self.repos.orders.find(
-            where=[("status", "==", S.PAID.value), ("vertical", "in", verticals)], limit=500
+        paid = await self.repos.orders.find(  # those for the next days are among them: none may be left out
+            where=[("status", "==", S.PAID.value), ("vertical", "in", verticals)], limit=5_000
         )
         sent = 0
         for order in paid:
@@ -1418,6 +1436,8 @@ class OrderService:
             raise ValidationFailed("Preparation time must be between 1 and 180 minutes")
         order = await self.get(order_id)
         actor, actor_id = self.shop_actor(principal, order)
+        if order.accepted_at is not None and await self._did_so(principal, order, S.RESTAURANT_ACCEPTED):
+            return order
         if actor == A.STAFF:
             reason = reason or "Accepted on behalf of restaurant"
         now = utcnow()
@@ -1502,6 +1522,8 @@ class OrderService:
         `sold_out_item_ids`: what it has no more of; it is switched off on the menu."""
         order = await self.get(order_id)
         actor, actor_id = self.shop_actor(principal, order)
+        if called_off(order) and await self._did_so(principal, order, S.REFUND_PENDING, reason):
+            return order
         ordered = {line.item_id for line in order.lines}
         sold_out = [i for i in dict.fromkeys(sold_out_item_ids) if i in ordered]
         if sold_out:
@@ -1928,6 +1950,8 @@ class OrderService:
         order = await self.get(order_id)
         move = next((m for m in staff_moves(order) if m.to == to), None)
         if move is None:
+            if await self._did_so(principal, order, to, reason):
+                return order
             raise InvalidTransition(
                 f"This order is {order.status.value.replace('_', ' ')} and cannot be moved to "
                 f"{to.value.replace('_', ' ')} by hand"
@@ -2037,10 +2061,7 @@ class OrderService:
         for order in arrived:
             if order.updated_at > now - older_than:
                 continue
-            events = await self.repos.order_events.find(
-                where=[("order_id", "==", order.id)], order_by=[("at", "asc")]
-            )
-            event = _step_to(S.DELIVERED, events)
+            event = await self.last_step(order.id, S.DELIVERED)
             if event is not None:
                 await self.emitter.emit("order.delivered", _event_payload(order, event.from_status, event))
                 done["deliveries"] += 1

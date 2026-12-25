@@ -3,13 +3,15 @@ comes again, whoever tries again, or the sweep. One order that can't be helped k
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import update
 from test_group_orders import card, pay, place, three_friends, view
 from test_money_fixes import refunds
 from test_order_changes import cooking, reported
+from test_refund_journeys import ask, books, decide
+from test_stock import DRINK, count
 from test_waybills import accept_leg, book_and_pay, hub, quote
 
 from conftest import PRINCIPALS, auth, idem
@@ -141,6 +143,75 @@ async def on_the_road(client, **booking) -> tuple[str, str]:
     return order["id"], code
 
 
+def loses(monkeypatch, container, topic: str) -> None:
+    """The news of this step never arrives anywhere."""
+    really = container.emitter.bus.publish
+
+    async def publish(which, payload):
+        if which != topic:
+            await really(which, payload)
+
+    monkeypatch.setattr(container.emitter.bus, "publish", publish)
+
+
+async def test_the_count_of_the_shop_goes_down_although_the_news_got_lost(
+    flow, client, container, monkeypatch
+):
+    assert (await count(client, 5)).status_code == 200
+    with monkeypatch.context() as m:
+        loses(m, container, "order.submitted_to_restaurant")
+        order = await flow.paid_order(lines=[{"item_id": DRINK, "quantity": 2, "selections": []}])
+    assert (await container.repos.items.get(DRINK)).stock_left == 5
+    await flow.accept(order["id"])
+    assert (await container.repos.items.get(DRINK)).stock_left == 3
+    assert (await flow.doc(order["id"])).stock_taken == {DRINK: 2}
+
+
+async def test_shop_and_rider_are_paid_although_everything_went_back(flow, client, container, monkeypatch):
+    """`order.completed` got lost, and before the sweep the customer complained and got it all back. Who did the work is
+    paid, and we bear it."""
+    order = await flow.paid_order()
+    with monkeypatch.context() as m:
+        loses(m, container, "order.completed")
+        await flow.deliver(order["id"])
+    assert (await flow.doc(order["id"])).settled_at is None
+    r = await ask(
+        client, order["id"], reason_code="damaged", refund_amount_kobo=order["breakdown"]["total_kobo"]
+    )
+    assert r.status_code == 200, r.text
+    [row] = await refunds(container, order["id"])
+    assert (await decide(client, row.id)).json()["status"] == "succeeded"
+    doc, now = await flow.doc(order["id"]), await books(client)
+    assert (doc.status, doc.settled_at is None) == (S.REFUNDED, False)
+    assert now.get("liability:customer_funds", 0) == 0
+    assert now[f"liability:rider:{doc.rider_id}"] == doc.settlement.rider_pay_kobo > 0
+
+
+# ------------------------------------------------------------------------------------------- an answer that got lost
+async def test_a_second_tap_is_not_a_mistake(flow, client):
+    """On a weak connection the step is done, its answer never comes, and people tap again."""
+    shop = "/v1/partner/restaurants/r-jollof-junction/orders"
+
+    async def twice(who: str, url: str, body: dict) -> None:
+        first, second = [await client.post(url, json=body, headers=auth(who)) for _ in range(2)]
+        assert (first.status_code, second.status_code) == (200, 200), second.text
+        assert first.json()["id"] == second.json()["id"]
+
+    one, two, three = [(await flow.paid_order())["id"] for _ in range(3)]
+    await twice("kitchen", f"{shop}/{one}/accept", {"prep_minutes": 10})
+    await twice("kitchen", f"{shop}/{two}/reject", {"reason": "We are too busy"})
+    team = f"/v1/admin/orders/{three}/transition"
+    await twice("ops", team, {"to": "refund_pending", "reason": "The customer called"})
+    # Somebody else, or another reason, is another step.
+    for who, url, body in (
+        ("owner", f"{shop}/{one}/accept", {"prep_minutes": 20}),
+        ("kitchen", f"{shop}/{two}/reject", {"reason": "No power"}),
+        ("ops", team, {"to": "refund_pending", "reason": "They were charged twice"}),
+    ):
+        r = await client.post(url, json=body, headers=auth(who))
+        assert r.status_code == 409, r.text
+
+
 async def test_the_pickup_is_booked_although_the_first_try_failed(client, container, monkeypatch):
     calls = fails_once(monkeypatch, container.waybills, "_start_leg")
     order_id = (await book_and_pay(client, await quote(client)))["id"]
@@ -223,23 +294,27 @@ async def out_for_delivery(client, container) -> tuple[str, str, str]:
     return order_id, leg_id, rider
 
 
-async def bring(client, order_id: str, leg_id: str, rider: str) -> None:
+async def bring(client, order_id: str, leg_id: str, rider: str, **more) -> None:
     codes = (await client.get(f"/v1/orders/{order_id}/codes", headers=auth("customer"))).json()
     r = await client.post(
-        f"/v1/rider/deliveries/{leg_id}/deliver", json={"code": codes["delivery_code"]}, headers=auth(rider)
+        f"/v1/rider/deliveries/{leg_id}/deliver",
+        json={"code": codes["delivery_code"], **more},
+        headers=auth(rider),
     )
     assert r.status_code == 200, r.text
 
 
 async def test_a_rider_is_free_after_bringing_a_waybill_the_team_looks_into(client, container):
+    """They handed it over without a connection, and before it reached us the team stopped the waybill."""
     order_id, leg_id, rider = await out_for_delivery(client, container)
+    at_the_door = datetime.now(UTC).isoformat()
     r = await client.post(
         f"/v1/admin/orders/{order_id}/transition",
         json={"to": "disputed", "reason": "The sender says it is the wrong package"},
         headers=auth("ops"),
     )
     assert r.status_code == 200, r.text
-    await bring(client, order_id, leg_id, rider)
+    await bring(client, order_id, leg_id, rider, at=at_the_door)
     leg, parent = await container.orders.get(leg_id), await container.orders.get(order_id)
     assert (leg.status, leg.settled_at is not None) == (S.COMPLETED, True)
     assert (await container.repos.riders.get(PRINCIPALS[rider].uid)).active_order_ids == []

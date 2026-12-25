@@ -337,6 +337,20 @@ async def test_the_sweep_sends_what_the_queue_did_not_take(flow, client, contain
     assert (await flow.sweep())["notices_sent"] == 0  # and once
 
 
+async def test_what_the_version_before_sent_is_not_sent_again(client, container, google):
+    """It wrote no `ways`, and left `queued_at` empty although it had handed the notice over."""
+    await register(client, "customer", "adas-phone-1")
+    await container.notifier.notify_user(CUSTOMER, "Delivered", "Enjoy!", {}, kind=Notice.ORDER)
+    await send(container)
+    assert google.titles("adas-phone-1") == ["Delivered"]
+    [doc] = container.repos.store._collections["notifications"].values()
+    doc |= {"queued_at": None, "created_at": utcnow() - timedelta(minutes=40)}
+    del doc["ways"]
+    assert await container.notifier.send_forgotten() == 0
+    await send(container)
+    assert google.titles("adas-phone-1") == ["Delivered"]
+
+
 async def test_old_news_is_not_sent(client, container, google):
     await register(client, "customer", "ada-phone-1")
     await container.notifier.notify_user(

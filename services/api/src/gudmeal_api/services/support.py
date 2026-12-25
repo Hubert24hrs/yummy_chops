@@ -700,7 +700,7 @@ class SupportService:
         days = max(1, min(days, 90))
         now = utcnow()
         tickets = await self.repos.tickets.find(
-            where=[("created_at", ">=", now - timedelta(days=days))], limit=20_000
+            where=[("created_at", ">=", now - timedelta(days=days))], limit=10_000
         )
         return {"days": days, **figures(tickets, await self._targets(), now)}
 

@@ -545,6 +545,9 @@ def register_handlers(c: Container) -> None:
     h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.refund_pending", c.refunds.from_event)
     h.on("order.submitted_to_restaurant", c.stock.take)
+    h.on(
+        "order.restaurant_accepted", c.stock.take
+    )  # once per order: this is for when the first event got lost
     h.on("order.item_changed", c.changes.pay_back)
     h.on("order.refund_pending", c.stock.give_back)
     h.on("order.cancelled", c.stock.give_back)

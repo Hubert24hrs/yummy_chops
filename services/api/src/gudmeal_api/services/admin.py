@@ -330,7 +330,7 @@ class AdminService:
         days = max(1, min(days, 90))
         now = utcnow()
         orders = await self.repos.orders.find(
-            where=[("created_at", ">=", now - timedelta(days=days))], limit=20_000
+            where=[("created_at", ">=", now - timedelta(days=days))], limit=10_000
         )
         orders = [o for o in orders if not o.is_leg]
         summary = AnalyticsService.summarise(orders, days, now)

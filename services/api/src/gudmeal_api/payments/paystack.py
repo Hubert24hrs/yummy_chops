@@ -260,27 +260,32 @@ class PaystackProvider:
     async def _list(self, path: str, since: datetime, until: datetime, **params: Any) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for page in range(1, MOST_PAGES + 1):
-            found = (
-                await self._request(
-                    "GET",
-                    path,
-                    params={
-                        "perPage": PER_PAGE,
-                        "page": page,
-                        "from": since.isoformat(),
-                        "to": until.isoformat(),
-                        **params,
-                    },
-                )
-            ).get("data") or []
+            body = await self._request(
+                "GET",
+                path,
+                params={
+                    "perPage": PER_PAGE,
+                    "page": page,
+                    "from": since.isoformat(),
+                    "to": until.isoformat(),
+                    **params,
+                },
+            )
+            found = body.get("data") or []
             rows += found
-            if len(found) < PER_PAGE:
+            pages = (body.get("meta") or {}).get("pageCount")
+            if not found or (len(found) < PER_PAGE if pages is None else page >= int(pages)):
                 return rows
         raise PaymentProviderError("Paystack's list is longer than we can read", details={"path": path})
 
     async def charges_between(self, since: datetime, until: datetime) -> list[ProviderCharge]:
-        # Paystack looks at when a payment was started; a bank transfer can arrive hours later.
-        rows = await self._list("/transaction", since - timedelta(days=2), until, status="success")
+        # Paystack looks at when a payment was started; a bank transfer can arrive hours later. One that was refunded, or
+        # that the customer's bank took back, is not a "success" any more.
+        rows = [
+            row
+            for status in ("success", "reversed")
+            for row in await self._list("/transaction", since - timedelta(days=2), until, status=status)
+        ]
         charges = [
             ProviderCharge(
                 reference=str(row.get("reference") or ""),
@@ -288,6 +293,7 @@ class PaystackProvider:
                 currency=str(row.get("currency") or "").upper(),
                 fee_kobo=int(row.get("fees") or 0),
                 paid_at=paid_at,
+                went_back=row.get("status") == "reversed",
             )
             for row in rows
             if (paid_at := _moment(row.get("paid_at") or row.get("paidAt"))) is not None

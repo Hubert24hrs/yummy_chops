@@ -675,9 +675,10 @@ class CatalogService:
         changes = data.model_dump(exclude_unset=True)
         if current.stock_left == 0 and changes.get("stock_left", 0) != 0:
             changes |= availability(True)  # there is more of it now
-        item = current.model_copy(update=changes)
-        item = MenuItem.model_validate({**item.model_dump(), "search_keywords": item_words(item, r.cuisines)})
-        await self.repos.items.save(item)
+        changes["search_keywords"] = item_words(current.model_copy(update=changes), r.cuisines)
+        item = MenuItem.model_validate({**current.model_dump(), **changes})
+        # Not the whole item: an order that comes in meanwhile lowers what is left of it.
+        await self.repos.items.update(item_id, {key: getattr(item, key) for key in changes})
         return item
 
     async def set_stock(

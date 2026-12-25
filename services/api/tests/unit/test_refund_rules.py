@@ -10,6 +10,7 @@ from gudmeal_api.domain.models import (
     DeliveryAddress,
     Fulfillment,
     Order,
+    PriceBreakdown,
     PricedLine,
     Restaurant,
     Vertical,
@@ -335,6 +336,14 @@ def test_a_refund_in_small_steps_ends_where_one_does(voucher):
     left, whole = book(*steps), book(refund(o, propose(o, "quality", RULES)))
     for account in whole:
         assert abs(left[account] - whole[account]) <= 2, account  # each step is rounded
+
+
+@pytest.mark.parametrize("voucher", VOUCHERS)
+def test_what_a_discount_was_for_is_known_of_old_orders_too(voucher):
+    """The version before did not write it down. Read as "on the food", a delivery that was free would be paid back."""
+    now = order(voucher).breakdown
+    old = now.model_dump(exclude={"delivery_discount_kobo"})
+    assert PriceBreakdown.model_validate(old) == now
 
 
 def test_an_old_refund_is_booked_as_it_was():

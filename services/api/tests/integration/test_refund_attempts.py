@@ -37,11 +37,12 @@ class Bank(FakePaystack):
         if self.down:
             return httpx.Response(503, json={"status": False, "message": "try later"})
         if path == "/refund" and request.method == "POST":
-            [reference] = self.amounts  # it is asked by its own number of the payment, and answers with both
+            asked = json.loads(request.content)  # by its own number of the payment, and it answers with both
+            [reference] = [r for r in self.amounts if str(self.number(r)) == str(asked["transaction"])]
             row = {
                 "id": 100 + len(self.made),
-                "amount": int(json.loads(request.content)["amount"]),
-                "transaction": 4099,
+                "amount": int(asked["amount"]),
+                "transaction": self.number(reference),
                 "transaction_reference": reference,
                 "status": "pending",
                 "createdAt": datetime.now(UTC).isoformat(),

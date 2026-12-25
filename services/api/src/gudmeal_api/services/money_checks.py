@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select
 
 from ..domain.hours import LAGOS
 from ..domain.money import format_naira
+from ..domain.wording import on_day
 from ..errors import DomainError, PaymentProviderError, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.db import Database
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 DAILY = "daily"
 #: A day whose check could not be finished, or never ran, is checked on the nights after it: this many days in all.
 CATCH_UP = 7
+#: The job of the night is started from outside: when it has not come for this long, somebody has to know.
+MISSED_AFTER = timedelta(hours=36)
 #: The provider's clock and ours say midnight a little apart.
 MARGIN = timedelta(hours=1)
 MOST_DETAILS = 200
@@ -93,6 +96,33 @@ class MoneyChecks:
                 totals[key] += int(run[key])
         return totals
 
+    async def look_for_missed(self) -> int:
+        """Of the sweep: is the job of the night still there? Without it nobody would notice that nothing is compared."""
+        now = utcnow()
+        names = [name for name in self._listed() if name != "local_sandbox"]  # a test server's stand-in
+        async with self.db.session() as s:
+            last = await s.scalar(select(func.max(CheckRun.started_at)).where(CheckRun.kind == DAILY))
+            waiting = last is None or last < now - MISSED_AFTER
+            if waiting:
+                paid = select(PaymentRecord.id).where(
+                    PaymentRecord.provider.in_(names), PaymentRecord.paid_at < now - MISSED_AFTER
+                )
+                waiting = bool(await s.scalar(select(paid.exists())))
+        if not waiting:
+            await self.watch.books_agree("missed")
+            return 0
+        since = f"The last check was {on_day(last)}" if last else "No check has run yet"
+        return await self.watch.books_differ(
+            "missed",
+            f"{since}, and it should run every night. Press Check again on the Checks page for the days since then, and see "
+            "that the nightly job (daily-check) is there and does not fail.",
+            title="Nobody compares our books with the payment provider",
+        )
+
+    def _listed(self) -> list[str]:
+        """The providers whose lists we can read."""
+        return [name for name, provider in self.payments.providers.items() if provider.supports_lists]
+
     async def again(self, principal: Principal, day: date) -> dict[str, Any]:
         """Finance has put something right and wants to know whether the day is in order now."""
         require(principal, Permission.REFUNDS_APPROVE)
@@ -114,7 +144,7 @@ class MoneyChecks:
     async def _unfinished(self, day: date) -> bool:
         """The check of this day could not see everything; or there was none, although there is something to compare."""
         since, until = _bounds(day)
-        names = [name for name, provider in self.payments.providers.items() if provider.supports_lists]
+        names = self._listed()
         paid = select(PaymentRecord.id).where(
             PaymentRecord.provider.in_(names), PaymentRecord.paid_at >= since, PaymentRecord.paid_at < until
         )
@@ -190,6 +220,8 @@ class MoneyChecks:
         for charge in that_day:
             found.checked += 1
             rec = ours.get(charge.reference)
+            if charge.went_back and (rec is None or rec.status not in ("succeeded", "flagged")):
+                continue  # it came and went, and was never on our books
             if rec is not None and rec.status not in ("succeeded", "flagged"):  # its message never reached us
                 await self.payments.verify_reference(rec.reference, source="reconcile")
                 rec = (await self._by_reference(name, [charge.reference])).get(charge.reference)
@@ -208,7 +240,7 @@ class MoneyChecks:
                 )
             ).all()
         for rec in here:
-            if rec.reference not in listed:
+            if rec.reference not in listed and not await self._knows(provider, rec):
                 found.checked += 1
                 found.differs(
                     "missing_at_provider",
@@ -433,6 +465,17 @@ class MoneyChecks:
                 )
             )
             return [(rec, reference) for rec, reference in rows]
+
+    @staticmethod
+    async def _knows(provider: PaymentProvider, rec: PaymentRecord) -> bool:
+        """Whether the provider knows this payment by its reference, although it is not on the list of the day."""
+        try:
+            said = await provider.verify(rec.reference)
+        except PaymentProviderError as exc:
+            if exc.details.get("status") in (400, 404, 422):
+                return False
+            raise
+        return said.status in ("success", "reversed") and said.amount_kobo == rec.amount_kobo
 
     @staticmethod
     async def _has(provider: PaymentProvider, rec: RefundRecord) -> bool:

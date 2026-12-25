@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds
 from test_refund_attempts import PART, Bank, half_paid_back, retry
 from test_refund_journeys import ask, check, decide, yesterday
@@ -16,21 +17,40 @@ from conftest import auth
 from gudmeal_api.domain.hours import LAGOS
 from gudmeal_api.domain.models import utcnow
 from gudmeal_api.errors import ValidationFailed
-from gudmeal_api.ledger.tables import CheckRun, RefundRecord
+from gudmeal_api.ledger.tables import CheckRun, PaymentRecord, RefundRecord
 from gudmeal_api.services import money_checks
 
 
 class Lists(Bank):
-    """Paystack with its list of payments, too."""
+    """Paystack with its lists of payments, too. `went_back`: those it calls reversed. `left_out`: it knows them, but they are
+    on no list of these days. `a_page`: how many it gives at a time, whatever it was asked for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.went_back: set[str] = set()
+        self.left_out: set[str] = set()
+        self.a_page = 100
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path != "/transaction":
             return super().__call__(request)
+        wanted, page = request.url.params["status"], int(request.url.params["page"])
         rows = [
-            {"reference": ref, "amount": kobo, "currency": "NGN", "paid_at": datetime.now(UTC).isoformat()}
+            {
+                "reference": ref,
+                "amount": kobo,
+                "currency": "NGN",
+                "fees": 1_000,
+                "status": "reversed" if ref in self.went_back else "success",
+                "paid_at": datetime.now(UTC).isoformat(),
+            }
             for ref, kobo in self.amounts.items()
+            if ref not in self.left_out and (ref in self.went_back) == (wanted == "reversed")
         ]
-        return httpx.Response(200, json={"status": True, "data": rows})
+        pages = -(-len(rows) // self.a_page) or 1
+        some = rows[(page - 1) * self.a_page : page * self.a_page]
+        meta = {"total": len(rows), "page": page, "pageCount": pages}
+        return httpx.Response(200, json={"status": True, "data": some, "meta": meta})
 
     def by_hand(self, reference: str, kobo: int, number: int = 900) -> None:
         """Somebody made a refund on Paystack's own pages."""
@@ -170,7 +190,111 @@ async def test_one_odd_refund_does_not_stop_the_day(flow, client, container, mon
     assert "is about ₦1" in run["details"][0]["text"]
 
 
+async def test_a_payment_that_went_back_is_still_a_payment(flow, client, container):
+    """Paystack calls it "reversed" once it was refunded, and then it is not on the list of the successful ones."""
+    fake = Lists()
+    _, ref = await paid_by_paystack(flow, client, container, fake)
+    fake.went_back.add(ref)
+    fake.amounts["made-elsewhere"] = 90_000  # came and went on Paystack's own pages: never on our books
+    fake.went_back.add("made-elsewhere")
+    assert found(await tonight(container)) == []
+    books = (await client.get("/v1/admin/ledger", headers=auth("finance"))).json()
+    assert {a["account"]: a["balance_kobo"] for a in books["accounts"]}["expense:provider_fees"] == 1_000
+
+
+async def test_all_pages_are_read_however_long_they_are(flow, client, container):
+    fake = Lists()
+    fake.a_page = 1
+    paid = []
+    for _ in range(3):
+        _, ref = await paid_by_paystack(flow, client, container, fake)
+        paid.append(ref)
+    fake.amounts["unknown-1"] = 90_000
+    run = await tonight(container)
+    assert run["checked"] == len(paid) + 1 and found(run) == ["unknown_payment"]
+
+
+async def test_a_payment_that_is_only_missing_on_the_list(flow, client, container):
+    fake = Lists()
+    _, ref = await paid_by_paystack(flow, client, container, fake)
+    fake.left_out.add(ref)
+    assert found(await tonight(container)) == []
+    fake.payment = "failed"  # asked about this one, they say that nobody paid
+    assert found(await tonight(container)) == ["missing_at_provider"]
+
+
+async def test_the_books_balance_while_somebody_pays(flow, client, container, monkeypatch):
+    """Both sides are added up in one question: between two, a payment that comes in would look like a mistake."""
+    await flow.paid_order()
+    really, asked = AsyncSession.execute, []
+
+    async def execute(self, statement, *args, **kwargs):
+        if "ledger_entries" in str(statement) and "sum" in str(statement).lower():
+            asked.append(statement)
+        return await really(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    async with container.db.session() as s:
+        books = await container.ledger.trial_balance(s)
+    assert len(asked) == 1 and books["debits_kobo"] == books["credits_kobo"] > 0
+
+
+# ------------------------------------------------------------------------------------------- while the provider is silent
+async def test_the_sweep_does_not_wait_for_the_provider(flow, client, container, monkeypatch):
+    """Every question may take 15 seconds. Orders that wait for a rider come first, and a round of refunds ends."""
+    fake = Lists()
+    for _ in range(3):
+        await half_paid_back(flow, client, container, fake)
+    await make_older(container, RefundRecord, "sent_at", timedelta(hours=2))
+    clock, done = [0.0], []
+    monkeypatch.setattr("gudmeal_api.services.payments.time.monotonic", lambda: clock[0])
+
+    async def silent(rec, given=None):
+        done.append(rec.id)
+        clock[0] += 15
+        raise httpx.ReadTimeout("no answer")
+
+    async def riders():
+        done.append("riders")
+        return 0
+
+    monkeypatch.setattr(container.payments, "_ask_about", silent)
+    monkeypatch.setattr(container.dispatch, "sweep", riders)
+    await flow.sweep()
+    assert done[0] == "riders" and len(done) == 3  # two questions, 30 seconds: enough for this time
+    await flow.sweep()
+    asked = [d for d in done if d != "riders"]
+    assert (
+        len(asked) == 3 == len(set(asked))
+    )  # the third one had its turn, and nobody is asked twice within the hour
+    await make_older(container, RefundRecord, "asked_at", timedelta(hours=2))
+    await flow.sweep()
+    assert len(done) == 4 + 4
+
+
 # ------------------------------------------------------------------------------------------- nights that were missed
+async def test_somebody_is_told_when_nobody_checks(flow, client, container):
+    """The job is started from outside. Without it nothing would be compared, and nothing would say so."""
+    container.sandbox.started_at -= timedelta(days=9)
+    await paid_by_paystack(flow, client, container, Lists())
+    await flow.sweep()
+    assert "books_differ" not in await flow.alerts("finance")  # the first night has not come yet
+    async with container.db.transaction() as s:
+        await s.execute(update(PaymentRecord).values(paid_at=utcnow() - timedelta(days=2)))
+    await flow.sweep()
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert "Nobody compares" in alert["title"] and "No check has run yet" in alert["text"]
+    await check(client)
+    await flow.sweep()
+    assert "books_differ" not in await flow.alerts("finance")
+    await make_older(container, CheckRun, "started_at", timedelta(days=2))
+    await flow.sweep()
+    day = (utcnow() - timedelta(days=2)).astimezone(LAGOS)
+    assert (
+        f"The last check was on {day.day} {day:%B}" in (await flow.alerts("finance"))["books_differ"]["text"]
+    )
+
+
 async def test_a_night_whose_check_never_ran_is_made_up_for(flow, client, container, monkeypatch):
     await flow.paid_order()
     await yesterday(container)

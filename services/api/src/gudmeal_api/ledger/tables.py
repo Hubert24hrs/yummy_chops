@@ -211,6 +211,9 @@ class RefundRecord(Base):
     stopped_at: Mapped[datetime | None] = mapped_column(
         Moment
     )  # when it failed, or needed attention, the last time
+    asked_at: Mapped[datetime | None] = mapped_column(
+        Moment
+    )  # when the sweep last asked the provider about it
     sent_to: Mapped[str | None] = mapped_column(
         String(120)
     )  # "GTBank ••••1234", when the customer named an account

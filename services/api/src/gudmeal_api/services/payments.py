@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import StringConstraints
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -76,6 +77,8 @@ ASK_AGAIN_AFTER = timedelta(hours=1)
 # Refunds that stopped on the way: one that was approved but never sent, and one the provider has not settled.
 RESUME_REFUNDS_AFTER = timedelta(minutes=5)
 ASK_ABOUT_REFUNDS_AFTER = timedelta(hours=1)
+#: A round of the sweep starts no new call after this many seconds: a provider that does not answer takes 15 for each.
+REFUNDS_ROUND = 20.0
 # Refunds that are with the provider: being made, or waiting for the customer's bank details.
 SENT_REFUNDS = ("processing", "needs_attention")
 # Refunds that are still owed or on their way: they hold their amount, so it cannot be refunded twice.
@@ -1044,6 +1047,9 @@ class PaymentService:
         order = await self.repos.orders.get(str(wanted.order_id))
         if order is None:
             raise NotFound("Order not found")
+        if order.completed_at is not None and order.settled_at is None:
+            # The event that pays the shop and the rider got lost, and the sweep only looks for completed orders.
+            await self.settle_completed_order(order)
         async with self.db.session() as s:
             recorded, left = await self._on_record(s, order, idempotency_key, payment_id)
             most = sum(recorded.values()) + left
@@ -1789,8 +1795,9 @@ class PaymentService:
     async def resume_refunds(self) -> int:
         """Refunds that stopped on the way (used by the sweep; safe to repeat). One that was approved but never
         paid out (the server stopped in between) is paid out now; one the provider has had for over an hour is
-        asked about, in case its message never reached us."""
-        now = utcnow()
+        asked about once an hour, in case its message never reached us. A round ends in time also when the provider
+        does not answer; those asked longest ago come first, so all get their turn."""
+        now, until = utcnow(), time.monotonic() + REFUNDS_ROUND
         async with self.db.session() as s:
             approved = list(
                 (
@@ -1806,25 +1813,38 @@ class PaymentService:
                 ).scalars()
             )
             sent_at = func.coalesce(RefundRecord.sent_at, RefundRecord.decided_at)
+            due = now - ASK_ABOUT_REFUNDS_AFTER
             waiting = list(
                 (
                     await s.execute(
                         select(RefundRecord)
-                        .where(RefundRecord.status.in_(SENT_REFUNDS), sent_at < now - ASK_ABOUT_REFUNDS_AFTER)
-                        .order_by(sent_at.desc())
+                        .where(
+                            RefundRecord.status.in_(SENT_REFUNDS),
+                            sent_at < due,
+                            or_(RefundRecord.asked_at.is_(None), RefundRecord.asked_at < due),
+                        )
+                        .order_by(func.coalesce(RefundRecord.asked_at, sent_at))
                         .limit(100)
                     )
                 ).scalars()
             )
         moved = 0
         for refund_id in approved:
+            if time.monotonic() > until:
+                break
             try:
                 await self.process_refund(refund_id)
                 moved += 1
             except Exception:
                 logger.exception("refund not resumed", extra={"extra_fields": {"refund_id": refund_id}})
         for rec in waiting:
+            if time.monotonic() > until:
+                break
             try:
+                async with self.db.transaction() as s:
+                    await s.execute(
+                        update(RefundRecord).where(RefundRecord.id == rec.id).values(asked_at=utcnow())
+                    )
                 result = await self._ask_about(rec)
                 if result is not None:
                     moved += await self._stands(rec.id, result.status, number=result.provider_refund_id)

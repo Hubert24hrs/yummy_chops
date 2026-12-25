@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -513,17 +513,14 @@ class LedgerService:
         return out
 
     async def trial_balance(self, session: AsyncSession) -> dict[str, int]:
-        debit = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0)).where(
-                LedgerEntry.direction == "debit"
-            )
-        )
-        credit = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0)).where(
-                LedgerEntry.direction == "credit"
-            )
-        )
-        return {"debits_kobo": int(debit or 0), "credits_kobo": int(credit or 0)}
+        """Both sides in ONE question: between two, somebody pays, and the books would seem not to balance."""
+
+        def side(direction: str) -> ColumnElement[int]:
+            amount = case((LedgerEntry.direction == direction, LedgerEntry.amount_kobo), else_=0)
+            return func.coalesce(func.sum(amount), 0)
+
+        debit, credit = (await session.execute(select(side("debit"), side("credit")))).one()
+        return {"debits_kobo": int(debit), "credits_kobo": int(credit)}
 
     async def entries_for_order(self, session: AsyncSession, order_id: str) -> list[dict[str, Any]]:
         stmt = (

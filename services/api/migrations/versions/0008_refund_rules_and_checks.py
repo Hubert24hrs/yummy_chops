@@ -7,9 +7,9 @@ Create Date: 2026-12-25 16:00:00
 - refund_records: the reason in a word (`reason_code`), which parts of the payment go back (`parts`) and which things of the
   order they are for (`lines`), what the shop and the rider are paid all the same (`shop_kobo`, `rider_kobo`), who asked and who
   decided by name, the payment provider's own words apart from our team's note (`provider_note`), the support ticket that
-  led to it (`ticket_id`), when it was sent and to which account, when it stopped (`stopped_at`), and the numbers that
-  attempts before had at the provider (`former_numbers`). `order_id` may be empty: a payment without an order can be given
-  back too.
+  led to it (`ticket_id`), when it was sent and to which account, when it stopped (`stopped_at`), when the provider was last
+  asked about it (`asked_at`), and the numbers that attempts before had at the provider (`former_numbers`). `order_id` may
+  be empty: a payment without an order can be given back too.
 - refund_records.status may be 'called_off': the money went back another way (the customer's bank took it) before the
   refund was sent.
 - payment_records.received_kobo: what arrived, when it is not what we asked for (flagged payments).
@@ -54,6 +54,7 @@ def upgrade() -> None:
         sa.Column("sent_at", MOMENT),
         sa.Column("sent_to", sa.String(120)),
         sa.Column("stopped_at", MOMENT),
+        sa.Column("asked_at", MOMENT),
         sa.Column("former_numbers", JSON),
     ):
         op.add_column("refund_records", column)
@@ -101,6 +102,7 @@ def downgrade() -> None:
     op.alter_column("refund_records", "order_id", existing_type=sa.String(64), nullable=False)
     for name in (
         "former_numbers",
+        "asked_at",
         "stopped_at",
         "sent_to",
         "sent_at",

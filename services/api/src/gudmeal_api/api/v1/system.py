@@ -163,11 +163,11 @@ async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     return await _steps(
         "daily-check",
         {
+            "money": c.money_checks.daily,  # first: it matters most, and must not wait for the others
             "shops": c.records.refresh_all,
             "riders": c.rider_records.refresh_all,
             "photos": c.proofs.remove_old,
             "search_words": c.catalog.renew_search_words,
-            "money": c.money_checks.daily,  # last: it takes as long as the provider takes
         },
     )
 
@@ -179,7 +179,6 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
         "settled": c.orders.settle_overdue,
         "idempotency_purged": c.idempotency.purge_expired,
         "events_repaired": c.orders.repair_lost_events,
-        "refunds_resumed": c.payments.resume_refunds,
         "orders_sent_on": c.orders.send_on_overdue,
         "orders_finished": c.orders.finish_what_stopped,
         "waybills": c.waybills.repair,
@@ -189,6 +188,8 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
         "watch": c.watch.run,  # what is stuck, late or waiting for the team (ADR-0040)
         "tickets": c.support.pass_on_late,  # those that wait longer than they should (ADR-0042)
         "notices_sent": c.notifier.send_forgotten,
+        "nightly_check_missed": c.money_checks.look_for_missed,
+        "refunds_resumed": c.payments.resume_refunds,  # last: they wait for the payment provider's answers
     }
     return await _steps("sweep", steps)
 

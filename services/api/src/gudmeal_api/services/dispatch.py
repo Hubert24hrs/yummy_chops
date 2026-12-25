@@ -976,9 +976,10 @@ class DispatchService:
                 new=[way_of(o, now) for o in new],
             )
             if against:
+                problems = [IN_WORDS[code] for code in against]
                 raise RiderNotSuitable(
-                    f"{rider.name} may not be right for this delivery",
-                    details={"problems": [IN_WORDS[code] for code in against]},
+                    f"{rider.name} may not be right for this delivery. {'. '.join(problems)}.",
+                    details={"problems": problems},
                 )
 
         if not override:  # before anything changes; and again in the moment they get it

@@ -83,7 +83,7 @@ class FakePaystack:
         if path.startswith("/transaction/verify/"):
             ref = path.rsplit("/", 1)[1]
             amount = self.amounts[ref] if self.arrived is None else self.arrived
-            data = {"id": 4099, "status": self.payment, "reference": ref, "amount": amount}
+            data = {"id": self.number(ref), "status": self.payment, "reference": ref, "amount": amount}
             return httpx.Response(200, json={"status": True, "data": {**data, "currency": "NGN"}})
         if path == "/refund" and request.method == "GET":
             return httpx.Response(200, json={"status": True, "data": self.refunds})
@@ -97,6 +97,10 @@ class FakePaystack:
             self.accounts.append(json.loads(request.content)["refund_account_details"])
             return httpx.Response(200, json={"status": True, "data": {"id": 77, "status": "processing"}})
         return httpx.Response(404, json={"status": False, "message": "not found"})
+
+    def number(self, ref: str) -> int:
+        """Paystack's own number of a payment."""
+        return 4099 + list(self.amounts).index(ref)
 
     def lists(self, ref: str, amount: int, number: int = 77) -> None:
         """Paystack did make the refund: it is on its list."""
@@ -141,7 +145,7 @@ async def paid_by_paystack(flow, client, container, fake: FakePaystack) -> tuple
     )
     assert r.status_code == 200, r.text
     ref = r.json()["reference"]
-    r = await paystack_event(client, "charge.success", {"id": 4099, "reference": ref})
+    r = await paystack_event(client, "charge.success", {"id": fake.number(ref), "reference": ref})
     assert r.status_code == 200 and (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
     return order, ref
 

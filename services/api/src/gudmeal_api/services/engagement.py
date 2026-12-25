@@ -763,11 +763,12 @@ class ReviewInput(BaseModel):
 
 def with_stars(profile: dict[str, Any], stars: int) -> dict[str, Any]:
     """One more rating. All stars are kept as a sum: worked out from the rounded average, a new rating would change
-    nothing any more once there are many."""
-    count = int(profile.get("rating_count") or 0)
+    nothing any more once there are many. The sum only counts while it fits the average: a version that does not know
+    it may have added ratings."""
+    count, average = int(profile.get("rating_count") or 0), float(profile.get("rating") or 0)
     before = profile.get("rating_sum")
-    if before is None:  # rated before the sum was kept
-        before = round(float(profile.get("rating") or 0) * count)
+    if before is None or not count or round(int(before) / count, 2) != average:
+        before = round(average * count)
     total = int(before) + stars
     return {"rating": round(total / (count + 1), 2), "rating_count": count + 1, "rating_sum": total}
 

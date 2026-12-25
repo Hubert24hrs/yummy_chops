@@ -69,6 +69,7 @@ class ProviderCharge:
     currency: str
     fee_kobo: int  # what the provider kept of it
     paid_at: datetime
+    went_back: bool = False  # it was refunded since, or the customer's bank took it
 
 
 @dataclass(frozen=True)

@@ -502,6 +502,22 @@ class PriceBreakdown(Model):
     discount_funded_by: Literal["platform", "restaurant"] | None = None
     voucher_code: str | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _what_the_discount_was_for(cls, data: Any) -> Any:
+        """Orders from before the upgrade don't say it, but their VAT does: it is taken on the fees, less a discount on the
+        delivery. (Two sums to choose from, so the rate only has to be about right.)"""
+        if not isinstance(data, dict) or not data.get("discount_kobo") or "delivery_discount_kobo" in data:
+            return data
+        fees = sum(
+            data.get(k) or 0 for k in ("delivery_fee_kobo", "service_fee_kobo", "small_order_fee_kobo")
+        )
+        discount, vat = data["discount_kobo"], data.get("vat_kobo") or 0
+        for_delivery = discount <= (data.get("delivery_fee_kobo") or 0) and (
+            abs(vat - (fees - discount) * 0.075) < abs(vat - fees * 0.075)
+        )
+        return {**data, "delivery_discount_kobo": discount if for_delivery else 0}
+
 
 class SettlementTerms(Model):
     """Internal money split, frozen at quote time. Never shown to customers."""

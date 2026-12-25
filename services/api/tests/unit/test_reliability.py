@@ -185,6 +185,9 @@ def test_one_more_rating_always_counts():
         shop |= with_stars(shop, 5)
     assert shop == {"rating": 4.85, "rating_count": 200, "rating_sum": 970}
     assert with_stars({}, 3) == {"rating": 3, "rating_count": 1, "rating_sum": 3}
+    # A version that knows nothing of the sum was back for a while and counted five more.
+    kept = {"rating": 5.0, "rating_count": 15, "rating_sum": 50}
+    assert with_stars(kept, 5) == {"rating": 5.0, "rating_count": 16, "rating_sum": 80}
 
 
 # --- a pause, and what has run out, end by themselves

@@ -159,6 +159,22 @@ async def test_late_food_and_a_late_delivery(flow, client):
     assert "delivery_late" in await flow.alerts()
 
 
+async def test_nobody_reads_a_time_that_is_over(flow):
+    """Before a late shop is a matter for the team, the customer already reads that it takes some minutes more."""
+    order = await flow.paid_order(fulfillment="pickup")
+    await flow.accept(order["id"], minutes=5)
+    await flow.later(order["id"], minutes=11)
+    await flow.sweep()
+    assert "prep_late" not in await flow.alerts()
+    assert (await flow.doc(order["id"])).estimated_delivery_at > datetime.now(UTC)
+    # Once it is ready, that is when it was ready.
+    await flow.ready(order["id"])
+    await flow.later(order["id"], minutes=11)
+    await flow.sweep()
+    doc = await flow.doc(order["id"])
+    assert abs(doc.estimated_delivery_at - doc.ready_at) < timedelta(minutes=2)
+
+
 async def test_somebody_takes_care_of_an_alert(flow, client):
     order = await flow.paid_order()
     await flow.later(order["id"], minutes=6)

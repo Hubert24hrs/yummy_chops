@@ -201,7 +201,7 @@ class OrderWatch:
             )
         # Where nobody's position says so, the arrival moves on with the clock (once for a trip).
         lost = {"prep_late", "no_rider", "rider_not_at_shop", "rider_silent", "delivery_late"}
-        slow = next((o for o in trip if rules.get(o.id, set()) & lost), None)
+        slow = next((o for o in trip if rules.get(o.id, set()) & lost or is_late(o, now)), None)
         if slow is not None:
             await self.arrivals.renew(slow)
         return found, opened
@@ -688,12 +688,14 @@ class OrderWatch:
             f"watch-books_differ-{day}"[:120], "the day was checked again, and everything matches"
         )
 
-    async def books_differ(self, what: str, text: str) -> bool:
+    async def books_differ(
+        self, what: str, text: str, *, title: str = "The books don't match the payment provider"
+    ) -> bool:
         now = utcnow()
         return await self._raise(
             f"watch-books_differ-{what}"[:120],
             "books_differ",
-            "The books don't match the payment provider",
+            title,
             text,
             since=now,
             now=now,

@@ -59,6 +59,29 @@ async def test_orders_take_from_it_until_none_is_left(flow, client, container):
     assert "stock_taken" not in await flow.get(order["id"])
 
 
+async def test_a_new_price_does_not_bring_back_what_was_sold_meanwhile(flow, client, container, monkeypatch):
+    await count(client, 2)
+    before, really = await container.repos.items.get(DRINK), container.repos.items.update
+
+    async def slowly(item_id, fields):
+        """While the shop saves the new price, somebody orders the last two."""
+        monkeypatch.setattr(container.repos.items, "update", really)
+        await flow.paid_order(**drinks(2))
+        await really(item_id, fields)
+
+    monkeypatch.setattr(container.repos.items, "update", slowly)
+    r = await client.put(
+        f"/v1/partner/restaurants/{SHOP}/items/{DRINK}",
+        json={"category_id": before.category_id, "name": "Chapman, large", "price_kobo": 260_000},
+        headers=auth("owner"),
+    )
+    assert r.status_code == 200, r.text
+    after = await container.repos.items.get(DRINK)
+    assert (after.name, after.price_kobo) == ("Chapman, large", 260_000)
+    assert (after.stock_left, after.is_available) == (0, False)
+    assert "large" in after.search_keywords
+
+
 async def test_what_is_called_off_comes_back(flow, client, container):
     await count(client, 2)
     order = await flow.paid_order(**drinks(2))

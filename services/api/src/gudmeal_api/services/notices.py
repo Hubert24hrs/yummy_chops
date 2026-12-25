@@ -292,7 +292,8 @@ class Notifier:
 
     async def send_forgotten(self) -> int:
         """Repair (sweep job): notices that were written down but never handed over for sending, because the server
-        stopped in between or the queue could not be reached. Old news is not sent any more (`push_until`)."""
+        stopped in between or the queue could not be reached. Old news is not sent any more (`push_until`). Those without
+        `ways` were written, and sent, by the version before."""
         if self.tasks is None or (self.sender is None and not self.channels.ways):
             return 0
         now = utcnow()
@@ -306,7 +307,7 @@ class Notifier:
         )
         sent = 0
         for note in left:
-            if note.push_until is not None and note.push_until > now:
+            if note.ways is not None and note.push_until is not None and note.push_until > now:
                 await self._hand_over(note)
                 sent += 1
         return sent
