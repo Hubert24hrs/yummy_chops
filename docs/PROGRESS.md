@@ -1,4 +1,4 @@
-# Yummy Chops — status report (2026-12-25)
+# Yummy Chops — status report (2026-12-26)
 
 **Bottom line:** the core marketplace, payments/ledger, dispatch, AI agents, three web apps and two Flutter
 apps are implemented and tested locally. On 2026-11-15 the owner chose a multi-service direction (see
@@ -53,6 +53,28 @@ documents. What changed for people:
 
 Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
 audit". Online since 25 December 2026: the test server, the three websites and the tester apps.
+
+## Reliable orders (26 December 2026)
+
+The owner asked for an upgrade against what people complain about most with food delivery: orders nobody answers, riders who never
+come, missing or wrong food, refunds that never arrive. What became of each of its 368 points is in
+[UPGRADE_REPORT.md](UPGRADE_REPORT.md), the 19 situations that had to be tested are in [UPGRADE_CHECKLIST.md](UPGRADE_CHECKLIST.md).
+In short:
+
+- **No order is forgotten.** Every step has a time. When it passes, the shop is reminded, another rider is called, the customer is
+  told, and our team gets an alert that stays until the matter is solved ([ADR-0040](adr/0040-reliable-orders.md)).
+- **Sold out after the order:** the shop says so for one thing and may offer another; nothing is replaced without the customer's
+  yes ([ADR-0046](adr/0046-sold-out-after-the-order.md)).
+- **Refunds by rule:** the reason decides what goes back and who bears it, two people look at it after a delivery, the customer sees
+  each step, and every night our books are compared with the payment provider's ([ADR-0041](adr/0041-refund-rules-and-daily-check.md)).
+- **Help:** a report names the dishes, may have photos, gets a number and an answer in time
+  ([ADR-0042](adr/0042-support-requests.md)).
+- **Records** of shops and riders that people can check ([ADR-0043](adr/0043-shop-and-rider-records.md)), **news** that is not lost
+  ([ADR-0044](adr/0044-reaching-people.md)), and **choosing food**: search, filters, favourites, addresses with a gate
+  ([ADR-0045](adr/0045-choosing-food.md)).
+
+It is not online yet. Text messages, e-mail, news by WhatsApp and calls through one number are built as connections and switched
+off: each needs an account of the owner's, and none has been tried with a real one.
 
 ## Notifications on phones (25 December 2026, [ADR-0037](adr/0037-phone-notices.md))
 
@@ -278,41 +300,42 @@ screen is still to be confirmed.
 Paystack works in test mode on the online test server: checkouts, payment checks and signed webhooks. Still to see: a
 webhook confirming a payment made on that server. Flutterwave is built as the backup and tested without a real account.
 There is no wallet and no cash ([ADR-0038](adr/0038-everything-paid-in-the-app.md)): refunds go back the way the customer
-paid. Withdrawals of riders, payments to shops and to carriers are recorded by finance by hand.
+paid, by the rules in [ADR-0041](adr/0041-refund-rules-and-daily-check.md). Withdrawals of riders, payments to shops and to carriers
+are recorded by finance by hand.
 
 ## Security status
 
 Implemented: token verification, roles, data isolation, deny-by-default rules, webhook signatures, idempotency,
 append-only ledger and audit log, rate limits, AI guardrails, App Check tokens from the websites once a site key is set.
-Outstanding: App Check in the phone apps (blocks production), an outside security test, distributed rate limiting,
-data protection documents.
+Outstanding: App Check in the phone apps tried with Google Play (needed before production), an outside security test,
+distributed rate limiting, data protection documents.
 
 ## Outstanding issues
 
-1. **App Check blocks production for the phone apps**: the production API refuses apps that do not prove they are
-   genuine, and the apps do not send the proof yet (`firebase_app_check` with Play Integrity and App Attest).
+1. **App Check has not been tried in the phone apps**: the production API refuses apps that do not prove they are genuine. The
+   bundles for Google Play send the proof (Play Integrity); it can only be tried once the apps are in Play's internal testing.
 2. **Notifications on phones** are online ([ADR-0037](adr/0037-phone-notices.md)) but not yet confirmed on a real
    phone's screen: the tests cover both sides and Google accepts the messages; sound, a closed app and phones that save
    battery hard can only be tried on phones.
 3. The apps were tried on the owner's phone (the tester apps), not yet on several phones, cheap and old ones included.
 4. Shops without photos show drawings. Order tracking asks the server every few seconds.
 5. Rate limiting is per Cloud Run instance; refunds via Flutterwave need the transaction id.
-6. Yummy on WhatsApp is **switched off**. It only answers messages (order updates need templates approved by Meta), and
-   voice notes and photos are not supported.
+6. Yummy on WhatsApp is **switched off**. Voice notes and photos are not supported there. Order news by WhatsApp also needs a
+   message template approved by Meta.
 7. No phone or WhatsApp number for customer care yet: shown as "coming soon" until `SUPPORT_PHONE` and
    `SUPPORT_WHATSAPP` are set. The email address is set up; its first test message is still to be sent.
-8. A refund by card or bank transfer takes the bank up to 10 working days, and some bank transfers can only be paid back
-   once finance has the customer's account details from customer care.
-9. Paying the shop and the rider for an order that was called off after they did their work is a step finance takes by
-   hand.
-10. Paystack's own fees are not booked in the ledger.
+8. A refund by card or bank transfer takes the bank up to 10 working days. Some bank transfers can only be paid back once the
+   customer has given an account for it on the page of the order.
+9. The nightly comparison reads Paystack's lists. Days with payments through Flutterwave are marked "not compared": how to read
+   its lists is not known here.
+10. A stopped order or waybill is not set going again; a new one is made. Meal subscriptions are not built: reliable orders first.
 11. The interstate waybill runs on a sample network and shows "coming soon" on any real server until real hubs and
     carriers are entered ([ADR-0015](adr/0015-interstate-waybill.md)). Its exceptions (failed deliveries, unclaimed or
     damaged packages, returns) are handled by people, and hub agents can scan at any hub.
 12. Plus is renewed by hand after a reminder. Plus fees count as income when paid. Points are reported, not booked.
 13. A refund of a split bill appears as one request per payer; finance should decide them together.
-14. Staff roles, delivery areas, hubs and carriers are set by script or in settings, not on a page of their own; closing
-    a rider's or a shop's account is done by hand.
+14. Delivery areas, hubs and carriers are set by script or in settings, not on a page of their own; closing a rider's or a
+    shop's account is done by hand. The first administrator still comes from a script.
 15. This machine has no Docker and no Android emulator: images are built in CI, and the apps are checked by tests, in
     the browser and on the owner's phone.
 
@@ -329,7 +352,7 @@ $0–80 dev, including the three websites — excluding payment fees and SMS. De
 
 ## Recommended next steps
 
-1. Notifications tried on the owner's phone with the online test server; App Check in both apps.
+1. The reliable-orders upgrade online on the test server, and notifications tried on the owner's phone there.
 2. The owner's facts: company, policy rules, prices, licences; Paystack activation.
 3. A production project with an empty database, backups and alerts, then the first real shops and riders.
 4. Google Play internal testing, a round on several phones, then the review ([PLAY_STORE.md](PLAY_STORE.md)).
