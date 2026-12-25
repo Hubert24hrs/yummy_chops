@@ -354,6 +354,8 @@ async def order_tracking(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
     """Live delivery map data. The rider's position is only shared while they are on this delivery."""
     order = await c.orders.get_for(principal, order_id)
     tracking = await c.repos.get_tracking(order_id) or {}
+    if tracking.get("rider_id") != order.rider_id:
+        tracking = {}  # of a rider who does not bring it any more
     underway = order.status.value in LIVE_STATUSES
     # Counted down between two positions, so that it says the same as the time of arrival.
     arrives_at = tracking.get("arrives_at") if underway else None

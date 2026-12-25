@@ -191,11 +191,12 @@ class Repositories:
         await self.store.set(f"users/{uid}", {"uid": uid, **data}, merge=True)
 
     # --- tracking ------------------------------------------------------------------------------
-    async def set_tracking(self, order_id: str, data: dict[str, Any]) -> None:
-        await self.store.set(f"delivery_tracking/{order_id}", {"order_id": order_id, **data})
+    @staticmethod
+    def tracking_path(order_id: str) -> str:
+        return f"delivery_tracking/{order_id}"
 
     async def get_tracking(self, order_id: str) -> dict[str, Any] | None:
-        return await self.store.get(f"delivery_tracking/{order_id}")
+        return await self.store.get(self.tracking_path(order_id))
 
     # --- kitchen pins checked by Yummy Chops (services/locations.py) ---------------------------
     async def get_verified_pin(self, restaurant_id: str) -> GeoPoint | None:

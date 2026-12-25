@@ -315,15 +315,17 @@ class OrderWatch:
         if rider.last_location is None or seen is None or now - seen > fresh or job is None:
             return
         away = haversine_km(rider.last_location, order.restaurant_location)
-        if away < STILL_FAR * job.distance_to_restaurant_km:
+        if job.distance_to_restaurant_km is None or away < STILL_FAR * job.distance_to_restaurant_km:
             return
+        ids = [o.id for o in theirs]
         try:
             await self.dispatch.take_off(
                 rider.uid,
-                [o.id for o in theirs],
+                ids,
                 by="watch",
                 who=WATCH,
                 reason="The rider did not come to the pickup",
+                needed=ids,
             )
         except InvalidTransition:  # collected, or given away, just now
             logger.info("order moved on", extra={"extra_fields": {"order_id": order.id}})

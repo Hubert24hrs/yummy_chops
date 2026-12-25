@@ -184,6 +184,7 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
         "orders_finished": c.orders.finish_what_stopped,
         "waybills": c.waybills.repair,
         "changes": c.changes.repair,  # sold out, and nobody answered or nobody was paid back (ADR-0046)
+        "jobs_ended": c.dispatch.end_lost_jobs,  # riders who would count as busy with an order that is over
         "jobs_offered": c.dispatch.sweep,  # orders waiting for a rider whose next try got lost
         "watch": c.watch.run,  # what is stuck, late or waiting for the team (ADR-0040)
         "tickets": c.support.pass_on_late,  # those that wait longer than they should (ADR-0042)

@@ -32,7 +32,7 @@ def was_on_time(
     trip: Sequence[Order], job: DeliveryAssignment | None, spare: timedelta, ride: Ride
 ) -> bool | None:
     """Whether everything of a trip was at the door by the promised time or, where that was not in the rider's hands, as
-    soon as they could have brought it. None when a time is missing."""
+    soon as they could have brought it. None when a time is missing, or how far they had to the shop."""
     delivered = [o.delivered_at for o in trip if o.delivered_at is not None]
     ready = [o.ready_at for o in trip if o.ready_at is not None]
     if len(delivered) < len(trip) or len(ready) < len(trip):
@@ -42,15 +42,19 @@ def was_on_time(
     )
     if taken is None:
         return None
-    at_shop = taken + timedelta(minutes=ride(job.distance_to_restaurant_km) if job else 0)
+    promised = [o.promised_delivery_at for o in trip if o.promised_delivery_at is not None]
+    if promised and max(delivered) <= max(promised) + spare:
+        return True
+    if job is not None and job.distance_to_restaurant_km is None:
+        return None
+    at_shop = taken + timedelta(minutes=ride(job.distance_to_restaurant_km or 0) if job else 0)
     due = (
         max(at_shop, *ready)
         + HAND_OVER * len(trip)
         + NEXT_SHOP * (len(trip) - 1)
         + timedelta(minutes=max(o.travel_minutes or 0 for o in trip))
     )
-    promised = [o.promised_delivery_at for o in trip if o.promised_delivery_at is not None]
-    return max(delivered) <= max([due, *promised]) + spare
+    return max(delivered) <= due + spare
 
 
 def figures(

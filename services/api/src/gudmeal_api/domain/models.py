@@ -800,6 +800,9 @@ class RiderProfile(Model):
     last_location: GeoPoint | None = None
     last_location_at: datetime | None = None
     geohash: str | None = None
+    heard_since: datetime | None = (
+        None  # their phone has said where it is, without a longer silence, since then
+    )
     missed_offer_at: datetime | None = None  # an offer ran out without an answer (services/dispatch.py)
     created_at: datetime | None = None
     # Set when the team has checked the rider's ID card: the Verified badge.
@@ -881,7 +884,7 @@ class DeliveryAssignment(Model):
     status: AssignmentStatus
     attempt: int
     score: float
-    distance_to_restaurant_km: float
+    distance_to_restaurant_km: float | None  # None: nobody knew where the rider was when they got it
     restaurant_name: str
     pickup: GeoPoint
     dropoff_area: str | None = None  # not the door: riders who are only asked have no use for it

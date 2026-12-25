@@ -57,12 +57,17 @@ async def test_arriving_tells_the_shop_and_then_the_customer(flow, client):
     assert flow.told("customer").count("Your rider is outside") == 1
 
 
-async def test_a_position_at_the_shop_counts_as_arriving(flow, client, container):
+async def test_standing_at_the_shop_counts_as_arriving(flow, client, container):
+    """The phone of a rider who stands still says where it is every minute."""
     order_id, rider, _ = await on_the_way(flow, client)
     shop = (await flow.doc(order_id)).restaurant_location
     near = {"lat": shop.lat + 0.0005, "lng": shop.lng, "accuracy_m": 20}
     assert (await client.post("/v1/rider/location", json=near, headers=auth(rider))).status_code == 204
-    assert (await flow.doc(order_id)).arrived_at_shop_at is not None
+    assert (await flow.doc(order_id)).arrived_at_shop_at is None  # they could be riding past
+    came = datetime.now(UTC) - timedelta(minutes=1)
+    await container.repos.store.update(container.repos.tracking_path(order_id), {"near_since": came})
+    assert (await client.post("/v1/rider/location", json=near, headers=auth(rider))).status_code == 204
+    assert (await flow.doc(order_id)).arrived_at_shop_at == came
     live = (await client.get(f"/v1/orders/{order_id}/tracking", headers=auth("customer"))).json()
     assert live["phase"] == "at_shop" and live["rider"]["phone"]
     assert live["eta_minutes"] >= 1

@@ -1651,10 +1651,15 @@ class OrderService:
         )
 
     async def rider_arrived(
-        self, principal: Principal, order_id: str, where: Literal["shop", "door"], *, noticed: bool = False
+        self,
+        principal: Principal,
+        order_id: str,
+        where: Literal["shop", "door"],
+        *,
+        noticed: datetime | None = None,
     ) -> Order:
-        """The rider is at the shop (or the sender's), or outside the customer's door. They say so, or (`noticed`) their
-        position does."""
+        """The rider is at the shop (or the sender's), or outside the customer's door. They say so, or their position does
+        (since `noticed`)."""
         order = await self.rider_order(principal, order_id)
         field, wanted = (
             ("arrived_at_shop_at", {S.RIDER_ASSIGNED})
@@ -1668,7 +1673,7 @@ class OrderService:
         def change(o: Order) -> dict[str, Any] | None:
             _rider_check(o, principal.uid)
             _expect(o, wanted)
-            return None if getattr(o, field) is not None else {field: now}
+            return None if getattr(o, field) is not None else {field: noticed or now}
 
         there = [order_id]
         if where == "door":  # a trip's orders are brought to one door, together
@@ -1686,7 +1691,7 @@ class OrderService:
                 actor_type=A.RIDER,
                 actor_id=principal.uid,
                 rider_name=order.rider_name,
-                noticed=noticed,
+                noticed=noticed is not None,
             )
             if oid == order_id:
                 order, news = saved, first
