@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, EmptyState, Skeleton } from "@gudmeal/ui";
+import { Button, EmptyState, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -17,15 +17,20 @@ function Pick() {
   const api = useApi();
   const router = useRouter();
   const { signOut } = useAuth();
-  const mine = useQuery({ queryKey: ["my-restaurants"], queryFn: () => api.partner.restaurants() });
+  const mine = useQuery({
+    queryKey: ["my-restaurants"], queryFn: () => api.partner.restaurants(), networkMode: "always", refetchOnReconnect: true,
+  });
   useEffect(() => {
     if (mine.data?.length === 1) router.replace(`/r/${mine.data[0]!.restaurant.id}/orders`);
   }, [mine.data, router]);
   if (mine.isLoading || mine.data?.length === 1) return <div className="p-8"><Skeleton className="h-40" /></div>;
-  if (!mine.data?.length) {
+  if (!mine.data) {
+    return <div className="mx-auto max-w-lg p-8"><ErrorState message={mine.error?.message ?? "Unavailable"} onRetry={() => mine.refetch()} /></div>;
+  }
+  if (!mine.data.length) {
     return (
       <div className="mx-auto max-w-lg p-8">
-        <EmptyState title="No restaurant linked to this account" body="Ask your restaurant owner to add you, or apply as a new partner."
+        <EmptyState title="No shop or restaurant is linked to this account" body="Ask the owner to add you, or apply as a new partner."
           action={<Button variant="outline" onClick={() => signOut()}>Sign out</Button>} />
       </div>
     );

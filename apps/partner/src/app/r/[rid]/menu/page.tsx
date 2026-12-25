@@ -10,6 +10,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useApi } from "@/lib/api";
 import { PHOTO_TYPES, shrinkPhoto } from "@/lib/photo";
+import { shopWords } from "@/lib/words";
 import { ImportDialog } from "./import-dialog";
 
 const itemSchema = z.object({
@@ -29,24 +30,6 @@ const itemSchema = z.object({
 });
 type ItemValues = z.input<typeof itemSchema>;
 const csv = (s: string) => s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-const KINDS = ["main", "combo", "side", "snack", "drink", "dessert", "extra", "product"] as const;
-
-/** How the dashboard talks to each kind of business (ADR-0018): restaurants have a menu, shops have products. */
-export function shopWords(vertical?: string) {
-  const shop = Boolean(vertical) && vertical !== "food";
-  return {
-    shop,
-    pharmacy: vertical === "pharmacy",
-    title: shop ? "Products" : "Menu",
-    add: shop ? "Add product" : "Add item",
-    newTitle: shop ? "New product" : "New menu item",
-    available: shop ? "In stock" : "Available",
-    soldOut: shop ? "Out of stock" : "Sold out",
-    empty: shop ? "No products in this category yet." : "No items in this category yet.",
-    unitHint: vertical === "market" ? "e.g. derica, half paint, bunch, 1 kg" : vertical === "pharmacy" ? "e.g. 12 tablets, 100 ml" : "e.g. 75 cl x 12, 500 g",
-    kinds: shop ? (["product", "combo"] as const) : KINDS,
-  };
-}
 
 export default function MenuPage({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);

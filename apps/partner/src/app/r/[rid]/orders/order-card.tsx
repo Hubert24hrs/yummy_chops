@@ -1,0 +1,233 @@
+"use client";
+
+import { formatTime, formatWhen, type Order, type PricedLine } from "@gudmeal/api-client";
+import { Badge, Button, Card, Input, Price, StatusBadge, cn } from "@gudmeal/ui";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Bike, CalendarClock, Check, CircleCheck, Clock, Phone, Store, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useApi } from "@/lib/api";
+import { CallOffDialog, MoreTimeDialog, NotTickedDialog } from "./order-dialogs";
+
+const HURRY_SECONDS = 120;
+
+/** `asOf`: when the server sent this order (its seconds count down from then). `ticked`: the lines packed so far. */
+export function OrderCard({ order, rid, asOf, ticked, onTick }: {
+  order: Order; rid: string; asOf: number; ticked: number[]; onTick: (line: number, done: boolean) => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [prep, setPrep] = useState(String(order.prep_minutes ?? 20));
+  const [code, setCode] = useState("");
+  const [asking, setAsking] = useState<"call off" | "more time" | "not ticked" | null>(null);
+  // One step at a time: a second press does nothing, and the buttons stay busy until the list shows the result (also when
+  // the card moved to another column). Without a connection it fails at once, instead of being sent by itself later on.
+  const mutationKey = ["order-step", order.id];
+  const step = useMutation({
+    mutationKey,
+    networkMode: "always",
+    mutationFn: (send: () => Promise<unknown>) => send(),
+    onSuccess: () => {
+      setAsking(null);
+      return qc.invalidateQueries({ queryKey: ["orders", rid] });
+    },
+  });
+  const busy = useIsMutating({ mutationKey }) > 0;
+  const run = (send: () => Promise<unknown>) => { if (!qc.isMutating({ mutationKey })) step.mutate(send); };
+  const ask = (what: typeof asking) => {
+    if (!busy) step.reset(); // the last error was about something else
+    setAsking(what);
+  };
+  const error = step.error ? step.error.message : null;
+
+  const can = order.actions ?? {};
+  const split = order.payment.split_to_business_kobo ?? 0;
+  const minutes = Number(prep);
+  const minutesFit = Number.isInteger(minutes) && minutes >= 1 && minutes <= 180;
+  const allTicked = order.lines.every((_, i) => ticked.includes(i));
+  const ready = () => run(() => api.partner.ready(rid, order.id, ticked));
+  const callOff = (reason: string, soldOut: string[]) => run(async () => {
+    await api.partner.reject(rid, order.id, reason, soldOut);
+    if (soldOut.length) void qc.invalidateQueries({ queryKey: ["menu", rid] }); // they are switched off now
+  });
+  const dialog = { order, busy, error, onClose: () => ask(null) };
+
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-20 flex-1 break-words">
+          <p className="font-display text-lg">#{order.short_code}</p>
+          <p className="text-xs text-muted">{formatTime(order.created_at)} · {order.customer_name ?? "Customer"}</p>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <StatusBadge status={order.status} />
+          <Badge tone={order.fulfillment === "pickup" ? "warning" : "info"}>
+            {order.fulfillment === "pickup" ? <><Store className="size-3" aria-hidden="true" /> Pickup</> : <><Bike className="size-3" aria-hidden="true" /> Delivery</>}
+          </Badge>
+        </div>
+      </div>
+      {order.scheduled_for && (
+        <Badge tone="warning"><CalendarClock className="size-3 shrink-0" aria-hidden="true" /> {`For ${formatWhen(order.scheduled_for)}`}</Badge>
+      )}
+      {can.accept && order.accept_seconds_left != null && <AnswerTime seconds={order.accept_seconds_left} asOf={asOf} />}
+      {order.ready_at ? <p className="flex items-center gap-2 text-sm"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> Marked ready at {formatTime(order.ready_at)}</p>
+        : can.ready && order.ready_by && <ReadyBy by={order.ready_by} late={!!order.late} />}
+      {!!order.allergy_notes?.length && (
+        <div className="flex gap-2 rounded-md border-2 border-danger p-3 text-danger">
+          <TriangleAlert className="size-6 shrink-0" aria-hidden="true" />
+          <p className="min-w-0 break-words"><strong className="block">Allergy: {order.allergy_notes.join(" · ")}</strong> <span className="text-sm">Keep it out of this order.</span></p>
+        </div>
+      )}
+      <ul className="space-y-1 text-sm">
+        {order.lines.map((line, i) => (
+          <li key={i}>
+            {can.ready ? (
+              <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md py-2">
+                <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={ticked.includes(i)} onChange={(e) => onTick(i, e.target.checked)} />
+                <LineText line={line} />
+              </label>
+            ) : (
+              <span className="flex gap-2">
+                {order.checked_lines?.includes(i) && <Check className="size-5 shrink-0 text-success" role="img" aria-label="Checked" />}
+                <LineText line={line} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="space-y-1 text-xs">
+        <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
+        <p className="text-muted">Your earning: <Price kobo={order.restaurant_earning_kobo} className="font-semibold text-text" />
+          {split > 0 ? " · sent to your bank account by Paystack" : " · in your weekly payout"}</p>
+      </div>
+      <RiderInfo order={order} />
+      {order.pickup_code && (
+        <div className="rounded-md border-2 border-secondary p-3 text-center">
+          <p className="text-sm font-semibold">Read this code to the rider</p>
+          <p className="font-display text-3xl tabular-nums tracking-widest">{order.pickup_code}</p>
+        </div>
+      )}
+      {error && !asking && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
+
+      {can.accept && (
+        <label className="flex flex-wrap items-center gap-2 text-sm">Prep time
+          <span className="flex items-center gap-2">
+            <span className="w-20">
+              <Input type="number" inputMode="numeric" min={1} max={180} value={prep} onChange={(e) => setPrep(e.target.value)} aria-invalid={!minutesFit} />
+            </span> min
+          </span>
+          {!minutesFit && <span className="text-danger">(1 to 180)</span>}
+        </label>
+      )}
+      <div className="grid grid-cols-1 gap-2 empty:hidden">
+        {can.accept && (
+          <Button className="min-h-11" onClick={() => run(() => api.partner.accept(rid, order.id, minutes))} loading={busy} disabled={!minutesFit}>Confirm order</Button>
+        )}
+        {can.reject && <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => ask("call off")}>Reject</Button>}
+        {can.preparing && (
+          <Button variant="secondary" className="min-h-11" onClick={() => run(() => api.partner.preparing(rid, order.id))} loading={busy}>Start preparing</Button>
+        )}
+        {can.ready && (
+          <Button variant={can.preparing ? "outline" : "secondary"} className="min-h-11" loading={busy && !can.preparing} disabled={busy}
+            onClick={() => (allTicked ? ready() : ask("not ticked"))}>Mark ready</Button>
+        )}
+        {can.more_time && <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => ask("more time")}>Need more time</Button>}
+        {can.cannot_fulfil && (
+          <Button variant="ghost" className="min-h-11" disabled={busy} onClick={() => ask("call off")}>
+            <span className="whitespace-normal">Can&apos;t fulfil this order</span>
+          </Button>
+        )}
+      </div>
+      {can.handover && (
+        <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); run(() => api.partner.handover(rid, order.id, code)); }}>
+          <label htmlFor={`code-${order.id}`} className="sr-only">Customer pickup code</label>
+          <Input id={`code-${order.id}`} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={4} placeholder="Pickup code" />
+          <Button type="submit" className="min-h-11" loading={busy} disabled={code.length !== 4}>Hand over</Button>
+        </form>
+      )}
+      {asking === "call off" && <CallOffDialog {...dialog} onCallOff={callOff} />}
+      {asking === "more time" && <MoreTimeDialog {...dialog} onAdd={(more, readyBy) => run(() => api.partner.moreTime(rid, order.id, more, readyBy))} />}
+      {asking === "not ticked" && <NotTickedDialog {...dialog} ticked={ticked} onReady={ready} />}
+    </Card>
+  );
+}
+
+function LineText({ line }: { line: PricedLine }) {
+  return (
+    <span className="min-w-0 break-words">
+      <strong>{line.quantity}×</strong> {line.name}
+      {line.selection_labels.length > 0 && <span className="block">{line.selection_labels.join(" · ")}</span>}
+      {line.notes && <span className="block font-semibold text-primary-strong">“{line.notes}”</span>}
+    </span>
+  );
+}
+
+/** The time, again every second. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** How long the shop still has to answer: the server's seconds, counted down here. A computer whose clock is wrong shows
+ * the right time too. */
+function AnswerTime({ seconds, asOf }: { seconds: number; asOf: number }) {
+  const left = Math.max(0, Math.ceil(seconds - Math.max(0, useNow() - asOf) / 1000));
+  const time = left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`;
+  return (
+    <p role="timer" className={cn("flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold",
+      left < HURRY_SECONDS ? "bg-danger text-on-primary" : "bg-accent-soft")}>
+      <Clock className="size-4 shrink-0" aria-hidden="true" />
+      {left > 0 ? `${time} left to answer` : "Time is up. Answer now, before the order is cancelled."}
+    </p>
+  );
+}
+
+/** When the shop said it would be ready. The server decides whether that is late; the minutes come from this computer's
+ * clock, and are left out when it does not agree with the server. */
+function ReadyBy({ by, late }: { by: string; late: boolean }) {
+  const minutes = (Date.parse(by) - useNow()) / 60_000;
+  const count = late && minutes < 0 ? `${Math.ceil(-minutes)} min late` : !late && minutes > 0 ? `${Math.ceil(minutes)} min left` : "";
+  return (
+    <p className={cn("flex items-start gap-2 text-sm", late && "font-semibold text-danger")}>
+      <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span>
+        Ready by {formatTime(by)}{count && ` · ${count}`}{" "}
+        {late && <Badge tone="danger"><TriangleAlert className="size-3" aria-hidden="true" /> Late</Badge>}
+      </span>
+    </p>
+  );
+}
+
+/** The rider coming for the order (name, number, about how many minutes away, or that they are here), or the one who has it. */
+function RiderInfo({ order }: { order: Order }) {
+  const coming = order.status === "rider_assigned";
+  const here = coming && order.arrived_at_shop_at;
+  const rider = order.rider;
+  if (!rider && !order.rider_name) return null;
+  return (
+    <div className="space-y-1 rounded-md border border-border p-2 text-sm">
+      {here && (
+        <p className="flex items-center gap-2 rounded-md bg-accent-soft p-2 font-semibold">
+          <Bike className="size-5 shrink-0" aria-hidden="true" /> Rider is here, since {formatTime(order.arrived_at_shop_at)}
+        </p>
+      )}
+      {rider ? (
+        <>
+          <p className="flex flex-wrap items-center gap-1">
+            <Bike className="size-4 shrink-0" aria-hidden="true" /> {here ? "Rider:" : coming ? "Rider on the way:" : "Picked up by"} <strong className="min-w-0 break-words">{rider.name}</strong>
+            {rider.verified && <Badge tone="success">Verified</Badge>}
+          </p>
+          {rider.phone && (
+            <a href={`tel:${rider.phone}`} className="flex min-h-11 items-center gap-1 font-semibold text-primary-strong">
+              <Phone className="size-4 shrink-0" aria-hidden="true" /> {rider.phone}
+            </a>
+          )}
+          {coming && !here && rider.eta_minutes != null && <p>Arrives in about {rider.eta_minutes} min</p>}
+        </>
+      ) : <p>Rider: <strong>{order.rider_name}</strong></p>}
+    </div>
+  );
+}
