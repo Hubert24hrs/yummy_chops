@@ -28,6 +28,8 @@ class _Api extends GudMealApi {
   }
 
   @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
+  @override
   Future<List<Order>> myOrders() async => const [];
   @override
   Future<OrderSummary> orderSummary() async => const OrderSummary();

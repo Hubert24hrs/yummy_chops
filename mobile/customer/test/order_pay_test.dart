@@ -26,7 +26,11 @@ class _UnpaidOrderApi extends GudMealApi {
         status: paid ? 'paid' : 'pending_payment',
         restaurantName: 'Yummy Chops Waybill',
         payment: OrderPayment(provider: 'local_sandbox', status: paid ? 'paid' : 'pending'),
+        actions: OrderActions(pay: !paid, cancel: !paid),
       );
+
+  @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
 
   @override
   Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async {
@@ -100,6 +104,8 @@ class _ScheduledOrderApi extends _UnpaidOrderApi {
         'scheduled_for': '2099-01-08T12:00:00Z', // never today
         'estimated_delivery_at': '2099-01-08T12:00:00Z',
         'payment': {'provider': 'local_sandbox', 'status': 'paid'},
+        'actions': {'cancel': true},
+        'cancel_note': 'Free until the restaurant accepts.',
       });
 }
 
@@ -124,9 +130,11 @@ void main() {
   testWidgets('a scheduled order says when it is for and can be cancelled while it waits', (tester) async {
     final api = _ScheduledOrderApi();
     await _open(tester, api);
-    expect(find.text('Scheduled for 8 Jan, 1:00 PM'), findsOneWidget);
+    final when = formatLocalWhen(DateTime.utc(2099, 1, 8, 12)); // by the clock of the phone
+    expect(find.text('Scheduled for $when'), findsOneWidget);
     expect(find.textContaining('Ofada Hub gets it in time for that'), findsOneWidget);
-    expect(find.text('Estimated arrival: 8 Jan, 1:00 PM'), findsOneWidget);
+    expect(find.text('Arrives about $when'), findsOneWidget);
+    expect(find.text('Free until the restaurant accepts.'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Cancel order'), 200);
     await tester.tap(find.text('Cancel order'));
     await tester.pumpAndSettle();

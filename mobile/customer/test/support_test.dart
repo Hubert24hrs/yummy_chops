@@ -20,6 +20,16 @@ Future<void> showSupport(WidgetTester tester, SupportContacts contacts) async {
 class _TicketsApi extends GudMealApi {
   _TicketsApi() : super(baseUrl: 'http://fake', token: () async => 't');
 
+  final sent = <String>[];
+  @override
+  Future<void> openSupportTicket({required String category, required String description, String? orderId}) async {
+    sent.add(description);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+
+  @override
+  Future<List<Order>> myOrders() async => const [];
+
   @override
   Future<List<MyTicket>> myTickets() async => [
         MyTicket(
@@ -54,6 +64,31 @@ void main() {
     expect(find.text('Sorry! We have refunded ₦800 to your card.'), findsOneWidget);
     expect(find.text('Resolved'), findsOneWidget);
     expect(find.text('Waiting for our team'), findsOneWidget);
+  });
+
+  testWidgets('a ticket is sent once, also when the button is pressed twice', (tester) async {
+    tester.view.physicalSize = const Size(1080, 4200);
+    tester.view.devicePixelRatio = 2.6;
+    addTearDown(tester.view.reset);
+    final api = _TicketsApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1', name: 'Ada'))),
+        apiProvider.overrideWithValue(api),
+        supportContactsProvider.overrideWith((ref) async => const SupportContacts(email: 'customercare@yummy247.com')),
+      ],
+      child: MaterialApp(theme: buildGudMealTheme(Brightness.light), home: const SupportScreen()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Talk to a person'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1)); // the form slides in
+    await tester.enterText(find.widgetWithText(TextField, 'What happened?'), 'Nobody came');
+    await tester.tap(find.text('Send to support'));
+    await tester.tap(find.text('Send to support'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.sent, ['Nobody came']);
   });
 
   testWidgets('offers the real customer-care email while WhatsApp and phone are still coming soon', (tester) async {

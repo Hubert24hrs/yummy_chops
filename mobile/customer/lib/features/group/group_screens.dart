@@ -9,8 +9,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/payment_picker.dart';
+import '../../widgets.dart';
 import '../cart/contact_phone.dart';
 import '../location/address_picker.dart';
+import '../orders/order_parts.dart' show ArrivalTime, OrderSteps, StaleNote, arrival;
 import '../restaurant/restaurant_screen.dart' show ItemSheet;
 
 // ------------------------------------------------------------------------------------------ start a group
@@ -73,6 +75,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
   }
 
   Future<void> _start() async {
+    if (_busy) return; // pressed twice before the button is drawn as busy
     final area = ref.read(areaProvider);
     final line1 = _line1.text.trim();
     final phone = riderContactPhone(_phone.text);
@@ -191,20 +194,29 @@ class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
   }
 
   Future<void> _join() async {
+    if (_busy) return; // pressed twice before the button is drawn as busy
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       final g = await ref.read(apiProvider).joinGroup(_code.text.trim());
-      ref.invalidate(myGroupsProvider);
-      if (mounted) context.push('/group/${g.id}');
+      if (mounted) unawaited(_open(g.id));
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// The page of one group, and the list again afterwards: the order has moved on meanwhile.
+  Future<void> _open(String id) async {
+    await context.push('/group/$id');
+    if (mounted) ref.invalidate(myGroupsProvider);
+  }
+
+  /// Reads the list again and waits for the answer. The list itself shows what went wrong.
+  Future<void> _reload() => ref.refresh(myGroupsProvider.future).then((_) {}, onError: (_) {});
 
   @override
   Widget build(BuildContext context) {
@@ -224,24 +236,31 @@ class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
         const SizedBox(height: 20),
         Text('Your group orders', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
         groups.when(
+          skipError: true,
           loading: () => const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          error: (e, _) => Text(e is ApiException ? e.message : 'Could not load your group orders'),
-          data: (list) => list.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('No group orders yet. Open any restaurant or beauty shop and tap "Order with friends", then share the code.'),
-                )
-              : Column(children: [
-                  for (final g in list)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.groups_rounded),
-                      title: Text(g.restaurant.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text('${groupStatusLabel(g)} · ${g.members.length} people${g.isHost ? ' · you\'re the host' : ''}'),
-                      trailing: g.myShare == null ? const Icon(Icons.chevron_right_rounded) : Text(formatNaira(g.myShare!.amountKobo)),
-                      onTap: () => context.push('/group/${g.id}'),
-                    ),
-                ]),
+          error: (e, _) => ErrorRetry(error: e, onRetry: _reload),
+          data: (list) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (groups.hasError)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: StaleNote(error: groups.error!, readAt: readAt(list), onRetry: _reload),
+              ),
+            if (list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('No group orders yet. Open any restaurant or beauty shop and tap "Order with friends", then share the code.'),
+              ),
+            for (final g in list)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.groups_rounded),
+                title: Text(g.restaurant.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text('${groupStatusLabel(g)} · ${g.members.length} ${g.members.length == 1 ? 'person' : 'people'}'
+                    '${g.isHost ? ' · you\'re the host' : ''}'),
+                trailing: g.myShare == null ? const Icon(Icons.chevron_right_rounded) : Text(formatNaira(g.myShare!.amountKobo)),
+                onTap: () => _open(g.id),
+              ),
+          ]),
         ),
       ]),
     );
@@ -269,9 +288,15 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   @override
   void initState() {
     super.initState();
-    // Others are adding items and paying at the same time: refresh every few seconds.
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) => ref.invalidate(groupProvider(widget.id)));
+    // Others are adding items and paying at the same time: refresh every few seconds. A slow answer is waited for:
+    // asking again would throw it away.
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!ref.read(groupProvider(widget.id)).isLoading) ref.invalidate(groupProvider(widget.id));
+    });
   }
+
+  /// Reads the group again and waits for the answer. The page itself shows what went wrong.
+  Future<void> _reload() => ref.refresh(groupProvider(widget.id).future).then((_) {}, onError: (_) {});
 
   @override
   void dispose() {
@@ -292,6 +317,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   }
 
   Future<void> _act(Future<void> Function(GudMealApi api) run) async {
+    if (_busy) return; // pressed twice before the buttons are drawn as busy
     setState(() {
       _busy = true;
       _error = null;
@@ -362,29 +388,48 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   Widget build(BuildContext context) {
     final group = ref.watch(groupProvider(widget.id));
     final theme = Theme.of(context);
+    // Somebody who is no longer in the group is told so. Without a connection the page keeps what it knew.
+    final gone = switch (group.error) { ApiException(status: 404) => true, _ => false };
     return Scaffold(
       appBar: AppBar(title: const Text('Group order')),
       body: group.when(
         skipLoadingOnRefresh: true,
+        skipError: !gone,
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(e is ApiException && e.status == 404
-                ? 'This group order isn\'t available. Ask the host for the code and join from Group orders.'
-                : 'Could not load the group order'),
-          ),
-        ),
+        error: (e, _) => gone
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('This group order isn\'t available. Ask the host for the code and join from Group orders.'),
+                ),
+              )
+            : ErrorRetry(error: e, onRetry: _reload),
         data: (g) {
           final me = g.members.where((m) => m.me).firstOrNull;
           final beforeOrder = g.status == 'open' || g.status == 'locked';
+          final order = _orderOf(g);
           return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+            if (group.hasError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: StaleNote(error: group.error!, readAt: readAt(g), onRetry: _reload),
+              ),
             Text(g.restaurant.name, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
             Text('${g.isHost ? 'You\'re the host' : 'Hosted by ${g.hostName}'} · '
                 '${g.fulfillment == 'delivery' ? 'delivery to ${g.deliveryArea ?? 'the host'}' : 'pickup'} · '
                 '${g.splitMode == 'each' ? 'everyone pays their share' : '${g.hostName} pays'}'),
             const SizedBox(height: 8),
-            Chip(key: const ValueKey('group-status'), label: Text(groupStatusLabel(g))),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                liveRegion: true, // a screen reader says the new state by itself
+                child: StatusChip(g.order?.status ?? g.status, key: const ValueKey('group-status'), label: groupStatusLabel(g)),
+              ),
+            ),
+            if (order != null && arrival(order) != null)
+              Padding(padding: const EdgeInsets.only(top: 8), child: ArrivalTime(order, style: theme.textTheme.titleMedium)),
+            if (order != null && order.progress!.step >= 0)
+              Padding(padding: const EdgeInsets.only(top: 12), child: OrderSteps(order: order)),
             if (g.status == 'open')
               Card(
                 child: ListTile(
@@ -403,9 +448,8 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
               ),
             if (g.cancelReason != null) Text(g.cancelReason!, style: TextStyle(color: theme.colorScheme.error)),
             const SizedBox(height: 12),
-            Row(children: [
+            Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
               Text('Everyone\'s items', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-              const Spacer(),
               if (g.status == 'open') FilledButton.tonalIcon(onPressed: _busy ? null : () => _addItems(g), icon: const Icon(Icons.add), label: const Text('Add items')),
             ]),
             for (final m in g.members) ...[
@@ -499,7 +543,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 if (g.canCoverRest)
                   OutlinedButton(onPressed: _busy ? null : () => _pay(rest: true), child: Text('Pay the rest · ${formatNaira(g.remainingKobo)}')),
               ],
-              if (g.splitMode == 'host' && g.isHost && g.order?.status == 'draft')
+              if (g.splitMode == 'host' && g.isHost && groupIsUnpaid(g))
                 FilledButton(onPressed: () => context.push('/orders/${g.order!.id}'), child: Text('Pay ${formatNaira(g.totalKobo)} on the order page')),
               if (g.isHost && g.order != null)
                 TextButton(onPressed: () => context.push('/orders/${g.order!.id}'), child: const Text('Track the order')),
@@ -513,6 +557,23 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   }
 }
 
+/// The order of a group as everybody in it may see it: where it is and when it arrives (only the host can open the
+/// order itself). Null while there is none, and from an older server, which doesn't say where it is.
+Order? _orderOf(GroupOrder g) {
+  final o = g.order;
+  if (o == null || o.progress == null) return null;
+  return Order(
+    id: o.id,
+    shortCode: o.shortCode,
+    status: o.status,
+    restaurantName: g.restaurant.name,
+    vertical: g.vertical,
+    fulfillment: g.fulfillment,
+    progress: o.progress,
+    estimatedDeliveryAt: o.estimatedDeliveryAt,
+  );
+}
+
 /// Everyone's share once the host placed the order, and who has paid.
 class GroupBillCard extends StatelessWidget {
   const GroupBillCard({super.key, required this.group});
@@ -522,28 +583,41 @@ class GroupBillCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = group;
     final each = g.splitMode == 'each';
+    final text = Theme.of(context).textTheme;
+    // An amount goes under its name when there is no room next to it.
+    Widget line(Widget name, Widget amount) => SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [name, amount],
+          ),
+        );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Text(each ? 'Who pays what' : '${g.hostName} is paying', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-        const Spacer(),
+      line(
+        Text(each ? 'Who pays what' : '${g.hostName} is paying', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
         Text(formatNaira(g.totalKobo), style: const TextStyle(fontWeight: FontWeight.w900)),
-      ]),
+      ),
       const Text('Each person pays for their own items; delivery, fees, VAT and discounts are shared in proportion.',
           style: TextStyle(fontSize: 12)),
       for (final s in g.shares)
-        ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(s.me ? 'You' : s.name, style: TextStyle(fontWeight: s.me ? FontWeight.w800 : FontWeight.w500)),
-          subtitle: Text('Items ${formatNaira(s.itemsKobo)}'),
-          trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(formatNaira(s.amountKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
-            if (each) Text(s.status == 'paid' ? (s.paidByHost ? 'Paid by ${g.hostName}' : 'Paid') : 'Not paid yet', style: const TextStyle(fontSize: 12)),
-          ]),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: line(
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(s.me ? 'You' : s.name, style: TextStyle(fontWeight: s.me ? FontWeight.w800 : FontWeight.w500)),
+              Text('Items ${formatNaira(s.itemsKobo)}', style: text.bodySmall),
+            ]),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(formatNaira(s.amountKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
+              if (each) Text(s.status == 'paid' ? (s.paidByHost ? 'Paid by ${g.hostName}' : 'Paid') : 'Not paid yet', style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
         ),
       if (each && g.remainingKobo > 0)
         Text('${formatNaira(g.paidKobo)} paid, ${formatNaira(g.remainingKobo)} to go'
-            '${g.payBy != null ? ' · pay by ${formatLagosTime(g.payBy!)} or the order is cancelled and refunded' : ''}.'),
+            '${g.payBy != null ? ' · pay by ${formatLocalWhen(g.payBy)} or the order is cancelled and refunded' : ''}.'),
     ]);
   }
 }

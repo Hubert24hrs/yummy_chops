@@ -7,6 +7,8 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../widgets.dart';
 import '../cart/cart_controller.dart';
+import 'order_forms.dart' show OrderAgainButton;
+import 'order_parts.dart';
 
 const _active = activeOrderStatuses;
 
@@ -77,24 +79,47 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> with WidgetsBinding
   }
 }
 
-class _InProgress extends ConsumerWidget {
+/// Reads the list again and waits for the answer. The list itself shows what went wrong.
+Future<void> _reload(WidgetRef ref) => ref.refresh(myOrdersProvider.future).then((_) {}, onError: (_) {});
+
+/// The orders of one tab. When they can't be read again they stay, with a note about it.
+class _OrderList extends ConsumerWidget {
+  const _OrderList({required this.active, required this.empty});
+  final bool active;
+  final Widget empty;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final orders = ref.watch(myOrdersProvider);
+    return orders.when(
+      skipError: true,
+      loading: () => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+      error: (e, _) => ErrorRetry(error: e, onRetry: () => _reload(ref)),
+      data: (list) {
+        final shown = list.where((o) => _active.contains(o.status) == active).toList();
+        return Column(children: [
+          if (orders.hasError)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: StaleNote(error: orders.error!, readAt: readAt(list), onRetry: () => _reload(ref)),
+            ),
+          if (shown.isEmpty) empty else for (final o in shown) _OrderRow(key: ValueKey(o.id), order: o),
+        ]);
+      },
+    );
+  }
+}
+
+class _InProgress extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final cart = ref.watch(cartProvider);
     return RefreshIndicator(
-      onRefresh: () => ref.refresh(myOrdersProvider.future).then((_) {}, onError: (_) {}),
+      onRefresh: () => _reload(ref),
       child: ListView(padding: const EdgeInsets.only(top: 8, bottom: 96), children: [
-        orders.when(
-          loading: () => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-          error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.invalidate(myOrdersProvider)),
-          data: (list) {
-            final active = list.where((o) => _active.contains(o.status)).toList();
-            if (active.isEmpty) {
-              return const EmptyState(icon: Icons.shopping_bag_outlined, title: 'Track your orders', body: 'Your ongoing orders will be listed here');
-            }
-            return Column(children: [for (final o in active) _OrderRow(order: o)]);
-          },
+        const _OrderList(
+          active: true,
+          empty: EmptyState(icon: Icons.shopping_bag_outlined, title: 'Track your orders', body: 'Your ongoing orders will be listed here'),
         ),
         const SectionTitle('Continue your order'),
         if (cart.isEmpty)
@@ -117,12 +142,11 @@ class _InProgress extends ConsumerWidget {
 class _History extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final orders = ref.watch(myOrdersProvider);
     final summary = ref.watch(orderSummaryProvider);
     return RefreshIndicator(
-      onRefresh: () async {
+      onRefresh: () {
         ref.invalidate(orderSummaryProvider);
-        await ref.refresh(myOrdersProvider.future).then((_) {}, onError: (_) {});
+        return _reload(ref);
       },
       child: ListView(padding: const EdgeInsets.only(top: 8, bottom: 96), children: [
         summary.when(
@@ -130,16 +154,10 @@ class _History extends ConsumerWidget {
           error: (_, _) => const SizedBox.shrink(),
           data: (s) => s.ordersCount == 0 ? const SizedBox.shrink() : _SpendCard(summary: s),
         ),
-        orders.when(
-          loading: () => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-          error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.invalidate(myOrdersProvider)),
-          data: (list) {
-            final past = list.where((o) => !_active.contains(o.status)).toList();
-            if (past.isEmpty) {
-              return const EmptyState(icon: Icons.receipt_long_outlined, title: 'No past orders yet', body: 'Completed, cancelled and refunded orders appear here');
-            }
-            return Column(children: [for (final o in past) _OrderRow(order: o)]);
-          },
+        const _OrderList(
+          active: false,
+          empty: EmptyState(
+              icon: Icons.receipt_long_outlined, title: 'No past orders yet', body: 'Completed, cancelled and refunded orders appear here'),
         ),
       ]),
     );
@@ -183,40 +201,59 @@ class _SpendCard extends StatelessWidget {
 }
 
 class _OrderRow extends StatelessWidget {
-  const _OrderRow({required this.order});
+  const _OrderRow({super.key, required this.order});
   final Order order;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final o = order;
     final icon = switch (o.vertical) {
       'parcel' => Icons.local_shipping_rounded,
       'waybill' => Icons.alt_route_rounded,
       _ => serviceCopy(o.vertical).icon,
     };
-    final title = o.vertical == 'waybill' && o.waybill != null
-        ? 'Waybill to ${o.waybill!.recipient.name}'
-        : o.vertical == 'parcel' && o.parcel != null
-            ? 'Package to ${o.parcel!.dropoff.name}'
-            : o.restaurantName;
+    final calledOff = o.cancellation?.text ?? '';
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: ListTile(
-        onTap: () => context.push('/orders/${o.id}'),
-        leading: CircleAvatar(backgroundColor: Theme.of(context).colorScheme.primaryContainer, child: Icon(icon, color: brandRed)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        // Parcels show their progress in the chip; avoid saying it twice.
-        subtitle: Text([
-          '#${o.shortCode}',
-          if (o.vertical != 'parcel') o.progress?.label ?? statusLabel(o.status),
-          if (o.createdAt != null) formatLagosTime(o.createdAt),
-        ].join(' · ')),
-        trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(formatNaira(o.breakdown?.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          StatusChip(o.status, label: ['parcel', 'waybill'].contains(o.vertical) ? o.progress?.label : null),
-        ]),
-      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        MergeSemantics(
+          child: InkWell(
+            onTap: () => context.push('/orders/${o.id}'),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                CircleAvatar(backgroundColor: theme.colorScheme.primaryContainer, child: Icon(icon, color: brandRed)),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(
+                      width: double.infinity,
+                      // The price goes under the name when there is no room next to it.
+                      child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [
+                        Text(orderTitle(o), style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(formatNaira(o.breakdown?.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
+                      ]),
+                    ),
+                    const SizedBox(height: 6),
+                    StatusChip(o.status, label: o.progress?.label),
+                    const SizedBox(height: 6),
+                    ArrivalTime(o),
+                    if (calledOff.isNotEmpty) Text(calledOff),
+                    Text(
+                      ['#${o.shortCode}', if (o.createdAt != null) formatLocalWhen(o.createdAt)].join(' · '),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        if (o.actions?.reorder ?? false)
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: OrderAgainButton(orderId: o.id)),
+      ]),
     );
   }
 }

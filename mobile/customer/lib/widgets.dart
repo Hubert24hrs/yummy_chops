@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
@@ -122,7 +124,7 @@ class RestaurantTile extends StatelessWidget {
 class ErrorRetry extends StatelessWidget {
   const ErrorRetry({super.key, required this.error, required this.onRetry});
   final Object error;
-  final VoidCallback onRetry;
+  final FutureOr<void> Function() onRetry;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -133,8 +135,35 @@ class ErrorRetry extends StatelessWidget {
             const SizedBox(height: 12),
             Text('$error', textAlign: TextAlign.center),
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+            TryAgainButton(onRetry),
           ]),
         ),
       );
+}
+
+/// "Try again", greyed out until [onRetry] is done: a press shows that something happens, also when it fails again.
+class TryAgainButton extends StatefulWidget {
+  const TryAgainButton(this.onRetry, {super.key});
+  final FutureOr<void> Function() onRetry;
+
+  @override
+  State<TryAgainButton> createState() => _TryAgainButtonState();
+}
+
+class _TryAgainButtonState extends State<TryAgainButton> {
+  bool _busy = false;
+
+  Future<void> _retry() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onRetry();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      OutlinedButton(onPressed: _busy ? null : _retry, child: Text(_busy ? 'Trying…' : 'Try again'));
 }

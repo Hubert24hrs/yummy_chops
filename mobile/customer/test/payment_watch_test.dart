@@ -34,7 +34,11 @@ class _PayingApi extends GudMealApi {
         status: paid ? 'paid' : 'pending_payment',
         restaurantName: 'Suya Lane',
         payment: OrderPayment(provider: 'paystack', status: paid ? 'paid' : 'pending'),
+        actions: OrderActions(pay: !paid),
       );
+
+  @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
 
   @override
   Future<List<Order>> myOrders() async {

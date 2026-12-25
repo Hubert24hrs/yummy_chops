@@ -138,11 +138,13 @@ final cartProvider = NotifierProvider<CartController, CartState>(CartController.
 const allergiesMaxLength = 180;
 
 /// The allergy note rides on each shop's first line, so every shop sees it with the order. It comes before the
-/// customer's own note about that line: what is cut to fit must never be the allergy.
+/// customer's own note about that line: what is cut to fit must never be the allergy. A line that already starts with
+/// it (from "Order again") stays as it is.
 List<CartLine> withAllergies(List<CartLine> lines, String? allergies) {
   final note = (allergies ?? '').trim();
   if (note.isEmpty || lines.isEmpty) return lines;
   final own = lines.first.notes;
+  if (own == 'Allergies: $note' || (own?.startsWith('Allergies: $note · ') ?? false)) return lines;
   final text = ['Allergies: $note', if (own != null && own.isNotEmpty) own].join(' · ');
   return [lines.first.copyWith(notes: text.length > 200 ? text.substring(0, 200) : text), ...lines.skip(1)];
 }

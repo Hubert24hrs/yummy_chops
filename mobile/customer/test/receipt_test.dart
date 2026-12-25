@@ -67,7 +67,11 @@ class _Api extends GudMealApi {
         status: paid ? 'submitted_to_restaurant' : 'pending_payment',
         restaurantName: 'Jollof Junction',
         payment: OrderPayment(provider: 'paystack', status: paid ? 'paid' : 'unpaid'),
+        actions: OrderActions(pay: !paid),
       );
+
+  @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
 
   @override
   Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async => CheckoutResult(

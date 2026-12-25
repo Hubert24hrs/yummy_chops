@@ -23,7 +23,7 @@ class MapsApi extends GudMealApi {
   final quoted = <DeliveryAddress?>[];
   var trackingCalls = 0;
   bool serviceable = true;
-  late LiveTracking live;
+  LiveTracking? live; // null: the connection is gone
 
   @override
   Future<List<PlaceSuggestion>> placeSuggestions(String query, {required String session, GeoPoint? near, String? city}) async {
@@ -83,7 +83,7 @@ class MapsApi extends GudMealApi {
   @override
   Future<LiveTracking> liveTracking(String orderId) async {
     trackingCalls++;
-    return live;
+    return live ?? (throw ApiException(0, 'network_error', "We couldn't reach Yummy Chops."));
   }
 
   @override
@@ -120,6 +120,20 @@ ProviderContainer _container(MapsApi api, {CustomerLocation? location}) {
 
 Widget _app(ProviderContainer c, Widget home) =>
     UncontrolledProviderScope(container: c, child: MaterialApp(theme: buildGudMealTheme(Brightness.light), home: home));
+
+/// The map of an order that Musa has.
+Widget _map(ProviderContainer c, String status, {DateTime? atShop, DateTime? atDoor}) => _app(
+      c,
+      Scaffold(
+        body: LiveDeliveryMap(
+          order: Order(
+            id: 'o1', shortCode: 'MAP123', status: status, restaurantName: 'Suya Lane',
+            rider: const OrderRider(name: 'Musa', phone: '+2348000000200', vehicle: 'motorcycle'),
+            arrivedAtShopAt: atShop, arrivedAtDoorAt: atDoor,
+          ),
+        ),
+      ),
+    );
 
 void main() {
   testWidgets('checkout pins the exact address from search and quotes with that pin', (tester) async {
@@ -214,6 +228,7 @@ void main() {
       ..live = const LiveTracking(
         orderId: 'o1',
         status: 'in_transit',
+        phase: 'to_you',
         riderName: 'Musa',
         riderLocation: GeoPoint(lat: 6.4400, lng: 3.4500),
         etaMinutes: 9,
@@ -223,35 +238,98 @@ void main() {
         dropoffLocation: admiralty,
       );
     final c = _container(api);
-    await tester.pumpWidget(_app(c, const Scaffold(body: LiveDeliveryMap(orderId: 'o1', kitchenName: 'Suya Lane'))));
+    await tester.pumpWidget(_map(c, 'in_transit'));
     await tester.pump();
-    expect(find.text('Musa is on the way to you · about 9 min'), findsOneWidget);
-    expect(find.text('Arrival time from live traffic.'), findsOneWidget);
+    expect(find.text('Musa is on the way to you'), findsOneWidget);
+    expect(find.text('Arrives in about 9 min (live traffic)'), findsOneWidget);
+    expect(find.text('Motorcycle · +2348000000200'), findsOneWidget);
     expect(find.byType(SchematicMap), findsOneWidget);
 
+    LiveTracking toShop(String? phase) => LiveTracking(
+          orderId: 'o1',
+          status: 'rider_assigned',
+          phase: phase,
+          riderName: 'Musa',
+          riderLocation: const GeoPoint(lat: 6.4300, lng: 3.4200),
+          etaMinutes: 31,
+          etaSource: 'estimate',
+          pickupLocation: const GeoPoint(lat: 6.4310, lng: 3.4210),
+          dropoffLocation: admiralty,
+        );
+    api.live = toShop('to_shop');
+    await tester.pumpWidget(_map(c, 'rider_assigned')); // asked at once, not only after 10 seconds
+    await tester.pump();
+    expect(find.text('Musa is on the way to Suya Lane'), findsOneWidget);
+    expect(find.text('Arrives in about 31 min (estimate)'), findsOneWidget, reason: 'the server counts to the door also then');
+
+    api.live = toShop('at_shop');
+    await tester.pumpWidget(_map(c, 'rider_assigned', atShop: DateTime.utc(2026, 12, 25, 12)));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(find.text('Musa is at Suya Lane'), findsOneWidget);
+    expect(find.text('Arrives in about 31 min (estimate)'), findsOneWidget);
+
+    api.live = toShop(null);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(find.textContaining('Arrives in'), findsNothing, reason: 'an older server counts to the shop first');
+
+    api.live = const LiveTracking(orderId: 'o1', status: 'in_transit', phase: 'to_you');
+    await tester.pumpWidget(_map(c, 'in_transit'));
+    await tester.pump();
+    expect(find.text("Waiting for the rider's location…"), findsOneWidget);
+
+    await tester.pumpWidget(_map(c, 'in_transit', atDoor: DateTime.utc(2026, 12, 25, 13)));
+    await tester.pump();
+    expect(find.text('Musa is outside'), findsOneWidget);
+    expect(find.text("Waiting for the rider's location…"), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    final calls = api.trackingCalls;
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.trackingCalls, calls, reason: 'the page takes the map away once it is delivered: nothing is asked any more');
+  });
+
+  testWidgets('without a connection the rider and their number stay, and the map comes back by itself', (tester) async {
+    final api = MapsApi();
+    final opened = <Uri>[];
+    var works = true;
+    final c = ProviderContainer(overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1'))),
+      apiProvider.overrideWithValue(api),
+      urlOpenerProvider.overrideWithValue((uri) async {
+        opened.add(uri);
+        return works;
+      }),
+    ]);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_map(c, 'in_transit'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'it would turn for ever');
+    expect(find.byType(GmMap), findsNothing);
+    expect(find.text('Musa is on the way to you'), findsOneWidget);
+    await tester.tap(find.text('Call Musa'));
+    await tester.pump();
+    expect(opened, [Uri.parse('tel:+2348000000200')]);
+
     api.live = const LiveTracking(
-      orderId: 'o1',
-      status: 'rider_assigned',
-      riderName: 'Musa',
-      riderLocation: GeoPoint(lat: 6.4300, lng: 3.4200),
-      etaMinutes: 31,
-      etaSource: 'estimate',
-      pickupLocation: GeoPoint(lat: 6.4310, lng: 3.4210),
-      dropoffLocation: admiralty,
+      orderId: 'o1', status: 'in_transit', phase: 'to_you', riderLocation: yaba, etaMinutes: 9, etaSource: 'google', dropoffLocation: admiralty,
     );
     await tester.pump(const Duration(seconds: 10));
     await tester.pump();
-    expect(find.text('Musa is heading to Suya Lane · about 31 min'), findsOneWidget);
-    expect(find.text('Arrival time is an estimate.'), findsOneWidget);
+    expect(find.byType(GmMap), findsOneWidget);
+    expect(find.text('Arrives in about 9 min (live traffic)'), findsOneWidget);
 
-    // Delivered: the API stops sharing the rider and the map stops polling.
-    api.live = const LiveTracking(orderId: 'o1', status: 'delivered');
+    api.live = null;
     await tester.pump(const Duration(seconds: 10));
     await tester.pump();
-    final calls = api.trackingCalls;
-    expect(find.text("Waiting for the rider's location…"), findsOneWidget);
-    await tester.pump(const Duration(seconds: 30));
-    expect(api.trackingCalls, calls);
+    expect(find.byType(GmMap), findsOneWidget, reason: 'the last map stays');
+    expect(find.textContaining('Arrives in'), findsNothing, reason: 'the minutes would be wrong soon');
+
+    works = false; // a tablet that can't call
+    await tester.tap(find.text('Call Musa'));
+    await tester.pump();
+    expect(find.text('Could not open that on this phone'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

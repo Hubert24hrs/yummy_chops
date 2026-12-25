@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Overridden in main() (Firebase) and in tests (fakes).
 final configProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
@@ -231,18 +232,42 @@ const activeOrderStatuses = {
 const ordersRefreshInterval = Duration(seconds: 10);
 
 /// The customer's orders. Read again whenever the Orders tab shows, when the app comes back to the front, right
-/// after a checkout, every [ordersRefreshInterval] while one is in progress, and on pull-to-refresh.
-final myOrdersProvider = FutureProvider<List<Order>>((ref) async {
-  final orders = await ref.watch(apiProvider).myOrders();
-  // Read again while this read was waiting (the tab showing, a checkout, pull-to-refresh): the newer read keeps the
-  // list up to date, and a timer started here would fire on a provider that is gone.
-  if (ref.mounted && orders.any((o) => activeOrderStatuses.contains(o.status))) {
-    final timer = Timer(ordersRefreshInterval, ref.invalidateSelf);
-    ref.onDispose(timer.cancel);
+/// after a checkout, every [ordersRefreshInterval] while one is in progress or the last read failed (so the list comes
+/// back by itself with the connection), and on pull-to-refresh.
+final myOrdersProvider = FutureProvider<List<Order>>(retry: _failAtOnce, (ref) async {
+  var again = true;
+  try {
+    final orders = _justRead(await ref.watch(apiProvider).myOrders());
+    again = orders.any((o) => activeOrderStatuses.contains(o.status));
+    return orders;
+  } finally {
+    // Read again while this read was waiting (the tab showing, a checkout, pull-to-refresh): the newer read keeps the
+    // list up to date, and a timer started here would fire on a provider that is gone.
+    if (ref.mounted && again) {
+      final timer = Timer(ordersRefreshInterval, ref.invalidateSelf);
+      ref.onDispose(timer.cancel);
+    }
   }
-  return orders;
 });
-final orderProvider = FutureProvider.family<Order, String>((ref, id) => ref.watch(apiProvider).order(id));
+final orderProvider = FutureProvider.family<Order, String>(
+  retry: _failAtOnce,
+  (ref, id) async => _justRead(await ref.watch(apiProvider).order(id)),
+);
+
+/// Riverpod would read again by itself ten times and say "loading" until then. The pages of the orders look again
+/// anyway: they say at once what is wrong, and keep what they knew.
+Duration? _failAtOnce(int tries, Object error) => null;
+
+/// When the server gave this answer ([myOrdersProvider], [orderProvider], [myGroupsProvider], [groupProvider]), by the
+/// phone's clock: a page that can't be read again keeps showing it, and says from when it is.
+DateTime? readAt(Object answer) => _readAt[answer];
+final _readAt = Expando<DateTime>();
+
+T _justRead<T extends Object>(T answer) {
+  _readAt[answer] = DateTime.now();
+  return answer;
+}
+
 final addressesProvider = FutureProvider<List<DeliveryAddress>>((ref) => ref.watch(apiProvider).addresses());
 final orderSummaryProvider = FutureProvider<OrderSummary>((ref) => ref.watch(apiProvider).orderSummary());
 
@@ -263,9 +288,20 @@ final feesTextProvider = FutureProvider<String?>((ref) => ref.watch(apiProvider)
 final plusProvider = FutureProvider<PlusOverview>((ref) => ref.watch(apiProvider).plus());
 final rewardsProvider = FutureProvider<RewardsOverview>((ref) => ref.watch(apiProvider).rewards());
 final myVouchersProvider = FutureProvider<List<RewardVoucher>>((ref) => ref.watch(apiProvider).myVouchers());
-final myGroupsProvider = FutureProvider<List<GroupOrder>>((ref) => ref.watch(apiProvider).myGroups());
-final groupProvider = FutureProvider.family<GroupOrder, String>((ref, id) => ref.watch(apiProvider).group(id));
+/// The customer's group orders, read again each time their page is opened: they move on without this phone.
+final myGroupsProvider = FutureProvider.autoDispose<List<GroupOrder>>(
+  retry: _failAtOnce,
+  (ref) async => _justRead(await ref.watch(apiProvider).myGroups()),
+);
+final groupProvider = FutureProvider.family<GroupOrder, String>(
+  retry: _failAtOnce,
+  (ref, id) async => _justRead(await ref.watch(apiProvider).group(id)),
+);
 final whatsAppStatusProvider = FutureProvider<WhatsAppStatus>((ref) => ref.watch(apiProvider).whatsAppStatus());
+
+/// Opens a link outside the app (the dialer, Google Maps). Replaced in tests.
+typedef UrlOpener = Future<bool> Function(Uri uri);
+final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
 
 /// Favourite stores (hearts). Kept on the device for now.
 class FavouritesController extends Notifier<Set<String>> {

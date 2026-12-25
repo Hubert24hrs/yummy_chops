@@ -105,7 +105,14 @@ class _Api extends GudMealApi {
         progress: orderStatus == 'in_transit' ? const OrderProgress(step: 4, label: 'On the way') : null,
         breakdown: const PriceBreakdown(subtotalKobo: 900000, deliveryFeeKobo: 100000, serviceFeeKobo: 46154, vatKobo: 0, totalKobo: 1046154),
         payment: OrderPayment(provider: 'paystack', status: orderStatus == 'in_transit' ? 'paid' : 'pending'),
+        actions: OrderActions(
+          pay: orderStatus == 'pending_payment' && (groupId == null || split == 'host'),
+          review: orderStatus == 'completed' && !reviewed,
+          reportProblem: orderStatus != 'pending_payment',
+        ),
       );
+  @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
   final tickets = <({String category, String description, String? orderId})>[];
   List<MyTicket> answered = const [];
   @override
@@ -298,6 +305,10 @@ void main() {
     expect(long, startsWith('Allergies: peanuts, shellfish · less pepper'));
     expect(long.length, 200);
     expect(withAllergies(const [plain], ' '), const [plain]);
+    // "Order again" brings the note of the first time along: once is enough.
+    for (final again in ['Allergies: peanuts', 'Allergies: peanuts · less pepper']) {
+      expect(withAllergies([plain.copyWith(notes: again)], 'peanuts').single.notes, again);
+    }
   });
 
   testWidgets('an optional extra can be taken off again', (tester) async {

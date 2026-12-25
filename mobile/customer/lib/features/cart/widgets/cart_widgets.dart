@@ -251,25 +251,40 @@ class PillToggle<T> extends StatelessWidget {
   }
 }
 
-/// A soft coloured box with an icon (Plus offer, savings).
+/// A soft coloured box with an icon (Plus offer, savings, a note about an order).
 class SoftBanner extends StatelessWidget {
-  const SoftBanner({super.key, required this.icon, required this.child, this.color});
+  const SoftBanner({super.key, required this.icon, required this.child, this.color, this.actions = const []});
   final IconData icon;
   final Widget child;
   final Color? color;
+
+  /// Buttons under it, as wide as the box.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tint = color ?? scheme.primary;
+    final text = Row(children: [
+      Icon(icon, color: tint, size: 28),
+      const SizedBox(width: 12),
+      Expanded(child: child),
+    ]);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: tint.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(GmRadius.md)),
-      child: Row(children: [
-        Icon(icon, color: tint, size: 28),
-        const SizedBox(width: 12),
-        Expanded(child: child),
-      ]),
+      child: actions.isEmpty
+          ? text
+          : OutlinedButtonTheme(
+              // On the colour of the page: on the tint their letters are too hard to read.
+              data: OutlinedButtonThemeData(
+                style: (OutlinedButtonTheme.of(context).style ?? const ButtonStyle()).copyWith(backgroundColor: WidgetStatePropertyAll(scheme.surface)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                text,
+                for (final button in actions) Padding(padding: const EdgeInsets.only(top: 10), child: button),
+              ]),
+            ),
     );
   }
 }

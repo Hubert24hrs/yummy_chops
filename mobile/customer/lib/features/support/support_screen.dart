@@ -284,6 +284,7 @@ class _TicketFormState extends ConsumerState<_TicketForm> {
   }
 
   Future<void> _send() async {
+    if (_busy) return; // pressed twice before the button is drawn as busy
     if (_text.text.trim().length < 5) {
       setState(() => _error = 'Tell us a little more (at least 5 characters)');
       return;

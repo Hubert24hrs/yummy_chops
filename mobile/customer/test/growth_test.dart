@@ -47,6 +47,11 @@ GroupOrder _group({String myStatus = 'unpaid'}) => GroupOrder(
       canPay: myStatus == 'unpaid',
     );
 
+/// Everybody has paid, and the order is this far.
+GroupOrder _further(String status, int step, String label) => _group(myStatus: 'paid').copyWith(
+      order: GroupOrderRef(id: 'o1', shortCode: 'GM12AB', status: status, progress: OrderProgress(step: step, totalSteps: 5, label: label)),
+    );
+
 /// Fake API for the growth screens; never touches the network.
 class GrowthApi extends GudMealApi {
   GrowthApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
@@ -59,7 +64,20 @@ class GrowthApi extends GudMealApi {
   /// Shares asked for: true for "Pay the rest".
   final shares = <bool>[];
   final created = <(String, String, String?)>[];
+  final joined = <String>[];
   GroupOrder groupState = _group();
+
+  /// How often the list of group orders was asked for.
+  int listed = 0;
+
+  /// What the server says to everything about group orders, when it can't be done.
+  ApiException? refusal;
+
+  /// A second press comes before the answer.
+  Future<T> _answer<T>(T Function() value) async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    return refusal == null ? value() : throw refusal!;
+  }
   bool waLinked = false;
   final verified = <String>[];
 
@@ -135,6 +153,7 @@ class GrowthApi extends GudMealApi {
   @override
   Future<({StartedPayment payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {bool coverRest = false}) async {
     shares.add(coverRest);
+    await Future<void>.delayed(const Duration(milliseconds: 50)); // a second press comes before the answer
     return (
       payment: const StartedPayment(reference: 'YC-G1', provider: 'paystack', authorizationUrl: 'https://pay.example.com/share', amountKobo: 369231),
       group: groupState,
@@ -144,7 +163,19 @@ class GrowthApi extends GudMealApi {
   @override
   Future<GroupOrder> createGroup({required String restaurantId, required String fulfillment, DeliveryAddress? address, String splitMode = 'each'}) async {
     created.add((fulfillment, splitMode, address?.line1));
-    return groupState;
+    return _answer(() => groupState);
+  }
+
+  @override
+  Future<GroupOrder> joinGroup(String code) {
+    joined.add(code);
+    return _answer(() => groupState);
+  }
+
+  @override
+  Future<List<GroupOrder>> myGroups() {
+    listed++;
+    return _answer(() => [groupState]);
   }
 }
 
@@ -273,7 +304,19 @@ void main() {
     expect(find.byKey(const ValueKey('pay-share')), findsNothing);
   });
 
-  testWidgets('Order with friends: starting a group order opens it', (tester) async {
+  testWidgets('Group order: "Pay my share" pressed twice opens one payment', (tester) async {
+    final opened = _openedPages(tester);
+    final api = GrowthApi();
+    await pump(tester, const GroupScreen(id: 'g1'), api);
+    await tester.ensureVisible(find.byKey(const ValueKey('pay-share')));
+    await tester.tap(find.byKey(const ValueKey('pay-share')));
+    await tester.tap(find.byKey(const ValueKey('pay-share')));
+    await tester.pumpAndSettle();
+    expect(api.shares, [false]);
+    expect(opened, ['https://pay.example.com/share']);
+  });
+
+  testWidgets('Order with friends: starting a group order opens it, and two quick presses start one', (tester) async {
     final api = GrowthApi();
     await pump(tester, Scaffold(body: Builder(builder: (context) {
       return Center(
@@ -292,9 +335,82 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0803 123 4567');
     await tester.tap(find.text('I pay for all'));
     await tester.tap(find.byKey(const ValueKey('start-group')));
+    await tester.tap(find.byKey(const ValueKey('start-group')));
     await tester.pumpAndSettle();
     expect(api.created, [('delivery', 'host', '5 Bisola Durosinmi-Etti Drive')]);
     expect(find.text('GROUP g1'), findsOneWidget);
+  });
+
+  testWidgets('Group orders: "Join" pressed twice opens one page, and the list is up to date afterwards', (tester) async {
+    final api = GrowthApi();
+    await pump(tester, const GroupHubScreen(initialCode: 'AB3K7P'), api);
+    expect(find.text('Waiting for everyone to pay · 2 people'), findsOneWidget);
+    await tester.tap(find.text('Join'));
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(api.joined, ['AB3K7P']);
+
+    api.groupState = _further('preparing', 2, 'Preparing your food');
+    GoRouter.of(tester.element(find.text('GROUP g1'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Preparing your food · 2 people'), findsOneWidget);
+    await tester.tap(find.text('Jollof Junction'));
+    await tester.pumpAndSettle();
+    api.groupState = _further('completed', 5, 'Completed');
+    GoRouter.of(tester.element(find.text('GROUP g1'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Completed · 2 people'), findsOneWidget);
+  });
+
+  testWidgets('Group orders: nobody has joined yet', (tester) async {
+    final g = _group();
+    final api = GrowthApi()..groupState = g.copyWith(status: 'open', order: null, members: g.members.take(1).toList());
+    await pump(tester, const GroupHubScreen(), api);
+    expect(find.textContaining('Collecting orders · 1 person'), findsOneWidget);
+  });
+
+  testWidgets('Group orders: a code that is refused, and leaving the page before the answer', (tester) async {
+    final api = GrowthApi();
+    await pump(tester, const GroupHubScreen(initialCode: 'WRONG1'), api);
+    api.refusal = ApiException(404, 'not_found', 'No open group order has this code');
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(find.text('No open group order has this code'), findsOneWidget);
+    for (final answer in [api.refusal, null]) {
+      api.refusal = answer;
+      await tester.tap(find.text('Join'));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      await pump(tester, const GroupHubScreen(initialCode: 'WRONG1'), api);
+    }
+  });
+
+  testWidgets('Group orders: a list that does not load says why and has "Try again"', (tester) async {
+    final api = GrowthApi()..refusal = ApiException(0, 'network_error', 'No connection.');
+    await pump(tester, const GroupHubScreen(), api);
+    expect(find.text('No connection.'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(find.text('Trying…'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('No connection.'), findsOneWidget);
+    expect(api.listed, 2);
+    api.refusal = null;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('No connection.'), findsNothing);
+    expect(find.text('Jollof Junction'), findsOneWidget);
+
+    // Lost again later: what it knew stays, with a note.
+    api.refusal = ApiException(0, 'network_error', 'No connection.');
+    await tester.tap(find.text('Jollof Junction'));
+    await tester.pumpAndSettle();
+    GoRouter.of(tester.element(find.text('GROUP g1'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Jollof Junction'), findsOneWidget);
+    expect(find.textContaining('No connection.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
   });
 
   testWidgets('Connect WhatsApp: a code to send, then connected, then disconnect', (tester) async {
