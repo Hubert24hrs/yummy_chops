@@ -64,6 +64,6 @@ Details: [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
 ## Key documents
 
 [Architecture](docs/architecture/overview.md) · [ADRs](docs/adr/README.md) · [Status report](docs/PROGRESS.md) ·
-[Deployment](docs/DEPLOYMENT.md) · [Cost estimate](docs/COST_ESTIMATE.md) · [Production readiness](docs/PRODUCTION_READINESS.md)
+[Deployment](docs/DEPLOYMENT.md) · [Settings](docs/ENVIRONMENT.md) · [Cost estimate](docs/COST_ESTIMATE.md) · [Production readiness](docs/PRODUCTION_READINESS.md)
 
 Money is always integer **kobo**; the server prices everything; the AI never touches payment amounts.

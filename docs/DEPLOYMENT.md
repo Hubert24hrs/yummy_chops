@@ -60,6 +60,8 @@ cd firebase && firebase deploy --only firestore,storage --project yummy-chops-de
 
 ## 3. CI/CD
 
+Every setting of the API, Yummy, the websites and the apps, with its default and where it comes from: [ENVIRONMENT.md](ENVIRONMENT.md).
+
 - `.github/workflows/ci.yml` runs on every push/PR: API on SQLite and PostgreSQL, Alembic, agents, Firebase
   emulator rules tests, web builds, Flutter analyze/tests, and Docker image builds. The API image and the three
   website images are smoke-tested.

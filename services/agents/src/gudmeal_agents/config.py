@@ -77,7 +77,6 @@ class Settings(BaseSettings):
     # Guardrails & limits
     max_message_chars: int = 2000
     max_graph_steps: int = 12
-    tool_timeout_seconds: float = 20.0
     chat_rate_per_minute: int = 12
     history_messages: int = 30
     max_tool_output_chars: int = 16_000  # longest tool result handed back to the model (about 4,000 tokens)

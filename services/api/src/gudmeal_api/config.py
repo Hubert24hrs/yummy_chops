@@ -35,7 +35,6 @@ class Settings(BaseSettings):
 
     # --- service ---------------------------------------------------------------------------
     environment: Environment = "local"
-    service_name: str = "gudmeal-api"
     log_level: str = "INFO"
     public_base_url: str = "http://localhost:8000"
     cors_origins: list[str] = Field(
