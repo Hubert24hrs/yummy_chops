@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -56,6 +56,12 @@ class BlockInput(BaseModel):
 
 class StaffRolesInput(BaseModel):
     roles: list[Role] = Field(max_length=len(STAFF_ROLES))
+
+
+def _may(person: Mapping[str, Any], permission: Permission) -> bool:
+    return not person["disabled"] and Principal(uid=person["uid"], roles=frozenset(person["roles"])).can(
+        permission
+    )
 
 
 class People:
@@ -231,9 +237,12 @@ class People:
         return [
             {"uid": p["uid"], "name": p["name"] or p["email"]}
             for p in await self._team()
-            if not p["disabled"]
-            and Principal(uid=p["uid"], roles=frozenset(p["roles"])).can(Permission.SUPPORT_MANAGE)
+            if _may(p, Permission.SUPPORT_MANAGE)
         ]
+
+    async def others_who_may(self, uid: str, permission: Permission) -> bool:
+        """Whether somebody else on our team can do this. Who cannot sign in any more does not count."""
+        return any(p["uid"] != uid and _may(p, permission) for p in await self._team())
 
     async def _team(self) -> list[dict[str, Any]]:
         """As the sign-in service has it now."""

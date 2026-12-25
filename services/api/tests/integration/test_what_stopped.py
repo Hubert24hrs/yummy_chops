@@ -95,7 +95,7 @@ async def test_a_step_that_fails_is_on_the_log_and_the_others_are_done(
     fails_once(monkeypatch, container.orders, "repair_lost_events")
     done = await flow.sweep()
     assert done["steps_failed"] == 1 and done["changes_finished"] == 1
-    assert "sweep step failed" in caplog.text
+    assert "job step failed" in caplog.text
     assert (await flow.get(question))["changes"][0]["state"] == "removed"
     assert (await flow.sweep())["steps_failed"] == 0
 

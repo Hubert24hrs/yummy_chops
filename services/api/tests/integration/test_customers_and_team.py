@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 
 import pytest
+from test_money_fixes import refunds
+from test_refund_journeys import ask, decide
 
 from conftest import PRINCIPALS, auth, idem
 
@@ -228,3 +230,56 @@ async def test_who_opened_a_customers_page_is_in_the_servers_log(flow, client, c
         await client.get(f"/v1/admin/customers/{uid}", headers=auth("support"))
     [line] = [r for r in caplog.records if r.message == "customer page opened"]
     assert line.extra_fields == {"staff_uid": PRINCIPALS["support"].uid, "customer_uid": uid}
+
+
+async def test_who_asked_for_a_refund_does_not_agree_to_it(flow, client, container, accounts, monkeypatch):
+    """Two people look at money that goes out, as long as there are two who may (ADR-0041)."""
+
+    async def give(uid: str, *roles: str) -> None:
+        r = await client.put(f"/v1/admin/team/{uid}", json={"roles": list(roles)}, headers=auth("admin"))
+        assert r.status_code == 200, r.text
+
+    async def asked(kobo: int) -> str:
+        assert (await ask(client, order_id, who="admin", refund_amount_kobo=kobo)).status_code == 200
+        return next(r.id for r in await refunds(container, order_id) if r.status == "requested")
+
+    async def states() -> list[str]:
+        return sorted(r.status for r in await refunds(container, order_id))
+
+    order_id = (await flow.paid_order())["id"]
+    await flow.deliver(order_id)
+    await give("boss", "finance_manager")
+    first = await asked(50_000)
+    r = await decide(client, first, who="admin")
+    assert r.status_code == 403 and r.json()["error"]["code"] == "own_request"
+    assert await states() == ["requested"]
+    assert (await decide(client, first, False, who="admin")).status_code == 200  # to take it back is no risk
+
+    second = await asked(60_000)
+    with monkeypatch.context() as m:
+
+        async def down(_):
+            raise RuntimeError("the sign-in service does not answer")
+
+        m.setattr(accounts, "person", down)
+        assert (await decide(client, second, who="admin")).status_code == 503  # not taken for "nobody else"
+    assert await states() == ["rejected", "requested"]
+
+    # Whoever cannot sign in any more, or looks after other things, is no second person.
+    accounts.users["boss"]["disabled"] = True
+    await give("new", "support_agent")
+    assert (await decide(client, second, who="admin")).json()["status"] == "succeeded"
+    log = (await client.get("/v1/admin/audit?limit=20", headers=auth("ops"))).json()
+    [agreed] = [e for e in log if e["action"] == "refund.approved"]
+    assert agreed["details"]["own_request"] is True and agreed["resource_id"] == second
+
+
+async def test_somebody_else_agrees_to_a_refund(flow, client, container):
+    order_id = (await flow.paid_order())["id"]
+    await flow.deliver(order_id)
+    assert (await ask(client, order_id, who="admin", refund_amount_kobo=50_000)).status_code == 200
+    [row] = await refunds(container, order_id)
+    assert (await decide(client, row.id, who="finance")).json()["status"] == "succeeded"
+    log = (await client.get("/v1/admin/audit?limit=20", headers=auth("ops"))).json()
+    [agreed] = [e for e in log if e["action"] == "refund.approved"]
+    assert "own_request" not in agreed["details"]

@@ -41,33 +41,41 @@ about payments that failed during the last day, and carries on refunds that stop
 
 ## Refunds ([ADR-0041](../adr/0041-refund-rules-and-daily-check.md))
 
-`requested → approved → processing → succeeded`, and on the way `rejected`, `failed` (can be tried again) or
-`needs_attention` (the provider waits for the customer's bank details).
+`requested → approved → processing → succeeded`, and on the way `rejected`, `failed` (can be tried again),
+`needs_attention` (the provider waits for the customer's bank details) or `called_off` (the money is not there any more: the
+customer's bank took it back meanwhile).
 
 - The `reason_code` picks the rule: which part of the food, the delivery and the fees goes back, who bears it, and whether a
   person has to agree. Rules live in the prices document (`refunds.rules`). `domain/refunds.py` is the only place that turns
   them into amounts.
-- The person who asks for a refund is never the one who agrees to it.
+- The person who asks for a refund is never the one who agrees to it, as long as somebody else on the team may.
 - `succeeded` is written only after the provider said so: by its message, by its answer to the ten-minute job (which asks about
   every refund that was sent more than an hour ago), or when finance looks and the provider confirms. The order's status, the
   ledger and the customer's notice follow from that one step.
 - One refund is one transfer: it is sent under one key. A refund that waits for bank details goes on with them and is never
-  replaced by a new one.
+  replaced by a new one. A failed one that is tried again gets a new number; the old ones stay in `former_numbers`, and the provider is
+  asked about all of them first.
+- The bank takes a payment back: that is a refund with the reason `chargeback`, booked for what was really left. The shop and the rider
+  of an order that arrives are paid all the same.
+- An order with several refunds (a group, a mixed cart, a payment that came twice) goes on when the last of them has ended.
 - **Something was sold out** (`item_removed`, [ADR-0046](../adr/0046-sold-out-after-the-order.md)) is no rule and nobody asks for it: the order became
   smaller, and the difference goes back. It stands next to the order's other refunds: they start from the smaller order.
 
 ## The daily check
 
-`POST /internal/jobs/daily-check`, every night (`services/money_checks.py`), for yesterday in Nigerian time:
+`POST /internal/jobs/daily-check`, every night (`services/money_checks.py`), for yesterday in Nigerian time, and for the days of the
+last week whose check could not be finished or never ran:
 
 1. Every payment and refund on the provider's lists is looked up in our books, and the other way round. What the provider
-   finished without us hearing of it is finished here too.
+   finished without us hearing of it is finished here too, also a refund that our books call failed.
 2. The provider's fee is booked, once per payment.
 3. All debits must equal all credits.
 
-The result is a row in `check_runs`. A difference (`missing_at_provider`, `unknown_payment`, `payment_differs`, `unknown_refund`,
-`refund_differs`, `books_do_not_balance`, `not_compared`) opens the alert `books_differ`. Finance reads the runs and asks for a
-day again with `GET` and `POST /v1/admin/checks`.
+The result is a row in `check_runs`. A difference opens the alert `books_differ`, which ends when the day is in order: payments
+`missing_at_provider`, `unknown_payment`, `payment_differs`; refunds `unknown_refund`, `refund_differs`, `refund_missing_at_provider`,
+`refund_of_another_payment` (the number on our books belongs to another payment), `refunded_twice` (an earlier attempt was made after
+all), `refund_by_hand` (made on the provider's own pages); and `books_do_not_balance`, `not_compared`. Finance reads the runs and asks
+for a day again with `GET` and `POST /v1/admin/checks`.
 
 ## Ledger
 

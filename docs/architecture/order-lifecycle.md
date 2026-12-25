@@ -50,6 +50,8 @@ stateDiagram-v2
   disputed --> refund_pending
   refund_pending --> refunded
   refund_pending --> partially_refunded
+  refund_pending --> completed: refused, after it had arrived
+  refund_pending --> disputed: refused, and it never arrived (the team looks at it again)
   partially_refunded --> disputed
   partially_refunded --> refund_pending
   cancelled --> [*]

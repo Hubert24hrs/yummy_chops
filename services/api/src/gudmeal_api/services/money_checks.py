@@ -1,6 +1,6 @@
 """The daily check (ADR-0041): does what the payment provider says about a day match our books? It compares both lists of
-payments and refunds, puts right what the provider has settled without us hearing of it, books what the provider kept for
-itself, and tells the team about everything else."""
+payments and refunds, both ways, puts right what the provider has settled without us hearing of it, books what the provider
+kept for itself, and tells the team about everything else."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from ..domain.hours import LAGOS
 from ..domain.money import format_naira
-from ..errors import DomainError, ValidationFailed
+from ..errors import DomainError, PaymentProviderError, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
@@ -26,11 +26,26 @@ from .watch import OrderWatch
 
 logger = logging.getLogger(__name__)
 DAILY = "daily"
-#: A day whose check could not be finished is checked again on the days after it.
-CATCH_UP = 3
+#: A day whose check could not be finished, or never ran, is checked on the nights after it: this many days in all.
+CATCH_UP = 7
 #: The provider's clock and ours say midnight a little apart.
 MARGIN = timedelta(hours=1)
 MOST_DETAILS = 200
+#: Our refunds that the provider was never asked to make, and what is the matter with them.
+NOT_SENT = {
+    "requested": "still waits for a decision",
+    "approved": "has not been sent yet",
+    "rejected": "was not agreed to",
+    "called_off": "was called off",
+}
+#: What the provider can say about one that did not end well yet, and we know it.
+NO_NEWS = {
+    "processing": ("pending",),
+    "needs_attention": ("pending", "needs_attention"),
+    "failed": ("failed",),
+}
+#: The attempt at a refund that a number belongs to; or the number is that of another payment's refund.
+_Attempt = Literal["last", "earlier", "other_payment"]
 
 
 def utcnow() -> datetime:
@@ -65,7 +80,7 @@ class MoneyChecks:
 
     # ============================================================================ running
     async def daily(self) -> dict[str, int]:
-        """The job of every night: yesterday, and the days before whose check could not be finished."""
+        """The job of every night: yesterday, and the days before whose check could not be finished or never ran."""
         yesterday = utcnow().astimezone(LAGOS).date() - timedelta(days=1)
         totals = {"days": 0, "checked": 0, "changed": 0, "errors": 0, "differences": 0}
         for back in reversed(range(CATCH_UP)):
@@ -97,8 +112,21 @@ class MoneyChecks:
             return [_view(r) for r in runs]
 
     async def _unfinished(self, day: date) -> bool:
-        """There was a check of this day, and it could not see everything."""
-        since, _ = _bounds(day)
+        """The check of this day could not see everything; or there was none, although there is something to compare."""
+        since, until = _bounds(day)
+        names = [name for name, provider in self.payments.providers.items() if provider.supports_lists]
+        paid = select(PaymentRecord.id).where(
+            PaymentRecord.provider.in_(names), PaymentRecord.paid_at >= since, PaymentRecord.paid_at < until
+        )
+        refunded = (
+            select(RefundRecord.id)
+            .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+            .where(
+                PaymentRecord.provider.in_(names),
+                RefundRecord.sent_at >= since,
+                RefundRecord.sent_at < until,
+            )
+        )
         async with self.db.session() as s:
             errors = await s.scalar(
                 select(CheckRun.errors)
@@ -106,6 +134,8 @@ class MoneyChecks:
                 .order_by(CheckRun.started_at.desc())
                 .limit(1)
             )
+            if errors is None:
+                return bool(await s.scalar(select(or_(paid.exists(), refunded.exists()))))
         return bool(errors)
 
     async def run(self, day: date) -> dict[str, Any]:
@@ -146,6 +176,8 @@ class MoneyChecks:
             await self.watch.books_differ(
                 day.isoformat(), f"{first}{f' And {more} more: see the Checks page.' if more > 0 else ''}"
             )
+        else:
+            await self.watch.books_agree(day.isoformat())
         return view
 
     # ============================================================================ comparing
@@ -226,59 +258,193 @@ class MoneyChecks:
     async def _refunds(
         self, name: str, provider: PaymentProvider, since: datetime, until: datetime, found: _Found
     ) -> None:
-        for made in await provider.refunds_between(since, until):
-            found.checked += 1
-            rec = await self._refund(name, made)
-            facts = {
-                "reference": made.reference,
-                "provider_refund_id": made.provider_refund_id,
-                "amount_kobo": made.amount_kobo,
-            }
-            if rec is None:
-                if made.status != "failed":
-                    found.differs(
-                        "unknown_refund",
-                        f"{name.capitalize()} refunded {format_naira(made.amount_kobo)} of {made.reference}, and we "
-                        "know nothing about it.",
-                        **facts,
-                    )
+        listed: set[str] = set()  # those of ours that are on it
+        for made in await provider.refunds_between(since - MARGIN, until + MARGIN):
+            rec, attempt = await self._refund(name, made, listed)
+            if rec is not None:
+                listed.add(rec.id)
+            if since <= made.created_at < until:  # else it is looked at with the day before, or after
+                found.checked += 1
+                await self._made(name, made, rec, attempt, found)
+        for rec, reference in await self._ours(name, since, until):
+            if rec.id in listed or await self._has(provider, rec):
                 continue
-            if made.status in ("processed", "failed", "needs_attention") and rec.status == "processing":
-                await self.payments.look_at_refund(rec.id)  # its message never reached us
-                found.changed += 1
-            elif made.status == "failed" and rec.status == "succeeded":
+            found.checked += 1
+            found.differs(
+                "refund_missing_at_provider",
+                f"Our books say that {format_naira(rec.amount_kobo)} of {reference} was refunded, but {name.capitalize()} "
+                "has no such refund.",
+                reference=reference,
+                provider_refund_id=rec.provider_refund_id,
+                order_id=rec.order_id,
+                amount_kobo=rec.amount_kobo,
+            )
+
+    async def _made(
+        self, name: str, made: ProviderRefund, rec: RefundRecord | None, attempt: _Attempt, found: _Found
+    ) -> None:
+        """What the provider made, next to what our books say about it."""
+        money, there = format_naira(made.amount_kobo), name.capitalize()
+        which = made.reference or "a payment that it does not name"
+        facts = {
+            "reference": made.reference,
+            "provider_refund_id": made.provider_refund_id,
+            "amount_kobo": made.amount_kobo,
+            "order_id": rec.order_id if rec else None,
+        }
+        if rec is None:
+            if made.status != "failed":
                 found.differs(
-                    "refund_differs",
-                    f"Our books say that {format_naira(made.amount_kobo)} of {made.reference} was refunded, but "
-                    f"{name.capitalize()} says that it failed.",
-                    order_id=rec.order_id,
+                    "unknown_refund",
+                    f"{there} refunded {money} of {which}, and we know nothing about it.",
                     **facts,
                 )
-
-    async def _refund(self, name: str, made: ProviderRefund) -> RefundRecord | None:
-        async with self.db.session() as s:
-            rec = await s.scalar(
-                select(RefundRecord).where(RefundRecord.provider_refund_id == made.provider_refund_id)
+            return
+        if attempt == "earlier" and made.status == "failed":
+            return  # that is why it was tried again
+        if attempt == "other_payment":
+            found.differs(
+                "refund_of_another_payment",
+                f"A refund on our books has the number {made.provider_refund_id}, and at {there} that is a refund of "
+                f"another payment ({which}). Find out whether ours was made.",
+                **facts,
             )
-            if rec is not None:
-                return rec
+        elif made.amount_kobo != rec.amount_kobo and not made.dispute:
+            found.differs(
+                "refund_differs",
+                f"{there} says that refund {made.provider_refund_id} of {which} is {money}, and our books say "
+                f"{format_naira(rec.amount_kobo)}.",
+                **facts,
+            )
+        elif attempt == "earlier" and rec.status != "failed":
+            found.differs(
+                "refunded_twice",
+                f"{there} made a refund of {money} of {which} after all, and meanwhile it "
+                f"{NOT_SENT.get(rec.status, 'was sent again')}: look whether too much went back.",
+                **facts,
+            )
+        elif rec.status in NOT_SENT:
+            if made.status != "failed":
+                found.differs(
+                    "refund_by_hand",
+                    f"{there} refunded {money} of {which}, and our own refund of that amount {NOT_SENT[rec.status]}: "
+                    f"somebody made it on {there}'s own pages.",
+                    **facts,
+                )
+        elif rec.status == "succeeded":
+            if made.status == "failed":
+                found.differs(
+                    "refund_differs",
+                    f"Our books say that {money} of {which} was refunded, but {there} says that it failed.",
+                    **facts,
+                )
+        elif made.status not in NO_NEWS[rec.status]:
+            await self._look(there, which, made, rec, facts, found)
+
+    async def _look(
+        self,
+        there: str,
+        which: str,
+        made: ProviderRefund,
+        rec: RefundRecord,
+        facts: dict[str, Any],
+        found: _Found,
+    ) -> None:
+        """A refund went on at the provider, and its message never reached us."""
+        why = ""
+        try:
+            if await self.payments.look_at_refund(rec.id):
+                found.changed += 1
+                return
+        except ValidationFailed as exc:
+            why = f" {exc.message}."  # its number is of something else. The rest of the day is compared all the same
+        found.differs(
+            "refund_differs",
+            f"{there} says that the refund of {format_naira(made.amount_kobo)} of {which} is "
+            f"{made.status.replace('_', ' ')}, and our books say {rec.status.replace('_', ' ')}.{why}",
+            **facts,
+        )
+
+    async def _refund(
+        self, name: str, made: ProviderRefund, listed: set[str]
+    ) -> tuple[RefundRecord | None, _Attempt]:
+        """Our refund that this is, and which attempt at it. `listed`: those that were found on the list already; one of ours
+        is not two of theirs."""
+        async with self.db.session() as s:
+            rows = (
+                await s.execute(
+                    select(RefundRecord, PaymentRecord)
+                    .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                    .where(
+                        PaymentRecord.provider == name,
+                        RefundRecord.provider_refund_id == made.provider_refund_id,
+                    )
+                    .limit(1)
+                )
+            ).all()
+            for rec, payment in rows:
+                cart = await s.get(PaymentRecord, payment.parent_id) if payment.parent_id else None
+                same = made.reference in ("", payment.reference, cart.reference if cart else None)
+                return rec, "last" if same else "other_payment"
             payment = await s.scalar(
                 select(PaymentRecord).where(
                     PaymentRecord.reference == made.reference, PaymentRecord.provider == name
                 )
             )
             if payment is None:
-                return None
+                return None, "last"
             shares = select(PaymentRecord.id).where(PaymentRecord.parent_id == payment.id)
-            same = RefundRecord.payment_id.in_([payment.id]) | RefundRecord.payment_id.in_(shares)
-            stmt = select(RefundRecord).where(same, RefundRecord.provider_refund_id.is_(None))
-            if made.dispute:  # the bank took it back: it can be spread over several orders of a cart
-                return await s.scalar(stmt.where(RefundRecord.reason_code == "chargeback").limit(1))
-            return await s.scalar(
-                stmt.where(RefundRecord.amount_kobo == made.amount_kobo)
-                .order_by(RefundRecord.created_at.desc())
-                .limit(1)
+            ours = list(
+                await s.scalars(
+                    select(RefundRecord)
+                    .where(
+                        or_(RefundRecord.payment_id == payment.id, RefundRecord.payment_id.in_(shares)),
+                        RefundRecord.provider_refund_id.is_(None) | RefundRecord.former_numbers.is_not(None),
+                    )
+                    .order_by(RefundRecord.created_at.desc())
+                )
             )
+        for rec in ours:
+            if made.provider_refund_id in (rec.former_numbers or ()):
+                return rec, "earlier"
+        unnamed = [r for r in ours if r.provider_refund_id is None]
+        if made.dispute:  # the bank took it back: it can be spread over several orders of a cart
+            return next((r for r in unnamed if r.reason_code == "chargeback"), None), "last"
+        same_amount = [
+            r
+            for r in unnamed
+            if r.amount_kobo == made.amount_kobo and r.reason_code != "chargeback" and r.id not in listed
+        ]
+        # Of several, the one that went out; one that nobody has sent only when there is no other.
+        return min(same_amount, key=lambda r: r.status in NOT_SENT, default=None), "last"
+
+    async def _ours(self, name: str, since: datetime, until: datetime) -> list[tuple[RefundRecord, str]]:
+        """The refunds of a day that were made, as our books say. What a bank took back is not on a list of refunds."""
+        async with self.db.session() as s:
+            rows = await s.execute(
+                select(RefundRecord, PaymentRecord.reference)
+                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                .where(
+                    PaymentRecord.provider == name,
+                    RefundRecord.status == "succeeded",
+                    func.coalesce(RefundRecord.reason_code, "") != "chargeback",
+                    RefundRecord.sent_at >= since,
+                    RefundRecord.sent_at < until,
+                )
+            )
+            return [(rec, reference) for rec, reference in rows]
+
+    @staticmethod
+    async def _has(provider: PaymentProvider, rec: RefundRecord) -> bool:
+        """Whether the provider knows it by its number: it can be on the list of another day, when it was tried again."""
+        if rec.provider_refund_id is None:
+            return False
+        try:
+            return (await provider.refund_status(rec.provider_refund_id)).status != "failed"
+        except PaymentProviderError as exc:
+            if exc.details.get("status") in (400, 404, 422):
+                return False
+            raise
 
     async def _books(self, found: _Found) -> None:
         async with self.db.session() as s:

@@ -33,7 +33,15 @@ from ..domain.refunds import (
     stage_of,
     taken_by,
 )
-from ..errors import NotFound, PaymentProviderError, StillRunning, Unauthenticated, ValidationFailed
+from ..errors import (
+    NotFound,
+    OwnRequest,
+    PaymentProviderError,
+    ServiceUnavailable,
+    StillRunning,
+    Unauthenticated,
+    ValidationFailed,
+)
 from ..ledger import ledger as postings
 from ..ledger.audit import AuditLog
 from ..ledger.db import Database, locked
@@ -235,6 +243,8 @@ class PaymentService:
         self.refund_auto_approve_limit = refund_auto_approve_limit_kobo
         self.split_exposure_limit = split_exposure_limit_kobo
         self.health = ProviderHealth()
+        #: Whether somebody else on our team may do this too. The container sets it, as the team's list needs this service.
+        self.others_who_may: Callable[[str, Permission], Awaitable[bool]] | None = None
 
     def payer_email(self, principal: Principal) -> str:
         """The email a payment gateway gets for this payer. Gateways require one: customers who signed in without an
@@ -1376,10 +1386,33 @@ class PaymentService:
             ended=sum(state in ENDED_REFUNDS for state in states),
         )
 
+    async def _own_request(self, principal: Principal, refund_id: str) -> bool:
+        """Two people look at money that goes out: whoever asked for a refund can't agree to it. Only when nobody else on the
+        team could do it do they decide alone, and then the record says so."""
+        async with self.db.session() as s:
+            asked = await s.scalar(select(RefundRecord.requested_by).where(RefundRecord.id == refund_id))
+        if asked != principal.uid:
+            return False
+        try:
+            others = self.others_who_may is None or await self.others_who_may(
+                principal.uid, Permission.REFUNDS_APPROVE
+            )
+        except Exception as exc:
+            logger.exception("the team could not be read")
+            raise ServiceUnavailable(
+                "We could not see who else is on the team. Please try again in a moment."
+            ) from exc
+        if others:
+            raise OwnRequest(
+                "You asked for this refund yourself. Somebody else who looks after the money has to agree to it."
+            )
+        return True
+
     async def decide_refund(
         self, principal: Principal, refund_id: str, *, approve: bool, note: str | None
     ) -> dict[str, Any]:
         require(principal, Permission.REFUNDS_APPROVE)
+        own = approve and await self._own_request(principal, refund_id)
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
@@ -1404,6 +1437,7 @@ class PaymentService:
                     "order_id": rec.order_id,
                     "amount_kobo": rec.amount_kobo,
                     "note": (rec.decision_note or "")[:300],
+                    **({"own_request": True} if own else {}),
                 },
             )
             send = approve and await self._fits(s, rec, payment)

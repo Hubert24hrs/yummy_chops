@@ -6,7 +6,7 @@ import html
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
@@ -137,25 +137,45 @@ async def demo_shops(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     return {"moved": await run_demo_shops(c)}
 
 
+Step = Callable[[], Awaitable[int | dict[str, int]]]
+
+
+async def _steps(job: str, steps: Mapping[str, Step]) -> dict[str, int]:
+    """Each step stands alone: when one goes wrong (a payment company that does not answer) it is on the log, and the
+    others are done all the same."""
+    done, failed = dict[str, int](), 0
+    for name, step in steps.items():
+        try:
+            found = await step()
+        except Exception:
+            logger.exception("job step failed", extra={"extra_fields": {"job": job, "step": name}})
+            failed += 1
+            continue
+        done |= found if isinstance(found, dict) else {name: found}
+    return {**done, "steps_failed": failed}
+
+
 @internal.post("/jobs/daily-check")
 async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041), works out how shops
     and riders did lately, and deletes old photos of deliveries (ADR-0043). After a change to the search it works out the
     words of every item again. Safe to repeat."""
-    kept = {
-        **await c.records.refresh_all(),
-        **await c.rider_records.refresh_all(),
-        **await c.proofs.remove_old(),
-        "search_words": await c.catalog.renew_search_words(),
-    }  # before the check that can fail because a provider does not answer
-    return {**kept, **await c.money_checks.daily()}
+    return await _steps(
+        "daily-check",
+        {
+            "shops": c.records.refresh_all,
+            "riders": c.rider_records.refresh_all,
+            "photos": c.proofs.remove_old,
+            "search_words": c.catalog.renew_search_words,
+            "money": c.money_checks.daily,  # last: it takes as long as the provider takes
+        },
+    )
 
 
 @internal.post("/jobs/sweep")
 async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    """Repairs work whose triggering event may have been lost (idempotent). Each step stands alone: when one goes wrong
-    (a payment company that does not answer) it is on the log, and the others are done all the same."""
-    steps: dict[str, Callable[[], Awaitable[int | dict[str, int]]]] = {
+    """Repairs work whose triggering event may have been lost (idempotent)."""
+    steps: dict[str, Step] = {
         "settled": c.orders.settle_overdue,
         "idempotency_purged": c.idempotency.purge_expired,
         "events_repaired": c.orders.repair_lost_events,
@@ -169,16 +189,7 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
         "tickets": c.support.pass_on_late,  # those that wait longer than they should (ADR-0042)
         "notices_sent": c.notifier.send_forgotten,
     }
-    done, failed = dict[str, int](), 0
-    for name, step in steps.items():
-        try:
-            found = await step()
-        except Exception:
-            logger.exception("sweep step failed", extra={"extra_fields": {"step": name}})
-            failed += 1
-            continue
-        done |= found if isinstance(found, dict) else {name: found}
-    return {**done, "steps_failed": failed}
+    return await _steps("sweep", steps)
 
 
 # ------------------------------------------------------------------------------------------------

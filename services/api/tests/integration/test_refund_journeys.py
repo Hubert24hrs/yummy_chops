@@ -607,7 +607,7 @@ async def test_a_check_that_could_not_be_finished_is_made_up_for(flow, client, c
 
     monkeypatch.setattr(later, "_unfinished", spy)
     result = await check(client)
-    assert (result["days"], result["errors"]) == (1, 0) and len(seen) == 2
+    assert (result["days"], result["errors"]) == (1, 0) and len(seen) == 6  # the rest of the week
 
 
 async def test_the_sandbox_does_not_call_a_day_empty_that_it_never_saw(flow, client, container):

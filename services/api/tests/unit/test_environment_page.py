@@ -104,7 +104,8 @@ def test_every_setting_of_the_websites_is_there() -> None:
     ) - {"NODE_ENV"}
     assert "NEXT_PUBLIC_API_URL" in used
     assert sorted(used - _rows(3).keys()) == []
-    examples = _names(r"^#? ?([A-Z][A-Z0-9_]+)=", "apps/*/.env.example")
+    examples = _names(r"(?m)^#? ?([A-Z][A-Z0-9_]+)=", "apps/*/.env.example")
+    assert "NEXT_PUBLIC_FIREBASE_APP_ID" in examples
     assert sorted(examples - _rows(3).keys()) == []
 
 

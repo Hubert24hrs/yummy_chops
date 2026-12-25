@@ -59,6 +59,12 @@ class AccountBlocked(PermissionDenied):
     code = "account_blocked"
 
 
+class OwnRequest(PermissionDenied):
+    """They asked for this themselves: somebody else on the team has to agree to it."""
+
+    code = "own_request"
+
+
 class NotFound(DomainError):
     code = "not_found"
     status_code = 404

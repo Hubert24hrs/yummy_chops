@@ -418,6 +418,8 @@ async def build_container(
         watch=watch,
         support=support,
     )
+    people = People(repos, payments, notifier, identity, audit, admin)
+    payments.others_who_may = people.others_who_may  # two people look at money that goes out
     container = Container(
         settings=settings,
         repos=repos,
@@ -501,7 +503,7 @@ async def build_container(
         proofs=proofs,
         stock=Stock(repos, notifier),
         admin=admin,
-        people=People(repos, payments, notifier, identity, audit, admin),
+        people=people,
         maps=maps,
         sandbox=sandbox,
     )

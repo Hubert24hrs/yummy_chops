@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from ..domain.geo import haversine_km
 from ..domain.hours import LAGOS
@@ -60,13 +60,17 @@ ACTIVE = ("open", "in_progress", "escalated")
 WATCH = "watch"  # who opened an alert that nobody opened
 #: A rider who came this much closer than when they took the job is on the way.
 STILL_FAR = 0.8
-#: A refund the provider has not finished in this time is looked at by a person.
-REFUND_TAKES = timedelta(hours=1)
+#: A refund that the provider has not answered about in this time: nobody knows whether it was made.
+REFUND_ANSWERS = timedelta(hours=1)
+#: One that it is working on. That can take days; after this long a person looks at it.
+REFUND_TAKES = timedelta(days=5)
 #: One that finance has to agree to and has not decided about in this time: a customer waits for it.
 REFUND_DECIDED = timedelta(days=1)
 #: The same report of a rider reaches the customer again after this long.
 SAY_AGAIN = 300
 RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
+#: Alerts whose words follow what they are about while they are open. Others count minutes, and would change all the time.
+WORDS_FOLLOW = ("rider_report", "refund_waiting", "books_differ")
 
 
 def utcnow() -> datetime:
@@ -503,6 +507,9 @@ class OrderWatch:
         """Refunds that need a person, and payments that do not fit."""
         found: set[str] = set()
         opened = 0
+        sent = func.coalesce(RefundRecord.sent_at, RefundRecord.decided_at, RefundRecord.created_at)
+        agreed = func.coalesce(RefundRecord.decided_at, RefundRecord.created_at)
+        unanswered = and_(RefundRecord.provider_refund_id.is_(None), sent < now - REFUND_ANSWERS)
         async with self.db.session() as s:
             refunds = (
                 await s.scalars(
@@ -512,15 +519,17 @@ class OrderWatch:
                             RefundRecord.status.in_(("failed", "needs_attention")),
                             and_(
                                 RefundRecord.status == "processing",
-                                RefundRecord.created_at < now - REFUND_TAKES,
+                                or_(unanswered, sent < now - REFUND_TAKES),
                             ),
+                            and_(RefundRecord.status == "approved", agreed < now - REFUND_ANSWERS),
                             and_(
                                 RefundRecord.status == "requested",
                                 RefundRecord.created_at < now - REFUND_DECIDED,
                             ),
                         )
                     )
-                    .limit(500)
+                    .order_by(RefundRecord.created_at)
+                    .limit(1000)
                 )
             ).all()
             payments = (
@@ -532,21 +541,15 @@ class OrderWatch:
         for r in refunds:
             order = orders.get(r.order_id)
             which = f"order {order.short_code}" if order else "an order"
-            what = {
-                "requested": "has waited for a decision for more than a day. Decide about it on the Refunds page",
-                "failed": "could not be paid out. Try it again on the Refunds page",
-                "needs_attention": "waits for the customer's bank details",
-            }.get(r.status, "has been on its way for more than an hour. Check it with the payment provider")
+            needs, since = _refund_needs(r)
             alert_id = f"watch-refund_waiting-{r.id}"
             found.add(alert_id)
             opened += await self._raise(
                 alert_id,
                 "refund_waiting",
                 "A refund is waiting",
-                f"The refund of {format_naira(r.amount_kobo)} for {which} {what}.",
-                since=r.created_at + REFUND_DECIDED
-                if r.status == "requested"
-                else r.decided_at or r.created_at,
+                f"The refund of {format_naira(r.amount_kobo)} for {which} {needs}.",
+                since=since,
                 now=now,
                 order=order,
             )
@@ -611,6 +614,12 @@ class OrderWatch:
             "the provider is missing on the books.",
         )
 
+    async def books_agree(self, day: str) -> bool:
+        """A day was checked again, and is in order now."""
+        return await self._end(
+            f"watch-books_differ-{day}"[:120], "the day was checked again, and everything matches"
+        )
+
     async def books_differ(self, what: str, text: str) -> bool:
         now = utcnow()
         return await self._raise(
@@ -671,8 +680,9 @@ class OrderWatch:
                 return True
             alert = self.repos.tickets.parse(doc)
             if alert.status in ACTIVE:
-                if rule == "rider_report" and alert.description != text:
-                    tx.update(path, {"description": text, "updated_at": now})
+                if rule in WORDS_FOLLOW and alert.description != text:
+                    facts = {**alert.facts, "since": since.isoformat()}
+                    tx.update(path, {"description": text, "facts": facts, "updated_at": now})
                 return False
             before = datetime.fromisoformat(alert.facts["since"]) if "since" in alert.facts else None
             if before is not None and since <= before:
@@ -881,6 +891,38 @@ class OrderWatch:
             details={"title": incident.title, "order_id": incident.order_id, "priority": incident.priority},
         )
         return (await self.views([incident]))[0]
+
+
+def _refund_needs(refund: RefundRecord) -> tuple[str, datetime]:
+    """What has to happen with a refund that waits, and since when."""
+    agreed = refund.decided_at or refund.created_at
+    sent = refund.sent_at or agreed
+    match refund.status:
+        case "requested":
+            return (
+                "has waited for a decision for more than a day. Decide about it on the Refunds page",
+                refund.created_at + REFUND_DECIDED,
+            )
+        case "approved":
+            return (
+                "was agreed to more than an hour ago, and has not been sent. The server keeps trying: have its errors looked "
+                "at",
+                agreed + REFUND_ANSWERS,
+            )
+        case "failed":
+            return "could not be paid out. Try it again on the Refunds page", refund.stopped_at or agreed
+        case "needs_attention":
+            return "waits for the customer's bank details", refund.stopped_at or agreed
+    if refund.provider_refund_id is None:
+        return (
+            "was sent more than an hour ago, and the payment provider has not said whether it was made. Look on the "
+            "provider's own pages, and say on the Refunds page what you found",
+            sent + REFUND_ANSWERS,
+        )
+    return (
+        f"has been with the payment provider for more than {REFUND_TAKES.days} days. Look at it on the provider's own pages",
+        sent + REFUND_TAKES,
+    )
 
 
 def _alert_id(rule: str, order: Order) -> str:
