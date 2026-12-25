@@ -99,6 +99,8 @@ class _VerticalScreenState extends ConsumerState<VerticalScreen> {
     final all = ref.watch(merchantsProvider(recommended(widget.vertical)));
     final cuisines = {for (final m in all.value ?? const <RestaurantCard>[]) ...m.cuisines}.toList()..sort();
     final popular = [...(all.value ?? const <RestaurantCard>[])]..sort((a, b) => b.rating.compareTo(a.rating));
+    final closed = ref.watch(serviceClosedProvider(widget.vertical)).value ?? false;
+    final shops = '${_service.shops[0].toUpperCase()}${_service.shops.substring(1)}';
 
     return Scaffold(
       body: SafeArea(
@@ -110,11 +112,14 @@ class _VerticalScreenState extends ConsumerState<VerticalScreen> {
               child: Row(children: [
                 IconButton(tooltip: 'Back', onPressed: () => context.canPop() ? context.pop() : context.go('/'), icon: const Icon(Icons.arrow_back_rounded)),
                 const Expanded(child: Center(child: AddressPill())),
-                IconButton(
-                  tooltip: 'Map of nearby ${_service.shops}',
-                  onPressed: () => context.push('/map?vertical=${widget.vertical}'),
-                  icon: const Icon(Icons.map_rounded),
-                ),
+                if (closed)
+                  const SizedBox(width: 48)
+                else
+                  IconButton(
+                    tooltip: 'Map of nearby ${_service.shops}',
+                    onPressed: () => context.push('/map?vertical=${widget.vertical}'),
+                    icon: const Icon(Icons.map_rounded),
+                  ),
               ]),
             ),
           ),
@@ -124,118 +129,139 @@ class _VerticalScreenState extends ConsumerState<VerticalScreen> {
               child: Text(_title, style: theme.textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w900)),
             ),
           ),
-          if (_service.note != null)
+          if (closed)
+            SliverToBoxAdapter(
+              child: EmptyState(
+                icon: _service.icon,
+                title: '$shops are coming soon',
+                body: "You can't order here yet. We'll open this section as soon as we may.",
+                action: OutlinedButton(onPressed: () => context.go('/'), child: const Text('See what else you can order')),
+              ),
+            )
+          else ...[
+            if (_service.note != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: ServiceNote(_service.note!),
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: ServiceNote(_service.note!),
-              ),
-            ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                onChanged: _onSearch,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  hintText: 'Search in ${_service.searchIn}',
-                  filled: true,
-                  fillColor: theme.colorScheme.surfaceContainerHighest,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  onChanged: _onSearch,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    hintText: 'Search in ${_service.searchIn}',
+                    filled: true,
+                    fillColor: theme.colorScheme.surfaceContainerHighest,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+                  ),
                 ),
               ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 124,
-              child: cats.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) => const SizedBox.shrink(),
-                data: (list) => ListView(
-                  padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final c in list)
-                      CategoryBubble(
-                        label: c.name,
-                        emoji: c.emoji,
-                        selected: _category == c.id,
-                        onTap: () => setState(() => _category = _category == c.id ? null : c.id),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 46,
-              child: ListView(padding: const EdgeInsets.symmetric(horizontal: 16), scrollDirection: Axis.horizontal, children: [
-                FilterPill(
-                  label: _cuisine ?? _service.typeFilter,
-                  dropdown: true,
-                  selected: _cuisine != null,
-                  onTap: () => _pickCuisine(cuisines),
-                ),
-                FilterPill(label: 'Pickup', icon: Icons.directions_walk_rounded, selected: _pickup, onTap: () => setState(() => _pickup = !_pickup)),
-                FilterPill(label: _sort == 'recommended' ? 'Sort by' : _sorts[_sort]!, dropdown: true, selected: _sort != 'recommended', onTap: _pickSort),
-              ]),
-            ),
-          ),
-          if (_query.length < 2 && _category == null && popular.isNotEmpty) ...[
-            SliverToBoxAdapter(child: SectionTitle(_service.popular, info: 'Highest-rated near you')),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 168,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: popular.length.clamp(0, 10),
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (_, i) => BrandTile(merchant: popular[i], onTap: () => context.push('/restaurants/${popular[i].id}')),
+                height: 124,
+                child: cats.when(
+                  loading: () => const Center(child: CircularProgressIndicator()),
+                  error: (_, _) => const SizedBox.shrink(),
+                  data: (list) => ListView(
+                    padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final c in list)
+                        CategoryBubble(
+                          label: c.name,
+                          emoji: c.emoji,
+                          selected: _category == c.id,
+                          onTap: () => setState(() => _category = _category == c.id ? null : c.id),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ],
-          if (_query.length >= 2) SliverToBoxAdapter(child: _ItemHits(query: _query, vertical: widget.vertical)),
-          SliverToBoxAdapter(
-            child: SectionTitle(
-              _category != null
-                  ? (cats.value?.where((c) => c.id == _category).firstOrNull?.name ?? 'Results')
-                  : _service.allShops,
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 46,
+                child: ListView(padding: const EdgeInsets.symmetric(horizontal: 16), scrollDirection: Axis.horizontal, children: [
+                  FilterPill(
+                    label: _cuisine ?? _service.typeFilter,
+                    dropdown: true,
+                    selected: _cuisine != null,
+                    onTap: () => _pickCuisine(cuisines),
+                  ),
+                  FilterPill(label: 'Pickup', icon: Icons.directions_walk_rounded, selected: _pickup, onTap: () => setState(() => _pickup = !_pickup)),
+                  FilterPill(label: _sort == 'recommended' ? 'Sort by' : _sorts[_sort]!, dropdown: true, selected: _sort != 'recommended', onTap: _pickSort),
+                ]),
+              ),
             ),
-          ),
-          ...merchants.when(
-            loading: () => [const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())))],
-            error: (e, _) => [SliverToBoxAdapter(child: ErrorRetry(error: e, onRetry: () => ref.invalidate(merchantsProvider(_q))))],
-            data: (list) => list.isEmpty
-                ? [
-                    SliverToBoxAdapter(
-                      child: EmptyState(
-                        icon: _food ? Icons.ramen_dining_outlined : _service.icon,
-                        title: 'No matches nearby',
-                        body: 'Try another category, turn off filters, or change your area.',
-                        action: OutlinedButton(
-                          onPressed: () => setState(() {
-                            _category = null;
-                            _cuisine = null;
-                            _pickup = false;
-                          }),
-                          child: const Text('Clear filters'),
+            if (_query.length < 2 && _category == null && popular.isNotEmpty) ...[
+              SliverToBoxAdapter(child: SectionTitle(_service.popular, info: 'Highest-rated near you')),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 168,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: popular.length.clamp(0, 10),
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (_, i) => BrandTile(merchant: popular[i], onTap: () => context.push('/restaurants/${popular[i].id}')),
+                  ),
+                ),
+              ),
+            ],
+            if (_query.length >= 2) SliverToBoxAdapter(child: _ItemHits(query: _query, vertical: widget.vertical)),
+            SliverToBoxAdapter(
+              child: SectionTitle(
+                _category != null
+                    ? (cats.value?.where((c) => c.id == _category).firstOrNull?.name ?? 'Results')
+                    : _service.allShops,
+              ),
+            ),
+            ...merchants.when(
+              loading: () => [const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())))],
+              error: (e, _) => [SliverToBoxAdapter(child: ErrorRetry(error: e, onRetry: () => ref.invalidate(merchantsProvider(_q))))],
+              data: (list) => list.isEmpty && (all.value?.isEmpty ?? false)
+                  ? [
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          icon: _service.icon,
+                          title: 'No ${_service.shops} near you yet',
+                          body: 'We are adding partners in ${ref.watch(areaProvider).cityName}. Try another area, or check back soon.',
                         ),
                       ),
-                    ),
-                  ]
-                : [
-                    SliverList.builder(
-                      itemCount: list.length,
-                      itemBuilder: (_, i) => MerchantCard(merchant: list[i], onTap: () => context.push('/restaurants/${list[i].id}')),
-                    ),
-                  ],
-          ),
+                    ]
+                  : list.isEmpty
+                  ? [
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          icon: _food ? Icons.ramen_dining_outlined : _service.icon,
+                          title: 'No matches nearby',
+                          body: 'Try another category, turn off filters, or change your area.',
+                          action: OutlinedButton(
+                            onPressed: () => setState(() {
+                              _category = null;
+                              _cuisine = null;
+                              _pickup = false;
+                            }),
+                            child: const Text('Clear filters'),
+                          ),
+                        ),
+                      ),
+                    ]
+                  : [
+                      SliverList.builder(
+                        itemCount: list.length,
+                        itemBuilder: (_, i) => MerchantCard(merchant: list[i], onTap: () => context.push('/restaurants/${list[i].id}')),
+                      ),
+                    ],
+            ),
+          ],
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ]),
       ),

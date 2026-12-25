@@ -7,6 +7,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/gm_map.dart';
+import '../cart/contact_phone.dart';
 
 /// The device's position, behind a port so tests can fake it. Only asked when the customer taps
 /// "Use my current location"; the position is sent once to the API to find the address and is not tracked.
@@ -78,16 +79,25 @@ enum AddressStart { search, myLocation, map }
 /// Opens the address picker. Search goes through the Yummy Chops API (Google Places behind it when configured,
 /// the neighbourhood list otherwise), so no Google key is in the app for this. "Choose on the map" needs Google map
 /// tiles (a build with MAPS_ENABLED and the app's Maps key); without them the picker offers search and GPS only.
-Future<PickedAddress?> pickDeliveryAddress(BuildContext context, {String title = 'Delivery address', AddressStart start = AddressStart.search}) =>
+///
+/// [askPhone] is for an address that is going to be saved: the number the rider calls is kept with it, so orders placed
+/// without checkout (Yummy, WhatsApp) have one too.
+Future<PickedAddress?> pickDeliveryAddress(
+  BuildContext context, {
+  String title = 'Delivery address',
+  AddressStart start = AddressStart.search,
+  bool askPhone = false,
+}) =>
     // Root navigator: a focused full-screen step above the tab bar and the assistant button.
     Navigator.of(context, rootNavigator: true).push<PickedAddress>(
-      MaterialPageRoute(fullscreenDialog: true, builder: (_) => AddressPickerScreen(title: title, start: start)),
+      MaterialPageRoute(fullscreenDialog: true, builder: (_) => AddressPickerScreen(title: title, start: start, askPhone: askPhone)),
     );
 
 class AddressPickerScreen extends ConsumerStatefulWidget {
-  const AddressPickerScreen({super.key, this.title = 'Delivery address', this.start = AddressStart.search});
+  const AddressPickerScreen({super.key, this.title = 'Delivery address', this.start = AddressStart.search, this.askPhone = false});
   final String title;
   final AddressStart start;
+  final bool askPhone;
 
   @override
   ConsumerState<AddressPickerScreen> createState() => _AddressPickerScreenState();
@@ -97,6 +107,7 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
   final _query = TextEditingController();
   final _line1 = TextEditingController();
   final _landmark = TextEditingController();
+  final _phone = TextEditingController();
   String _session = newPlacesSession();
   Timer? _debounce;
   int _searchId = 0;
@@ -116,6 +127,15 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.askPhone) {
+      final user = ref.read(authRepositoryProvider).currentUser;
+      _phone.text = initialContactPhone(
+            remembered: ref.read(contactPhoneStoreProvider).phoneFor(user?.uid),
+            saved: ref.read(addressesProvider).value ?? const [],
+            account: user?.phone,
+          ) ??
+          '';
+    }
     if (widget.start == AddressStart.myLocation) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _useMyLocation());
     } else if (widget.start == AddressStart.map && googleMapsReady) {
@@ -158,6 +178,7 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
     _query.dispose();
     _line1.dispose();
     _landmark.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
@@ -239,9 +260,14 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
       setState(() => _error = 'Add your street and house number so the rider can find you');
       return;
     }
+    final phone = riderContactPhone(_phone.text);
+    if (phone == null && _phone.text.trim().isNotEmpty) {
+      setState(() => _error = invalidPhoneMessage);
+      return;
+    }
     final landmark = _landmark.text.trim();
     Navigator.of(context).pop(PickedAddress(
-      address: chosen.toAddress(line1: line1, instructions: landmark.isEmpty ? null : landmark, pin: _pin),
+      address: chosen.toAddress(line1: line1, instructions: landmark.isEmpty ? null : landmark, pin: _pin, contactPhone: phone),
       serviceable: chosen.serviceable,
       precise: chosen.place.isPrecise,
       placeId: chosen.place.placeId,
@@ -418,6 +444,14 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
       TextField(controller: _line1, decoration: const InputDecoration(labelText: 'Street and house number')),
       const SizedBox(height: 8),
       TextField(controller: _landmark, decoration: const InputDecoration(labelText: 'Landmark or directions (optional)')),
+      if (widget.askPhone) ...[
+        const SizedBox(height: 8),
+        TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Phone number', helperText: 'The rider calls this number'),
+        ),
+      ],
     ]);
   }
 }

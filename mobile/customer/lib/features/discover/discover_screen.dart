@@ -212,8 +212,10 @@ class _DemandRow extends StatelessWidget {
                   Text(r.name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
                   Row(children: [
-                    const Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
-                    const SizedBox(width: 4),
+                    if (r.rating > 0) ...const [
+                      Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
+                      SizedBox(width: 4),
+                    ],
                     Text(ratingPercent(r.rating)),
                     if (deliveryLabel(r).isNotEmpty) ...[
                       const Text('  ·  '),

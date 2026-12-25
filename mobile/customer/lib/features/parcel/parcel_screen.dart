@@ -8,6 +8,7 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/illustrations.dart';
 import '../../ui/payment_picker.dart';
+import '../location/address_picker.dart';
 import 'waybill_screen.dart';
 
 const _sizes = [
@@ -40,6 +41,10 @@ class _StopFields {
   final phone = TextEditingController();
   final notes = TextEditingController();
   Area? area;
+
+  /// The exact place, once the customer has found it. Without one, the price and the rider's map start from the
+  /// middle of the [area].
+  GeoPoint? pin;
 
   void dispose() {
     line.dispose();
@@ -102,7 +107,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
           : 'Pickup and drop-off must be in the same city. Interstate waybill is coming soon.';
     }
     if (_cod && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
-    if (_cod) return codAboveLimit(_codKobo, ref.read(cashOnDeliveryMaxProvider).value);
+    if (_cod) return codAboveLimit(_codKobo, ref.read(cashCollectionProvider).value?.maxKobo);
     return null;
   }
 
@@ -112,9 +117,24 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         line1: s.line.text.trim(),
         area: s.area!.name,
         city: s.area!.cityName,
-        location: s.area!.location,
+        location: s.pin ?? s.area!.location,
         instructions: s.notes.text.trim().isEmpty ? null : s.notes.text.trim(),
       );
+
+  /// The exact place of a stop: the address search, this phone's GPS, the map or a saved address.
+  Future<void> _find(_StopFields s, String title) async {
+    final picked = await pickDeliveryAddress(context, title: title);
+    if (picked == null || !mounted) return;
+    final areas = ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
+    final a = picked.address;
+    s.line.text = a.line1;
+    s.area = areas.where((x) => x.name == a.area && x.cityName == a.city).firstOrNull ?? nearestArea(a.location, areas) ?? s.area;
+    s.pin = a.location;
+    if (s.notes.text.trim().isEmpty) s.notes.text = a.instructions ?? '';
+    if (s.phone.text.trim().isEmpty) s.phone.text = a.contactPhone ?? '';
+    _error = null;
+    _changed();
+  }
 
   Future<void> _price() async {
     final problem = _validate();
@@ -136,6 +156,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
             scheduledFor: _when,
             codAmountKobo: _cod ? _codKobo : null,
           );
+      if (!mounted) return;
       setState(() {
         _quote = q;
         // A new price is a new booking: it never goes out with the keys of the last one.
@@ -149,7 +170,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         }
       });
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -175,6 +196,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
       if (mounted) context.go('/orders/${order.id}?ref=${checkout.reference}');
     } on ApiException catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.message;
         // The price is no longer held: the button goes back to asking for a new one.
@@ -291,8 +313,8 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: 'Amount to collect (₦)',
-                    helperText: '${codLimitText(ref.watch(cashOnDeliveryMaxProvider).value)}'
-                        'A 1.5% collection fee (min ₦100) is added to your booking.',
+                    helperText: cashCollectionHint(ref.watch(cashCollectionProvider).value),
+                    helperMaxLines: 3,
                   ),
                   onChanged: (_) => _changed(),
                 ),
@@ -313,7 +335,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                   key: const ValueKey('interstate-link'),
                   leading: const Icon(Icons.local_shipping_outlined),
                   title: const Text('Sending to another city?', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Book an interstate waybill: Lagos, Enugu, Abuja and Port Harcourt.'),
+                  subtitle: const Text('Book an interstate waybill: a rider picks it up, or you drop it at a hub.'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.go('/send?mode=interstate'),
                 ),
@@ -327,7 +349,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                 _row('Delivery (${_quote!.distanceKm.toStringAsFixed(1)} km, $_size)', b.deliveryFeeKobo),
                 _row('Booking fee', b.serviceFeeKobo),
                 if (b.codFeeKobo > 0) _row('Cash collection fee', b.codFeeKobo),
-                _row('VAT (7.5%)', b.vatKobo),
+                _row('VAT on fees', b.vatKobo),
                 const Divider(),
                 _row('Total', b.totalKobo, bold: true),
                 if ((_quote!.details.codAmountKobo ?? 0) > 0)
@@ -382,7 +404,18 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
 
   Widget _stopForm(_StopFields s, List<Area> areas, {required String who}) {
     return Column(children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: ValueKey('find-address-$who'),
+          onPressed: _busy ? null : () => _find(s, who == 'Sender' ? 'Pickup address' : 'Drop-off address'),
+          icon: Icon(s.pin == null ? Icons.search_rounded : Icons.check_circle_rounded),
+          label: Text(s.pin == null ? 'Find the exact address' : 'Exact place set · change'),
+        ),
+      ),
       DropdownButtonFormField<Area>(
+        // A new field when the address search changes the area: a form field keeps its first value otherwise.
+        key: ValueKey('area-$who-${s.area?.name}-${s.pin}'),
         initialValue: s.area != null && areas.contains(s.area) ? s.area : null,
         isExpanded: true,
         decoration: const InputDecoration(labelText: 'Area'),
@@ -391,6 +424,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         ],
         onChanged: (a) => setState(() {
           s.area = a;
+          s.pin = null; // the exact place was somewhere else
           _quote = null;
         }),
       ),
@@ -410,7 +444,11 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         ),
       ]),
       const SizedBox(height: 8),
-      TextField(controller: s.notes, decoration: const InputDecoration(labelText: 'Instructions for the rider (optional)')),
+      TextField(
+        controller: s.notes,
+        decoration: const InputDecoration(labelText: 'Instructions for the rider (optional)'),
+        onChanged: (_) => _changed(), // they are part of what is priced and booked
+      ),
     ]);
   }
 

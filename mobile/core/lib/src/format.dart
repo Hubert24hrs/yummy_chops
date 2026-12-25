@@ -25,6 +25,15 @@ final _dateTime = DateFormat('d MMM, h:mm a');
 String formatLagosDateTime(DateTime? t) =>
     t == null ? '—' : _dateTime.format(t.toUtc().add(const Duration(hours: 1)));
 
+/// "1:00 PM" when it is today in Lagos, "25 Dec, 1:00 PM" on any other day (scheduled orders).
+String formatLagosWhen(DateTime? t, {DateTime? now}) {
+  if (t == null) return '—';
+  final day = t.toUtc().add(const Duration(hours: 1));
+  final today = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 1));
+  final same = day.year == today.year && day.month == today.month && day.day == today.day;
+  return same ? formatLagosTime(t) : formatLagosDateTime(t);
+}
+
 enum StatusTone { neutral, info, progress, success, warning, danger }
 
 const orderStatusLabels = <String, (String, StatusTone)>{

@@ -19,6 +19,29 @@ void main() {
     });
     expect(earnings.earnedLast7DaysKobo, 60990);
     expect(earnings.availableKobo, 261190);
+    expect(earnings.bank, isNull); // no account given yet (or a server from before it was asked for)
+    expect(earnings.payouts.single.amountKobo, 100000);
+  });
+
+  test('a rider with a bank account: its name and last digits, on the earnings and on each withdrawal', () {
+    final earnings = Earnings.fromJson({
+      'balance_kobo': 1000000,
+      'pending_payouts_kobo': 200000,
+      'cash_held_kobo': 0,
+      'available_kobo': 800000,
+      'deliveries_completed': 640,
+      'earned_last_7_days_kobo': 350000,
+      'bank': {'bank_code': '058', 'bank_name': 'Guaranty Trust Bank', 'account_name': 'CHIDI OKAFOR', 'account_last4': '6789'},
+      'payouts': [
+        {
+          'id': 'p2', 'amount_kobo': 200000, 'status': 'requested', 'requested_at': '2026-12-24T10:00:00Z', 'paid_at': null,
+          'bank_name': 'Guaranty Trust Bank', 'account_last4': '6789',
+        },
+      ],
+    });
+    expect(earnings.bank?.accountName, 'CHIDI OKAFOR');
+    expect(earnings.bank?.accountLast4, '6789');
+    expect(earnings.payouts.single.accountLast4, '6789');
   });
 
   test('an offer counts down from the seconds left, whatever the clocks say', () {

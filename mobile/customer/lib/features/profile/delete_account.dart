@@ -8,9 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers.dart';
 import 'account_section.dart';
 
-/// The public privacy policy on the website (Google Play links to it too).
-final privacyPolicyUrl = Uri.parse('https://yummy247.com/privacy');
-
 Future<void> openPrivacyPolicy() => launchUrl(privacyPolicyUrl, mode: LaunchMode.inAppBrowserView);
 
 /// Profile → "Delete my account" (docs/adr/0035-account-deletion-and-privacy-policy.md): the customer reads what
@@ -53,6 +50,12 @@ Future<void> deleteMyAccount(BuildContext context, WidgetRef ref) async {
     builder: (_) => const PopScope(canPop: false, child: _DeletingDialog()),
   ));
   try {
+    // Asked first, so someone who has to keep the account for now keeps their chats too.
+    try {
+      await ref.read(apiProvider).checkAccountDeletion();
+    } on ApiException catch (e) {
+      if (e.status != 404) rethrow; // a server from before this check: deleting itself then says no
+    }
     // Conversations with Yummy live in the assistant's own service; a failure there must not block the rest.
     try {
       await ref.read(agentsApiProvider).deleteAllThreads();

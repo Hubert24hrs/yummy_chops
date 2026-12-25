@@ -71,6 +71,8 @@ class GudyFab extends StatefulWidget {
 
 class _GudyFabState extends State<GudyFab> with SingleTickerProviderStateMixin {
   static const _size = 62.0;
+
+  /// Where the customer dragged it; null while it is still in its starting corner.
   Offset? _pos;
   late final AnimationController _snap = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
   Animation<Offset>? _anim;
@@ -87,12 +89,26 @@ class _GudyFabState extends State<GudyFab> with SingleTickerProviderStateMixin {
     });
   }
 
+  /// The space changed (the phone was turned, a split screen, a first layout before the real size is known): the
+  /// button stays at its side, within reach.
+  @override
+  void didUpdateWidget(GudyFab old) {
+    super.didUpdateWidget(old);
+    final pos = _pos;
+    if (pos == null || old.bounds == widget.bounds) return;
+    _snap.stop();
+    final onLeft = pos.dx + _size / 2 < old.bounds.width / 2;
+    _pos = Offset(onLeft ? 12 : widget.bounds.width - _size - 12, pos.dy);
+  }
+
   @override
   void dispose() {
     _hintTimer?.cancel();
     _snap.dispose();
     super.dispose();
   }
+
+  Offset _corner(Size s) => Offset(s.width - _size - 14, s.height - _size - widget.bottomInset - 16);
 
   Offset _clamp(Offset p, Size s, EdgeInsets pad) => Offset(
         p.dx.clamp(8, math.max(8, s.width - _size - 8)).toDouble(),
@@ -115,7 +131,7 @@ class _GudyFabState extends State<GudyFab> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final size = widget.bounds;
-    final pos = _pos ??= Offset(size.width - _size - 14, size.height - _size - widget.bottomInset - 16);
+    final pos = _pos == null ? _corner(size) : _clamp(_pos!, size, mq.padding);
     final onRight = pos.dx > size.width / 2;
     final hint = Material(
       color: Colors.white,
@@ -149,6 +165,7 @@ class _GudyFabState extends State<GudyFab> with SingleTickerProviderStateMixin {
           onPanStart: (_) {
             _snap.stop();
             setState(() {
+              _pos = pos;
               _dragging = true;
               _hint = false;
             });

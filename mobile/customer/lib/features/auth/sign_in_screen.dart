@@ -31,14 +31,25 @@ class SignInScreen extends ConsumerStatefulWidget {
   ConsumerState<SignInScreen> createState() => _SignInScreenState();
 }
 
+/// Shown when a guest signs in to an account they already had: the guest's own things can't come along.
+const existingAccountNotice = 'You already had an account, so you are signed in to it. Your cart stays on this phone. '
+    'Orders and wallet money from before stay with the guest: write to customer care if you need them.';
+
 class _SignInScreenState extends ConsumerState<SignInScreen> {
+  final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _phone = TextEditingController();
   final _code = TextEditingController();
   String? _verificationId;
   String? _error;
+
+  /// Something that went well, such as "we've sent you a link".
+  String? _note;
   bool _busy = false;
+
+  /// The email tab creates an account (and asks for a name) instead of signing in.
+  bool _creating = false;
 
   @override
   void initState() {
@@ -67,25 +78,47 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   @override
   void dispose() {
-    for (final c in [_email, _password, _phone, _code]) {
+    for (final c in [_name, _email, _password, _phone, _code]) {
       c.dispose();
     }
     super.dispose();
   }
 
   Future<void> _run(Future<void> Function() action) async {
+    final auth = ref.read(authRepositoryProvider);
+    final before = auth.currentUser;
+    final messenger = ScaffoldMessenger.of(context);
     setState(() {
       _busy = true;
       _error = null;
+      _note = null;
     });
     try {
       await action();
-      _leaveIfSignedIn();
+      final after = auth.currentUser;
+      if (before != null && before.isAnonymous && after != null && after.uid != before.uid) {
+        messenger.showSnackBar(const SnackBar(duration: Duration(seconds: 10), content: Text(existingAccountNotice)));
+      }
+      if (mounted) _leaveIfSignedIn();
     } catch (e) {
-      setState(() => _error = 'Sign-in failed. Please check your details and try again.');
+      debugPrint('Sign-in failed: $e');
+      if (mounted) setState(() => _error = signInProblem(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// "Forgot password?": Firebase emails a link to choose a new one.
+  Future<void> _forgotPassword() async {
+    final email = _email.text.trim();
+    if (!email.contains('@')) {
+      setState(() => _error = 'Type your email address first, then tap "Forgot password?" again.');
+      return;
+    }
+    await _run(() async {
+      await ref.read(authRepositoryProvider).sendPasswordReset(email);
+      if (mounted) setState(() => _note = "If $email has an account, we've sent it a link to choose a new password.");
+    });
   }
 
   /// "Continue with Google". A phone on the local test server has no Google account chooser, so it asks which
@@ -104,6 +137,11 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authRepositoryProvider);
+    // Android can read the text message by itself while the customer is still typing the code: signed in, so leave.
+    ref.listen(authStateProvider, (_, next) {
+      final user = next.value;
+      if (_verificationId != null && !_busy && user != null && !user.isAnonymous) _leaveIfSignedIn();
+    });
     return DefaultTabController(
       length: 2,
       child: Scaffold(
@@ -142,22 +180,65 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 onPressed: _busy ? null : () => _run(() => auth.confirmPhoneCode(_verificationId!, _code.text.trim())),
                 child: const Text('Verify & continue'),
               ),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                          _verificationId = null;
+                          _code.clear();
+                          _error = null;
+                        }),
+                child: const Text('Send a new code or change the number'),
+              ),
             ],
           ]),
           ListView(padding: const EdgeInsets.all(20), children: [
             const Center(child: YummyChopsLogo()),
             const SizedBox(height: 20),
+            if (_creating) ...[
+              TextField(
+                controller: _name,
+                textCapitalization: TextCapitalization.words,
+                autofillHints: const [AutofillHints.name],
+                decoration: const InputDecoration(labelText: 'Your name', helperText: 'Shown to the shop and the rider'),
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], decoration: const InputDecoration(labelText: 'Email')),
             const SizedBox(height: 12),
             TextField(controller: _password, obscureText: true, autofillHints: const [AutofillHints.password], decoration: const InputDecoration(labelText: 'Password')),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _busy ? null : () => _run(() => auth.signInWithEmail(_email.text.trim(), _password.text)),
-              child: const Text('Sign in'),
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final name = _name.text.trim();
+                      if (_creating && name.length < 2) {
+                        setState(() => _error = 'Enter your name');
+                        return;
+                      }
+                      _run(() => _creating
+                          ? auth.signUpWithEmail(name, _email.text.trim(), _password.text)
+                          : auth.signInWithEmail(_email.text.trim(), _password.text));
+                    },
+              child: Text(_creating ? 'Create account' : 'Sign in'),
             ),
+            if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_note!, key: const ValueKey('sign-in-note'))),
+            if (!_creating)
+              TextButton(
+                key: const ValueKey('forgot-password'),
+                onPressed: _busy ? null : _forgotPassword,
+                child: const Text('Forgot password?'),
+              ),
             TextButton(
-              onPressed: _busy ? null : () => _run(() => auth.signUpWithEmail('Yummy Chops customer', _email.text.trim(), _password.text)),
-              child: const Text('Create an account'),
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                        _creating = !_creating;
+                        _error = null;
+                        _note = null;
+                      }),
+              child: Text(_creating ? 'I already have an account' : 'Create an account'),
             ),
           ]),
         ]),

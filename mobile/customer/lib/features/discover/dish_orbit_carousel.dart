@@ -687,9 +687,9 @@ class _RatingBadge extends StatelessWidget {
     final theme = Theme.of(context);
     final ink = theme.colorScheme.onSurface;
     final style = TextStyle(fontSize: 36, fontWeight: FontWeight.w800, letterSpacing: -1.5, height: 1, color: ink);
-    final number = rating.toStringAsFixed(1);
+    final number = rating > 0 ? rating.toStringAsFixed(1) : 'New'; // 0: nobody has rated the kitchen yet
     return Semantics(
-      label: 'Kitchen rated $number out of 5',
+      label: rating > 0 ? 'Kitchen rated $number out of 5' : 'New kitchen, no ratings yet',
       excludeSemantics: true,
       child: SizedBox(
         height: 62,

@@ -18,13 +18,13 @@ class GmUser {
   final bool isAnonymous;
 }
 
-/// What happened when a guest saved their account with Google or Apple.
+/// What happened when a guest saved their account with Google, Apple or a phone number.
 enum LinkOutcome {
-  /// The guest became that Google/Apple account: same uid, so their orders stay.
+  /// The guest became that account: same uid, so their orders stay.
   linked,
 
-  /// That Google/Apple account already existed, so the phone signed in to it instead. The cart stays on the phone;
-  /// orders made as the guest stay with the guest.
+  /// That account already existed, so the phone signed in to it instead. The cart stays on the phone; orders made as
+  /// the guest stay with the guest.
   signedInToExisting,
 }
 
@@ -52,9 +52,15 @@ abstract class AuthRepository {
   Future<void> signInWithEmail(String email, String password);
   Future<void> signUpWithEmail(String name, String email, String password);
 
+  /// Emails a link to choose a new password. The screen says the same thing whether or not the address has an account.
+  Future<void> sendPasswordReset(String email);
+
   /// Starts phone sign-in (Nigerian numbers in E.164, e.g. +2348012345678). Returns a verification id.
   Future<String> startPhoneSignIn(String phoneNumber);
-  Future<void> confirmPhoneCode(String verificationId, String smsCode);
+
+  /// Checks the code from the text message. A guest keeps their uid (the number is added to them), so their orders,
+  /// wallet and points stay theirs; when the number already has an account, signs in to that one instead.
+  Future<LinkOutcome> confirmPhoneCode(String verificationId, String smsCode);
 
   /// Sign in with a Google account ("Continue with Google", as on the website).
   ///
@@ -215,13 +221,27 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> sendPasswordReset(String email) async {
+    try {
+      await _auth.sendPasswordResetEmail(email: email);
+    } on fb.FirebaseAuthException catch (e) {
+      if (e.code != 'user-not-found') rethrow; // whether an address has an account is not for the asker to know
+    }
+  }
+
+  @override
   Future<String> startPhoneSignIn(String phoneNumber) {
     final completer = Completer<String>();
     _auth.verifyPhoneNumber(
       phoneNumber: phoneNumber,
       verificationCompleted: (credential) async {
-        await _auth.signInWithCredential(credential); // Android auto-retrieval
-        if (!completer.isCompleted) completer.complete('');
+        // Android read the message by itself, perhaps while the customer was still typing the code.
+        try {
+          await _linkCredential(credential);
+          if (!completer.isCompleted) completer.complete('');
+        } catch (e, stack) {
+          if (!completer.isCompleted) completer.completeError(e, stack); // otherwise the code can still be typed
+        }
       },
       verificationFailed: (e) {
         if (!completer.isCompleted) completer.completeError(e);
@@ -235,8 +255,8 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> confirmPhoneCode(String verificationId, String smsCode) =>
-      _auth.signInWithCredential(fb.PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode));
+  Future<LinkOutcome> confirmPhoneCode(String verificationId, String smsCode) =>
+      _linkCredential(fb.PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode));
 
   @override
   bool get googleAsksForTestEmail => usingEmulator;
@@ -282,7 +302,7 @@ class FirebaseAuthRepository implements AuthRepository {
   @override
   Future<LinkOutcome> linkWithApple() => _linkProvider(fb.AppleAuthProvider());
 
-  /// The provider account already belongs to another Yummy Chops user.
+  /// The provider account (or phone number) already belongs to another Yummy Chops user.
   static bool _alreadyInUse(fb.FirebaseAuthException e) =>
       e.code == 'credential-already-in-use' || e.code == 'email-already-in-use';
 
@@ -411,6 +431,25 @@ class _PerUserScopeState extends State<PerUserScope> {
   Widget build(BuildContext context) => KeyedSubtree(key: ValueKey(_left), child: widget.child);
 }
 
+/// Why signing in or creating an account did not work, in words the person can act on.
+String signInProblem(Object error) {
+  var code = '';
+  try {
+    code = '${(error as dynamic).code}';
+  } catch (_) {} // not one of Firebase's errors
+  return switch (code) {
+    'email-already-in-use' => 'That email already has an account. Sign in with it instead.',
+    'weak-password' => 'Use a password of at least 6 characters.',
+    'invalid-email' => 'Enter a valid email address.',
+    'invalid-verification-code' => "That code isn't right. Check the text message and try again.",
+    'session-expired' || 'code-expired' => 'That code has expired. Ask for a new one.',
+    'too-many-requests' => 'Too many tries. Wait a few minutes, then try again.',
+    'network-request-failed' => 'No internet connection. Check it and try again.',
+    'user-disabled' => 'This account is switched off. Contact customer care.',
+    _ => 'Sign-in failed. Please check your details and try again.',
+  };
+}
+
 /// In-memory auth for tests and screenshots.
 class FakeAuthRepository implements AuthRepository {
   FakeAuthRepository([GmUser? user]) : _user = user;
@@ -484,7 +523,18 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> signUpWithEmail(String name, String email, String password) => signInWithEmail(email, password);
+  Future<void> signUpWithEmail(String name, String email, String password) async {
+    if (password.length < 6) throw Exception('Weak password');
+    final guest = _user;
+    _user = GmUser(uid: guest != null && guest.isAnonymous ? guest.uid : 'u-$email', email: email, name: name);
+    _controller.add(_user);
+  }
+
+  /// Addresses a password link was asked for.
+  final passwordResets = <String>[];
+
+  @override
+  Future<void> sendPasswordReset(String email) async => passwordResets.add(email);
 
   @override
   bool googleAsksForTestEmail = false;
@@ -500,7 +550,8 @@ class FakeAuthRepository implements AuthRepository {
   Object? anonymousSignInError;
   int anonymousSignIns = 0;
 
-  /// Google/Apple addresses that already have an account: linking a guest to one signs in to it instead.
+  /// Google/Apple addresses and phone numbers that already have an account: linking a guest to one signs in to it
+  /// instead.
   final Set<String> existingAccounts = {};
 
   @override
@@ -535,9 +586,13 @@ class FakeAuthRepository implements AuthRepository {
   Future<String> startPhoneSignIn(String phoneNumber) async => 'verification-$phoneNumber';
 
   @override
-  Future<void> confirmPhoneCode(String verificationId, String smsCode) async {
-    _user = GmUser(uid: 'u-${verificationId.split('-').last}', phone: verificationId.split('-').last);
+  Future<LinkOutcome> confirmPhoneCode(String verificationId, String smsCode) async {
+    final phone = verificationId.split('-').last;
+    final guest = _user;
+    final keeps = guest != null && guest.isAnonymous && !existingAccounts.contains(phone);
+    _user = GmUser(uid: keeps ? guest.uid : 'u-$phone', phone: phone);
     _controller.add(_user);
+    return keeps ? LinkOutcome.linked : LinkOutcome.signedInToExisting;
   }
 
   @override

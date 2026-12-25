@@ -41,6 +41,8 @@ Future<void> main() async {
   final appLock = await SharedPrefsAppLockStore.open();
   // The phone number used at the last checkout fills in the next one.
   final contactPhone = await SharedPrefsContactPhoneStore.open();
+  // The delivery area chosen last: the app opens with the shops around it.
+  final area = await SharedPrefsAreaStore.open();
   // What the app keeps in memory belongs to the signed-in customer: it all starts afresh when they sign out.
   runApp(PerUserScope(
     auth: auth,
@@ -50,6 +52,7 @@ Future<void> main() async {
         authRepositoryProvider.overrideWithValue(auth),
         appLockStoreProvider.overrideWithValue(appLock),
         contactPhoneStoreProvider.overrideWithValue(contactPhone),
+        areaStoreProvider.overrideWithValue(area),
       ],
       child: const GudMealApp(),
     ),

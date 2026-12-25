@@ -66,6 +66,12 @@ class _MemoryState extends State<_Memory> {
 
 void main() {
   group('formatting', () {
+    test('the day of a time is said only when it is not today in Lagos', () {
+      final now = DateTime.utc(2026, 12, 24, 22, 30); // 11:30 PM in Lagos
+      expect(formatLagosWhen(DateTime.utc(2026, 12, 24, 22, 55), now: now), '11:55 PM');
+      expect(formatLagosWhen(DateTime.utc(2026, 12, 24, 23, 10), now: now), '25 Dec, 12:10 AM');
+      expect(formatLagosWhen(null), '—');
+    });
     test('naira from kobo', () {
       expect(formatNaira(1000000), '₦10,000');
       expect(formatNaira(150050), '₦1,500.50');

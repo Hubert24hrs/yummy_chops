@@ -102,7 +102,9 @@ class PaymentMethodPicker extends ConsumerWidget {
                 ? 'Not available right now'
                 : walletOk
                     ? 'Balance ${formatNaira(balance)} · pays in one tap'
-                    : 'Balance ${formatNaira(balance)} · top up ${formatNaira(short)} more';
+                    : w.topups
+                        ? 'Balance ${formatNaira(balance)} · top up ${formatNaira(short)} more'
+                        : 'Balance ${formatNaira(balance)} · ${formatNaira(short)} short';
 
     return RadioGroup<PayMethod>(
       groupValue: value,
@@ -115,7 +117,7 @@ class PaymentMethodPicker extends ConsumerWidget {
         if (offerCash)
           _option(PayMethod.cash, Icons.payments_rounded, 'Pay on delivery',
               cashOk ? 'Pay the rider in cash when it arrives' : cashWhyNot!, cashOk),
-        if (w != null && w.enabled && !walletOk)
+        if (w != null && w.enabled && w.topups && !walletOk)
           TextButton.icon(
             onPressed: () => context.push('/wallet'),
             icon: const Icon(Icons.add_rounded),

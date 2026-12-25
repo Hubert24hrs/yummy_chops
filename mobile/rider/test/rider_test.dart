@@ -16,6 +16,8 @@ class FakeLocation implements LocationSource {
   final controller = StreamController<(GeoPoint, double)>();
 
   @override
+  Future<bool> hasPermission() async => allowed;
+  @override
   Future<bool> ensurePermission() async => allowed;
 
   @override
@@ -339,10 +341,14 @@ class _DashboardApi extends GudMealApi {
   }
 
   @override
-  Future<void> emergency(String description, GeoPoint? at) async {
+  Future<String> emergency(String description, GeoPoint? at, {Duration? age}) async {
     if (emergencyFails) throw ApiException(0, 'network_error', 'offline');
     emergencies.add((description, at));
+    return 't1';
   }
+
+  @override
+  Future<void> emergencyLocation(String id, GeoPoint at) async {}
 }
 
 Future<void> _dashboard(WidgetTester tester, _DashboardApi api, AuthRepository auth) async {
@@ -371,7 +377,10 @@ void safetyTests() {
     final reporter = ProviderScope.containerOf(tester.element(find.byType(RiderHomeScreen))).read(locationReporterProvider);
     expect(reporter.active, isTrue); // online on open
 
-    await tester.tap(find.byTooltip('Sign out'));
+    await tester.tap(find.byTooltip('Your account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out'));
+    await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50))); // the position stream closes
     await tester.pumpAndSettle();
     expect(api.events, ['offline']);
@@ -471,7 +480,7 @@ class _HubLegApi extends GudMealApi {
           shortCode: 'LEG123',
           vertical: 'parcel',
           status: 'picked_up',
-          restaurantName: 'Waybill GMW7K3P9Q2X (to the hub)',
+          restaurantName: 'Waybill YCW7K3P9Q2X (to the hub)',
           restaurantLocation: GeoPoint(lat: 6.44, lng: 3.46),
           riderPayKobo: 90000,
           legKind: 'first_mile',

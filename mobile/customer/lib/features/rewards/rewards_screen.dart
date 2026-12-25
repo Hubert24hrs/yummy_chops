@@ -15,7 +15,7 @@ class RewardsScreen extends ConsumerStatefulWidget {
 
 class _RewardsScreenState extends ConsumerState<RewardsScreen> {
   final _code = TextEditingController();
-  String _redeemKey = newIdempotencyKey('redeem');
+  final _redeemKey = IdempotencyKey('redeem');
   bool _busy = false;
   String? _error;
 
@@ -32,19 +32,19 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
     });
     try {
       final message = await action();
+      if (!mounted) return;
       ref.invalidate(rewardsProvider);
       ref.invalidate(myVouchersProvider);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<String> _redeem(int points) async {
-    final v = await ref.read(apiProvider).redeemPoints(points, _redeemKey);
-    _redeemKey = newIdempotencyKey('redeem');
+    final v = await _redeemKey.send(points, (key) => ref.read(apiProvider).redeemPoints(points, key));
     return 'Your ${formatNaira(v.valueKobo)} voucher ${v.code} is ready. Pick it at checkout.';
   }
 
@@ -77,7 +77,7 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const Text('Yummy points', style: TextStyle(fontWeight: FontWeight.w700)),
                   Text('${r.points}', style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900)),
-                  Text('Worth ${formatNaira(r.pointsValueKobo)} · 1 point per ₦100 on completed orders'),
+                  Text('Worth ${formatNaira(r.pointsValueKobo)} · ${_earning(r.earn)}'),
                   if (steps == 0 && r.redeem.enabled)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -169,4 +169,13 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
       ),
     );
   }
+}
+
+/// "1 point per ₦100 on completed orders (2× with Yummy Chops Plus, that's you)", with the numbers of the settings.
+String _earning(RewardsEarn earn) {
+  final n = earn.pointsPer100Naira;
+  final plus = earn.plusMultiplier > 1
+      ? ' (${earn.plusMultiplier}× with Yummy Chops Plus${earn.member ? ', that\'s you' : ''})'
+      : '';
+  return '$n ${n == 1 ? 'point' : 'points'} per ₦100 on completed orders$plus';
 }

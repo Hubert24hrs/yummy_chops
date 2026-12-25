@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Overridden in main() (Firebase) and in tests (fakes).
 final configProvider = Provider<AppConfig>((ref) => AppConfig.fromEnvironment());
@@ -74,10 +76,70 @@ final areasProvider = FutureProvider<List<Area>>((ref) async {
   return const [...lagosAreas, ...enuguAreas];
 });
 
+/// The delivery area chosen last, kept on this phone: the app opens with the shops around it, not Lekki's.
+abstract class AreaStore {
+  Area? read();
+  Future<void> save(Area area);
+}
+
+/// In memory (tests, and when the phone's storage can't be read).
+class MemoryAreaStore implements AreaStore {
+  MemoryAreaStore([this.area]);
+  Area? area;
+
+  @override
+  Area? read() => area;
+
+  @override
+  Future<void> save(Area value) async => area = value;
+}
+
+/// In the app's shared preferences, read once in `main()`.
+class SharedPrefsAreaStore implements AreaStore {
+  SharedPrefsAreaStore._(this._prefs);
+  final SharedPreferences _prefs;
+  static const _key = 'delivery_area';
+
+  /// The store, or one in memory when the phone's storage can't be read.
+  static Future<AreaStore> open() async {
+    try {
+      return SharedPrefsAreaStore._(await SharedPreferences.getInstance());
+    } catch (_) {
+      return MemoryAreaStore();
+    }
+  }
+
+  @override
+  Area? read() {
+    try {
+      final j = jsonDecode(_prefs.getString(_key)!) as Map<String, dynamic>;
+      return Area(
+        j['name'] as String,
+        GeoPoint(lat: (j['lat'] as num).toDouble(), lng: (j['lng'] as num).toDouble()),
+        city: j['city'] as String,
+      );
+    } catch (_) {
+      return null; // nothing saved yet, or not in a form this version knows
+    }
+  }
+
+  @override
+  Future<void> save(Area area) => _prefs.setString(
+        _key,
+        jsonEncode({'name': area.name, 'city': area.city, 'lat': area.location.lat, 'lng': area.location.lng}),
+      );
+}
+
+final areaStoreProvider = Provider<AreaStore>((ref) => MemoryAreaStore());
+
 class AreaController extends Notifier<Area> {
   @override
-  Area build() => lagosAreas.first;
-  void select(Area area) => state = area;
+  Area build() => ref.watch(areaStoreProvider).read() ?? lagosAreas.first;
+
+  void select(Area area) {
+    state = area;
+    unawaited(ref.read(areaStoreProvider).save(area).catchError((Object _) {}));
+  }
 }
 
 final areaProvider = NotifierProvider<AreaController, Area>(AreaController.new);
@@ -131,6 +193,17 @@ final forYouProvider = FutureProvider<List<RestaurantCard>>((ref) async {
   return open.isEmpty ? all : open;
 });
 
+/// Whether a service is closed for now, so its page says "coming soon" instead of showing an empty list of shops.
+/// Only pharmacies can be: they need a licence. Open when the server does not answer.
+final serviceClosedProvider = FutureProvider.family<bool, String>((ref, vertical) async {
+  if (vertical != pharmacyService.id) return false;
+  try {
+    return !await ref.watch(apiProvider).pharmaciesOpen();
+  } on ApiException {
+    return false;
+  }
+});
+
 typedef SearchQuery = ({String query, String? vertical});
 
 /// Dishes/products and stores matching a search, near the selected area.
@@ -173,13 +246,27 @@ final orderSummaryProvider = FutureProvider<OrderSummary>((ref) => ref.watch(api
 /// The receipt of a paid order, and the receipts the customer has printed (ADR-0019).
 final receiptProvider = FutureProvider.autoDispose.family<Receipt, String>((ref, orderId) => ref.watch(apiProvider).receipt(orderId));
 final receiptsProvider = FutureProvider.autoDispose<List<Receipt>>((ref) => ref.watch(apiProvider).receipts());
+
+/// The customer's support tickets with the team's answers (none while nobody is signed in yet).
+final myTicketsProvider = FutureProvider<List<MyTicket>>(
+  (ref) async => ref.watch(signedInUidProvider) == null ? const [] : await ref.watch(apiProvider).myTickets(),
+);
 final supportContactsProvider = FutureProvider<SupportContacts>((ref) => ref.watch(apiProvider).supportContacts());
 
-/// The most a rider may collect for a sender, as the server publishes it (null until known).
-final cashOnDeliveryMaxProvider = FutureProvider<int?>((ref) => ref.watch(apiProvider).cashOnDeliveryMaxKobo());
+/// What a rider may collect for a sender and what that costs, as the server publishes it.
+final cashCollectionProvider = FutureProvider<CashCollection>((ref) => ref.watch(apiProvider).cashCollection());
 
-/// "Up to ₦50,000. " once the limit is known, otherwise nothing.
-String codLimitText(int? maxKobo) => maxKobo != null && maxKobo > 0 ? 'Up to ${formatNaira(maxKobo)}. ' : '';
+/// How the fees work, with the rates of now (null: the server did not say).
+final feesTextProvider = FutureProvider<String?>((ref) => ref.watch(apiProvider).feesText());
+
+/// Under the amount field: "Up to ₦50,000. A collection fee (1.5% of the amount, at least ₦100) is added to your booking."
+/// No limit and no rate that is not known yet.
+String cashCollectionHint(CashCollection? cash) {
+  final max = cash?.maxKobo ?? 0, fee = cash?.feeText;
+  final limit = max > 0 ? 'Up to ${formatNaira(max)}. ' : '';
+  if (fee == '') return limit.trim();
+  return '${limit}A collection fee${fee == null ? '' : ' ($fee)'} is added to your booking.';
+}
 
 /// The form's message when the amount is above the limit, otherwise null.
 String? codAboveLimit(int codKobo, int? maxKobo) =>

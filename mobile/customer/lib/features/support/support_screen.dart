@@ -17,12 +17,17 @@ const _faqs = [
   ('What is the delivery code?',
       'A 4-digit code in your order. Only give it to the rider once you have your order. For packages, share it with the person receiving it.'),
   ('Where do you deliver?', 'Lagos and Enugu for now. Choose your area at the top of Home; more cities are coming.'),
-  ('Can I schedule a delivery?', 'Package pickups can be scheduled up to 7 days ahead, between 7am and 9pm.'),
+  (
+    'Can I schedule a delivery?',
+    'Yes. At checkout, tap Schedule and choose a time up to 7 days ahead when the shop is open; scheduled orders are paid online. '
+        'Package pickups can be scheduled too, between 7am and 9pm.',
+  ),
   ('Is Yummy a real person?',
-      'Yummy is Yummy Chops’ AI assistant. It always asks you to approve before placing an order or creating a payment, and you can ask for a person at any time.'),
+      'Yummy is Yummy Chops’ AI assistant. It always asks you to approve before placing an order or creating a payment, and you can ask for a person at any time. '
+          'It can make mistakes: if an answer is wrong or offensive, tap Report under it.'),
 ];
 
-const _ticketCategories = {
+const ticketCategories = {
   'missing_item': 'Missing item',
   'wrong_order': 'Wrong order',
   'late_delivery': 'Late delivery',
@@ -30,6 +35,7 @@ const _ticketCategories = {
   'quality': 'Food or product quality',
   'rider': 'Rider',
   'account': 'Account',
+  'ai_answer': 'An answer from Yummy',
   'other': 'Something else',
 };
 
@@ -79,8 +85,9 @@ class SupportScreen extends ConsumerWidget {
           title: const Text('Talk to a person', style: TextStyle(fontWeight: FontWeight.w700)),
           subtitle: const Text('Open a ticket; our team replies in the app'),
           trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => _openTicket(context, ref),
+          onTap: () => showTicketForm(context, ref),
         ),
+        const _MyTickets(),
         const Divider(indent: 16, endIndent: 16),
         // A contact that is not set up yet comes back empty and shows as "coming soon".
         _ContactTile(
@@ -117,22 +124,116 @@ class SupportScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _openTicket(BuildContext context, WidgetRef ref) async {
-    // Guest mode: the app signs in a guest by itself. In the moment before that is done, try it again and say so.
-    if (ref.read(signedInUidProvider) == null) {
-      ref.read(guestSessionProvider.notifier).retry();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Just a moment, getting things ready…')));
-      return;
+}
+
+/// Writes to our team: from Support, or from an order ("Report a problem"), which the ticket is then [about].
+Future<void> showTicketForm(BuildContext context, WidgetRef ref, {Order? about}) async {
+  // Guest mode: the app signs in a guest by itself. In the moment before that is done, try it again and say so.
+  if (ref.read(signedInUidProvider) == null) {
+    ref.read(guestSessionProvider.notifier).retry();
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Just a moment, getting things ready…')));
+    return;
+  }
+  final sent = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _TicketForm(about: about),
+  );
+  if (sent == true && context.mounted) {
+    ref.invalidate(myTicketsProvider);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Sent to our team. You will see their answer in Support, under Your tickets.')));
+  }
+}
+
+/// The customer's tickets and what the team answered. Read again whenever the tab shows and when the app comes back
+/// to the front, like the Orders tab.
+class _MyTickets extends ConsumerStatefulWidget {
+  const _MyTickets();
+
+  @override
+  ConsumerState<_MyTickets> createState() => _MyTicketsState();
+}
+
+class _MyTicketsState extends ConsumerState<_MyTickets> with WidgetsBindingObserver {
+  bool? _shown;
+  bool _all = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (shown && _shown == false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.invalidate(myTicketsProvider);
+      });
     }
-    final sent = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => const _TicketForm(),
-    );
-    if (sent == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ticket opened. A Yummy Chops support agent will reply in the app.')));
-    }
+    _shown = shown;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _shown != false) ref.invalidate(myTicketsProvider);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tickets = ref.watch(myTicketsProvider).value ?? const <MyTicket>[];
+    if (tickets.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SectionTitle('Your tickets'),
+      for (final t in _all ? tickets : tickets.take(3))
+        Card(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(ticketCategories[t.category] ?? 'Support', style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+                Text(t.statusLabel,
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: t.isDone ? theme.colorScheme.secondary : theme.colorScheme.primary, fontWeight: FontWeight.w700)),
+              ]),
+              const SizedBox(height: 4),
+              Text(t.description, maxLines: 3, overflow: TextOverflow.ellipsis),
+              if ((t.resolution ?? '').isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(GmRadius.md),
+                  ),
+                  child: Text(t.resolution!),
+                ),
+              ],
+              if (t.createdAt != null)
+                Padding(padding: const EdgeInsets.only(top: 6), child: Text(formatLagosDateTime(t.createdAt), style: theme.textTheme.bodySmall)),
+            ]),
+          ),
+        ),
+      if (tickets.length > 3 && !_all)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: TextButton(onPressed: () => setState(() => _all = true), child: Text('Show all ${tickets.length}')),
+        ),
+    ]);
   }
 }
 
@@ -161,15 +262,18 @@ class _ContactTile extends StatelessWidget {
 }
 
 class _TicketForm extends ConsumerStatefulWidget {
-  const _TicketForm();
+  const _TicketForm({this.about});
+
+  /// The order it is about, when opened from that order.
+  final Order? about;
 
   @override
   ConsumerState<_TicketForm> createState() => _TicketFormState();
 }
 
 class _TicketFormState extends ConsumerState<_TicketForm> {
-  String _category = 'other';
-  String? _orderId;
+  late String _category = widget.about == null ? 'other' : 'missing_item';
+  late String? _orderId = widget.about?.id;
   final _text = TextEditingController();
   String? _error;
   bool _busy = false;
@@ -193,7 +297,7 @@ class _TicketFormState extends ConsumerState<_TicketForm> {
       await ref.read(apiProvider).openSupportTicket(category: _category, description: _text.text.trim(), orderId: _orderId);
       if (mounted) Navigator.pop(context, true);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,16 +305,20 @@ class _TicketFormState extends ConsumerState<_TicketForm> {
 
   @override
   Widget build(BuildContext context) {
-    final orders = ref.watch(myOrdersProvider).value ?? const <Order>[];
+    final about = widget.about;
+    final orders = about != null ? const <Order>[] : ref.watch(myOrdersProvider).value ?? const <Order>[];
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Talk to a person', style: Theme.of(context).textTheme.titleLarge),
+        Text(about == null ? 'Talk to a person' : 'Report a problem', style: Theme.of(context).textTheme.titleLarge),
+        if (about != null)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('About order #${about.shortCode} · ${about.restaurantName}')),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: _category,
+          isExpanded: true, // long categories fit with large text too
           decoration: const InputDecoration(labelText: 'What is it about?'),
-          items: [for (final e in _ticketCategories.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+          items: [for (final e in ticketCategories.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
           onChanged: (v) => setState(() => _category = v ?? 'other'),
         ),
         if (orders.isNotEmpty) ...[

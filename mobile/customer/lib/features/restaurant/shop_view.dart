@@ -66,7 +66,7 @@ class _ShopViewState extends State<ShopView> {
               ),
             Text(r.description),
             const SizedBox(height: 8),
-            Text('${ratingPercent(r.rating)} positive (${r.ratingCount}) · ${service.readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
+            Text('${ratingSummary(r.rating, r.ratingCount)} · ${service.readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                 style: theme.textTheme.bodySmall),
             if (!widget.canOrder)
               Padding(

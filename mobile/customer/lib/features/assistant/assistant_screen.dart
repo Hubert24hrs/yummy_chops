@@ -9,13 +9,19 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/gudy.dart';
 import '../../ui/illustrations.dart';
+import '../cart/contact_phone.dart' show usualAddress;
 
 class _Turn {
-  _Turn(this.fromUser, this.text, {this.cards = const [], this.approval});
+  _Turn(this.fromUser, this.text, {this.cards = const [], this.approval, this.written = false, this.question});
   final bool fromUser;
   final String text;
   final List<Map<String, dynamic>> cards;
   ChatApproval? approval;
+
+  /// The AI wrote this text (not one of our own messages), as an answer to [question]: it can be reported.
+  final bool written;
+  final String? question;
+  bool reported = false;
 }
 
 const _suggestions = [
@@ -90,7 +96,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     setState(() {
       _threadId = res.threadId;
       _turns.add(_Turn(false, res.status == 'approval_required' ? (res.reply ?? 'Please review and approve:') : (res.reply ?? ''),
-          cards: res.cards, approval: res.approval));
+          cards: res.cards,
+          approval: res.approval,
+          written: (res.reply ?? '').trim().isNotEmpty,
+          question: _turns.where((t) => t.fromUser).lastOrNull?.text));
     });
     _toBottom();
   }
@@ -104,9 +113,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     _input.clear();
     _toBottom();
     try {
-      final area = ref.read(areaProvider);
-      final address = DeliveryAddress(label: area.name, line1: '${area.name}, ${area.cityName}', area: area.name, city: area.cityName, state: area.cityName, location: area.location);
-      _apply(await ref.read(agentsApiProvider).chat(text.trim(), threadId: _threadId, address: address));
+      // Sent with every message: an address or a number added meanwhile counts for the next order.
+      final agents = ref.read(agentsApiProvider);
+      final address = await usualAddress(ref);
+      _apply(await agents.chat(text.trim(), threadId: _threadId, address: address));
     } on ApiException catch (e) {
       setState(() => _turns.add(_Turn(false, e.message)));
     } finally {
@@ -121,9 +131,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       _busy = true;
     });
     try {
-      _apply(await ref.read(agentsApiProvider).decide(_threadId!, approved: approved, toolCallId: approval.toolCallId));
+      final res = await ref.read(agentsApiProvider).decide(_threadId!, approved: approved, toolCallId: approval.toolCallId);
+      if (mounted) _apply(res);
     } on ApiException catch (e) {
-      setState(() => _turns.add(_Turn(false, e.message)));
+      if (!mounted) return;
+      setState(() {
+        turn.approval = approval; // it did not get through: the customer can decide again
+        _turns.add(_Turn(false, e.message));
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,10 +177,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         title: Row(children: [
           const GudyAvatar(size: 38),
           const SizedBox(width: 10),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Yummy', style: TextStyle(fontWeight: FontWeight.w800)),
-            Text('AI assistant · replies in your language', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-          ]),
+          // Flexible: with large text set on the phone the line is cut short instead of running off the bar.
+          Flexible(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Yummy', style: TextStyle(fontWeight: FontWeight.w800)),
+              Text('AI assistant · replies in your language',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ]),
+          ),
         ]),
       ),
       body: Column(children: [
@@ -200,6 +221,13 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       children: [
                         for (final card in t.cards) _CardView(card: card, onOpen: _open, onSay: _send),
                         if (t.approval != null) _ApprovalView(approval: t.approval!, onDecide: (ok) => _decide(t, ok)),
+                        if (t.written)
+                          ReportAnswer(
+                            answer: t.text,
+                            question: t.question,
+                            reported: t.reported,
+                            onReported: () => setState(() => t.reported = true),
+                          ),
                       ],
                     ),
             if (_busy)
@@ -297,6 +325,92 @@ class GudyReplyText extends StatelessWidget {
   }
 }
 
+/// Why a customer reports one of Yummy's answers.
+const answerReportReasons = {
+  'offensive': 'It is offensive or unsafe',
+  'wrong': 'It is wrong',
+  'other': 'Something else',
+};
+
+/// Under each answer the AI wrote: what the customer reports goes to a person on the team. Google Play asks every app
+/// with AI answers for a way to report one without leaving the app.
+class ReportAnswer extends ConsumerStatefulWidget {
+  const ReportAnswer({super.key, required this.answer, this.question, required this.reported, required this.onReported});
+  final String answer;
+  final String? question;
+
+  /// Kept by the chat: the list forgets a row's own state once it is scrolled away.
+  final bool reported;
+  final VoidCallback onReported;
+
+  @override
+  ConsumerState<ReportAnswer> createState() => _ReportAnswerState();
+}
+
+class _ReportAnswerState extends ConsumerState<ReportAnswer> {
+  bool _sending = false;
+
+  Future<void> _report() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final api = ref.read(apiProvider);
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('What is wrong with this answer?', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              const Text('Our team gets the answer and your question.'),
+            ]),
+          ),
+          for (final reason in answerReportReasons.entries)
+            ListTile(title: Text(reason.value), onTap: () => Navigator.of(context).pop(reason.key)),
+        ]),
+      ),
+    );
+    if (reason == null || !mounted) return;
+    setState(() => _sending = true);
+    try {
+      await api.reportAnswer(reason: reason, answer: widget.answer, question: widget.question);
+      if (mounted) widget.onReported();
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final quiet = theme.colorScheme.onSurfaceVariant;
+    if (widget.reported) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text('Thank you. Our team will look at this answer.', style: theme.textTheme.bodySmall?.copyWith(color: quiet)),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          foregroundColor: quiet,
+          textStyle: theme.textTheme.bodySmall,
+          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: _sending ? null : _report,
+        icon: const Icon(Icons.flag_outlined, size: 16),
+        label: const Text('Report', semanticsLabel: 'Report this answer'),
+      ),
+    );
+  }
+}
+
 class _GudyBubble extends StatelessWidget {
   const _GudyBubble({required this.text, this.children = const []});
   final String text;
@@ -376,7 +490,7 @@ class _CardView extends StatelessWidget {
                 Text('${card['balance']}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
                 for (final t in recent.take(3)) Text('${t['what']}: ${t['amount']}'),
                 if (card['cash_on_delivery_balance'] != null) Text('Cash on delivery: ${card['cash_on_delivery_balance']}'),
-                const Text('Open wallet · top up', style: TextStyle(fontWeight: FontWeight.w800, decoration: TextDecoration.underline)),
+                const Text('Open wallet', style: TextStyle(fontWeight: FontWeight.w800, decoration: TextDecoration.underline)),
               ]),
             ),
           ),
@@ -589,9 +703,9 @@ class _ApprovalView extends StatelessWidget {
         ],
         if (preview['message'] != null) Text('${preview['message']}', style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
-        Row(children: [
+        // A Wrap, not a Row: with large text the two buttons do not fit side by side.
+        Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton(onPressed: () => onDecide(true), child: const Text('Approve')),
-          const SizedBox(width: 8),
           OutlinedButton(onPressed: () => onDecide(false), child: const Text('Not now')),
         ]),
       ]),

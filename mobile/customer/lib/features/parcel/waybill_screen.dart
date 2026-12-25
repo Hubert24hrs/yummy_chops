@@ -52,7 +52,7 @@ class WaybillScreen extends ConsumerStatefulWidget {
 }
 
 class _WaybillScreenState extends ConsumerState<WaybillScreen> {
-  String _origin = 'lagos';
+  String _chosenOrigin = 'lagos';
   String? _destination;
   String _firstMile = 'pickup';
   String? _originHub;
@@ -91,6 +91,12 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     super.dispose();
   }
 
+  /// The sending city: the chosen one, or the first open city when nothing can be sent from the chosen one.
+  String get _origin {
+    final open = ref.read(waybillOriginsProvider).value ?? const <WaybillOrigin>[];
+    return open.isEmpty || open.any((o) => o.id == _chosenOrigin) ? _chosenOrigin : open.first.id;
+  }
+
   void _changed() => setState(() => _quote = null);
 
   int get _codKobo => ((double.tryParse(_codAmount.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0) * 100).round();
@@ -114,7 +120,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     if ((double.tryParse(_weight.text) ?? 0) <= 0) return 'Enter the weight in kg';
     if (_cod && door && _codKobo < 100) return 'Enter the amount the rider should collect from your buyer';
     if (_cod && door) {
-      final over = codAboveLimit(_codKobo, ref.read(cashOnDeliveryMaxProvider).value);
+      final over = codAboveLimit(_codKobo, ref.read(cashCollectionProvider).value?.maxKobo);
       if (over != null) return over;
     }
     return null;
@@ -146,6 +152,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             description: _what.text.trim(),
             codAmountKobo: _cod && door ? _codKobo : null,
           );
+      if (!mounted) return;
       setState(() {
         _quote = q;
         // A new price is a new booking: it never goes out with the keys of the last one.
@@ -153,7 +160,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         _checkoutKeys.clear();
       });
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -274,7 +281,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               DropdownMenuItem(value: o.id, child: Text(o.name)),
           ],
           onChanged: (v) => setState(() {
-            _origin = v ?? 'lagos';
+            _chosenOrigin = v ?? 'lagos';
             _destination = null;
             _originHub = null;
             _quote = null;
@@ -430,7 +437,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: 'Amount to collect (₦)',
-              helperText: '${codLimitText(ref.watch(cashOnDeliveryMaxProvider).value)}A 1.5% fee (min ₦100) is added.',
+              helperText: cashCollectionHint(ref.watch(cashCollectionProvider).value),
+              helperMaxLines: 3,
             ),
             onChanged: (_) => _changed(),
           ),
@@ -445,13 +453,13 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
                 if (b.deliveryFeeKobo > 0) _row('Door delivery', b.deliveryFeeKobo),
                 _row('Booking fee', b.serviceFeeKobo),
                 if (b.codFeeKobo > 0) _row('Cash collection fee', b.codFeeKobo),
-                _row('VAT (7.5%)', b.vatKobo),
+                _row('VAT on fees', b.vatKobo),
                 const Divider(),
                 _row('Total', b.totalKobo, bold: true),
                 const SizedBox(height: 6),
                 Text('Expected ${_quote!.etaText}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 Text(
-                  'Carried by ${_quote!.details.carrierName}. Hubs and carriers are samples until launch.',
+                  'Carried by ${_quote!.details.carrierName}.',
                   style: theme.textTheme.bodySmall,
                 ),
               ]),

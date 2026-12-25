@@ -8,6 +8,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers.dart';
+import '../safety.dart';
 
 final _deliveryProvider = FutureProvider.family<Order, String>((ref, id) async {
   final list = await ref.watch(apiProvider).activeDeliveries();
@@ -84,7 +85,7 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
   Widget build(BuildContext context) {
     final delivery = ref.watch(_deliveryProvider(widget.orderId));
     return Scaffold(
-      appBar: AppBar(title: const Text('Delivery')),
+      appBar: AppBar(title: const Text('Delivery'), actions: const [EmergencyButton()]),
       body: delivery.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('$e')),
@@ -255,16 +256,7 @@ class _DeliveryScreenState extends ConsumerState<DeliveryScreen> {
                     (api) => api.deliver(o.id, code, cashCollected: o.collectCashKobo > 0),
                   ),
                 ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
+              if (_error != null) ProblemNote(_error!),
             ],
           );
         },
@@ -390,6 +382,38 @@ class _CallButton extends StatelessWidget {
     icon: const Icon(Icons.call_rounded),
     onPressed: () => launchUrl(dialUri(phone)),
   );
+}
+
+/// Why the last tap did not work, under the button that was pressed. It brings itself into view: a rider at the
+/// customer's door must not have to look for the reason.
+class ProblemNote extends StatefulWidget {
+  const ProblemNote(this.message, {super.key});
+  final String message;
+
+  @override
+  State<ProblemNote> createState() => _ProblemNoteState();
+}
+
+class _ProblemNoteState extends State<ProblemNote> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, alignment: 1, duration: const Duration(milliseconds: 200));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            widget.message,
+            style: TextStyle(color: Theme.of(context).colorScheme.error, fontWeight: FontWeight.w700),
+          ),
+        ),
+      );
 }
 
 /// 4-digit code the customer reads out on arrival. Validated locally, verified by the API (5 attempts max).

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/components.dart';
@@ -11,12 +12,13 @@ import '../../ui/components.dart';
 // ride with Yummy Chops) and tracking a package by its number. The words match the website's pages.
 
 /// Help centre: common questions, privacy and terms (the website's /help).
+///
+/// The first answer comes from the server with the rates of now ([feesTextProvider]); this is what it says until then.
 const helpFaqs = [
   (
     'How are fees calculated?',
-    'Delivery fees depend on distance and are shown before you pay. A 5% service fee (min ₦100, max ₦1,500) applies, '
-        'plus a small-order fee under ₦3,000. VAT (7.5%) applies to platform fees. The total you approve is exactly '
-        'what you pay.'
+    'Delivery fees depend on distance and are shown before you pay. A service fee applies, plus a fee on small delivery '
+        'orders, and VAT on these fees. The total you approve is exactly what you pay.'
   ),
   (
     'Is my payment safe?',
@@ -29,8 +31,9 @@ const helpFaqs = [
   ),
   (
     'Something was missing or wrong',
-    'Open the order and report an issue within 48 hours. Our team reviews it and refunds approved amounts to your '
-        'original payment method.'
+    'Open the order and tap "Report a problem" within 48 hours. Our team reviews it, answers in Support under Your '
+        'tickets. Approved refunds go back the way you paid, or to your Yummy Chops wallet if you paid from it, paid in '
+        'cash or chose that.'
   ),
   (
     'What is the delivery code?',
@@ -42,12 +45,22 @@ const helpFaqs = [
   ),
 ];
 
-class HelpScreen extends StatelessWidget {
+/// The policies are pages of the website, so there is one text of each. Until the owner has completed and approved one,
+/// its page says so (apps/web/src/lib/legal.ts).
+final policyPages = [
+  ('Terms of Service', Uri.parse('https://yummy247.com/terms')),
+  ('Refund and cancellation policy', Uri.parse('https://yummy247.com/refunds')),
+  ('Delivery policy', Uri.parse('https://yummy247.com/delivery')),
+  ('Privacy policy', privacyPolicyUrl),
+];
+
+class HelpScreen extends ConsumerWidget {
   const HelpScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final fees = ref.watch(feesTextProvider).value;
     Widget block(String title, String body) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -59,12 +72,12 @@ class HelpScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Help centre')),
       body: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-        for (final (q, a) in helpFaqs)
+        for (final (i, (q, a)) in helpFaqs.indexed)
           ExpansionTile(
             title: Text(q, style: const TextStyle(fontWeight: FontWeight.w600)),
             childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            children: [Text(a)],
+            children: [Text(i == 0 ? fees ?? a : a)],
           ),
         block(
           'Privacy',
@@ -75,8 +88,16 @@ class HelpScreen extends StatelessWidget {
         block(
           'Terms',
           'Orders are prepared by independent partner restaurants and shops. Prices include VAT where applicable. '
-              'Full terms will be published before launch.',
+              'Our policies are on our website:',
         ),
+        for (final (title, url) in policyPages)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.description_outlined),
+            title: Text(title, style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
+            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+            onTap: () => launchUrl(url, mode: LaunchMode.inAppBrowserView),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -472,7 +493,7 @@ class _TrackState extends ConsumerState<TrackScreen> {
   Future<void> _track() async {
     final code = _code.text.trim().toUpperCase();
     if (code.length < 6) {
-      setState(() => _error = 'Enter the tracking number on your waybill, e.g. GMW2ABC3DEF');
+      setState(() => _error = 'Enter the tracking number on your waybill, e.g. YCW2ABC3DEF');
       return;
     }
     setState(() {
@@ -503,7 +524,7 @@ class _TrackState extends ConsumerState<TrackScreen> {
           controller: _code,
           textCapitalization: TextCapitalization.characters,
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp('[a-zA-Z0-9]'))],
-          decoration: const InputDecoration(labelText: 'Tracking number', hintText: 'GMW…'),
+          decoration: const InputDecoration(labelText: 'Tracking number', hintText: 'YCW…'),
           onSubmitted: (_) => _track(),
         ),
         const SizedBox(height: 12),

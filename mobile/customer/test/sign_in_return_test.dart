@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/app.dart';
+import 'package:gud_meal_customer/features/auth/sign_in_screen.dart' show existingAccountNotice;
 import 'package:gud_meal_customer/features/orders/orders_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 
@@ -109,6 +110,86 @@ void main() {
     expect(find.text('Send code'), findsNothing, reason: 'the Sign in screen must close');
     expect(find.text('ada@example.com'), findsOneWidget); // Profile, signed in
     expect(find.text('Save your account'), findsNothing);
+  });
+
+  Future<void> openSignIn(WidgetTester tester, {String tab = 'Phone'}) async {
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('other-sign-in')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tab));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> byPhone(WidgetTester tester, String number) async {
+    await tester.enterText(find.widgetWithText(TextField, 'Phone number'), number);
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, '6-digit code'), '123456');
+    await tester.tap(find.text('Verify & continue'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('a guest who signs in by phone stays the same customer, and so keeps their orders', (tester) async {
+    final auth = FakeAuthRepository(const GmUser(uid: 'guest-7', isAnonymous: true));
+    await _pumpApp(tester, auth);
+    await openSignIn(tester);
+    await byPhone(tester, '0803 123 4567');
+    await tester.pumpAndSettle();
+    expect(auth.currentUser?.uid, 'guest-7');
+    expect(auth.currentUser?.phone, '+2348031234567');
+    expect(find.text(existingAccountNotice), findsNothing);
+    expect(find.text('Verify & continue'), findsNothing, reason: 'the Sign in screen closes');
+  });
+
+  testWidgets('a number that already has an account signs in to it, and says what stays with the guest', (tester) async {
+    final auth = FakeAuthRepository(const GmUser(uid: 'guest-7', isAnonymous: true))..existingAccounts.add('+2348031234567');
+    await _pumpApp(tester, auth);
+    await openSignIn(tester);
+    await byPhone(tester, '0803 123 4567');
+    expect(auth.currentUser?.uid, isNot('guest-7'));
+    expect(find.text(existingAccountNotice), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a mistyped number can be changed, and a new code asked for', (tester) async {
+    final auth = FakeAuthRepository(const GmUser(uid: 'guest-7', isAnonymous: true));
+    await _pumpApp(tester, auth);
+    await openSignIn(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0803 123 4567');
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send a new code or change the number'));
+    await tester.pumpAndSettle();
+    expect(find.text('Send code'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '6-digit code'), findsNothing);
+  });
+
+  testWidgets('creating an account asks for a name, and a forgotten password gets a link', (tester) async {
+    final auth = FakeAuthRepository(const GmUser(uid: 'guest-7', isAnonymous: true));
+    await _pumpApp(tester, auth);
+    await openSignIn(tester, tab: 'Email');
+    await tester.tap(find.byKey(const ValueKey('forgot-password')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Type your email address first'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), 'ada@example.com');
+    await tester.tap(find.byKey(const ValueKey('forgot-password')));
+    await tester.pumpAndSettle();
+    expect(auth.passwordResets, ['ada@example.com']);
+    expect(find.byKey(const ValueKey('sign-in-note')), findsOneWidget);
+
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'a-test-password');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter your name'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Your name'), 'Ada Obi');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+    await tester.pumpAndSettle();
+    expect(auth.currentUser?.name, 'Ada Obi');
+    expect(auth.currentUser?.uid, 'guest-7', reason: 'the same customer, now with an account');
   });
 
   testWidgets('signing out from Profile starts afresh with a new guest', (tester) async {

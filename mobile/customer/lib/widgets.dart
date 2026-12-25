@@ -71,7 +71,7 @@ class RestaurantTile extends StatelessWidget {
     final available = r.isOpen && r.isAcceptingOrders;
     return Semantics(
       button: true,
-      label: '${r.name}, rated ${r.rating.toStringAsFixed(1)}${available ? '' : ', closed'}',
+      label: '${r.name}, ${r.rating > 0 ? 'rated ${r.rating.toStringAsFixed(1)}' : 'New'}${available ? '' : ', closed'}',
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -96,8 +96,8 @@ class RestaurantTile extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
                     Expanded(child: Text(r.name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-                    Icon(Icons.star_rounded, size: 18, color: theme.colorScheme.tertiary),
-                    Text(r.rating.toStringAsFixed(1), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    if (r.rating > 0) Icon(Icons.star_rounded, size: 18, color: theme.colorScheme.tertiary),
+                    Text(r.rating > 0 ? r.rating.toStringAsFixed(1) : 'New', style: const TextStyle(fontWeight: FontWeight.w700)),
                   ]),
                   const SizedBox(height: 2),
                   Text('${r.cuisines.join(' · ')} · ${r.area}', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),

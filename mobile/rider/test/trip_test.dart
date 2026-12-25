@@ -110,7 +110,8 @@ class _TripApi extends GudMealApi {
 
   @override
   Future<Earnings> earnings() async => Earnings(
-      balanceKobo: availableKobo, pendingPayoutsKobo: 0, availableKobo: availableKobo, deliveriesCompleted: 0, earnedLast7DaysKobo: 0);
+      balanceKobo: availableKobo, pendingPayoutsKobo: 0, availableKobo: availableKobo, deliveriesCompleted: 0, earnedLast7DaysKobo: 0,
+      bank: const RiderBank(bankCode: '058', bankName: 'Guaranty Trust Bank', accountName: 'CHIDI OKAFOR', accountLast4: '6789'));
 
   @override
   Future<void> sendLocation(GeoPoint p, {double? accuracyM}) async {}
@@ -169,6 +170,17 @@ void main() {
     expect(find.textContaining('Jollof Junction', findRichText: true), findsOneWidget);
     expect(find.text('1.2 km to the first pickup · drop-off in Lekki Phase 1'), findsOneWidget);
     expect(find.text('You earn ₦1,109.90 for the whole trip'), findsOneWidget);
+  });
+
+  testWidgets('the card on top counts what is still to collect', (tester) async {
+    await _pumpTrip(tester, _TripApi([_trip(firstDone: true)], [_order('o1', 'picked_up'), _order('o2', 'rider_assigned')]));
+    expect(find.textContaining('1 pickup, then the customer'), findsOneWidget);
+  });
+
+  testWidgets('with everything collected it says so', (tester) async {
+    await _pumpTrip(tester, _TripApi([_trip(firstDone: true, secondDone: true)], [_order('o1', 'in_transit'), _order('o2', 'in_transit')]));
+    expect(find.textContaining('Everything is collected: now to the customer'), findsOneWidget);
+    expect(find.textContaining('then the customer'), findsNothing);
   });
 
   testWidgets('the trip screen shows the stops in the planned order with each place and its phone', (tester) async {
@@ -242,6 +254,27 @@ void main() {
     expect(api.calls, ['in-transit o1', 'deliver o1', 'deliver o2']);
     expect(api.delivered.map((d) => d.$2), ['4118', '4118']);
     expect(find.text('HOME'), findsOneWidget);
+  });
+
+  testWidgets('a wrong code: the reason comes into view under the button, without the rider scrolling', (tester) async {
+    final api = _TripApi([_trip(firstDone: true, secondDone: true)], [_order('o1', 'in_transit'), _order('o2', 'in_transit')])
+      ..failDeliveryOnce.add('o1');
+    await _pumpTrip(tester, api);
+    tester.view.physicalSize = const Size(375, 640); // a small phone
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '4118');
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -3000)); // typing moved the list to the field
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
+    await tester.pumpAndSettle();
+    final reason = _inStop(2, find.text('No connection. Try again.'));
+    expect(reason, findsOneWidget);
+    expect(tester.getRect(reason).bottom, lessThanOrEqualTo(640));
+    expect(tester.getRect(reason).top, greaterThan(tester.getRect(find.widgetWithText(FilledButton, 'Delivered')).top));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('"Start navigation" opens the whole route in Google Maps; Call dials the shop', (tester) async {

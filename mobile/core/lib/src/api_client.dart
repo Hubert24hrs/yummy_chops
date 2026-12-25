@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import 'discover.dart';
 import 'models.dart';
+import 'tickets.dart';
 import 'preferences.dart';
 import 'places.dart';
 
@@ -285,12 +286,25 @@ class GudMealApi {
   Future<LiveTracking> liveTracking(String orderId) =>
       _call(() => _dio.get('/v1/orders/$orderId/tracking'), (d) => LiveTracking.fromJson(_map(d)));
 
-  /// The most a rider may collect for a sender (cash on delivery), as the server publishes it: the package limit, or
-  /// what a rider may carry when that is lower. Null when the server does not say.
-  Future<int?> cashOnDeliveryMaxKobo() => _call(() => _dio.get('/v1/config/public'), (d) {
+  /// What a rider may collect for a sender (cash on delivery) and what that costs, as the server publishes it.
+  Future<CashCollection> cashCollection() => _call(() => _dio.get('/v1/config/public'), (d) {
         final cod = _map(d)['cash_on_delivery'];
         final max = cod is Map ? cod['max_kobo'] : null;
-        return max is num && max > 0 ? max.toInt() : null;
+        final fee = cod is Map ? cod['fee_text'] : null;
+        return (maxKobo: max is num && max > 0 ? max.toInt() : null, feeText: fee is String ? fee : null);
+      });
+
+  /// How the fees work, with the rates the settings charge now. Null when the server does not say.
+  Future<String?> feesText() => _call(() => _dio.get('/v1/config/public'), (d) {
+        final text = _map(d)['fees_text'];
+        return text is String && text.isNotEmpty ? text : null;
+      });
+
+  /// Whether customers can order from pharmacies: closed until Yummy Chops has its licence (Command Centre → Config).
+  /// Open when the server does not say.
+  Future<bool> pharmaciesOpen() => _call(() => _dio.get('/v1/config/public'), (d) {
+        final features = _map(d)['features'];
+        return !(features is Map && features['pharmacies'] == false);
       });
 
   Future<SupportContacts> supportContacts() =>
@@ -404,6 +418,23 @@ class GudMealApi {
 
   Future<void> openSupportTicket({required String category, required String description, String? orderId}) => _call(
       () => _dio.post('/v1/support/tickets', data: {'category': category, 'description': description, 'order_id': ?orderId, 'channel': 'app'}),
+      (_) {});
+
+  /// Reports something Yummy, the AI assistant, wrote ('offensive', 'wrong' or 'other'): the team gets the answer with
+  /// the question.
+  Future<void> reportAnswer({required String reason, required String answer, String? question}) => _call(
+      () => _dio.post('/v1/support/answer-reports',
+          data: {'reason': reason, 'answer': answer, 'question': ?question, 'channel': 'app'}),
+      (_) {});
+
+  /// The customer's own support tickets, newest first, with the team's answers.
+  Future<List<MyTicket>> myTickets() =>
+      _call(() => _dio.get('/v1/support/tickets'), (d) => _list(d).map(MyTicket.fromJson).toList());
+
+  /// Rates a finished order (once): the shop, and the rider when it was delivered.
+  Future<void> reviewOrder(String id, {required int foodRating, int? deliveryRating, String? comment}) => _call(
+      () => _dio.post('/v1/orders/$id/review',
+          data: {'food_rating': foodRating, 'delivery_rating': ?deliveryRating, 'comment': ?comment}),
       (_) {});
 
   Future<List<Order>> myOrders() => _call(() => _dio.get('/v1/orders'), (d) => _list(d).map(Order.fromJson).toList());
@@ -564,6 +595,13 @@ class GudMealApi {
   /// Everything Yummy Chops holds about the signed-in customer (their right under the NDPA).
   Future<Map<String, dynamic>> exportMyData() => _call(() => _dio.get('/v1/me/export'), (d) => _map(d));
 
+  /// Completes when the account could be deleted now; throws the API's reason (409) when it cannot be yet. Asked
+  /// before anything is erased.
+  Future<void> checkAccountDeletion() => _call(() => _dio.get('/v1/me/deletion-check'), (_) {});
+
+  /// Asks customer care to close an account that cannot be deleted from the app (a rider's, a shop's).
+  Future<void> requestAccountClosure() => _call(() => _dio.post('/v1/me/closure-request'), (_) {});
+
   /// Deletes the signed-in customer's account (docs/adr/0035-account-deletion-and-privacy-policy.md). Refused with
   /// a 409 [ApiException] whose message says why in plain English (an unfinished order, money in the wallet...).
   Future<void> deleteAccount() => _call(() => _dio.delete('/v1/me'), (_) {});
@@ -604,6 +642,12 @@ class GudMealApi {
       () => _dio.post('/v1/rider/deliveries/$orderId/deliver', data: {'code': code, 'cash_collected': cashCollected}),
       (d) => Order.fromJson(_map(d)));
   Future<Earnings> earnings() => _call(() => _dio.get('/v1/rider/earnings'), (d) => Earnings.fromJson(_map(d)));
+  Future<List<BankOption>> riderBanks() => _call(() => _dio.get('/v1/rider/banks'), (d) => _list(d).map(BankOption.fromJson).toList());
+
+  /// Sets where withdrawals are paid; the answer carries the name the bank has on the account.
+  Future<RiderBank> saveRiderBank(String bankCode, String accountNumber) => _call(
+      () => _dio.put('/v1/rider/bank', data: {'bank_code': bankCode, 'account_number': accountNumber}),
+      (d) => RiderBank.fromJson(_map(d)));
   Future<void> requestPayout(int amountKobo, String key) => _call(
       () => _dio.post('/v1/rider/payouts', data: {'amount_kobo': amountKobo}, options: Options(headers: {'Idempotency-Key': key})), (_) {});
   // ------------------------------------------------------------------- rider KYC (docs/adr/0027-rider-kyc.md)
@@ -617,9 +661,17 @@ class GudMealApi {
       _call(() => _dio.post('/v1/rider/kyc/documents/$kind', data: {'data': base64Data}), (d) => _map(d));
   Future<Map<String, dynamic>> submitRiderKyc() => _call(() => _dio.post('/v1/rider/kyc/submit'), (d) => _map(d));
 
-  Future<void> emergency(String description, GeoPoint? at) => _call(
-      () => _dio.post('/v1/rider/emergency', data: {'description': description, if (at != null) 'lat': at.lat, if (at != null) 'lng': at.lng}),
-      (_) {});
+  /// Alerts the team at once, with the position the phone has and how old it is; returns the alert's id.
+  Future<String> emergency(String description, GeoPoint? at, {Duration? age}) => _call(
+      () => _dio.post('/v1/rider/emergency', data: {
+            'description': description,
+            if (at != null) ...{'lat': at.lat, 'lng': at.lng, 'location_age_seconds': ?age?.inSeconds},
+          }),
+      (d) => '${_map(d)['id']}');
+
+  /// Where the rider is now, sent after [emergency] once the phone has found itself.
+  Future<void> emergencyLocation(String id, GeoPoint at) =>
+      _call(() => _dio.put('/v1/rider/emergency/$id/location', data: {'lat': at.lat, 'lng': at.lng}), (_) {});
 }
 
 /// Client for gudmeal-agents (the LangGraph AI service).
@@ -637,7 +689,7 @@ class GudMealAgentsApi {
         'message': message,
         'channel': 'app',
         'thread_id': ?threadId,
-        if (address != null && threadId == null) 'delivery_address': address.toJson(),
+        'delivery_address': ?address?.toJson(),
       });
       return ChatResponse.fromJson(Map<String, dynamic>.from(res.data as Map));
     } on DioException catch (e) {

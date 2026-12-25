@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../account.dart';
 import '../providers.dart';
+import '../safety.dart';
 import 'kyc_screen.dart';
 import 'trip_screen.dart';
 
@@ -34,10 +36,10 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       ref.invalidate(activeDeliveriesProvider);
       ref.invalidate(riderTripsProvider);
     });
-    // App reopened while still online (e.g. mid-delivery): resume sharing the position.
+    // App reopened while still online: resume sharing the position.
     ref.listenManual(riderProfileProvider, (_, next) {
       final reporter = ref.read(locationReporterProvider);
-      if (next.value?.isOnline == true && !reporter.active && !reporter.stoppedByServer) reporter.start();
+      if (next.value?.isOnline == true && !reporter.active && !reporter.stoppedByServer) unawaited(_share());
     }, fireImmediately: true);
     // An offer only lasts ~45 s: buzz when a new one arrives so the rider notices it.
     ref.listenManual(offersProvider, (_, next) {
@@ -52,9 +54,11 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
           ref.invalidate(earningsProvider);
           ref.invalidate(riderProfileProvider);
         }
+        // With a delivery in hand the customer sees where the rider is, also when they went offline after it.
+        if (count > (_activeCount ?? 0)) unawaited(_share());
         _activeCount = count;
       }
-    });
+    }, fireImmediately: true);
   }
 
   @override
@@ -63,16 +67,67 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     super.dispose();
   }
 
+  Future<bool>? _explaining;
+  bool _declined = false; // "Not now": not asked again until they go online themselves
+
+  /// Whether the location may be used. On a phone that has not been asked yet, the app says why first.
+  Future<bool> _locationAgreed() => _explaining ??= () async {
+        if (await ref.read(locationSourceProvider).hasPermission()) return true;
+        return mounted && await explainLocation(context);
+      }()
+          .whenComplete(() => _explaining = null);
+
+  bool _noticesAsked = false;
+
+  Future<void> _askForNotices() async {
+    if (_noticesAsked || !mounted) return;
+    _noticesAsked = true;
+    await ref.read(askForNoticesProvider)();
+  }
+
+  /// Shares the position for a rider who is already online or has a delivery (the app was reopened).
+  Future<void> _share() async {
+    if (_declined) return;
+    if (await _locationAgreed()) {
+      await _askForNotices();
+      if (mounted) await ref.read(locationReporterProvider).start();
+    } else {
+      _declined = true;
+    }
+    if (mounted) setState(() {});
+  }
+
   /// Signing out ends the shift first: the phone stops sharing its position and the server stops offering jobs.
   /// The rider is signed out even when the server cannot be told (no connection).
   Future<void> _signOut() async {
     final auth = ref.read(authRepositoryProvider);
+    if (_delivering) {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Sign out now?'),
+          content: const Text('You still have a delivery to finish. If you sign out, the customer can no longer see where you are.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Sign out')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Stay signed in')),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
+    }
     await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), false);
     await auth.signOut();
   }
 
+  bool get _delivering => (ref.read(activeDeliveriesProvider).value ?? const <Order>[]).isNotEmpty;
+
   Future<void> _setOnline(bool online) async {
-    final message = await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), online);
+    if (online) {
+      if (!await _locationAgreed() || !mounted) return;
+      _declined = false;
+    }
+    final message = await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), online,
+        delivering: _delivering, askForNotices: _askForNotices);
     if (!mounted) return;
     ref.invalidate(riderProfileProvider);
     ref.invalidate(offersProvider);
@@ -105,13 +160,23 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
         ]),
         actions: [
           IconButton(tooltip: 'Earnings', onPressed: () => context.push('/earnings'), icon: const Icon(Icons.account_balance_wallet_rounded)),
-          IconButton(tooltip: 'Sign out', onPressed: _signOut, icon: const Icon(Icons.logout_rounded)),
+          PopupMenuButton<Future<void> Function()>(
+            tooltip: 'Your account',
+            icon: const Icon(Icons.account_circle_rounded),
+            onSelected: (act) => act(),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: () => openPrivacyPolicy(ref), child: const Text('Privacy policy')),
+              PopupMenuItem(value: () => closeMyAccount(context, ref), child: const Text('Close my account')),
+              const PopupMenuDivider(),
+              PopupMenuItem(value: _signOut, child: const Text('Sign out')),
+            ],
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: theme.colorScheme.error,
         foregroundColor: Colors.white,
-        onPressed: () => _sos(context),
+        onPressed: () => raiseEmergency(context, ref),
         icon: const Icon(Icons.sos_rounded),
         label: const Text('Emergency'),
       ),
@@ -145,7 +210,8 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
                     ),
                   )
                 : Text('$e'),
-            data: (p) => _StatusCard(profile: p, reporter: reporter, onChanged: p.status == 'active' ? _setOnline : null),
+            data: (p) => _StatusCard(
+                profile: p, reporter: reporter, sharing: !_declined, onChanged: p.status == 'active' ? _setOnline : null),
           ),
           if (_message != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!, style: TextStyle(color: theme.colorScheme.error))),
@@ -189,37 +255,6 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
         ]),
       ),
     );
-  }
-
-  Future<void> _sos(BuildContext context) async {
-    var typed = '';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Report an emergency'),
-        content: TextField(onChanged: (text) => typed = text.trim(), decoration: const InputDecoration(hintText: 'What is happening?'), maxLines: 3),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Send to Yummy Chops')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    // Always sent, and always answered on screen: a rider in trouble may type little or nothing.
-    final description = typed.length >= 3 ? typed : 'Emergency (the rider did not say more)';
-    try {
-      // Where the rider is: the last shared position, or a fresh one when they are offline.
-      final api = ref.read(apiProvider); // before the (up to 15 s) position wait: the screen may be gone after it
-      final at = ref.read(locationReporterProvider).last ?? (await ref.read(locationSourceProvider).current())?.$1;
-      await api.emergency(description, at);
-      messenger.showSnackBar(const SnackBar(content: Text('Our operations team has been alerted. If you are in danger, call 112.')));
-    } catch (_) {
-      messenger.showSnackBar(const SnackBar(
-        duration: Duration(seconds: 10),
-        content: Text('We could not send your alert. Call 112 now if you are in danger, then try again.'),
-      ));
-    }
   }
 }
 
@@ -422,9 +457,10 @@ class TripCard extends StatelessWidget {
 /// Online switch, account line and whether the position is reaching Yummy Chops (dispatch only offers jobs to riders
 /// it heard from in the last 3 minutes).
 class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.profile, required this.reporter, required this.onChanged});
+  const _StatusCard({required this.profile, required this.reporter, required this.sharing, required this.onChanged});
   final RiderProfile profile;
   final LocationReporter reporter;
+  final bool sharing; // false once the rider said the app may not use their location
   final ValueChanged<bool>? onChanged;
 
   @override
@@ -433,8 +469,14 @@ class _StatusCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final online = profile.isOnline;
     final sent = reporter.lastSentAt;
-    final location = !online
-        ? 'Location sharing is off'
+    final location = reporter.lost
+        ? "Your phone can't find where you are. Check that location is on."
+        : !online
+        ? reporter.active
+              ? 'Location shared until your delivery ends'
+              : 'Location sharing is off'
+        : !sharing
+            ? "You're not sharing your location, so you get no offers. Go offline and online again to share it."
         : sent == null
             ? 'Finding your location…'
             : 'Location shared · updated ${_ago(sent)}';
@@ -465,7 +507,7 @@ class _StatusCard extends StatelessWidget {
           ]),
           const SizedBox(height: 10),
           Row(children: [
-            Icon(online ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
+            Icon(reporter.active && !reporter.lost ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
             const SizedBox(width: 6),
             Expanded(child: Text(location, style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
             Text('${profile.vehicle} · ★ ${profile.rating.toStringAsFixed(1)}', style: theme.textTheme.bodySmall?.copyWith(color: foreground)),

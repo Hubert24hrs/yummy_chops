@@ -33,6 +33,17 @@ Future<bool?> bookableFrom(Object body) async {
 }
 
 void main() {
+  test('pharmacies are open unless the server says they are closed', () async {
+    Future<bool> openFrom(Object body) {
+      final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = _Adapter(body);
+      return GudMealApi(baseUrl: 'http://api.test', token: () async => null, dio: dio).pharmaciesOpen();
+    }
+
+    expect(await openFrom({'features': {'pharmacies': false}}), isFalse);
+    expect(await openFrom({'features': {'pharmacies': true}}), isTrue);
+    expect(await openFrom({'support': {}}), isTrue); // a server from before the switch
+  });
+
   test('whether interstate waybills can be booked is read from what the server publishes', () async {
     expect(await bookableFrom({'waybills': {'bookable': false}}), isFalse);
     expect(await bookableFrom({'waybills': {'bookable': true}}), isTrue);

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../providers.dart';
+import '../safety.dart';
 import 'delivery_screen.dart';
 
 /// Which trip a screen shows: by its id (from the dashboard) or by one of its orders (after accepting an offer, or
@@ -80,6 +81,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
+  int? _errorStop; // the stop whose button was pressed: the message shows there
   Timer? _refresh;
 
   /// The trip this screen shows, once found: it stays on screen when the order it was opened by leaves the trip
@@ -120,10 +122,11 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     }
   }
 
-  Future<void> _run(Future<void> Function(GudMealApi api) action) async {
+  Future<void> _run(int stop, Future<void> Function(GudMealApi api) action) async {
     setState(() {
       _busy = true;
       _error = null;
+      _errorStop = stop;
     });
     try {
       await action(ref.read(apiProvider));
@@ -139,7 +142,8 @@ class _TripScreenState extends ConsumerState<TripScreen> {
   }
 
   /// At a shop: this order is collected. Once the last shop is done the rider is on the way to the customer.
-  Future<void> _pickedUp(RiderTrip trip, TripStop stop) => _run((api) async {
+  Future<void> _pickedUp(RiderTrip trip, int index) => _run(index, (api) async {
+        final stop = trip.stops[index];
         await api.pickup(stop.orderId!);
         final pickups = trip.stops.where((s) => s.isPickup);
         final allDone = pickups.every((s) => s.done || s.orderId == stop.orderId);
@@ -156,10 +160,11 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       });
 
   /// At the customer: one code delivers every order of the trip.
-  Future<void> _delivered(RiderTrip trip, TripStop dropoff, Map<String, Order> orders, String code) async {
+  Future<void> _delivered(RiderTrip trip, int index, Map<String, Order> orders, String code) async {
+    final dropoff = trip.stops[index];
     final ids = dropoff.orderIds.isNotEmpty ? dropoff.orderIds : trip.orderIds;
     var finished = false;
-    await _run((api) async {
+    await _run(index, (api) async {
       for (final id in ids) {
         if (_deliveredIds.contains(id)) continue; // delivered on an earlier try (the trip may not have refreshed yet)
         final pickupStatus = trip.stops.where((s) => s.isPickup && s.orderId == id).map((s) => s.status).firstOrNull;
@@ -190,7 +195,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     final view = async.value;
     if (view == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Trip')),
+        appBar: AppBar(title: const Text('Trip'), actions: const [EmergencyButton()]),
         body: Center(child: async.hasError ? Text('${async.error}') : const CircularProgressIndicator()),
       );
     }
@@ -202,12 +207,15 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       final orderId = widget.orderId ?? trip?.orderIds.firstOrNull;
       if (orderId != null) return DeliveryScreen(orderId: orderId);
       return Scaffold(
-        appBar: AppBar(title: const Text('Trip')),
+        appBar: AppBar(title: const Text('Trip'), actions: const [EmergencyButton()]),
         body: const Center(child: Text('This trip is no longer active')),
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(trip.orderIds.length > 1 ? 'Trip · ${trip.orderIds.length} orders' : 'Delivery')),
+      appBar: AppBar(
+        title: Text(trip.orderIds.length > 1 ? 'Trip · ${trip.orderIds.length} orders' : 'Delivery'),
+        actions: const [EmergencyButton()],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
@@ -224,13 +232,9 @@ class _TripScreenState extends ConsumerState<TripScreen> {
               busy: _busy,
               code: _code,
               open: _open,
-              onPickedUp: () => _pickedUp(trip, trip.stops[i]),
-              onDelivered: (code) => _delivered(trip, trip.stops[i], view.orders, code),
-            ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(_error!, key: const ValueKey('trip-error'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              problem: i == _errorStop ? _error : null,
+              onPickedUp: () => _pickedUp(trip, i),
+              onDelivered: (code) => _delivered(trip, i, view.orders, code),
             ),
         ],
       ),
@@ -251,7 +255,7 @@ class _TripHeader extends StatelessWidget {
     final left = _legText(trip.totalKm, trip.totalMinutes);
     final pay = trip.payoutKobo ??
         trip.orderIds.map((id) => orders[id]?.riderPayKobo ?? 0).fold<int>(0, (a, b) => a + b);
-    final pickups = trip.stops.where((s) => s.isPickup).length;
+    final pickups = trip.stops.where((s) => s.isPickup && !s.done).length; // what is left, like the distance above it
     final next = trip.nextStop < trip.stops.length ? trip.stops[trip.nextStop] : null;
     // The whole route when the server gives a usable link, else straight to the next stop.
     final Uri? route = routeUri(trip.navigationUrl) ?? (next?.location != null ? navigationUri(next!.location!) : null);
@@ -264,7 +268,8 @@ class _TripHeader extends StatelessWidget {
               key: const ValueKey('trip-remaining'),
               style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
           Text([
-            '$pickups ${pickups == 1 ? 'pickup' : 'pickups'}, then the customer',
+            if (pickups == 0) 'Everything is collected: now to the customer'
+            else '$pickups ${pickups == 1 ? 'pickup' : 'pickups'}, then the customer',
             if (trip.routeSource == 'google') 'fastest route by Google Maps',
           ].join(' · ')),
           const SizedBox(height: 4),
@@ -296,6 +301,7 @@ class _StopCard extends StatelessWidget {
     required this.open,
     required this.onPickedUp,
     required this.onDelivered,
+    this.problem,
   });
   final int index;
   final bool last;
@@ -307,6 +313,9 @@ class _StopCard extends StatelessWidget {
   final Future<void> Function(Uri) open;
   final VoidCallback onPickedUp;
   final ValueChanged<String> onDelivered;
+
+  /// Why the last tap here did not work.
+  final String? problem;
 
   @override
   Widget build(BuildContext context) {
@@ -340,7 +349,13 @@ class _StopCard extends StatelessWidget {
               shape: isNext
                   ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: scheme.primary, width: 2))
                   : null,
-              child: Padding(padding: const EdgeInsets.fromLTRB(14, 12, 8, 10), child: body),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  body,
+                  if (problem != null) ProblemNote(problem!),
+                ]),
+              ),
             ),
           ),
         ),

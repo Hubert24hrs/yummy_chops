@@ -214,13 +214,13 @@ class ProfileScreen extends ConsumerWidget {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.account_balance_wallet_outlined),
               title: Text('Yummy Chops wallet'),
-              subtitle: Text('Top up once, pay in one tap, and get refunds instantly. Open it from your profile.'),
+              subtitle: Text('Pays in one tap, and your refunds can land there instantly. Open it from your profile.'),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.payments_outlined),
               title: Text('Pay on delivery'),
-              subtitle: Text('Pay the rider in cash for food and beauty orders, after your first completed order.'),
+              subtitle: Text('Pay the rider in cash when your order arrives. It unlocks after your first completed order.'),
             ),
           ],
         ),
@@ -338,7 +338,7 @@ class _AddressBookState extends ConsumerState<_AddressBook> {
 
   /// Search or GPS through the map picker: saves the exact pin the customer confirmed.
   Future<void> _addFromMap() async {
-    final picked = await pickDeliveryAddress(context, title: 'Add an address');
+    final picked = await pickDeliveryAddress(context, title: 'Add an address', askPhone: true);
     if (picked == null || !mounted) return;
     try {
       final label = picked.address.label ?? (_label.text.trim().isEmpty ? 'Home' : _label.text.trim());
@@ -451,6 +451,10 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
   final _dietary = TextEditingController();
   bool _personalise = false;
   bool _loading = true;
+
+  /// What is saved now is on the screen. Until then there is nothing to save: an empty form would wipe the
+  /// customer's allergies.
+  bool _loaded = false;
   bool _saving = false;
   String? _message;
 
@@ -475,12 +479,19 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
         _allergens.text = p.allergens.join(', ');
         _dietary.text = p.dietary.join(', ');
         _personalise = p.personalise;
+        _loaded = true;
+        _message = null;
       });
     } on ApiException catch (e) {
       if (mounted) setState(() => _message = e.message);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _tryAgain() {
+    setState(() => _loading = true);
+    _load();
   }
 
   Future<void> _save() async {
@@ -504,6 +515,18 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
       padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: _loading
           ? const SizedBox(height: 160, child: Center(child: CircularProgressIndicator()))
+          : !_loaded
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Food preferences', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 12),
+                Text(_message ?? "We couldn't load your food preferences."),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _tryAgain, child: const Text('Try again')),
+              ],
+            )
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

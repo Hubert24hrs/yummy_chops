@@ -57,7 +57,39 @@ Future<void> _open(WidgetTester tester, _UnpaidOrderApi api) async {
   await tester.pumpAndSettle();
 }
 
+/// A paid order for tomorrow: it waits, and goes to the shop in time for that (audit of 24 December 2026).
+class _ScheduledOrderApi extends _UnpaidOrderApi {
+  @override
+  Future<Order> order(String id) async => Order.fromJson({
+        'id': id,
+        'short_code': 'SCH123',
+        'vertical': 'food',
+        'status': 'paid',
+        'restaurant_name': 'Ofada Hub',
+        'progress': {'step': 1, 'total_steps': 5, 'label': 'Scheduled'},
+        'scheduled_for': '2099-01-08T12:00:00Z', // never today
+        'estimated_delivery_at': '2099-01-08T12:00:00Z',
+        'payment': {'provider': 'local_sandbox', 'status': 'paid'},
+      });
+}
+
 void main() {
+  testWidgets('a scheduled order says when it is for and can be cancelled while it waits', (tester) async {
+    final api = _ScheduledOrderApi();
+    await _open(tester, api);
+    expect(find.text('Scheduled for 8 Jan, 1:00 PM'), findsOneWidget);
+    expect(find.textContaining('Ofada Hub gets it in time for that'), findsOneWidget);
+    expect(find.text('Estimated arrival: 8 Jan, 1:00 PM'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Cancel order'), 200);
+    await tester.tap(find.text('Cancel order'));
+    await tester.pumpAndSettle();
+    expect(api.cancelled, isEmpty, reason: 'asked once more first');
+    await tester.tap(find.byKey(const ValueKey('confirm-cancel-order')));
+    await tester.pumpAndSettle();
+    expect(api.cancelled, ['o1']);
+    await tester.pumpWidget(const SizedBox()); // dispose the screen and its refresh timer
+  });
+
   testWidgets('an unpaid order can still be paid from the order screen', (tester) async {
     final api = _UnpaidOrderApi();
     await tester.pumpWidget(ProviderScope(

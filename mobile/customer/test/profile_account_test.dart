@@ -42,6 +42,11 @@ class _DeletingApi extends _Api {
   int deletes = 0;
 
   @override
+  Future<void> checkAccountDeletion() async {
+    if (refuse != null) throw refuse!;
+  }
+
+  @override
   Future<void> deleteAccount() async {
     deletes++;
     if (hold != null) await hold!.future;
@@ -281,13 +286,15 @@ void main() {
       final auth = FakeAuthRepository(_ada);
       final api = _DeletingApi()
         ..refuse = ApiException(409, 'conflict', 'Your Yummy Chops wallet still has money in it. Please spend it first.');
-      await _pumpProfile(tester, auth, api: api);
+      final agents = _Agents();
+      await _pumpProfile(tester, auth, api: api, agents: agents);
       await openDelete(tester);
       await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
       await tester.pumpAndSettle();
       expect(find.text("We couldn't delete your account"), findsOneWidget);
       expect(find.textContaining('wallet still has money'), findsOneWidget);
       expect(auth.currentUser?.uid, 'u-ada');
+      expect(agents.deletes, 0, reason: 'they keep the account, so they keep their chats with Yummy');
     });
   });
 

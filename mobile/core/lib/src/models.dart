@@ -197,8 +197,21 @@ abstract class Quote with _$Quote {
     required int etaMinutes,
     required DateTime estimatedDeliveryAt,
     required DateTime expiresAt,
+    /// Items that have, or may have, something the customer's profile says they are allergic to.
+    @Default(<AllergyWarning>[]) List<AllergyWarning> allergyWarnings,
   }) = _Quote;
   factory Quote.fromJson(Map<String, dynamic> json) => _$QuoteFromJson(json);
+}
+
+/// What a rider may collect for a sender: the most per package (null until known) and what it costs ("1.5% of the
+/// amount, at least ₦100"; empty when it is free, null until known).
+typedef CashCollection = ({int? maxKobo, String? feeText});
+
+/// One item of a quote and the customer's own words for what it may contain.
+@freezed
+abstract class AllergyWarning with _$AllergyWarning {
+  const factory AllergyWarning({required String item, @Default(<String>[]) List<String> allergies}) = _AllergyWarning;
+  factory AllergyWarning.fromJson(Map<String, dynamic> json) => _$AllergyWarningFromJson(json);
 }
 
 @freezed
@@ -233,6 +246,8 @@ abstract class Order with _$Order {
     String? restaurantAddress,
     GeoPoint? restaurantLocation,
     DateTime? estimatedDeliveryAt,
+    /// The time the customer chose, for an order that is not for right away.
+    DateTime? scheduledFor,
     DateTime? readyAt,
     DateTime? createdAt,
     int? riderPayKobo,
@@ -373,6 +388,9 @@ abstract class WalletOverview with _$WalletOverview {
   const factory WalletOverview({
     @Default(0) int balanceKobo,
     @Default(true) bool enabled,
+
+    /// Whether customers can add money (the team opens it); a server that does not say has it open.
+    @Default(true) bool topups,
     @Default(WalletLimits()) WalletLimits limits,
     @Default(false) bool refundToWallet,
     @Default(<WalletTransaction>[]) List<WalletTransaction> transactions,
@@ -606,12 +624,24 @@ abstract class RewardsReferral with _$RewardsReferral {
   factory RewardsReferral.fromJson(Map<String, dynamic> json) => _$RewardsReferralFromJson(json);
 }
 
+/// How points are earned, as the Command Centre sets it.
+@freezed
+abstract class RewardsEarn with _$RewardsEarn {
+  const factory RewardsEarn({
+    @JsonKey(name: 'points_per_100_naira') @Default(1) int pointsPer100Naira,
+    @Default(1) int plusMultiplier,
+    @Default(false) bool member,
+  }) = _RewardsEarn;
+  factory RewardsEarn.fromJson(Map<String, dynamic> json) => _$RewardsEarnFromJson(json);
+}
+
 @freezed
 abstract class RewardsOverview with _$RewardsOverview {
   const factory RewardsOverview({
     @Default(0) int points,
     @Default(0) int lifetimePoints,
     @Default(0) int pointsValueKobo,
+    @Default(RewardsEarn()) RewardsEarn earn,
     required RewardsRedeem redeem,
     required RewardsReferral referral,
     @Default(<RewardVoucher>[]) List<RewardVoucher> vouchers,
@@ -897,8 +927,46 @@ abstract class Earnings with _$Earnings {
     @JsonKey(name: 'earned_last_7_days_kobo') required int earnedLast7DaysKobo,
     /// Cash collected at the door that the rider still has to hand in (netted off before withdrawals).
     @Default(0) int cashHeldKobo,
+    /// The account withdrawals are paid into; null until the rider has given one.
+    RiderBank? bank,
+    /// The latest withdrawals, newest first.
+    @Default(<RiderPayout>[]) List<RiderPayout> payouts,
   }) = _Earnings;
   factory Earnings.fromJson(Map<String, dynamic> json) => _$EarningsFromJson(json);
+}
+
+/// The bank account a rider is paid into, as they see it (never the whole number).
+@freezed
+abstract class RiderBank with _$RiderBank {
+  const factory RiderBank({
+    required String bankCode,
+    required String bankName,
+    required String accountName,
+    required String accountLast4,
+  }) = _RiderBank;
+  factory RiderBank.fromJson(Map<String, dynamic> json) => _$RiderBankFromJson(json);
+}
+
+/// A withdrawal: `requested`, then `paid` or `rejected`.
+@freezed
+abstract class RiderPayout with _$RiderPayout {
+  const factory RiderPayout({
+    required String id,
+    required int amountKobo,
+    required String status,
+    required DateTime requestedAt,
+    DateTime? paidAt,
+    String? bankName,
+    String? accountLast4,
+  }) = _RiderPayout;
+  factory RiderPayout.fromJson(Map<String, dynamic> json) => _$RiderPayoutFromJson(json);
+}
+
+/// A bank to choose from, with the code the payment provider knows it by.
+@freezed
+abstract class BankOption with _$BankOption {
+  const factory BankOption({required String code, required String name}) = _BankOption;
+  factory BankOption.fromJson(Map<String, dynamic> json) => _$BankOptionFromJson(json);
 }
 
 @freezed

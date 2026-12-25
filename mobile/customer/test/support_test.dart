@@ -17,7 +17,45 @@ Future<void> showSupport(WidgetTester tester, SupportContacts contacts) async {
   await tester.pump();
 }
 
+class _TicketsApi extends GudMealApi {
+  _TicketsApi() : super(baseUrl: 'http://fake', token: () async => 't');
+
+  @override
+  Future<List<MyTicket>> myTickets() async => [
+        MyTicket(
+          id: 't1',
+          category: 'missing_item',
+          description: 'The plantain was missing',
+          status: 'resolved',
+          resolution: 'Sorry! We have refunded ₦800 to your wallet.',
+          createdAt: DateTime.utc(2026, 12, 24, 10),
+        ),
+        MyTicket(id: 't2', category: 'rider', description: 'Nobody came', status: 'open', createdAt: DateTime.utc(2026, 12, 23, 9)),
+      ];
+}
+
 void main() {
+  testWidgets("shows the customer's tickets with the team's answer", (tester) async {
+    tester.view.physicalSize = const Size(1080, 4200);
+    tester.view.devicePixelRatio = 2.6;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1', name: 'Ada'))),
+        apiProvider.overrideWithValue(_TicketsApi()),
+        supportContactsProvider.overrideWith((ref) async => const SupportContacts(email: 'customercare@yummy247.com')),
+      ],
+      child: MaterialApp(theme: buildGudMealTheme(Brightness.light), home: const SupportScreen()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Your tickets'), findsOneWidget);
+    expect(find.text('The plantain was missing'), findsOneWidget);
+    expect(find.text('Sorry! We have refunded ₦800 to your wallet.'), findsOneWidget);
+    expect(find.text('Resolved'), findsOneWidget);
+    expect(find.text('Waiting for our team'), findsOneWidget);
+  });
+
   testWidgets('offers the real customer-care email while WhatsApp and phone are still coming soon', (tester) async {
     await showSupport(
       tester,

@@ -54,7 +54,7 @@ class OrderSummaryPanel extends StatelessWidget {
             ..._rows(context, q),
             if (many) ...[
               _row(context, 'Shop total', Text(formatNaira(q.breakdown.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)), bold: true),
-              Text('Arrives around ${formatLagosTime(q.estimatedDeliveryAt)}', style: theme.textTheme.bodySmall),
+              Text('${q.fulfillment == 'pickup' ? 'Ready' : 'Arrives'} around ${formatLagosWhen(q.estimatedDeliveryAt)}', style: theme.textTheme.bodySmall),
               const Divider(height: 24),
             ],
           ],
@@ -68,11 +68,23 @@ class OrderSummaryPanel extends StatelessWidget {
             many
                 ? '${quotes.length} orders, one payment · price held until '
                     '${formatLagosTime(quotes.map((q) => q.$2.expiresAt).reduce((a, b) => a.isBefore(b) ? a : b))}'
-                : '${quotes.single.$2.fulfillment == 'pickup' ? 'Ready' : 'Arrives'} around ${formatLagosTime(quotes.single.$2.estimatedDeliveryAt)}'
+                : '${quotes.single.$2.fulfillment == 'pickup' ? 'Ready' : 'Arrives'} around ${formatLagosWhen(quotes.single.$2.estimatedDeliveryAt)}'
                     ' · price held until ${formatLagosTime(quotes.single.$2.expiresAt)}',
             style: theme.textTheme.bodySmall,
           ),
           if (loading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator(minHeight: 2)),
+          if ([for (final (_, q) in quotes) ...q.allergyWarnings] case final warnings when warnings.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            SoftBanner(
+              icon: Icons.no_food_outlined,
+              color: scheme.error,
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: 'Check your allergies\n', style: TextStyle(color: scheme.error, fontWeight: FontWeight.w900)),
+                for (final w in warnings) TextSpan(text: '${w.item} may contain ${_and(w.allergies)}.\n'),
+                const TextSpan(text: 'Your profile says you are allergic to this. Ask the shop, or take it out of your cart.'),
+              ])),
+            ),
+          ],
           if (saved > 0) ...[
             const SizedBox(height: 16),
             SoftBanner(
@@ -110,7 +122,7 @@ class OrderSummaryPanel extends StatelessWidget {
               : Text(formatNaira(b.deliveryFeeKobo)),
         ),
       _row(context, 'Service fee', Text(formatNaira(b.serviceFeeKobo + b.smallOrderFeeKobo))),
-      _row(context, 'VAT (7.5% on fees)', Text(formatNaira(b.vatKobo))),
+      _row(context, 'VAT on fees', Text(formatNaira(b.vatKobo))),
       if (b.discountKobo > 0)
         _row(context, b.voucherCode == null ? 'Discount' : 'Discount (${b.voucherCode})',
             Text(formatNaira(-b.discountKobo), style: TextStyle(color: successColor(context), fontWeight: FontWeight.w700))),
@@ -149,3 +161,5 @@ class _Placeholders extends StatelessWidget {
     );
   }
 }
+
+String _and(List<String> words) => words.length < 2 ? words.join() : '${words.take(words.length - 1).join(', ')} and ${words.last}';

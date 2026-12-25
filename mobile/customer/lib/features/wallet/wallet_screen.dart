@@ -22,7 +22,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> with WidgetsBinding
   final _amount = TextEditingController();
   String? _error;
   bool _busy = false;
-  String _topUpKey = newIdempotencyKey('topup');
+  final _topUpKey = IdempotencyKey('topup');
 
   @override
   void dispose() {
@@ -52,8 +52,7 @@ class _WalletScreenState extends ConsumerState<WalletScreen> with WidgetsBinding
       _error = null;
     });
     try {
-      final res = await ref.read(apiProvider).topUpWallet(kobo, _topUpKey);
-      _topUpKey = newIdempotencyKey('topup');
+      final res = await _topUpKey.send(kobo, (key) => ref.read(apiProvider).topUpWallet(kobo, key));
       final url = res.authorizationUrl;
       // Provider-hosted payment page: card data never touches the app. The payment is checked when the customer
       // comes back to the app (there is nothing to check before they have paid), and the balance updates then.
@@ -61,9 +60,9 @@ class _WalletScreenState extends ConsumerState<WalletScreen> with WidgetsBinding
         paymentPageOpened(res.reference);
         await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
       }
-      ref.invalidate(walletProvider);
+      if (mounted) ref.invalidate(walletProvider);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,44 +95,51 @@ class _WalletScreenState extends ConsumerState<WalletScreen> with WidgetsBinding
               ]),
             ),
             const SizedBox(height: 20),
-            Text('Top up', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final k in _quickAmounts)
-                ChoiceChip(
-                  label: Text(formatNaira(k)),
-                  selected: _toKobo(_amount.text) == k,
-                  onSelected: (_) => setState(() => _amount.text = '${k ~/ 100}'),
+            if (!w.topups) ...[
+              const Text("You can't add money yet. Refunds paid into your wallet stay here, and you can pay for your next order "
+                  'with them.'),
+              const SizedBox(height: 12),
+            ] else ...[
+              Text('Top up', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final k in _quickAmounts)
+                  ChoiceChip(
+                    label: Text(formatNaira(k)),
+                    selected: _toKobo(_amount.text) == k,
+                    onSelected: (_) => setState(() => _amount.text = '${k ~/ 100}'),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _amount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Amount (₦)',
+                  helperText:
+                      'From ${formatNaira(w.limits.minTopupKobo)} to ${formatNaira(w.limits.maxTopupKobo)} per top-up',
                 ),
-            ]),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'Amount (₦)',
-                helperText:
-                    'From ${formatNaira(w.limits.minTopupKobo)} to ${formatNaira(w.limits.maxTopupKobo)} per top-up',
+                onChanged: (_) => setState(() => _error = null),
               ),
-              onChanged: (_) => setState(() => _error = null),
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
+                ),
+              const SizedBox(height: 12),
+              FilledButton(
+                key: const ValueKey('top-up'),
+                onPressed: _busy || !w.enabled || _toKobo(_amount.text) == 0 ? null : () => _topUp(w),
+                child: Text(_busy ? 'Please wait…' : 'Top up ${_toKobo(_amount.text) > 0 ? formatNaira(_toKobo(_amount.text)) : ''}'),
               ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: _busy || !w.enabled || _toKobo(_amount.text) == 0 ? null : () => _topUp(w),
-              child: Text(_busy ? 'Please wait…' : 'Top up ${_toKobo(_amount.text) > 0 ? formatNaira(_toKobo(_amount.text)) : ''}'),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'You pay by card, bank transfer or USSD on a secure page. Wallet money is for Yummy Chops orders and '
-              "deliveries; it can't be withdrawn as cash.",
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
+              const SizedBox(height: 6),
+              Text(
+                'You pay by card, bank transfer or USSD on a secure page. Wallet money is for Yummy Chops orders and '
+                "deliveries; it can't be withdrawn as cash.",
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               value: w.refundToWallet,
@@ -153,9 +159,9 @@ class _WalletScreenState extends ConsumerState<WalletScreen> with WidgetsBinding
             const SizedBox(height: 12),
             Text('History', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
             if (w.transactions.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('No wallet activity yet. Top up to pay for your next order in one tap.'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text('No wallet activity yet.${w.topups ? ' Top up to pay for your next order in one tap.' : ''}'),
               ),
             for (final t in w.transactions)
               ListTile(

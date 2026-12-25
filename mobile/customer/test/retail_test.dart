@@ -128,6 +128,40 @@ void main() {
     expect(find.text('CareFirst Pharmacy'), findsWidgets);
   });
 
+  testWidgets('closed pharmacies are "coming soon", not an empty list to search and filter', (tester) async {
+    await pump(tester, const VerticalScreen(vertical: 'pharmacy'), overrides: [
+      serviceClosedProvider.overrideWith((ref, vertical) async => vertical == 'pharmacy'),
+      categoriesProvider.overrideWith((ref, v) async => const <BrowseCategory>[]),
+      merchantsProvider.overrideWith((ref, q) async => const <RestaurantCard>[]),
+    ]);
+    expect(find.text('Pharmacies are coming soon'), findsOneWidget);
+    for (final gone in ['Search in Pharmacy', 'Clear filters', 'All pharmacies', 'Pickup']) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+    expect(find.byTooltip('Map of nearby pharmacies'), findsNothing);
+  });
+
+  testWidgets('no shop near the customer is not a matter of filters', (tester) async {
+    await pump(tester, const VerticalScreen(vertical: 'grocery'), overrides: [
+      categoriesProvider.overrideWith((ref, v) async => const <BrowseCategory>[]),
+      merchantsProvider.overrideWith((ref, q) async => const <RestaurantCard>[]),
+    ]);
+    expect(find.text('No stores near you yet'), findsOneWidget);
+    expect(find.text('Clear filters'), findsNothing);
+  });
+
+  testWidgets('filters that leave nothing can be cleared', (tester) async {
+    await pump(tester, const VerticalScreen(vertical: 'pharmacy', category: 'pain'), overrides: [
+      serviceClosedProvider.overrideWith((ref, vertical) async => false),
+      categoriesProvider.overrideWith((ref, v) async => const [BrowseCategory(id: 'pain', name: 'Pain & fever', emoji: '💊', merchants: 1)]),
+      merchantsProvider.overrideWith((ref, q) async => q.category == null ? [pharmacy] : const <RestaurantCard>[]),
+    ]);
+    expect(find.text('No matches nearby'), findsOneWidget);
+    await tester.tap(find.text('Clear filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('CareFirst Pharmacy'), findsWidgets);
+  });
+
   test("the app reads the shop's own photo of an item", () {
     final item = MenuItem.fromJson({
       'id': 'i1', 'restaurant_id': 'r1', 'name': 'Pounded yam', 'price_kobo': 150000,

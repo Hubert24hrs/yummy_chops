@@ -84,9 +84,38 @@ String? initialContactPhone({DeliveryAddress? address, String? remembered, List<
   return null;
 }
 
-/// After an order is placed: the number is kept on this phone, and on the saved address it was delivered to (or the
-/// Home address) when that one does not have it yet, so the next checkout is filled in. Never fails the order, and
-/// may finish after checkout has gone (everything it needs is read straight away).
+/// Where a delivery goes when the customer has not said: their first saved address (checkout starts there too), else
+/// the delivery area chosen on Home. With the number the rider calls, when one is known.
+Future<DeliveryAddress> usualAddress(WidgetRef ref) async {
+  final area = ref.read(areaProvider);
+  final account = ref.read(authRepositoryProvider).currentUser;
+  final remembered = ref.read(contactPhoneStoreProvider).phoneFor(account?.uid);
+  var saved = const <DeliveryAddress>[];
+  try {
+    saved = await ref.read(addressesProvider.future).timeout(const Duration(seconds: 6));
+  } catch (_) {
+    // The address book can't be read right now: the delivery area still works.
+  }
+  final address = saved.isNotEmpty
+      ? saved.first
+      : DeliveryAddress(
+          label: area.name,
+          line1: '${area.name}, ${area.cityName}',
+          area: area.name,
+          city: area.cityName,
+          state: area.cityName,
+          location: area.location,
+        );
+  final phone = riderContactPhone(
+    initialContactPhone(address: saved.isEmpty ? null : address, remembered: remembered, saved: saved, account: account?.phone),
+  );
+  return phone == null ? address : address.copyWith(contactPhone: phone);
+}
+
+/// After an order is placed: the number is kept on this phone, and on the saved address the order went to when that
+/// one has no number yet, so the next checkout is filled in. A number already saved there is never replaced, and an
+/// order sent to somebody else's place leaves the Home address alone. Never fails the order, and may finish after
+/// checkout has gone (everything it needs is read straight away).
 Future<void> rememberContactPhone(WidgetRef ref, String phone, {DeliveryAddress? deliveredTo}) async {
   final store = ref.read(contactPhoneStoreProvider);
   final uid = ref.read(authRepositoryProvider).currentUser?.uid;
@@ -103,15 +132,10 @@ Future<void> rememberContactPhone(WidgetRef ref, String phone, {DeliveryAddress?
   } catch (_) {}
   try {
     final saved = await addresses;
-    DeliveryAddress? target;
-    if (deliveredTo?.id != null) {
-      for (final a in saved) {
-        if (a.id == deliveredTo!.id) target = a;
-      }
-    }
-    target ??= homeAddress(saved);
-    final id = target?.id;
-    if (target == null || id == null || riderContactPhone(target.contactPhone) == phone) return;
+    final id = deliveredTo?.id;
+    if (id == null) return;
+    final target = saved.where((a) => a.id == id).firstOrNull;
+    if (target == null || riderContactPhone(target.contactPhone) != null) return;
     await api.updateAddress(id, target.copyWith(contactPhone: phone));
     refresh();
   } catch (_) {

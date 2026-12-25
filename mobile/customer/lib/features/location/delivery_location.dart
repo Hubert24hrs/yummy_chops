@@ -46,7 +46,7 @@ class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen>
   String? _error;
 
   Future<void> _pick(AddressStart start) async {
-    final picked = await pickDeliveryAddress(context, start: start);
+    final picked = await pickDeliveryAddress(context, start: start, askPhone: true);
     if (picked == null || !mounted) return;
     setState(() {
       _saving = true;
@@ -157,7 +157,13 @@ Future<void> askWhereToDeliverIfNeeded(BuildContext context, WidgetRef ref) asyn
   try {
     try {
       final saved = await ref.read(apiProvider).addresses();
-      if (saved.isNotEmpty) return;
+      if (saved.isNotEmpty) {
+        // Signed in on another phone, say: the shops shown are the ones around the customer's first address.
+        if (!context.mounted) return;
+        final area = nearestArea(saved.first.location, ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas]);
+        if (area != null) ref.read(areaProvider.notifier).select(area);
+        return;
+      }
     } on ApiException {
       return;
     }

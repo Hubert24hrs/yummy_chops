@@ -5,7 +5,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/components.dart';
-import '../auth/sign_in_screen.dart' show TestGoogleAccountDialog;
+import '../auth/sign_in_screen.dart' show TestGoogleAccountDialog, existingAccountNotice;
 import '../location/address_picker.dart';
 import '../security/app_lock.dart';
 
@@ -34,9 +34,7 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
       messenger.showSnackBar(SnackBar(
         content: Text(switch (outcome) {
           LinkOutcome.linked => 'Your account is saved. Your orders stay with it.',
-          LinkOutcome.signedInToExisting =>
-            'You already had an account, so you are signed in to it. Your cart stays on this phone; orders you placed '
-                'as a guest stay with the guest.',
+          LinkOutcome.signedInToExisting => existingAccountNotice,
         }),
       ));
     } catch (e) {
@@ -146,7 +144,7 @@ class _HomeAddressTileState extends ConsumerState<HomeAddressTile> {
 
   Future<void> _useMyLocation() async {
     final messenger = ScaffoldMessenger.of(context);
-    final picked = await pickDeliveryAddress(context, title: 'Home address', start: AddressStart.myLocation);
+    final picked = await pickDeliveryAddress(context, title: 'Home address', start: AddressStart.myLocation, askPhone: true);
     if (picked == null || !mounted) return;
     setState(() => _saving = true);
     try {

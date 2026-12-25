@@ -81,7 +81,7 @@ class _RestaurantScreenState extends ConsumerState<RestaurantScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(r.description),
                   const SizedBox(height: 8),
-                  Text('${ratingPercent(r.rating)} positive (${r.ratingCount}) · ${serviceCopy(r.vertical).readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
+                  Text('${ratingSummary(r.rating, r.ratingCount)} · ${serviceCopy(r.vertical).readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                       style: Theme.of(context).textTheme.bodySmall),
                   if (canOrder)
                     Padding(
@@ -174,7 +174,8 @@ class _ItemSheetState extends ConsumerState<ItemSheet> {
   void _toggle(OptionGroup g, String id) => setState(() {
         final current = [...(_chosen[g.id] ?? const <String>[])];
         if (g.maxSelect == 1) {
-          _chosen[g.id] = [id];
+          // Tapping the chosen one again takes an optional extra off; a required choice always keeps one.
+          _chosen[g.id] = current.contains(id) && g.minSelect == 0 ? [] : [id];
         } else if (current.contains(id)) {
           _chosen[g.id] = current..remove(id);
         } else if (current.length < g.maxSelect) {

@@ -9,6 +9,7 @@ import '../../providers.dart';
 import '../../ui/gm_map.dart';
 import '../../ui/payment_picker.dart';
 import '../../widgets.dart';
+import '../support/support_screen.dart' show showTicketForm;
 import 'payment_watch.dart';
 
 const _live = {
@@ -16,6 +17,9 @@ const _live = {
   'rider_assigned', 'picked_up', 'in_transit', 'delivered', 'refund_pending',
 };
 const _steps = ['Placed', 'Accepted', 'Preparing', 'On the way', 'Delivered'];
+
+/// A paid shop order for later: it waits, and goes to the shop in time for the chosen time.
+bool _isWaitingForItsTime(Order o) => o.status == 'paid' && o.scheduledFor != null && !const {'parcel', 'waybill'}.contains(o.vertical);
 
 /// A rider is on this delivery: the only time the API shares their position.
 const _onDelivery = {'rider_assigned', 'picked_up', 'in_transit'};
@@ -239,6 +243,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 : const ['Booked', 'At the hub', 'On the way', 'Arrived', 'Delivered'],
             _ => _steps,
           };
+          final unpaid = ['draft', 'pending_payment'].contains(o.status) && o.payment.status != 'paid';
+          // A group order where everyone pays their own share is paid on the group's screen, not here.
+          final groupId = o.groupOrderId;
+          final eachPays = unpaid && groupId != null && ref.watch(groupProvider(groupId)).value?.splitMode == 'each';
           return ListView(padding: const EdgeInsets.all(16), children: [
             Row(children: [
               Expanded(child: Text(o.progress?.label ?? statusLabel(o.status), style: theme.textTheme.headlineSmall)),
@@ -269,8 +277,33 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
               LiveDeliveryMap(orderId: o.id, kitchenName: o.restaurantName, parcel: o.vertical == 'parcel'),
             ],
             if (o.estimatedDeliveryAt != null && step < 5)
-              Padding(padding: const EdgeInsets.only(top: 12), child: Text('Estimated arrival: ${formatLagosTime(o.estimatedDeliveryAt)}')),
-            if (['draft', 'pending_payment'].contains(o.status) && o.payment.status != 'paid')
+              Padding(padding: const EdgeInsets.only(top: 12), child: Text('Estimated ${o.fulfillment == 'pickup' ? 'ready time' : 'arrival'}: ${formatLagosWhen(o.estimatedDeliveryAt)}')),
+            if (_isWaitingForItsTime(o))
+              Card(
+                margin: const EdgeInsets.only(top: 12),
+                child: ListTile(
+                  leading: Icon(Icons.event_available_rounded, color: theme.colorScheme.primary),
+                  title: Text('Scheduled for ${formatLagosDateTime(o.scheduledFor)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  subtitle: Text('Paid. ${o.restaurantName} gets it in time for that. Until then you can cancel for a full refund.'),
+                ),
+              ),
+            if (eachPays)
+              Card(
+                margin: const EdgeInsets.only(top: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const Text('Waiting for everyone to pay their share', style: TextStyle(fontWeight: FontWeight.w800)),
+                    const Text('Your order goes ahead when every share is paid.'),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: () => context.push('/group/$groupId'),
+                      child: const Text('Open the group order'),
+                    ),
+                  ]),
+                ),
+              )
+            else if (unpaid)
               Card(
                 margin: const EdgeInsets.only(top: 12),
                 child: Padding(
@@ -345,6 +378,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 ),
               ),
             ],
+            if (['completed', 'partially_refunded'].contains(o.status) && !o.reviewed) _RateOrder(order: o),
             const Divider(height: 32),
             for (final ln in o.lines)
               Padding(
@@ -369,6 +403,15 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   label: const Text('Print my receipt'),
                 ),
               ),
+            if (!['draft', 'pending_payment'].contains(o.status))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  onPressed: () => showTicketForm(context, ref, about: o),
+                  icon: const Icon(Icons.report_problem_outlined),
+                  label: const Text('Report a problem'),
+                ),
+              ),
             if (o.refundTotalKobo > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -378,6 +421,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 ),
               ),
             if (['draft', 'pending_payment', 'submitted_to_restaurant'].contains(o.status) ||
+                _isWaitingForItsTime(o) ||
                 (parcel != null && ['paid', 'ready_for_pickup'].contains(o.status)) ||
                 (o.waybill != null && o.status == 'paid' && [null, 'awaiting_dropoff', 'pickup_scheduled'].contains(o.waybill!.stage)))
               Padding(
@@ -394,6 +438,83 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
               ),
           ]);
         },
+      ),
+    );
+  }
+}
+
+/// "How was it?" on a finished order, as on the website: real shops show "New" until customers rate them.
+class _RateOrder extends ConsumerStatefulWidget {
+  const _RateOrder({required this.order});
+  final Order order;
+
+  @override
+  ConsumerState<_RateOrder> createState() => _RateOrderState();
+}
+
+class _RateOrderState extends ConsumerState<_RateOrder> {
+  final _comment = TextEditingController();
+  int _stars = 0;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final comment = _comment.text.trim();
+    try {
+      await ref.read(apiProvider).reviewOrder(
+            widget.order.id,
+            foodRating: _stars,
+            deliveryRating: widget.order.fulfillment == 'pickup' ? null : _stars,
+            comment: comment.isEmpty ? null : comment,
+          );
+      if (mounted) ref.invalidate(orderProvider(widget.order.id));
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('How was it?', style: TextStyle(fontWeight: FontWeight.w800)),
+          Row(children: [
+            for (var n = 1; n <= 5; n++)
+              IconButton(
+                tooltip: n == 1 ? '1 star' : '$n stars',
+                onPressed: _busy ? null : () => setState(() => _stars = n),
+                icon: Icon(n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded, color: theme.colorScheme.primary, size: 30),
+              ),
+          ]),
+          if (_stars > 0) ...[
+            TextField(
+              controller: _comment,
+              maxLength: 1000,
+              minLines: 1,
+              maxLines: 4,
+              decoration: const InputDecoration(labelText: 'Tell others what you loved (optional)'),
+            ),
+            FilledButton(onPressed: _busy ? null : _send, child: Text(_busy ? 'Sending…' : 'Send rating')),
+          ],
+          if (_error != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error))),
+        ]),
       ),
     );
   }
@@ -419,7 +540,7 @@ class _Stop extends StatelessWidget {
       ]);
 }
 
-class _DeliveryCode extends ConsumerWidget {
+class _DeliveryCode extends ConsumerStatefulWidget {
   const _DeliveryCode({required this.orderId, this.recipient, this.collectAt});
   final String orderId;
 
@@ -430,24 +551,55 @@ class _DeliveryCode extends ConsumerWidget {
   final String? collectAt;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DeliveryCode> createState() => _DeliveryCodeState();
+}
+
+class _DeliveryCodeState extends ConsumerState<_DeliveryCode> {
+  /// The last code the server gave. It stays on the screen when a later request fails: the rider may be at the door
+  /// asking for it, in a place with no signal.
+  String? _code;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// The order was refreshed. The code can change (orders that join one trip share one), so ask again.
+  @override
+  void didUpdateWidget(_DeliveryCode old) {
+    super.didUpdateWidget(old);
+    if (old.orderId != widget.orderId || (old.collectAt == null) != (widget.collectAt == null)) _code = null;
+    _load();
+  }
+
+  Future<void> _load() async {
     final api = ref.read(apiProvider);
-    return FutureBuilder<String?>(
-      future: collectAt == null ? api.deliveryCode(orderId) : api.pickupCode(orderId),
-      builder: (context, snap) => snap.data == null
-          ? const SizedBox.shrink()
-          : Card(
-              child: ListTile(
-                leading: const Icon(Icons.key_rounded),
-                title: Text('${collectAt == null ? 'Delivery' : 'Collection'} code: ${snap.data}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
-                subtitle: Text(recipient == null
-                    ? 'Share it only when you have your order.'
-                    : collectAt != null
-                        ? 'Send this code to $recipient. They show it at $collectAt to collect the package.'
-                        : 'Send this code to $recipient. The rider needs it to complete the delivery.'),
-              ),
-            ),
+    try {
+      final code = await (widget.collectAt == null ? api.deliveryCode(widget.orderId) : api.pickupCode(widget.orderId));
+      if (mounted && code != null && code != _code) setState(() => _code = code);
+    } on ApiException {
+      // Keep the last code; the next refresh asks again.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final code = _code;
+    if (code == null) return const SizedBox.shrink();
+    final recipient = widget.recipient;
+    final collectAt = widget.collectAt;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.key_rounded),
+        title: Text('${collectAt == null ? 'Delivery' : 'Collection'} code: $code',
+            style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+        subtitle: Text(recipient == null
+            ? 'Share it only when you have your order.'
+            : collectAt != null
+                ? 'Send this code to $recipient. They show it at $collectAt to collect the package.'
+                : 'Send this code to $recipient. The rider needs it to complete the delivery.'),
+      ),
     );
   }
 }

@@ -34,6 +34,9 @@ class _Api extends GudMealApi {
   Future<FoodPreferences> foodPreferences() async => preferences;
 
   @override
+  Future<String?> feesText() async => 'A 4% service fee applies.';
+
+  @override
   Future<PlusOverview> plus() async => const PlusOverview(plan: PlusPlan(priceKobo: 150000), member: true);
 
   @override
@@ -55,7 +58,7 @@ class _Api extends GudMealApi {
 
   @override
   Future<WaybillTracking> trackWaybill(String code) async {
-    if (code != 'GMW2ABC3DEF') throw ApiException(404, 'not_found', 'Not found');
+    if (code != 'YCW2ABC3DEF') throw ApiException(404, 'not_found', 'Not found');
     return WaybillTracking(
       trackingCode: code,
       origin: 'Lagos',
@@ -263,18 +266,22 @@ void main() {
   });
 
   testWidgets('the help centre answers the common questions and covers privacy and terms', (tester) async {
-    await _pump(tester, const HelpScreen());
+    await _pump(tester, const HelpScreen(), api: _Api());
     expect(find.text('Help centre'), findsOneWidget);
     for (final (question, _) in helpFaqs) {
       expect(find.text(question), findsOneWidget, reason: question);
     }
     await tester.tap(find.text('How are fees calculated?'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('A 5% service fee (min ₦100, max ₦1,500)'), findsOneWidget);
+    expect(find.text('A 4% service fee applies.'), findsOneWidget); // the settings' rates, not rates typed into the app
     await tester.scrollUntilVisible(find.text('Terms'), 200, scrollable: page);
     expect(find.text('Privacy'), findsOneWidget);
     expect(find.textContaining('Nigeria Data Protection Act 2023'), findsOneWidget);
-    expect(find.textContaining('Full terms will be published before launch'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Delivery policy'), 200, scrollable: page);
+    for (final (title, url) in policyPages) {
+      expect(find.text(title), findsOneWidget, reason: title);
+      expect(url.host, 'yummy247.com');
+    }
   });
 
   testWidgets('a business applies to sell on Yummy Chops', (tester) async {
@@ -378,7 +385,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Enter the tracking number on your waybill'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'gmw2abc3def');
+    await tester.enterText(find.byType(TextField), 'ycw2abc3def');
     await tester.tap(find.text('Track'));
     await tester.pumpAndSettle();
     expect(find.text('Lagos → Enugu'), findsOneWidget);
@@ -387,7 +394,7 @@ void main() {
     expect(find.textContaining('Received at the Lagos hub'), findsOneWidget);
     expect(find.textContaining('Ikeja hub'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'GMW9ZZZ9ZZZ');
+    await tester.enterText(find.byType(TextField), 'YCW9ZZZ9ZZZ');
     await tester.tap(find.text('Track'));
     await tester.pumpAndSettle();
     expect(find.text("We couldn't find that tracking number. Check it and try again."), findsOneWidget);

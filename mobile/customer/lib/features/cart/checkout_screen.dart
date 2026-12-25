@@ -213,7 +213,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       );
     }
     final area = ref.read(areaProvider);
-    return DeliveryAddress(line1: line1, area: area.name, location: area.location, contactPhone: _contactPhone, instructions: _instructions);
+    return DeliveryAddress(
+      line1: line1,
+      area: area.name,
+      city: area.cityName,
+      state: area.cityName,
+      location: area.location,
+      contactPhone: _contactPhone,
+      instructions: _instructions,
+    );
   }
 
   Future<void> _pickAddress() async {
@@ -229,15 +237,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   /// A shop's lines, with the allergy note on its first line so the shop sees it (a line note is at most 200 long).
-  List<CartLine> _linesFor(CartShop shop) {
-    final lines = shop.toLines();
-    final allergies = _allergies;
-    if (allergies == null || allergies.isEmpty || lines.isEmpty) return lines;
-    final first = lines.first;
-    var note = [if (first.notes != null && first.notes!.isNotEmpty) first.notes!, 'Allergies: $allergies'].join(' · ');
-    if (note.length > 200) note = note.substring(0, 200);
-    return [first.copyWith(notes: note), ...lines.skip(1)];
-  }
+  List<CartLine> _linesFor(CartShop shop) => withAllergies(shop.toLines(), _allergies);
 
   /// What the customer pays: every shop's total.
   int get _totalKobo => (_quotes ?? const <(CartShop, Quote)>[]).fold(0, (n, q) => n + q.$2.breakdown.totalKobo);
@@ -487,6 +487,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     body: shops.length > 1 ? 'Every shop in your order sees this note.' : 'The shop sees this note with your order.',
                     label: 'Allergies or food needs',
                     initial: _allergies,
+                    maxLength: allergiesMaxLength,
                   );
                   if (text == null || !mounted) return;
                   _allergies = text.isEmpty ? null : text;
@@ -520,7 +521,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             totalKobo: _totalKobo,
             value: _method,
             onChanged: (m) => setState(() => _method = m),
-            cashReason: delivery ? null : 'Only for delivery orders',
+            cashReason: !delivery
+                ? 'Only for delivery orders'
+                : _scheduledFor != null
+                    ? 'Scheduled orders are paid online'
+                    : null,
           ),
         ),
         ..._promo(context, shops),

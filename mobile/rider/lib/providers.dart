@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -28,6 +29,8 @@ final apiProvider = Provider<GudMealApi>((ref) {
 
 /// Location port: Geolocator on devices, a fixed spot in browser test builds, a fake in tests.
 abstract class LocationSource {
+  /// Whether the location may be read already, without asking.
+  Future<bool> hasPermission();
   Future<bool> ensurePermission();
   Stream<(GeoPoint, double)> positions();
 
@@ -72,6 +75,12 @@ LocationSettings onlineLocationSettings(TargetPlatform platform) {
 
 class GeolocatorSource implements LocationSource {
   @override
+  Future<bool> hasPermission() async {
+    final permission = await Geolocator.checkPermission();
+    return permission == LocationPermission.always || permission == LocationPermission.whileInUse;
+  }
+
+  @override
   Future<bool> ensurePermission() async {
     if (!await Geolocator.isLocationServiceEnabled()) return false;
     var permission = await Geolocator.checkPermission();
@@ -107,6 +116,8 @@ class FixedLocationSource implements LocationSource {
   final GeoPoint point;
 
   @override
+  Future<bool> hasPermission() async => true;
+  @override
   Future<bool> ensurePermission() async => true;
 
   @override
@@ -120,6 +131,20 @@ final locationSourceProvider = Provider<LocationSource>((ref) {
   const testLocation = String.fromEnvironment('RIDER_TEST_LOCATION');
   return testLocation.isNotEmpty ? FixedLocationSource.parse(testLocation) : GeolocatorSource();
 });
+
+/// Asks the phone to let the app show notices. Android 13 and later hide them all until an app has asked, also the
+/// "You're online for deliveries" one that says the location is shared. The phone puts the question to the rider twice
+/// at most, and a no keeps nobody offline: the notice then shows only in the phone's list of active apps.
+Future<void> askForNotices() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    await FirebaseMessaging.instance.requestPermission().timeout(const Duration(minutes: 1));
+  } catch (_) {
+    // Not answered, or the question could not be shown.
+  }
+}
+
+final askForNoticesProvider = Provider<Future<void> Function()>((ref) => askForNotices);
 
 final riderProfileProvider = FutureProvider<RiderProfile>((ref) => ref.watch(apiProvider).riderProfile());
 final offersProvider = FutureProvider<List<DeliveryOffer>>((ref) => ref.watch(apiProvider).offers());
@@ -145,25 +170,50 @@ final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, m
 
 /// Streams the rider's GPS position to the API while online. Poor connectivity: failed pings are dropped
 /// (the next position supersedes them) rather than queued, so the server never receives stale bursts.
-/// The API refuses positions from offline riders (409); the reporter then stops sharing.
+/// The API refuses positions from riders who are offline with no delivery in hand (409); the reporter then stops.
 ///
 /// Riders often wait in one place, and the position stream only fires after 25 m of movement, so the reporter
 /// also sends the current (or last known) position every [heartbeat]: dispatch only offers jobs to riders it has
 /// heard from in the last 3 minutes (found on a phone test: a rider waiting online never got an offer).
+///
+/// The server takes every position it gets as "now", so an old one is not sent again: past [resendFor], or once the
+/// phone says location is off, the rider is [lost] until the phone finds itself.
 class LocationReporter {
-  LocationReporter(this._api, this._source, {this.heartbeat = const Duration(seconds: 60)});
+  LocationReporter(this._api, this._source, {this.heartbeat = const Duration(seconds: 60), this.now = DateTime.now});
   final GudMealApi _api;
   final LocationSource _source;
   final Duration heartbeat;
+  final DateTime Function() now;
+
+  /// How long the last position still counts when the phone finds no newer one (indoors, waiting in one place).
+  static const resendFor = Duration(minutes: 5);
+
   StreamSubscription<(GeoPoint, double)>? _sub;
+  Future<bool>? _starting;
   Timer? _beat;
-  GeoPoint? last;
   double? _accuracy;
+  DateTime? _startedAt;
+  bool _off = false; // the phone said it cannot follow the position (location switched off)
+
+  /// Where the phone last was and when; both forgotten when sharing stops.
+  GeoPoint? last;
+  DateTime? lastAt;
 
   /// When the API last accepted a position (shown on the dashboard).
   DateTime? lastSentAt;
 
   bool get active => _sub != null;
+
+  /// How old [last] is, or null without one.
+  Duration? get lastAge => lastAt == null ? null : now().difference(lastAt!);
+
+  /// Sharing, but the phone does not know where it is: dispatch and the customer cannot see this rider.
+  bool get lost {
+    if (!active) return false;
+    final age = lastAge;
+    if (_off) return true;
+    return age == null ? now().difference(_startedAt!) > const Duration(minutes: 1) : age > resendFor;
+  }
 
   /// True when the server said this rider is offline and sharing stopped.
   bool stoppedByServer = false;
@@ -172,9 +222,19 @@ class LocationReporter {
 
   Future<bool> start() async {
     if (_sub != null) return true;
+    try {
+      return await (_starting ??= _start()); // asked twice at once: the phone is followed once
+    } finally {
+      _starting = null;
+    }
+  }
+
+  Future<bool> _start() async {
     if (!await _source.ensurePermission()) return false;
     stoppedByServer = false;
-    _sub = _source.positions().listen((event) => _send(event.$1, event.$2));
+    _off = false;
+    _startedAt = now();
+    _sub = _source.positions().listen((event) => _send(event.$1, event.$2), onError: (_) => _off = true);
     _beat = Timer.periodic(heartbeat, (_) => _heartbeat());
     unawaited(_heartbeat()); // share the position as soon as the rider goes online
     return true;
@@ -183,22 +243,28 @@ class LocationReporter {
   Future<void> _heartbeat() async {
     if (!active) return;
     final sent = lastSentAt;
-    if (sent != null && DateTime.now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
+    if (sent != null && now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
     final fix = await _source.current();
     if (!active) return;
     if (fix != null) {
       await _send(fix.$1, fix.$2);
-    } else if (last != null) {
-      await _send(last!, _accuracy);
+    } else if (last != null && !lost) {
+      await _ping(last!, _accuracy);
     }
   }
 
-  Future<void> _send(GeoPoint point, double? accuracy) async {
+  Future<void> _send(GeoPoint point, double? accuracy) {
     last = point;
+    lastAt = now();
     _accuracy = accuracy;
+    _off = false;
+    return _ping(point, accuracy);
+  }
+
+  Future<void> _ping(GeoPoint point, double? accuracy) async {
     try {
       await _api.sendLocation(point, accuracyM: accuracy);
-      lastSentAt = DateTime.now();
+      lastSentAt = now();
     } on ApiException catch (e) {
       if (e.status == 409) {
         stoppedByServer = true;
@@ -213,8 +279,12 @@ class LocationReporter {
   Future<void> stop() async {
     _beat?.cancel();
     _beat = null;
-    await _sub?.cancel();
+    final sub = _sub;
     _sub = null;
+    // Not kept for later: hours from now it would pass for where the rider is (an emergency sends the last position).
+    last = lastAt = lastSentAt = null;
+    _accuracy = null;
+    await sub?.cancel();
   }
 }
 
@@ -226,19 +296,26 @@ final locationReporterProvider = Provider<LocationReporter>((ref) {
 
 /// Goes online or offline in the order the API needs: online first, then share positions; stop sharing first,
 /// then go offline. Returns a message to show, or null on success.
-Future<String?> setRiderOnline(GudMealApi api, LocationReporter reporter, bool online) async {
+///
+/// Going offline while [delivering] stops new offers only: the customer keeps seeing where their order is, and the
+/// server ends the sharing (409) when that delivery is done.
+///
+/// [askForNotices] runs once the location is allowed and before it is shared, so that the notice about it can show.
+Future<String?> setRiderOnline(GudMealApi api, LocationReporter reporter, bool online,
+    {bool delivering = false, Future<void> Function()? askForNotices}) async {
   try {
     if (online) {
       if (!await reporter.ensurePermission()) return 'Location permission is required to go online.';
+      await askForNotices?.call();
       await api.setOnline(true);
       await reporter.start();
     } else {
-      await reporter.stop();
+      if (!delivering) await reporter.stop();
       await api.setOnline(false);
     }
     return null;
   } on ApiException catch (e) {
-    await reporter.stop();
+    if (!delivering) await reporter.stop();
     return e.message;
   }
 }

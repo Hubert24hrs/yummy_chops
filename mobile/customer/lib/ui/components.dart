@@ -309,7 +309,12 @@ class MerchantArt extends StatelessWidget {
   }
 }
 
-String ratingPercent(double rating) => '${(rating * 20).round()}%';
+/// A shop's rating as people read it. The lowest rating a customer can give is 1, so 0 means that nobody has rated
+/// the shop yet: it is new, not the worst one.
+String ratingPercent(double rating) => rating > 0 ? '${(rating * 20).round()}%' : 'New';
+
+String ratingSummary(double rating, int count) =>
+    rating > 0 ? '${ratingPercent(rating)} positive ($count)' : 'New, no ratings yet';
 
 String deliveryLabel(RestaurantCard r) {
   if (r.deliversToLocation == false) return 'Pickup only';
@@ -333,7 +338,7 @@ class MerchantCard extends ConsumerWidget {
     final promo = r.promotions.isEmpty ? null : r.promotions.first;
     return Semantics(
       button: true,
-      label: '${r.name}, ${ratingPercent(r.rating)} positive${available ? '' : ', closed'}',
+      label: '${r.name}, ${ratingPercent(r.rating)}${r.rating > 0 ? ' positive' : ''}${available ? '' : ', closed'}',
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
         child: InkWell(
@@ -379,7 +384,7 @@ class MerchantCard extends ConsumerWidget {
             DefaultTextStyle(
               style: theme.textTheme.bodyMedium!.copyWith(color: theme.colorScheme.onSurfaceVariant),
               child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
-                const Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
+                if (r.rating > 0) const Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
                 Text(ratingPercent(r.rating)),
                 if (r.etaMinutes != null) Text('·  ${r.etaMinutes} min'),
                 if (deliveryLabel(r).isNotEmpty) ...[

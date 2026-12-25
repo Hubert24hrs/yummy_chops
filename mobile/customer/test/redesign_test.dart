@@ -11,8 +11,10 @@ import 'package:gud_meal_customer/features/parcel/waybill_screen.dart';
 import 'package:gud_meal_customer/features/vertical/vertical_screen.dart';
 import 'package:gud_meal_customer/features/wallet/wallet_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
+import 'package:gud_meal_customer/ui/components.dart';
 import 'package:gud_meal_customer/ui/gudy.dart';
 import 'package:gud_meal_customer/ui/payment_picker.dart';
+import 'package:gud_meal_customer/widgets.dart' show RestaurantTile;
 
 const ada = GmUser(uid: 'u1', name: 'Ada Obi', email: 'ada@example.com');
 const jollof = RestaurantCard(
@@ -58,7 +60,7 @@ class FakeApi extends GudMealApi {
 
   /// As the server publishes it: what a rider may carry (₦50,000), below the ₦100,000 package limit.
   @override
-  Future<int?> cashOnDeliveryMaxKobo() async => 5000000;
+  Future<CashCollection> cashCollection() async => (maxKobo: 5000000, feeText: '2% of the amount');
 
   /// Whether interstate routes can be booked, as `/v1/config/public` says (`waybills.bookable`).
   bool? waybillsOpen = true;
@@ -71,14 +73,23 @@ class FakeApi extends GudMealApi {
 
   final waybillRequests = <(String, String, String, String, WaybillParty)>[];
 
-  @override
-  Future<List<WaybillOrigin>> waybillOrigins() async => const [
-        WaybillOrigin(id: 'lagos', name: 'Lagos', homePickup: true, dropoffHubs: [WaybillHub(id: 'lagos-lekki', name: 'Yummy Chops Hub, Lekki', city: 'lagos')]),
-        WaybillOrigin(id: 'enugu', name: 'Enugu', homePickup: true),
-      ];
+  /// The cities packages can be sent from (`/v1/waybills/origins`).
+  List<WaybillOrigin> sendingCities = const [
+    WaybillOrigin(id: 'lagos', name: 'Lagos', homePickup: true, dropoffHubs: [WaybillHub(id: 'lagos-lekki', name: 'Yummy Chops Hub, Lekki', city: 'lagos')]),
+    WaybillOrigin(id: 'enugu', name: 'Enugu', homePickup: true),
+  ];
+  final destinationRequests = <String>[];
 
   @override
-  Future<WaybillDestinations> waybillDestinations(String origin) async => const WaybillDestinations(
+  Future<List<WaybillOrigin>> waybillOrigins() async => sendingCities;
+
+  @override
+  Future<WaybillDestinations> waybillDestinations(String origin) async {
+    destinationRequests.add(origin);
+    return _destinations;
+  }
+
+  static const _destinations = WaybillDestinations(
         dropoffHubs: [WaybillHub(id: 'lagos-lekki', name: 'Yummy Chops Hub, Lekki', city: 'lagos')],
         destinations: [
           WaybillDestination(city: 'enugu', name: 'Enugu', doorDelivery: true, fromKobo: 505300),
@@ -237,6 +248,32 @@ void main() {
     expect(find.text('PAGE /assistant'), findsOneWidget);
   });
 
+  testWidgets('Yummy stays within reach when the phone is turned, dragged or not', (tester) async {
+    final button = find.byKey(const ValueKey('gudy-fab'));
+    Future<void> turn(Size size) async {
+      tester.view.physicalSize = size * tester.view.devicePixelRatio;
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(143, 232) * tester.view.devicePixelRatio; // a first layout before the real size
+    await pumpRouted(tester, Scaffold(body: LayoutBuilder(builder: (context, c) => Stack(children: [
+          const SizedBox.expand(),
+          GudyFab(bounds: c.biggest, onOpen: () {}),
+        ]))));
+    await turn(const Size(375, 812));
+    expect(tester.getRect(button).right, closeTo(361, .1)); // its corner, not where 143 x 232 put it
+    expect(tester.getRect(button).bottom, closeTo(784, .1));
+
+    await tester.drag(button, const Offset(-250, -100)); // to the left side
+    await turn(const Size(812, 375));
+    expect(tester.getRect(button).left, closeTo(12, .1));
+    expect(tester.getRect(button).bottom, lessThanOrEqualTo(375));
+    await turn(const Size(375, 812));
+    expect(tester.getRect(button).left, closeTo(12, .1));
+  });
+
   test('Yummy navigation cards map to app routes', () {
     expect(routeForScreen('parcel', const {}), '/send');
     expect(routeForScreen('food', const {'category': 'local'}), '/food?category=local');
@@ -332,7 +369,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enter the amount the rider should collect from your buyer'), findsOneWidget);
     // The limit is the server's (it said ₦100,000 here while the server allowed ₦50,000).
-    expect(find.text('Up to ₦50,000. A 1.5% collection fee (min ₦100) is added to your booking.'), findsOneWidget);
+    expect(find.text('Up to ₦50,000. A collection fee (2% of the amount) is added to your booking.'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('cod-amount')), '80000');
     await tester.tap(find.byKey(const ValueKey('parcel-primary')));
@@ -380,6 +417,29 @@ void main() {
     expect(PayMethod.card.provider, isNull);
   });
 
+  testWidgets('while nobody can add money, paying does not ask for a top-up', (tester) async {
+    await pumpRouted(
+      tester,
+      Scaffold(body: PaymentMethodPicker(totalKobo: 750000, value: PayMethod.card, onChanged: (_) {})),
+      overrides: [
+        walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000, topups: false)),
+        orderSummaryProvider.overrideWith((ref) async => const OrderSummary(completedCount: 1)),
+      ],
+    );
+    expect(find.text('Balance ₦5,000 · ₦2,500 short'), findsOneWidget);
+    expect(find.text('Top up your wallet'), findsNothing);
+  });
+
+  testWidgets('while nobody can add money, the wallet shows the balance and what it is for', (tester) async {
+    await pumpRouted(tester, const WalletScreen(), overrides: [
+      walletProvider.overrideWith((ref) async => const WalletOverview(balanceKobo: 500000, topups: false)),
+    ]);
+    expect(find.text('₦5,000'), findsOneWidget); // the balance, no quick amount
+    expect(find.textContaining("You can't add money yet"), findsOneWidget);
+    expect(find.textContaining('Top up'), findsNothing);
+    expect(find.byKey(const ValueKey('top-up')), findsNothing);
+  });
+
   testWidgets('wallet shows the balance, refund setting and cash-on-delivery money', (tester) async {
     await pumpRouted(tester, const WalletScreen(), overrides: [walletProvider.overrideWith((ref) async => _wallet)]);
     expect(find.text('₦12,500'), findsOneWidget);
@@ -391,6 +451,20 @@ void main() {
     await tester.scrollUntilVisible(find.text('Cash-on-delivery money'), 200, scrollable: list);
     expect(find.text('₦25,000'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('No wallet activity yet. Top up to pay for your next order in one tap.'), 200, scrollable: list);
+  });
+
+  testWidgets('a shop nobody has rated yet is new, not the worst one', (tester) async {
+    expect([ratingPercent(4.8), ratingPercent(0)], ['96%', 'New']);
+    expect([ratingSummary(4.8, 120), ratingSummary(0, 0)], ['96% positive (120)', 'New, no ratings yet']);
+    const fresh = RestaurantCard(id: 'r-new', name: 'Iya Basira', area: 'Yaba', isOpen: true, deliveryFeeKobo: 90000);
+    await pumpRouted(tester, Scaffold(body: ListView(children: [
+      MerchantCard(merchant: fresh, onTap: () {}),
+      RestaurantTile(restaurant: fresh, onTap: () {}),
+    ])));
+    expect(find.text('New'), findsNWidgets(2));
+    expect(find.textContaining('0%'), findsNothing);
+    expect(find.text('0.0'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Iya Basira, New')), findsNWidgets(2));
   });
 
   testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates', (tester) async {
@@ -447,5 +521,14 @@ void main() {
     await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
     expect(find.byKey(const ValueKey('waybill-primary')), findsOneWidget);
     expect(find.text('Coming soon'), findsNothing);
+  });
+
+  testWidgets('interstate waybill: starts from the first open city when nothing can be sent from Lagos yet', (tester) async {
+    final api = FakeApi()..sendingCities = const [WaybillOrigin(id: 'enugu', name: 'Enugu', homePickup: true)];
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    expect(tester.takeException(), isNull);
+    expect(find.descendant(of: find.byKey(const ValueKey('wb-from')), matching: find.text('Enugu')), findsOneWidget);
+    expect(find.byKey(const ValueKey('wb-to-enugu')), findsOneWidget);
+    expect(api.destinationRequests.last, 'enugu');
   });
 }

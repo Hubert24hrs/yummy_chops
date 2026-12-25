@@ -693,6 +693,20 @@ void main() {
       expect(find.text('Scheduled'), findsOneWidget);
     });
 
+    testWidgets('a scheduled order is paid online: pay on delivery is off and says why', (tester) async {
+      await openCheckout(tester);
+      expect(find.text('Scheduled orders are paid online'), findsNothing);
+      await tapVisible(tester, find.byKey(const ValueKey('delivery-options')));
+      await tapVisible(tester, find.byKey(const ValueKey('schedule-option')));
+      await tester.tap(find.text('Tomorrow'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(GridView), matching: find.byType(ChoiceChip)).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Schedule for Tomorrow'));
+      await settleQuote(tester);
+      expect(find.text('Scheduled orders are paid online'), findsOneWidget);
+    });
+
     testWidgets('far from the phone: asked before paying, with "Edit address" and "Pay to order"', (tester) async {
       const home = DeliveryAddress(label: 'Home', line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: GeoPoint(lat: 6.4478, lng: 3.4723));
       final (api, _) = await openCheckout(tester, overrides: [
@@ -911,6 +925,20 @@ void main() {
     expect(find.text('FREE'), findsOneWidget);
     expect(find.text("You're saving ₦2,250 on this order", findRichText: true), findsOneWidget);
     expect(find.text('₦8,983.75'), findsOneWidget);
+  });
+
+  testWidgets('the summary warns about a dish that has something the customer is allergic to', (tester) async {
+    final q = Quote(
+      id: 'q1', restaurantName: 'Suya Lane', fulfillment: 'delivery', etaMinutes: 30,
+      breakdown: const PriceBreakdown(subtotalKobo: 900000, totalKobo: 900000),
+      estimatedDeliveryAt: DateTime.utc(2026, 11, 14, 19, 30), expiresAt: DateTime.utc(2026, 11, 14, 19, 0),
+      allergyWarnings: const [AllergyWarning(item: 'Beef suya', allergies: ['groundnuts', 'milk'])],
+    );
+    await tester.pumpWidget(MaterialApp(
+      theme: buildGudMealTheme(Brightness.light),
+      home: Scaffold(body: SingleChildScrollView(child: OrderSummaryPanel(quotes: [('Suya Lane', q)]))),
+    ));
+    expect(find.textContaining('Beef suya may contain groundnuts and milk', findRichText: true), findsOneWidget);
   });
 
   test('a new sign-in gets a new API client, so what is read through it is fetched again', () async {

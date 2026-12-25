@@ -19,7 +19,7 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
   bool _autoRenew = true;
   bool _busy = false;
   String? _error;
-  String _key = newIdempotencyKey('plus');
+  final _key = IdempotencyKey('plus');
 
   @override
   void paymentChecked() {
@@ -33,8 +33,12 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
       _error = null;
     });
     try {
-      final res = await ref.read(apiProvider).subscribePlus(_key, provider: _method.provider, autoRenew: _autoRenew);
-      _key = newIdempotencyKey('plus');
+      final provider = _method.provider;
+      final autoRenew = _autoRenew;
+      final res = await _key.send(
+        (provider, autoRenew),
+        (key) => ref.read(apiProvider).subscribePlus(key, provider: provider, autoRenew: autoRenew),
+      );
       final url = res.payment.authorizationUrl;
       if (url != null) {
         // Provider-hosted page: the membership starts once the payment is verified on the server. That is asked
@@ -42,10 +46,11 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
         paymentPageOpened(res.payment.reference);
         await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
       }
+      if (!mounted) return;
       ref.invalidate(plusProvider);
       ref.invalidate(walletProvider);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -54,9 +59,9 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
   Future<void> _setAutoRenew(bool on) async {
     try {
       await ref.read(apiProvider).setPlusAutoRenew(on);
-      ref.invalidate(plusProvider);
+      if (mounted) ref.invalidate(plusProvider);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     }
   }
 

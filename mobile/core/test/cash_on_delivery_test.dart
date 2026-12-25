@@ -22,22 +22,30 @@ class _Adapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-Future<int?> limitFrom(Object body) async {
+Future<T> read<T>(Object body, Future<T> Function(GudMealApi api) ask) async {
   final adapter = _Adapter(body);
   final dio = Dio(BaseOptions(baseUrl: 'http://api.test'))..httpClientAdapter = adapter;
-  final api = GudMealApi(baseUrl: 'http://api.test', token: () async => null, dio: dio);
-  final max = await api.cashOnDeliveryMaxKobo();
+  final answer = await ask(GudMealApi(baseUrl: 'http://api.test', token: () async => null, dio: dio));
   expect(adapter.paths, ['/v1/config/public']);
-  return max;
+  return answer;
 }
 
 void main() {
-  test('the cash-on-delivery limit is read from what the server publishes', () async {
-    expect(await limitFrom({'cash_on_delivery': {'max_kobo': 5000000, 'fee_bps': 150}}), 5000000);
+  test('the cash-on-delivery limit and fee are read from what the server publishes', () async {
+    final cash = await read({
+      'cash_on_delivery': {'max_kobo': 5000000, 'fee_bps': 150, 'fee_text': '1.5% of the amount, at least ₦100'},
+    }, (api) => api.cashCollection());
+    expect(cash, (maxKobo: 5000000, feeText: '1.5% of the amount, at least ₦100'));
   });
 
-  test('no limit when the server does not publish one', () async {
-    expect(await limitFrom({'support': {}}), isNull);
-    expect(await limitFrom({'cash_on_delivery': {'max_kobo': 0}}), isNull);
+  test('no limit and no fee when the server does not publish them', () async {
+    expect(await read({'support': {}}, (api) => api.cashCollection()), (maxKobo: null, feeText: null));
+    expect(await read({'cash_on_delivery': {'max_kobo': 0}}, (api) => api.cashCollection()), (maxKobo: null, feeText: null));
+  });
+
+  test('how the fees work comes from the settings, not from the app', () async {
+    expect(await read({'fees_text': 'A 4% service fee applies.'}, (api) => api.feesText()), 'A 4% service fee applies.');
+    expect(await read({'fees_text': ''}, (api) => api.feesText()), isNull);
+    expect(await read({'support': {}}, (api) => api.feesText()), isNull);
   });
 }

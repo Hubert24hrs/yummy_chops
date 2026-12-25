@@ -9,10 +9,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/payment_picker.dart';
+import '../cart/contact_phone.dart';
+import '../location/address_picker.dart';
 import '../restaurant/restaurant_screen.dart' show ItemSheet;
 
 // ------------------------------------------------------------------------------------------ start a group
-/// "Order with friends" from a store: delivery or pickup, who pays, then the group screen with its code.
+/// "Order with friends" from a store: delivery (where to, and the number the rider calls) or pickup, who pays, then
+/// the group screen with its code.
 class StartGroupSheet extends ConsumerStatefulWidget {
   const StartGroupSheet({super.key, required this.restaurantId});
   final String restaurantId;
@@ -23,22 +26,70 @@ class StartGroupSheet extends ConsumerStatefulWidget {
 
 class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
   final _line1 = TextEditingController();
+  final _phone = TextEditingController();
+
+  /// A saved address, or the exact place the customer found; without one, the street typed is in the delivery area.
+  DeliveryAddress? _picked;
   String _fulfillment = 'delivery';
   String _split = 'each';
   bool _busy = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _fillIn();
+  }
+
+  /// Starts at the customer's first saved address, with the number the rider called last, as checkout does.
+  Future<void> _fillIn() async {
+    final address = await usualAddress(ref);
+    if (!mounted) return;
+    setState(() {
+      if (address.id != null && _picked == null && _line1.text.trim().isEmpty) {
+        _picked = address;
+        _line1.text = address.line1;
+      }
+      if (_phone.text.trim().isEmpty) _phone.text = address.contactPhone ?? '';
+    });
+  }
+
+  Future<void> _find() async {
+    final picked = await pickDeliveryAddress(context);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _picked = picked.address;
+      _line1.text = picked.address.line1;
+      if (_phone.text.trim().isEmpty) _phone.text = picked.address.contactPhone ?? '';
+      _error = null;
+    });
+  }
+
+  @override
   void dispose() {
     _line1.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
   Future<void> _start() async {
     final area = ref.read(areaProvider);
-    if (_fulfillment == 'delivery' && _line1.text.trim().length < 3) {
-      setState(() => _error = 'Enter the street address for the delivery');
-      return;
+    final line1 = _line1.text.trim();
+    final phone = riderContactPhone(_phone.text);
+    DeliveryAddress? address;
+    if (_fulfillment == 'delivery') {
+      final problem = line1.length < 3
+          ? 'Enter the street address for the delivery'
+          : phone == null
+              ? (_phone.text.trim().isEmpty ? missingPhoneMessage : invalidPhoneMessage)
+              : null;
+      if (problem != null) {
+        setState(() => _error = problem);
+        return;
+      }
+      address = (_picked ??
+              DeliveryAddress(line1: line1, area: area.name, city: area.cityName, state: area.cityName, location: area.location))
+          .copyWith(line1: line1, contactPhone: phone);
     }
     setState(() {
       _busy = true;
@@ -48,16 +99,16 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
       final g = await ref.read(apiProvider).createGroup(
             restaurantId: widget.restaurantId,
             fulfillment: _fulfillment,
-            address: _fulfillment == 'delivery'
-                ? DeliveryAddress(line1: _line1.text.trim(), area: area.name, city: area.cityName, state: area.cityName, location: area.location)
-                : null,
+            address: address,
             splitMode: _split,
           );
       if (!mounted) return;
+      if (address != null && phone != null) unawaited(rememberContactPhone(ref, phone, deliveredTo: _picked));
+      final router = GoRouter.of(context);
       Navigator.pop(context);
-      context.push('/group/${g.id}');
+      router.push('/group/${g.id}');
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -80,7 +131,25 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
           ),
           if (_fulfillment == 'delivery') ...[
             const SizedBox(height: 8),
-            TextField(controller: _line1, decoration: InputDecoration(labelText: 'Street address', helperText: 'In ${area.name}, ${area.cityName}')),
+            TextField(
+              controller: _line1,
+              decoration: InputDecoration(
+                labelText: 'Street address',
+                helperText: 'In ${_picked?.area ?? area.name}, ${_picked?.city ?? area.cityName}',
+                suffixIcon: IconButton(
+                  key: const ValueKey('group-find-address'),
+                  tooltip: 'Find the exact address',
+                  onPressed: _busy ? null : _find,
+                  icon: const Icon(Icons.search_rounded),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone number', helperText: 'The rider calls this number'),
+            ),
           ],
           const SizedBox(height: 12),
           SegmentedButton<String>(
@@ -193,8 +262,8 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   PayMethod _method = PayMethod.card;
   final _voucher = TextEditingController();
   final _checkoutKey = IdempotencyKey('group');
-  String _shareKey = newIdempotencyKey('share');
-  String _restKey = newIdempotencyKey('rest');
+  final _shareKey = IdempotencyKey('share');
+  final _restKey = IdempotencyKey('rest');
   bool _busy = false;
   String? _error;
 
@@ -233,21 +302,18 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
     });
     try {
       await run(ref.read(apiProvider));
-      ref.invalidate(groupProvider(widget.id));
+      if (mounted) ref.invalidate(groupProvider(widget.id));
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _pay({required bool rest}) => _act((api) async {
-        final res = await api.payGroupShare(widget.id, rest ? _restKey : _shareKey, provider: _method.provider, coverRest: rest);
-        if (rest) {
-          _restKey = newIdempotencyKey('rest');
-        } else {
-          _shareKey = newIdempotencyKey('share');
-        }
+        final provider = _method.provider;
+        final res = await (rest ? _restKey : _shareKey)
+            .send(provider, (key) => api.payGroupShare(widget.id, key, provider: provider, coverRest: rest));
         final url = res.payment.authorizationUrl;
         if (url != null) {
           // Checked when the customer comes back to the app: there is nothing to check before they have paid.

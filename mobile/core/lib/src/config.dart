@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+/// The public privacy policy on the website; both apps open it, and Google Play links to it.
+final privacyPolicyUrl = Uri.parse('https://yummy247.com/privacy');
+
 /// Build-time configuration via `--dart-define` (no secrets: these values ship in the app binary).
 class AppConfig {
   const AppConfig({
@@ -48,7 +51,28 @@ class AppConfig {
   /// Android emulators reach the host machine at 10.0.2.2.
   static String get _host => !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? '10.0.2.2' : 'localhost';
 
-  factory AppConfig.fromEnvironment() => AppConfig(
+  /// A release build that was not told its server or its Firebase project would open on this computer's address and a
+  /// made-up project, where nothing works and nothing says why. `scripts/build-play-bundle.mjs` gives both; the test
+  /// builds use the sign-in emulator and find their server themselves.
+  static void checkRelease({required bool release, required bool emulators, required String apiUrl, required String project}) {
+    if (!release || emulators) return;
+    if (apiUrl.isEmpty || project.isEmpty) {
+      throw StateError('This release build has no ${apiUrl.isEmpty ? 'API_URL' : 'FIREBASE_PROJECT_ID'}. '
+          'Make it with scripts/build-play-bundle.mjs (docs/DEPLOYMENT.md, section 6).');
+    }
+  }
+
+  factory AppConfig.fromEnvironment() {
+    checkRelease(
+      release: kReleaseMode,
+      emulators: const bool.fromEnvironment('USE_FIREBASE_EMULATORS', defaultValue: kDebugMode),
+      apiUrl: const String.fromEnvironment('API_URL'),
+      project: const String.fromEnvironment('FIREBASE_PROJECT_ID'),
+    );
+    return AppConfig._fromEnvironment();
+  }
+
+  factory AppConfig._fromEnvironment() => AppConfig(
         apiUrl: const String.fromEnvironment('API_URL').isNotEmpty
             ? const String.fromEnvironment('API_URL')
             : 'http://$_host:8000',

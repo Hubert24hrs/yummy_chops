@@ -119,6 +119,7 @@ class GrowthApi extends GudMealApi {
   Future<RewardsOverview> rewards() async => const RewardsOverview(
         points: 1240,
         pointsValueKobo: 124000,
+        earn: RewardsEarn(pointsPer100Naira: 2, plusMultiplier: 3, member: true),
         redeem: RewardsRedeem(stepPoints: 500, stepValueKobo: 50000, redeemablePoints: 1000, minSubtotalKobo: 200000),
         referral: RewardsReferral(code: 'ADAO7K2P', friendGetsKobo: 100000, youGetKobo: 100000, shareText: 'Get ₦1,000 off with ADAO7K2P'),
         vouchers: [RewardVoucher(code: 'YCP-3K7P9Q', description: '500 Yummy points', valueKobo: 50000, minSubtotalKobo: 200000)],
@@ -211,6 +212,10 @@ void main() {
     final api = GrowthApi();
     await pump(tester, const RewardsScreen(), api);
     expect(find.text('1240'), findsOneWidget);
+    expect(
+      find.text("Worth ₦1,240 · 2 points per ₦100 on completed orders (3× with Yummy Chops Plus, that's you)"),
+      findsOneWidget, // the rate the settings give, which the app had as a fixed "1 point per ₦100"
+    );
     expect(find.byKey(const ValueKey('redeem-500')), findsOneWidget);
     expect(find.text('₦500 off · YCP-3K7P9Q'), findsOneWidget);
     expect(find.text('ADAO7K2P'), findsOneWidget);
@@ -250,7 +255,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('start-group')));
     await tester.pumpAndSettle();
     expect(find.text('Enter the street address for the delivery'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '5 Bisola Durosinmi-Etti Drive');
+    await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Bisola Durosinmi-Etti Drive');
+    await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0803 123 4567');
     await tester.tap(find.text('I pay for all'));
     await tester.tap(find.byKey(const ValueKey('start-group')));
     await tester.pumpAndSettle();

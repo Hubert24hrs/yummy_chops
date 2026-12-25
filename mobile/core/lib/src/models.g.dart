@@ -343,6 +343,11 @@ _Quote _$QuoteFromJson(Map<String, dynamic> json) => _Quote(
   etaMinutes: (json['eta_minutes'] as num).toInt(),
   estimatedDeliveryAt: DateTime.parse(json['estimated_delivery_at'] as String),
   expiresAt: DateTime.parse(json['expires_at'] as String),
+  allergyWarnings:
+      (json['allergy_warnings'] as List<dynamic>?)
+          ?.map((e) => AllergyWarning.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <AllergyWarning>[],
 );
 
 Map<String, dynamic> _$QuoteToJson(_Quote instance) => <String, dynamic>{
@@ -354,7 +359,21 @@ Map<String, dynamic> _$QuoteToJson(_Quote instance) => <String, dynamic>{
   'eta_minutes': instance.etaMinutes,
   'estimated_delivery_at': instance.estimatedDeliveryAt.toIso8601String(),
   'expires_at': instance.expiresAt.toIso8601String(),
+  'allergy_warnings': instance.allergyWarnings.map((e) => e.toJson()).toList(),
 };
+
+_AllergyWarning _$AllergyWarningFromJson(Map<String, dynamic> json) =>
+    _AllergyWarning(
+      item: json['item'] as String,
+      allergies:
+          (json['allergies'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          const <String>[],
+    );
+
+Map<String, dynamic> _$AllergyWarningToJson(_AllergyWarning instance) =>
+    <String, dynamic>{'item': instance.item, 'allergies': instance.allergies};
 
 _OrderProgress _$OrderProgressFromJson(Map<String, dynamic> json) =>
     _OrderProgress(
@@ -411,6 +430,9 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   estimatedDeliveryAt: json['estimated_delivery_at'] == null
       ? null
       : DateTime.parse(json['estimated_delivery_at'] as String),
+  scheduledFor: json['scheduled_for'] == null
+      ? null
+      : DateTime.parse(json['scheduled_for'] as String),
   readyAt: json['ready_at'] == null
       ? null
       : DateTime.parse(json['ready_at'] as String),
@@ -458,6 +480,7 @@ Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'restaurant_address': ?instance.restaurantAddress,
   'restaurant_location': ?instance.restaurantLocation?.toJson(),
   'estimated_delivery_at': ?instance.estimatedDeliveryAt?.toIso8601String(),
+  'scheduled_for': ?instance.scheduledFor?.toIso8601String(),
   'ready_at': ?instance.readyAt?.toIso8601String(),
   'created_at': ?instance.createdAt?.toIso8601String(),
   'rider_pay_kobo': ?instance.riderPayKobo,
@@ -660,6 +683,7 @@ _WalletOverview _$WalletOverviewFromJson(Map<String, dynamic> json) =>
     _WalletOverview(
       balanceKobo: (json['balance_kobo'] as num?)?.toInt() ?? 0,
       enabled: json['enabled'] as bool? ?? true,
+      topups: json['topups'] as bool? ?? true,
       limits: json['limits'] == null
           ? const WalletLimits()
           : WalletLimits.fromJson(json['limits'] as Map<String, dynamic>),
@@ -680,6 +704,7 @@ Map<String, dynamic> _$WalletOverviewToJson(_WalletOverview instance) =>
     <String, dynamic>{
       'balance_kobo': instance.balanceKobo,
       'enabled': instance.enabled,
+      'topups': instance.topups,
       'limits': instance.limits.toJson(),
       'refund_to_wallet': instance.refundToWallet,
       'transactions': instance.transactions.map((e) => e.toJson()).toList(),
@@ -1085,11 +1110,27 @@ Map<String, dynamic> _$RewardsReferralToJson(_RewardsReferral instance) =>
       'share_text': instance.shareText,
     };
 
+_RewardsEarn _$RewardsEarnFromJson(Map<String, dynamic> json) => _RewardsEarn(
+  pointsPer100Naira: (json['points_per_100_naira'] as num?)?.toInt() ?? 1,
+  plusMultiplier: (json['plus_multiplier'] as num?)?.toInt() ?? 1,
+  member: json['member'] as bool? ?? false,
+);
+
+Map<String, dynamic> _$RewardsEarnToJson(_RewardsEarn instance) =>
+    <String, dynamic>{
+      'points_per_100_naira': instance.pointsPer100Naira,
+      'plus_multiplier': instance.plusMultiplier,
+      'member': instance.member,
+    };
+
 _RewardsOverview _$RewardsOverviewFromJson(Map<String, dynamic> json) =>
     _RewardsOverview(
       points: (json['points'] as num?)?.toInt() ?? 0,
       lifetimePoints: (json['lifetime_points'] as num?)?.toInt() ?? 0,
       pointsValueKobo: (json['points_value_kobo'] as num?)?.toInt() ?? 0,
+      earn: json['earn'] == null
+          ? const RewardsEarn()
+          : RewardsEarn.fromJson(json['earn'] as Map<String, dynamic>),
       redeem: RewardsRedeem.fromJson(json['redeem'] as Map<String, dynamic>),
       referral: RewardsReferral.fromJson(
         json['referral'] as Map<String, dynamic>,
@@ -1111,6 +1152,7 @@ Map<String, dynamic> _$RewardsOverviewToJson(_RewardsOverview instance) =>
       'points': instance.points,
       'lifetime_points': instance.lifetimePoints,
       'points_value_kobo': instance.pointsValueKobo,
+      'earn': instance.earn.toJson(),
       'redeem': instance.redeem.toJson(),
       'referral': instance.referral.toJson(),
       'vouchers': instance.vouchers.map((e) => e.toJson()).toList(),
@@ -1573,6 +1615,14 @@ _Earnings _$EarningsFromJson(Map<String, dynamic> json) => _Earnings(
   deliveriesCompleted: (json['deliveries_completed'] as num).toInt(),
   earnedLast7DaysKobo: (json['earned_last_7_days_kobo'] as num).toInt(),
   cashHeldKobo: (json['cash_held_kobo'] as num?)?.toInt() ?? 0,
+  bank: json['bank'] == null
+      ? null
+      : RiderBank.fromJson(json['bank'] as Map<String, dynamic>),
+  payouts:
+      (json['payouts'] as List<dynamic>?)
+          ?.map((e) => RiderPayout.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <RiderPayout>[],
 );
 
 Map<String, dynamic> _$EarningsToJson(_Earnings instance) => <String, dynamic>{
@@ -1582,7 +1632,53 @@ Map<String, dynamic> _$EarningsToJson(_Earnings instance) => <String, dynamic>{
   'deliveries_completed': instance.deliveriesCompleted,
   'earned_last_7_days_kobo': instance.earnedLast7DaysKobo,
   'cash_held_kobo': instance.cashHeldKobo,
+  'bank': ?instance.bank?.toJson(),
+  'payouts': instance.payouts.map((e) => e.toJson()).toList(),
 };
+
+_RiderBank _$RiderBankFromJson(Map<String, dynamic> json) => _RiderBank(
+  bankCode: json['bank_code'] as String,
+  bankName: json['bank_name'] as String,
+  accountName: json['account_name'] as String,
+  accountLast4: json['account_last4'] as String,
+);
+
+Map<String, dynamic> _$RiderBankToJson(_RiderBank instance) =>
+    <String, dynamic>{
+      'bank_code': instance.bankCode,
+      'bank_name': instance.bankName,
+      'account_name': instance.accountName,
+      'account_last4': instance.accountLast4,
+    };
+
+_RiderPayout _$RiderPayoutFromJson(Map<String, dynamic> json) => _RiderPayout(
+  id: json['id'] as String,
+  amountKobo: (json['amount_kobo'] as num).toInt(),
+  status: json['status'] as String,
+  requestedAt: DateTime.parse(json['requested_at'] as String),
+  paidAt: json['paid_at'] == null
+      ? null
+      : DateTime.parse(json['paid_at'] as String),
+  bankName: json['bank_name'] as String?,
+  accountLast4: json['account_last4'] as String?,
+);
+
+Map<String, dynamic> _$RiderPayoutToJson(_RiderPayout instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'amount_kobo': instance.amountKobo,
+      'status': instance.status,
+      'requested_at': instance.requestedAt.toIso8601String(),
+      'paid_at': ?instance.paidAt?.toIso8601String(),
+      'bank_name': ?instance.bankName,
+      'account_last4': ?instance.accountLast4,
+    };
+
+_BankOption _$BankOptionFromJson(Map<String, dynamic> json) =>
+    _BankOption(code: json['code'] as String, name: json['name'] as String);
+
+Map<String, dynamic> _$BankOptionToJson(_BankOption instance) =>
+    <String, dynamic>{'code': instance.code, 'name': instance.name};
 
 _ChatApproval _$ChatApprovalFromJson(Map<String, dynamic> json) =>
     _ChatApproval(

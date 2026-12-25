@@ -181,7 +181,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('password')), 'secret123');
     await tester.enterText(find.byKey(const ValueKey('address')), '12 Admiralty Way, Lekki');
     final signUp = find.byKey(const ValueKey('sign-up'));
-    await tester.ensureVisible(signUp);
+    await tester.scrollUntilVisible(signUp, 200, scrollable: _list);
     await tester.tap(signUp);
     await tester.pumpAndSettle();
     expect(auth.currentUser?.email, 'bayo@gmail.com');
