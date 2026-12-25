@@ -6,7 +6,9 @@ const replace = vi.fn();
 let path = "/";
 vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ replace }) }));
 let me = { email: "a@yummychops.test", roles: ["customer"], permissions: [] as string[] };
-vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { get: async () => me }, admin: { emergencies: async () => [] } }) }));
+const emergencies = vi.fn(async () => []);
+const alerts = vi.fn(async () => ({ items: [], counts: { normal: 0, high: 0, urgent: 0 } }));
+vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { get: async () => me }, admin: { emergencies, alerts } }) }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1" }, loading: false, signOut: vi.fn() }) }));
 
 const { default: ConsoleLayout } = await import("./layout");
@@ -18,13 +20,16 @@ const signIn = (role: string, permissions: string[], at = "/") => {
 const menu = () => screen.getAllByRole("link").map((a) => a.textContent?.trim()).filter((t) => t && !/yummy/i.test(t));
 
 describe("the Command Centre's menu", () => {
-  afterEach(() => { cleanup(); replace.mockClear(); });
+  afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
   it("shows a hub agent the hubs only, and starts there", async () => {
     signIn("hub_agent", ["hubs:operate"]);
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/hubs"));
     expect(menu()).toEqual(["Hubs"]);
     expect(screen.queryByText("the page")).toBeNull();
+    // Nor what the API would not tell them.
+    expect(emergencies).not.toHaveBeenCalled();
+    expect(alerts).not.toHaveBeenCalled();
   });
 
   it("shows customer care the orders, refunds and support, on the overview", async () => {
@@ -32,12 +37,15 @@ describe("the Command Centre's menu", () => {
     await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Refunds", "Support"]));
     expect(screen.getByText("the page")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
+    await waitFor(() => expect([emergencies.mock.calls.length, alerts.mock.calls.length]).toEqual([1, 1]));
   });
 
   it("shows finance what transport companies are owed", async () => {
     signIn("finance_manager", ["orders:read_all", "payments:read", "ledger:read", "payouts:approve"]);
     await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Payments", "Finance", "Carrier payouts"]));
     expect(screen.getByRole("link", { name: "Carrier payouts" }).getAttribute("href")).toBe("/carriers");
+    await waitFor(() => expect(alerts).toHaveBeenCalled()); // about refunds and payments
+    expect(emergencies).not.toHaveBeenCalled(); // riders in need are for the support team
   });
 
   it("does not take a hub agent away from the hub's own page", async () => {

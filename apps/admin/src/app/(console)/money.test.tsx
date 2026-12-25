@@ -25,6 +25,9 @@ const order = (completed: boolean) => ({
     delivery_address: null, settlement: null, completed_at: completed ? "2026-11-24T11:00:00Z" : null,
   },
   events: [],
+  moves: [
+    { to: "refund_pending", label: completed ? "Refund the customer" : "Cancel and refund the customer", needs_refund_amount: completed, needs_confirmation: false },
+  ],
 });
 const api = {
   me: { get: vi.fn(async () => ({ permissions: [] })) },
@@ -65,6 +68,7 @@ const api = {
     ]),
     decidePayout: vi.fn(async (_id: string, _approve: boolean, _ref?: string) => ({})),
     pricing: vi.fn(async () => PRICING),
+    operationsConfig: vi.fn(async () => ({ version: 1, defaults: {} })), // an answer that says nothing: the page still works
     flags: vi.fn(async () => ({
       pharmacies: { key: "pharmacies", name: "Pharmacies", enabled: false, description: "Customers can see pharmacies and order from them." },
     })),
@@ -85,6 +89,7 @@ const api = {
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 const query = { value: "" };
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
   useRouter: () => ({ replace: (href: string) => { query.value = href.split("?")[1] ?? ""; } }),
   useSearchParams: () => new URLSearchParams(query.value),
 }));
@@ -187,7 +192,7 @@ describe("money actions in the Command Centre", () => {
     const line = within(await screen.findByText(/2 refunds did not go through: the customers are still waiting for them/));
     expect(line.getByRole("link", { name: "failed" }).getAttribute("href")).toBe("/refunds?status=failed");
     expect(line.getByRole("link", { name: "needs attention" }).getAttribute("href")).toBe("/refunds?status=needs_attention");
-    expect(screen.queryByText(/No exceptions right now/)).toBeNull();
+    expect(screen.queryByText("No payment and no refund went wrong.")).toBeNull();
   });
 
   it("payments that belong to no single order say what they were for", async () => {
@@ -327,13 +332,15 @@ describe("money actions in the Command Centre", () => {
 
   it("offers a part refund only for a completed order", async () => {
     show(<OrderDetail params={known({ id: "o1" })} />);
-    expect(await screen.findByText(/This order is not completed yet, so the customer is refunded in full \(₦8,100\)/)).toBeTruthy();
+    fireEvent.change(await screen.findByLabelText("Step"), { target: { value: "refund_pending" } });
+    expect(screen.getByText(/This order is not completed yet, so the customer is refunded in full \(₦8,100\)/)).toBeTruthy();
     expect(screen.queryByLabelText("Refund amount (₦, optional)")).toBeNull();
     cleanup();
 
     api.admin.order.mockResolvedValue(order(true));
     show(<OrderDetail params={known({ id: "o1" })} />);
-    fireEvent.change(await screen.findByLabelText("Refund amount (₦, optional)"), { target: { value: "1500" } });
+    fireEvent.change(await screen.findByLabelText("Step"), { target: { value: "refund_pending" } });
+    fireEvent.change(screen.getByLabelText("Refund amount (₦, optional)"), { target: { value: "1500" } });
     fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "Missing drink" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(api.admin.transition).toHaveBeenCalledWith("o1", expect.objectContaining({ to: "refund_pending", refund_amount_kobo: 150_000 })));

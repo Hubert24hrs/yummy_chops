@@ -1,22 +1,41 @@
 "use client";
 
-import { formatDayLabel, formatNaira, ORDER_STATUS, type OrderStatus } from "@gudmeal/api-client";
-import { Badge, BarChart, Card, ErrorState, Skeleton, Stat, StatusBadge } from "@gudmeal/ui";
+import { formatDayLabel, formatNaira, ORDER_STATUS, type OrderStatus, type Overview as Numbers } from "@gudmeal/api-client";
+import { Badge, BarChart, Card, ErrorState, Skeleton, Stat } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { howLong, OpenAlerts, useAlerts } from "@/components/alerts";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
+import { SAYS_SO } from "@/lib/asking";
+
+const AVERAGES = [
+  ["accept_minutes", "Shop answers after"], ["prep_minutes", "Order is ready after"], ["find_rider_minutes", "Rider is found after"],
+  ["delivery_minutes", "Order is at the door after"],
+] as const;
+const LIFE = Object.keys(ORDER_STATUS);
 
 export default function Overview() {
   const api = useApi();
-  const o = useQuery({ queryKey: ["overview"], queryFn: () => api.admin.overview(), refetchInterval: 15_000 });
+  const o = useQuery({ queryKey: ["overview"], queryFn: () => api.admin.overview(), refetchInterval: 15_000, ...SAYS_SO });
   const a = useQuery({ queryKey: ["analytics", 14], queryFn: () => api.admin.analytics(14) });
-  if (o.isLoading) return <Skeleton className="h-96" />;
-  if (o.error || !o.data) return <ErrorState message={(o.error as Error)?.message ?? "Unavailable"} onRetry={() => o.refetch()} />;
+  const alerts = useAlerts();
+  if (!o.data) {
+    return (
+      <div className="space-y-6">
+        {o.isLoading ? <Skeleton className="h-96" /> : <ErrorState message={o.error?.message ?? "Unavailable"} onRetry={() => o.refetch()} />}
+        {/* They ring, whatever became of the numbers. The key: what somebody types there stays when the numbers arrive. */}
+        <div key="alerts"><OpenAlerts /></div>
+      </div>
+    );
+  }
   const d = o.data;
   const failedRefunds = d.failed_refunds ?? 0;
+  const { urgent, high, normal } = alerts.data?.counts ?? { urgent: 0, high: 0, normal: 0 };
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between">
+      {o.isError && <TryingAgain what="The numbers on this page" />}
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <h1 className="font-display text-3xl">Real-time overview</h1>
         <p className="text-xs text-muted">Auto-refreshes every 15s</p>
       </div>
@@ -24,9 +43,44 @@ export default function Overview() {
         <Stat label="Orders today" value={d.orders_today} hint={`${d.active_orders} in progress`} />
         <Stat label="GMV today" value={formatNaira(d.gmv_today_kobo)} hint={`Platform revenue ${formatNaira(d.platform_revenue_today_kobo)}`} />
         <Stat label="Riders online" value={d.riders_online} hint={`${d.riders_busy} on a delivery`} />
-        <Stat label="Needs attention" value={d.stuck_orders.length + d.flagged_payments + d.pending_refunds + failedRefunds}
-          tone={d.stuck_orders.length + d.flagged_payments + failedRefunds ? "danger" : undefined}
-          hint={`${d.stuck_orders.length} stuck · ${d.flagged_payments} flagged payments · ${d.pending_refunds + failedRefunds} refunds`} />
+        {alerts.allowed
+          ? <Stat label="Open alerts" value={alerts.data ? urgent + high + normal : "—"} tone={urgent + high ? "danger" : undefined}
+            hint={alerts.data && `${urgent} urgent · ${high} high · ${normal} normal`} />
+          : <Stat label="Needs attention" value={d.flagged_payments + d.pending_refunds + failedRefunds} tone={d.flagged_payments + failedRefunds ? "danger" : undefined}
+            hint={`${d.flagged_payments} flagged payments · ${d.pending_refunds + failedRefunds} refunds`} />}
+      </div>
+      <div key="alerts" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <OpenAlerts />
+        <div className="space-y-4">
+          {d.active_by_status && (
+            <Card className="p-5">
+              <h2 className="mb-3 font-semibold">Orders in progress</h2>
+              <ByStatus orders={d.active_by_status} empty="No order is in progress." />
+            </Card>
+          )}
+          {d.waiting_for_rider && (
+            <Card className="space-y-3 p-5">
+              <h2 className="font-semibold">Waiting for a rider</h2>
+              {d.waiting_for_rider.length === 0 && <p className="text-sm text-muted">No order is waiting for a rider.</p>}
+              {d.waiting_for_rider.map((w) => <WaitingOrder key={w.order_id} order={w} now={d.as_of} />)}
+            </Card>
+          )}
+          {d.averages_today && (
+            <Card className="p-5">
+              <h2 className="mb-3 font-semibold">Averages today</h2>
+              <dl className="space-y-1 text-sm">
+                {AVERAGES.map(([key, label]) => {
+                  const minutes = d.averages_today?.[key];
+                  return (
+                    <div key={key} className="flex justify-between gap-3">
+                      <dt>{label}</dt><dd className="whitespace-nowrap font-semibold tabular-nums">{minutes == null ? "—" : `${minutes} min`}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </Card>
+          )}
+        </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         {!a.error && ( // customer care agents see the day's orders, not the statistics
@@ -38,15 +92,9 @@ export default function Overview() {
           </Card>
         )}
         <Card className="space-y-3 p-5">
-          <h2 className="font-semibold">Exceptions</h2>
-          {d.stuck_orders.length === 0 && d.flagged_payments === 0 && failedRefunds === 0 ? <p className="text-sm text-muted">No exceptions right now. 🎉</p> : null}
-          {d.stuck_orders.map((s) => (
-            <Link key={s.id} href={`/orders/${s.id}`} className="flex items-center justify-between rounded-md border border-border p-2 text-sm hover:border-primary">
-              <span>#{s.short_code} <StatusBadge status={s.status} /></span>
-              <Badge tone="danger">{s.minutes_since_update} min idle</Badge>
-            </Link>
-          ))}
-          {d.flagged_payments > 0 && <Link href="/payments?status=flagged" className="block text-sm font-semibold text-danger">{d.flagged_payments} flagged payment(s) → review</Link>}
+          <h2 className="font-semibold">Payments, refunds and requests</h2>
+          {d.flagged_payments === 0 && failedRefunds === 0 && <p className="text-sm text-muted">No payment and no refund went wrong.</p>}
+          {d.flagged_payments > 0 && <Link href="/payments?status=flagged" className="flex min-h-11 items-center text-sm font-semibold text-danger">{d.flagged_payments} flagged payment(s) → review</Link>}
           {failedRefunds > 0 && (
             <p className="text-sm font-semibold text-danger">
               {failedRefunds === 1 ? "1 refund did not go through: the customer is still waiting for it" : `${failedRefunds} refunds did not go through: the customers are still waiting for them`} →{" "}
@@ -55,23 +103,44 @@ export default function Overview() {
             </p>
           )}
           <div className="flex flex-wrap gap-2 pt-2 text-sm">
-            <Link href="/applications" className="rounded-full bg-surface-muted px-3 py-1">{d.pending_applications} applications</Link>
-            <Link href="/support" className="rounded-full bg-surface-muted px-3 py-1">{d.open_tickets} open tickets</Link>
-            <Link href="/refunds" className="rounded-full bg-surface-muted px-3 py-1">{d.pending_refunds} refunds to review</Link>
+            <Link href="/applications" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.pending_applications} applications</Link>
+            <Link href="/support" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.open_tickets} open tickets</Link>
+            <Link href="/refunds" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.pending_refunds} refunds to review</Link>
           </div>
         </Card>
       </div>
       <Card className="p-5">
         <h2 className="mb-3 font-semibold">Today by status</h2>
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(d.orders_by_status).map(([status, n]) => (
-            <Link key={status} href={`/orders?status=${status}`} className="rounded-full border border-border px-3 py-1 text-sm hover:border-primary">
-              {ORDER_STATUS[status as OrderStatus]?.label ?? status}: <strong>{n}</strong>
-            </Link>
-          ))}
-          {Object.keys(d.orders_by_status).length === 0 && <p className="text-sm text-muted">No orders yet today.</p>}
-        </div>
+        <ByStatus orders={d.orders_by_status} empty="No orders yet today." />
       </Card>
     </div>
+  );
+}
+
+/** How many orders are in each status, in the order they go through them. */
+function ByStatus({ orders, empty }: { orders: Record<string, number>; empty: string }) {
+  const counts = Object.entries(orders).sort(([a], [b]) => LIFE.indexOf(a) - LIFE.indexOf(b));
+  if (counts.length === 0) return <p className="text-sm text-muted">{empty}</p>;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {counts.map(([status, n]) => (
+        <Link key={status} href={`/orders?status=${status}`} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-border px-4 text-sm hover:border-primary">
+          {ORDER_STATUS[status as OrderStatus]?.label ?? status}: <strong>{n}</strong>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function WaitingOrder({ order, now }: { order: NonNullable<Numbers["waiting_for_rider"]>[number]; now: string }) {
+  const minutes = order.since ? Math.max(0, Math.floor((Date.parse(now) - Date.parse(order.since)) / 60_000)) : null;
+  return (
+    <Link href={`/orders/${order.order_id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2 text-sm hover:border-primary">
+      <span className="min-w-0 break-words"><strong>#{order.code}</strong> {order.shop}</span>
+      <span className="flex items-center gap-2 text-xs text-muted">
+        {order.rounds > 0 && `${order.rounds === 1 ? "1 search" : `${order.rounds} searches`} found nobody`}
+        {minutes !== null && <Badge tone="warning" className="shrink-0">{howLong(minutes)}</Badge>}
+      </span>
+    </Link>
   );
 }

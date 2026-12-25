@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useApi } from "@/lib/api";
 import { settingsError } from "@/lib/errors";
+import { OperationsCard } from "./operations-card";
 
 const SIZES = ["small", "medium", "large"] as const;
 const SIZE_NAMES = { small: "Small", medium: "Medium", large: "Large" };
@@ -53,7 +54,8 @@ export default function ConfigPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["flags"] }),
   });
 
-  if (pricing.isLoading || !cfg) return <Skeleton className="h-96" />;
+  if (pricing.error && !cfg) return <ErrorState message={pricing.error.message} onRetry={() => pricing.refetch()} />;
+  if (!cfg) return <Skeleton className="h-96" />;
   const set = (patch: Partial<PricingConfig>) => setCfg({ ...cfg, ...patch });
   const setDelivery = (patch: Partial<PricingConfig["delivery"]>) => set({ delivery: { ...cfg.delivery, ...patch } });
   const setRider = (patch: Partial<PricingConfig["rider_pay"]>) => set({ rider_pay: { ...cfg.rider_pay, ...patch } });
@@ -117,6 +119,7 @@ export default function ConfigPage() {
       <div className="flex items-center gap-3">
         <Button onClick={() => save.mutate(cfg)} loading={save.isPending}>Publish pricing v{cfg.version + 1}</Button>
       </div>
+      <OperationsCard />
       <Card className="space-y-3 p-5">
         <div>
           <h2 className="font-semibold">Open or closed</h2>
