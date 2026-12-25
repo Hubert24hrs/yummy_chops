@@ -166,6 +166,7 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     resumed = await c.payments.resume_refunds()
     sent_on = await c.orders.send_on_overdue()
     stopped = await c.orders.finish_what_stopped()
+    changes = await c.changes.repair()  # sold out, and nobody answered or nobody was paid back (ADR-0046)
     offers = await c.dispatch.sweep()  # orders waiting for a rider whose next try got lost
     watched = await c.watch.run()  # what is stuck, late or waiting for the team (ADR-0040)
     late = await c.support.pass_on_late()  # tickets that wait longer than they should (ADR-0042)
@@ -178,6 +179,7 @@ async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
         "jobs_offered": offers,
         "notices_sent": notices,
         **late,
+        **changes,
         **stopped,
         **watched,
         **repaired,

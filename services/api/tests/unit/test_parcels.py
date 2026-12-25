@@ -20,6 +20,7 @@ from gudmeal_api.domain.models import (
     Vertical,
 )
 from gudmeal_api.domain.money import apply_bps
+from gudmeal_api.domain.order_rules import customer_may_cancel
 from gudmeal_api.domain.order_state import ActorType, OrderStatus, can_transition, progress_label
 from gudmeal_api.domain.pricing import (
     PricingConfig,
@@ -77,10 +78,10 @@ def test_parcel_state_rules():
         assert not can_transition(S.PAID, S.READY_FOR_PICKUP, actor)
     assert can_transition(S.PAID, S.REFUND_PENDING, A.CUSTOMER)
     assert can_transition(S.READY_FOR_PICKUP, S.REFUND_PENDING, A.CUSTOMER)
-    assert not can_transition(
-        S.RIDER_ASSIGNED, S.REFUND_PENDING, A.CUSTOMER
-    )  # rider is on the way: support only
     assert not can_transition(S.PICKED_UP, S.REFUND_PENDING, A.CUSTOMER)
+    # With a rider on the way: support only. (The step is there for shop orders with something sold out, ADR-0046.)
+    coming = _parcel_order().model_copy(update={"status": S.RIDER_ASSIGNED})
+    assert not customer_may_cancel(coming, datetime(2026, 11, 16, 12, tzinfo=UTC))
 
 
 def test_progress_wording_per_service():

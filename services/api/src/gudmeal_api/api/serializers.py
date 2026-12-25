@@ -3,14 +3,31 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
+from ..domain.changes import choices
 from ..domain.logistics import WAYBILL_STEPS, stage_label, stage_step
-from ..domain.models import DeliveryAssignment, Order, OrderEvent, Quote
-from ..domain.order_rules import MOVING, UNDERWAY, customer_actions, may_hand_back, needs_ready, shop_actions
+from ..domain.models import DeliveryAssignment, Order, OrderChange, OrderEvent, PricedLine, Quote
+from ..domain.order_rules import (
+    MOVING,
+    UNDERWAY,
+    customer_actions,
+    may_hand_back,
+    needs_ready,
+    open_changes,
+    shop_actions,
+)
 from ..domain.order_state import ActorType, OrderStatus, progress_label
 from ..domain.times import is_late, ready_by
-from ..domain.wording import cancel_note, cancellation, event_text, is_note, progress, waiting
+from ..domain.wording import (
+    cancel_note,
+    cancellation,
+    change_text,
+    event_text,
+    is_note,
+    progress,
+    waiting,
+)
 from ..security.rbac import Permission, Principal
 
 
@@ -52,6 +69,7 @@ INTERNAL = (
     "cancel_until",
     "cancellation_reason",
     "cancelled_by",
+    "change_due_at",
     "dispatch_attempts",
     "dispatch_due_at",
     "near_told_at",
@@ -73,6 +91,12 @@ LATE = timedelta(minutes=5)
 ALLERGIES = "Allergies:"  # how the apps and Yummy start the note of a line when the customer has any
 
 
+def _without(*fields: str) -> dict[str, Any]:
+    """What `model_dump` leaves out: these fields, how the server runs an order, and which friend of a group a line is for."""
+    left_out: dict[str, Any] = dict.fromkeys((*INTERNAL, *fields, "changes"), True)
+    return {**left_out, "lines": {"__all__": {"member_uid"}}}
+
+
 def order_view(order: Order, principal: Principal) -> dict[str, Any]:
     """The order as this person may see it, on the pages that several kinds of people open. The shops' and the team's own
     pages use `shop_view` and `staff_view`: somebody there may have ordered it themselves."""
@@ -89,7 +113,7 @@ def order_view(order: Order, principal: Principal) -> dict[str, Any]:
 
 def customer_view(order: Order) -> dict[str, Any]:
     now = datetime.now(UTC)
-    data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "checked_lines"})
+    data = order.model_dump(mode="json", exclude=_without("settlement", "checked_lines"))
     if order.delivered_at is not None or order.status in CALLED_OFF:
         data["estimated_delivery_at"] = None  # nothing is on its way any more
     return {
@@ -101,9 +125,34 @@ def customer_view(order: Order) -> dict[str, Any]:
         "cancellation": cancellation(order, "customer"),
         "rider": rider_of(order),
         "waiting": _dates(waiting(order)),
+        "changes": [_change(order, change, "customer") for change in order.changes],
         "late": _is_late(order),
         "audience": "customer",
     }
+
+
+def _change(order: Order, change: OrderChange, audience: Literal["customer", "shop"]) -> dict[str, Any]:
+    """Something that was sold out after the shop took the order. While the customer can choose they see what each answer
+    pays back; what is sold out for them, and what they are allergic to, is no secret from the kitchen."""
+    data = change.model_dump(
+        mode="json", exclude={"asked_by", "line", "member_uid", "refund_parts", "refund_id", "replacement"}
+    )
+    data |= {
+        "replacement": _offered(change.replacement),
+        "text": change_text(order, change, audience),
+    }
+    waiting = change.state == "waiting"
+    if audience == "shop":
+        return {**data, "line": change.line if waiting else None}
+    return {**data, "choices": choices(order, change) if waiting else []}
+
+
+def _offered(line: PricedLine | None) -> dict[str, Any] | None:
+    if line is None:
+        return None
+    return line.model_dump(
+        mode="json", include={"item_id", "name", "quantity", "selection_labels", "line_total_kobo"}
+    )
 
 
 def rider_of(order: Order) -> dict[str, Any] | None:
@@ -138,7 +187,7 @@ def _dates(value: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def shop_view(order: Order) -> dict[str, Any]:
     now = datetime.now(UTC)
-    data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "customer_phone"})
+    data = order.model_dump(mode="json", exclude=_without("settlement", "customer_phone"))
     address = data.get("delivery_address")
     if address:
         data["delivery_address"] = {"area": address.get("area"), "city": address.get("city")}
@@ -154,6 +203,7 @@ def shop_view(order: Order) -> dict[str, Any]:
         "ready_by": due.isoformat() if due else None,
         "late": is_late(order, now),
         "allergy_notes": allergy_notes(order),
+        "changes": [_change(order, change, "shop") for change in order.changes],
         "cancellation": cancellation(order, "shop"),
         "restaurant_earning_kobo": order.settlement.restaurant_earning_kobo,
         "commission_kobo": order.settlement.commission_kobo,
@@ -181,6 +231,10 @@ def staff_view(order: Order) -> dict[str, Any]:
         "ready_by": due.isoformat() if due else None,
         "late": _is_late(order),
         "allergy_notes": allergy_notes(order),
+        "changes": [
+            {**change.model_dump(mode="json"), "text": change_text(order, change, "team")}
+            for change in order.changes
+        ],
         "audience": "staff",
     }
 
@@ -286,6 +340,7 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
         "leg_kind": order.leg_kind,
         "hub_handover": order.leg_kind == "first_mile",
         "ready": order.ready_at is not None or not needs_ready(order),
+        "customer_is_choosing": bool(open_changes(order)),  # something is sold out: it can't be ready yet
         "ready_by": due.isoformat() if due else None,  # when the shop said it would be
         "ready_at": data["ready_at"],
         "arrived_at_shop_at": data["arrived_at_shop_at"],

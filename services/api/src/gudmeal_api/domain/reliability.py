@@ -10,6 +10,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
+from .changes import SOLD_OUT, was_sold_out
 from .models import Order
 from .operations import ReliabilityRules, ReliabilityWeights
 from .order_state import OrderStatus
@@ -28,8 +29,16 @@ UNANSWERED = "restaurant_timeout"
 
 
 def shops_fault(order: Order) -> bool:
-    """The shop is why there is no order: it refused it, did not answer, or called it off."""
-    return order.cancelled_by == "restaurant" or order.cancellation_reason == UNANSWERED
+    """The shop is why there is no order: it refused it, did not answer, called it off, or had not got what the
+    customer wanted."""
+    return order.cancelled_by == "restaurant" or order.cancellation_reason in (UNANSWERED, SOLD_OUT)
+
+
+def why_called_off(order: Order) -> str | None:
+    """What the shop said, when it is why there is no order."""
+    if order.cancellation_reason == SOLD_OUT:
+        return "Something was sold out"
+    return " ".join((order.cancellation_reason or "").split()) if order.cancelled_by == "restaurant" else None
 
 
 def was_late(order: Order, by: timedelta) -> bool:
@@ -51,7 +60,7 @@ def against(order: Order, rules: ReliabilityRules, wrong: Collection[str]) -> li
     found: list[Counts] = []
     if order.cancellation_reason == UNANSWERED:
         found.append("unanswered")
-    elif order.cancelled_by == "restaurant":
+    elif shops_fault(order):
         found.append("rejected" if order.accepted_at is None else "called_off")
     if was_late(order, timedelta(minutes=rules.late_tolerance_minutes)):
         found.append("late")
@@ -80,11 +89,7 @@ def figures(orders: Iterable[Order], rules: ReliabilityRules, wrong: Collection[
     timed = [o for o in accepted if o.ready_at is not None]
     completed = [o for o in own if o.completed_at is not None]
     rejected, unanswered = number("rejected"), number("unanswered")
-    reasons = Counter(
-        " ".join((o.cancellation_reason or "").split())[:120]
-        for o in own
-        if o.cancelled_by == "restaurant" and o.cancellation_reason
-    )
+    reasons = Counter(why[:120] for o in own if (why := why_called_off(o)))
     return {
         "orders": {
             "received": len(own),
@@ -92,7 +97,9 @@ def figures(orders: Iterable[Order], rules: ReliabilityRules, wrong: Collection[
             "rejected": rejected,
             "unanswered": unanswered,
             "called_off": number("called_off"),
-            "cancelled_by_customers": sum(o.cancelled_by == "customer" for o in own),
+            "cancelled_by_customers": sum(o.cancelled_by == "customer" and not shops_fault(o) for o in own),
+            # After it took them; most were delivered all the same.
+            "sold_out": sum(was_sold_out(o) for o in own),
             "late": number("late"),
             "completed": len(completed),
             "wrong": number("wrong"),

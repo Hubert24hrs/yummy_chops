@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from ..domain.changes import given_back
 from ..domain.growth import (
     GROUP_CODE_PATTERN,
     GroupLine,
@@ -36,6 +37,7 @@ from ..domain.models import (
     CartLine,
     DeliveryAddress,
     Fulfillment,
+    IfUnavailable,
     Order,
     OrderStatus,
     QuoteRequest,
@@ -100,6 +102,7 @@ class GroupSettingsInput(BaseModel):
 
 class GroupCheckoutInput(BaseModel):
     voucher_code: str | None = Field(default=None, max_length=40)
+    if_unavailable: IfUnavailable | None = None  # the host decides for everyone; None: as the last time
     contact_phone: str | None = Field(default=None, max_length=20)
     channel: Literal["app", "web"] = "app"
 
@@ -508,10 +511,16 @@ class GroupOrderService:
             fulfillment=g.fulfillment,
             delivery_address=g.delivery_address,
             voucher_code=data.voucher_code,
+            if_unavailable=data.if_unavailable,
         )
         quote = await self.quotes.create_quote(principal, req)
         order = await self.orders.create_from_quote(
-            principal, quote.id, channel=data.channel, contact_phone=data.contact_phone, group_order_id=g.id
+            principal,
+            quote.id,
+            channel=data.channel,
+            contact_phone=data.contact_phone,
+            group_order_id=g.id,
+            members=[line.member_uid for line in g.lines],
         )
         items: dict[str, int] = {}
         for ln, priced in zip(g.lines, quote.lines, strict=True):
@@ -772,7 +781,7 @@ class GroupOrderService:
         for share in g.shares:
             if share.uid == g.host_uid:
                 continue
-            money = format_naira(share.amount_kobo)
+            money = format_naira(share.amount_kobo - given_back(order, share.uid))
             if share.status != "paid" or (share.paid_by or share.uid) != share.uid:
                 note = "Nothing was charged to you."  # the host paid for them
             elif meta.get("refund_auto_approve"):

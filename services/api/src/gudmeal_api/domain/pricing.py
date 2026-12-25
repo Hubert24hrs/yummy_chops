@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, Literal
@@ -479,6 +479,60 @@ def compute_price(
         restaurant_funded_discount_kobo=restaurant_funded,
         platform_funded_discount_kobo=platform_funded,
         restaurant_earning_kobo=restaurant_earning,
+    )
+    return PricingResult(breakdown=breakdown, settlement=settlement)
+
+
+def _in_proportion(amount_kobo: int, part: int, whole: int) -> int:
+    """`amount x part / whole`, rounded half-up to the nearest kobo."""
+    return (2 * amount_kobo * part + whole) // (2 * whole) if whole else amount_kobo
+
+
+def after_change(
+    before: PriceBreakdown, terms: SettlementTerms, lines: Sequence[PricedLine]
+) -> PricingResult:
+    """The price of an order that became smaller after it was paid: something was sold out, or something cheaper comes
+    instead (ADR-0046). It follows from the price that was agreed, not from today's settings: the fees and a discount on
+    the food shrink with the food, the delivery stays as it is, and nothing goes up."""
+    old, new = before.subtotal_kobo, sum(line.line_total_kobo for line in lines)
+    if new <= 0:
+        raise ValidationFailed("Order is empty")
+    if new > old:
+        raise ValidationFailed("A change never makes an order dearer", details={"most_kobo": old})
+    on_food = before.discount_kobo - before.delivery_discount_kobo
+    discount = _in_proportion(on_food, new, old) + before.delivery_discount_kobo
+    service = _in_proportion(before.service_fee_kobo, new, old)
+    small = _in_proportion(before.small_order_fee_kobo, new, old)
+    delivery = before.delivery_fee_kobo - before.delivery_discount_kobo
+    taxed = before.service_fee_kobo + before.small_order_fee_kobo + delivery
+    vat = _in_proportion(before.vat_kobo, service + small + delivery, taxed)
+    less = (
+        (old - new)
+        + (before.service_fee_kobo - service)
+        + (before.small_order_fee_kobo - small)
+        + (before.vat_kobo - vat)
+        - (before.discount_kobo - discount)
+    )
+    breakdown = before.model_copy(
+        update={
+            "subtotal_kobo": new,
+            "service_fee_kobo": service,
+            "small_order_fee_kobo": small,
+            "vat_kobo": vat,
+            "discount_kobo": discount,
+            "total_kobo": before.total_kobo - less,
+        }
+    )
+    commission = apply_bps(new, terms.commission_bps)
+    # A shop that gave a discount on the delivery can have promised more than what is left earns it: we bear the rest.
+    from_shop = min(discount, new - commission) if before.discount_funded_by == "restaurant" else 0
+    settlement = terms.model_copy(
+        update={
+            "commission_kobo": commission,
+            "restaurant_funded_discount_kobo": from_shop,
+            "platform_funded_discount_kobo": discount - from_shop,
+            "restaurant_earning_kobo": new - commission - from_shop,
+        }
     )
     return PricingResult(breakdown=breakdown, settlement=settlement)
 

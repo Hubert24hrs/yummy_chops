@@ -12,6 +12,7 @@ from ...domain.hours import SoldOutFor
 from ...domain.order_state import OrderStatus
 from ...services.business import BankInput, BranchInput, BranchUpdate
 from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput
+from ...services.changes import SoldOutInput
 from ...services.menu_tools import TEMPLATE, MenuImportInput, PhotoInput
 from ...services.support import TicketText
 from ..deps import Ctr, CurrentPrincipal, limit
@@ -306,6 +307,26 @@ async def reject(
         c,
         await c.orders.reject(principal, order_id, data.reason, sold_out_item_ids=data.sold_out_item_ids),
     )
+
+
+@router.post("/restaurants/{restaurant_id}/orders/{order_id}/changes")
+async def sold_out(
+    restaurant_id: str, order_id: str, data: SoldOutInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """Something of the order is sold out. The customer is asked what to do (`replacement`: what the shop offers instead),
+    or it comes off the order at once when they said so at checkout; either way what they don't get is paid back. The
+    order can't be marked ready while they choose."""
+    await _restaurant_order(c, principal, restaurant_id, order_id)
+    return await _answer(c, await c.changes.report(principal, order_id, data))
+
+
+@router.delete("/restaurants/{restaurant_id}/orders/{order_id}/changes/{change_id}")
+async def found_after_all(
+    restaurant_id: str, order_id: str, change_id: str, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """The shop has it after all, and the customer has not chosen yet: the order stays as it was."""
+    await _restaurant_order(c, principal, restaurant_id, order_id)
+    return await _answer(c, await c.changes.take_back(principal, order_id, change_id))
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/preparing")

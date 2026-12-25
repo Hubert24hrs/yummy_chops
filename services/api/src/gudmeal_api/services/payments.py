@@ -23,6 +23,7 @@ from ..domain.pricing import vat_inclusive_split
 from ..domain.refunds import (
     IN_WORDS,
     OTHER_PAYMENT,
+    SMALLER_ORDER,
     Liability,
     Stage,
     Taken,
@@ -914,10 +915,12 @@ class PaymentService:
         shop_kobo: int = 0,
         rider_kobo: int = 0,
         ticket_id: str | None = None,
+        paid_with: str | None = None,
     ) -> dict[str, Any]:
         """Refund an order. A split-bill group order (several share payments) is refunded to every payer in
-        proportion to what they still have paid in; approval is decided on the whole amount. `reason_code`, `parts`,
-        `lines`, `shop_kobo` and `rider_kobo` are a plan of domain/refunds.py."""
+        proportion to what they still have paid in, or all of it to the payment `paid_with` when it is about the things of
+        one friend; approval is decided on the whole amount. `reason_code`, `parts`, `lines`, `shop_kobo` and `rider_kobo`
+        are a plan of domain/refunds.py."""
         approved = auto_approve or (0 < amount_kobo <= self.refund_auto_approve_limit)
         wanted = _Wanted(
             order_id=order_id,
@@ -933,7 +936,9 @@ class PaymentService:
             ticket_id=ticket_id,
         )
         shares = (
-            await self._split_refund(order_id, amount_kobo, idempotency_key) if payment_id is None else None
+            await self._split_refund(order_id, amount_kobo, idempotency_key, paid_with)
+            if payment_id is None
+            else None
         )
         if not shares:
             return await self._create_refund(
@@ -961,7 +966,9 @@ class PaymentService:
             views = [await self.process_refund(v["id"]) for v in views]
         return views[0]
 
-    async def _split_refund(self, order_id: str, amount_kobo: int, key: str) -> dict[str, int] | None:
+    async def _split_refund(
+        self, order_id: str, amount_kobo: int, key: str, paid_with: str | None = None
+    ) -> dict[str, int] | None:
         """What each payer gets back. Events arrive at least once, so a refund may be asked for again: the parts on
         record under this key stay as they are, and only what is still missing is divided over the others."""
         async with self.db.session() as s:
@@ -980,6 +987,15 @@ class PaymentService:
             )
             if not shares:
                 return None
+            open_rows = (
+                await s.execute(
+                    select(RefundRecord.payment_id, func.coalesce(func.sum(RefundRecord.amount_kobo), 0))
+                    .where(RefundRecord.order_id == order_id, RefundRecord.status.in_(OPEN_REFUNDS))
+                    .group_by(RefundRecord.payment_id)
+                )
+            ).all()
+            # Read last: were the same request being written now, its parts would be missing here only if they are
+            # missing above too, and then both divide it the same way and only one of them is saved.
             part_of = {f"{key}:{p.id}": p.id for p in shares}
             recorded = {
                 part_of[row.idempotency_key]: row.amount_kobo
@@ -992,13 +1008,6 @@ class PaymentService:
             missing = amount_kobo - sum(recorded.values())
             if recorded and missing <= 0:
                 return recorded
-            open_rows = (
-                await s.execute(
-                    select(RefundRecord.payment_id, func.coalesce(func.sum(RefundRecord.amount_kobo), 0))
-                    .where(RefundRecord.order_id == order_id, RefundRecord.status.in_(OPEN_REFUNDS))
-                    .group_by(RefundRecord.payment_id)
-                )
-            ).all()
         pending = {pid: int(total or 0) for pid, total in open_rows}
         left = {
             p.id: max(0, p.amount_kobo - p.refunded_kobo - pending.get(p.id, 0))
@@ -1009,6 +1018,9 @@ class PaymentService:
             raise ValidationFailed(
                 "Refund exceeds the refundable amount", details={"refundable_kobo": sum(left.values())}
             )
+        theirs = next((p.id for p in shares if paid_with is not None and p.reference == paid_with), None)
+        if theirs is not None and not recorded and left[theirs] >= missing:
+            return {theirs: missing}
         return recorded | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
 
     async def _create_refund(
@@ -1173,8 +1185,8 @@ class PaymentService:
         )
 
     async def taken(self, order: Order) -> Taken:
-        """What the refunds of an order gave back already, or will. A payment that was made twice went back by itself:
-        that takes nothing from the order."""
+        """What the refunds of an order gave back already, or will. A payment that was made twice went back by itself, and
+        what was refunded because something was sold out is no longer in its price: neither takes from the order."""
         async with self.db.session() as s:
             rows = (
                 await s.execute(
@@ -1189,7 +1201,7 @@ class PaymentService:
             [
                 {"amount_kobo": rec.amount_kobo, "parts": rec.parts, "lines": rec.lines}
                 for rec, reference, purpose in rows
-                if rec.reason_code not in OTHER_PAYMENT
+                if rec.reason_code not in (*OTHER_PAYMENT, SMALLER_ORDER)
                 and (purpose == "group_share" or reference == order.payment.reference)
             ],
         )
@@ -1624,11 +1636,14 @@ class PaymentService:
         self, s: Any, rec: RefundRecord, payment: PaymentRecord, order: Order | None
     ) -> dict[str, Any]:
         """Refund progress for the order: per payment, or across all shares of a split group order (where the
-        order changes status only once the last of its refunds has completed)."""
+        order changes status only once the last of its refunds has completed). What went back because something was sold
+        out, or still has to, is no part of what the order costs now."""
+        smaller, went_back = await self._sold_out(s, payment, order)
         if payment.purpose != "group_share" or order is None:
+            refunded = payment.refunded_kobo - went_back
             return {
-                "total_refunded_kobo": payment.refunded_kobo,
-                "fully_refunded": payment.refunded_kobo >= payment.amount_kobo,
+                "total_refunded_kobo": refunded,
+                "fully_refunded": refunded >= payment.amount_kobo - smaller,
                 "pending_refunds": 0,
             }
         shares = list(
@@ -1642,7 +1657,7 @@ class PaymentService:
                 )
             ).scalars()
         )
-        remaining = sum(p.amount_kobo - p.refunded_kobo for p in shares)
+        remaining = sum(p.amount_kobo - p.refunded_kobo for p in shares) - (smaller - went_back)
         pending = await s.scalar(
             select(func.count())
             .select_from(RefundRecord)
@@ -1650,6 +1665,7 @@ class PaymentService:
                 RefundRecord.order_id == rec.order_id,
                 RefundRecord.id != rec.id,
                 RefundRecord.status.in_(OPEN_REFUNDS),
+                func.coalesce(RefundRecord.reason_code, "") != SMALLER_ORDER,
             )
         )
         return {
@@ -1657,6 +1673,21 @@ class PaymentService:
             "fully_refunded": remaining <= 0,
             "pending_refunds": int(pending or 0),
         }
+
+    @staticmethod
+    async def _sold_out(s: AsyncSession, payment: PaymentRecord, order: Order | None) -> tuple[int, int]:
+        """How much less the order costs than what was paid for it (ADR-0046), and how much of that went back already."""
+        smaller = sum(change.refund_kobo for change in order.changes) if order else 0
+        if order is None or not smaller:
+            return 0, 0
+        rows = select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
+            RefundRecord.order_id == order.id,
+            RefundRecord.reason_code == SMALLER_ORDER,
+            RefundRecord.status == "succeeded",
+        )
+        if payment.purpose != "group_share":
+            rows = rows.where(RefundRecord.payment_id == payment.id)
+        return smaller, int(await s.scalar(rows) or 0)
 
     async def _apply_refund_webhook(self, provider: str, event_type: str, data: dict[str, Any]) -> None:
         rec = await self._refund_for_event(data)

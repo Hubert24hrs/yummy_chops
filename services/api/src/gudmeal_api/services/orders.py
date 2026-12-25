@@ -14,12 +14,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from ..domain.changes import closed, next_step
 from ..domain.geo import haversine_km
 from ..domain.hours import availability, scheduled_start
 from ..domain.models import (
     AssignmentStatus,
     DeliveryAddress,
     Fulfillment,
+    IfUnavailable,
     Order,
     OrderEvent,
     PaymentSummary,
@@ -36,13 +38,16 @@ from ..domain.order_rules import (
     dispute_deadline,
     may_edit_instructions,
     needs_ready,
+    open_changes,
     shop_actions,
     staff_moves,
     waited_too_long,
 )
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus, assert_transition
+from ..domain.people import first_profile
 from ..domain.refunds import (
     AFTERWARDS,
+    SMALLER_ORDER,
     WHILE_OPEN,
     Liability,
     ReasonCode,
@@ -56,7 +61,7 @@ from ..domain.refunds import (
     propose,
     stage_of,
 )
-from ..domain.times import ready_by
+from ..domain.times import COOKING, ready_by
 from ..domain.watch import TASK_WATCH_ORDER
 from ..domain.wording import (
     called_off,
@@ -69,6 +74,7 @@ from ..domain.wording import (
     rider_outside,
 )
 from ..errors import (
+    Conflict,
     IncorrectCode,
     InvalidTransition,
     NotFound,
@@ -182,8 +188,12 @@ class OrderService:
             updates.update(patch(order) if callable(patch) else patch)
         if updates.get("cancelled_at") is not None:
             updates["cancelled_at"] = now  # exactly this step: that is how the texts know what called it off
+        if to in (S.REFUND_PENDING, S.CANCELLED) and "changes" not in updates and open_changes(order):
+            changes = closed(order.changes, now)  # it is over: nobody has to answer any more
+            updates |= {"changes": changes, "change_due_at": next_step(changes)}
         _money_guard(order, to)
         _flow_guard(order, to, actor_type)
+        _change_guard(order, to, actor_type)
         event = OrderEvent(
             id=uuid.uuid4().hex,
             order_id=order.id,
@@ -400,7 +410,9 @@ class OrderService:
         channel: Literal["app", "web", "ai_agent", "whatsapp", "admin"] = "app",
         contact_phone: str | None = None,
         group_order_id: str | None = None,
+        members: Sequence[str] = (),
     ) -> Order:
+        """`members`: whose each line is, in a group order."""
         quote = await self.quotes.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)  # creating twice from one quote is idempotent
@@ -468,7 +480,11 @@ class OrderService:
             restaurant_address=restaurant.address,
             status=S.DRAFT,
             fulfillment=quote.fulfillment,
-            lines=quote.lines,
+            lines=[
+                line.model_copy(update={"member_uid": uid})
+                for line, uid in zip(quote.lines, members or [None] * len(quote.lines), strict=True)
+            ],
+            if_unavailable=quote.if_unavailable,
             breakdown=quote.breakdown,
             settlement=quote.settlement,
             delivery_address=address,
@@ -508,7 +524,21 @@ class OrderService:
         if created_id != order_id:
             return await self.get(created_id)
         await self.tasks.enqueue(TASK_UNPAID_EXPIRY, {"order_id": order_id}, delay_seconds=self.unpaid_ttl)
+        await self._remember(principal, order.if_unavailable)
         return order
+
+    async def _remember(self, principal: Principal, choice: IfUnavailable) -> None:
+        """What they want when something is sold out: they find it chosen the next time, wherever they order."""
+        profile = await self.repos.customers.get(principal.uid)
+        if profile is None and choice != "ask":
+            p = principal
+            doc = first_profile(p.uid, p.name, p.phone, p.email, utcnow(), if_unavailable=choice)
+            try:
+                await self.repos.store.create(self.repos.customers.path(p.uid), to_doc(doc))
+            except Conflict:  # another page of theirs made it just now
+                await self.repos.customers.update(p.uid, {"if_unavailable": choice})
+        elif profile is not None and profile.if_unavailable != choice:
+            await self.repos.customers.update(principal.uid, {"if_unavailable": choice})
 
     async def checkout(
         self, principal: Principal, order_id: str, *, provider: str | None, idempotency_key: str
@@ -705,7 +735,7 @@ class OrderService:
                 actor_type=A.CUSTOMER,
                 actor_id=principal.uid,
                 reason=reason,
-                patch=lambda o: _off("customer", reason),
+                patch=lambda o: off("customer", reason),
             )
 
         def still(o: Order) -> None:
@@ -723,8 +753,8 @@ class OrderService:
             actor_type=A.CUSTOMER,
             actor_id=principal.uid,
             reason=reason,
-            patch=lambda o: _off("customer", "no_rider" if waited_too_long(o) else reason),
-            metadata=await self._all_back(
+            patch=lambda o: off("customer", "no_rider" if waited_too_long(o) else reason),
+            metadata=await self.all_back(
                 order,
                 lambda o: (
                     "no_rider"
@@ -737,7 +767,7 @@ class OrderService:
             check=still,
         )
 
-    async def _all_back(
+    async def all_back(
         self, order: Order, why: Callable[[Order], ReasonCode]
     ) -> Callable[[Order], dict[str, Any]]:
         """An order ends early and the customer gets the money back: what the refund rules say about it, for the order as
@@ -809,8 +839,8 @@ class OrderService:
             actor_type=A.CUSTOMER,
             actor_id=principal.uid,
             reason=reason,
-            patch=lambda o: _off("customer", reason),
-            metadata=await self._all_back(order, lambda _: "customer_cancelled"),
+            patch=lambda o: off("customer", reason),
+            metadata=await self.all_back(order, lambda _: "customer_cancelled"),
             check=lambda o: _expect(o, {S.PAID}),
         )
 
@@ -1035,6 +1065,8 @@ class OrderService:
     async def on_refund_succeeded(self, payload: dict[str, Any]) -> None:
         if not payload.get("order_id"):
             return  # money that came for no order
+        if payload.get("reason_code") == SMALLER_ORDER:
+            return  # for something that was sold out: the order's price says so already, and it goes on
         order = await self.get(str(payload["order_id"]))
         if payload.get("reason_code") == "chargeback":
             await self._charged_back(order, int(payload["amount_kobo"]))
@@ -1132,7 +1164,7 @@ class OrderService:
             actor_type=A.SYSTEM,
             actor_id="scheduler",
             reason="Payment not completed in time",
-            patch=lambda o: _off("system", "payment_timeout"),
+            patch=lambda o: off("system", "payment_timeout"),
         )
 
     # ============================================================================ package delivery
@@ -1320,14 +1352,14 @@ class OrderService:
         }
 
     # ============================================================================ restaurant flows
-    def _restaurant_actor(self, principal: Principal, order: Order) -> tuple[ActorType, str]:
+    def shop_actor(self, principal: Principal, order: Order) -> tuple[ActorType, str]:
         if principal.can_on_restaurant(order.restaurant_id, "orders"):
             return A.RESTAURANT, principal.uid
         if principal.can(Permission.ORDERS_INTERVENE):
             return A.STAFF, principal.uid
         raise PermissionDenied("You do not have access to this restaurant's orders")
 
-    async def _for_the_shop(
+    async def for_the_shop(
         self, principal: Principal, order: Order, action: str, reason: str | None, **facts: Any
     ) -> None:
         """The team did something in the shop's place, or moved an order: on record with who and why."""
@@ -1346,7 +1378,7 @@ class OrderService:
         if not 1 <= prep_minutes <= 180:
             raise ValidationFailed("Preparation time must be between 1 and 180 minutes")
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         if actor == A.STAFF:
             reason = reason or "Accepted on behalf of restaurant"
         now = utcnow()
@@ -1367,7 +1399,7 @@ class OrderService:
         if at is not None:
             await self.arrivals.promise(others, at)
         if actor == A.STAFF:
-            await self._for_the_shop(principal, order, "accepted_for_shop", reason, minutes=prep_minutes)
+            await self.for_the_shop(principal, order, "accepted_for_shop", reason, minutes=prep_minutes)
         return order
 
     async def more_time(
@@ -1379,7 +1411,7 @@ class OrderService:
         if not 1 <= minutes <= 60:
             raise ValidationFailed("Add between 1 and 60 minutes", details={"field": "minutes"})
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         most = (await self.limits.get()).shops.more_time_max_minutes
         now = utcnow()
 
@@ -1430,12 +1462,12 @@ class OrderService:
         """The shop cannot fulfil it: when it arrives, or later on (sold out, no power) until a rider has collected it.
         `sold_out_item_ids`: what it has no more of; it is switched off on the menu."""
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         ordered = {line.item_id for line in order.lines}
         sold_out = [i for i in dict.fromkeys(sold_out_item_ids) if i in ordered]
         if sold_out:
             require_restaurant(principal, order.restaurant_id, "menu", "menu_availability")
-        all_back = await self._all_back(
+        all_back = await self.all_back(
             order, lambda o: "shop_rejected" if o.accepted_at is None else "shop_cannot_fulfil"
         )
         order = await self.transition(
@@ -1445,7 +1477,7 @@ class OrderService:
             actor_id=actor_id,
             reason=reason,
             patch=lambda o: {
-                **_off("restaurant" if actor == A.RESTAURANT else "staff", reason),
+                **off("restaurant" if actor == A.RESTAURANT else "staff", reason),
                 # What is gone is not given back to the count (services/stock.py).
                 **(
                     {"stock_taken": {k: n for k, n in o.stock_taken.items() if k not in sold_out}}
@@ -1463,14 +1495,14 @@ class OrderService:
             none_left = {"stock_left": 0} if item.stock_left is not None else {}
             await self.repos.items.update(item.id, {**availability(False), **none_left})
         if actor == A.STAFF:
-            await self._for_the_shop(principal, order, "rejected_for_shop", reason, sold_out=sold_out)
+            await self.for_the_shop(principal, order, "rejected_for_shop", reason, sold_out=sold_out)
         return order
 
     async def mark_preparing(
         self, principal: Principal, order_id: str, *, reason: str | None = None
     ) -> Order:
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         if order.status == S.PREPARING:
             return order  # pressed twice
         return await self.transition(
@@ -1491,7 +1523,7 @@ class OrderService:
     ) -> Order:
         """`checked_lines`: which items the shop ticked while it packed them (positions in the order)."""
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         now = utcnow()
         done: dict[str, Any] = {"ready_at": now, "updated_at": now}
         if checked_lines is not None:
@@ -1505,6 +1537,7 @@ class OrderService:
             if order.ready_at is not None and order.status in AT_THE_SHOP:
                 return order, order.status, None  # pressed twice
             if order.status == S.RIDER_ASSIGNED:  # the rider is on the way: ready, without a new status
+                _change_guard(order, S.READY_FOR_PICKUP, actor)
                 updates = done
                 event = OrderEvent.note(order, "ready", actor_type=actor, actor_id=actor_id, at=now)
             else:
@@ -1538,7 +1571,7 @@ class OrderService:
 
     async def complete_pickup(self, principal: Principal, order_id: str, code: str) -> Order:
         order = await self.get(order_id)
-        actor, actor_id = self._restaurant_actor(principal, order)
+        actor, actor_id = self.shop_actor(principal, order)
         if order.fulfillment != Fulfillment.PICKUP:
             raise InvalidTransition("Only pickup orders are handed over at the counter")
         if order.status == S.COMPLETED:
@@ -1564,8 +1597,8 @@ class OrderService:
             actor_type=A.SYSTEM,
             actor_id="scheduler",
             reason="Restaurant did not respond in time",
-            patch=lambda o: _off("system", "restaurant_timeout"),
-            metadata=await self._all_back(order, lambda _: "shop_timeout"),
+            patch=lambda o: off("system", "restaurant_timeout"),
+            metadata=await self.all_back(order, lambda _: "shop_timeout"),
         )
 
     async def _completed(self, now: datetime) -> dict[str, Any]:
@@ -1689,6 +1722,10 @@ class OrderService:
 
         def may(o: Order) -> None:
             _rider_check(o, principal.uid)
+            if open_changes(o):
+                raise NotReady(
+                    "Something is sold out, and the shop is waiting for the customer's answer. Please wait a moment."
+                )
             if cfg.pickup_needs_ready and needs_ready(o) and o.ready_at is None:
                 raise NotReady("The shop has not marked this order ready yet. Ask them to press Ready.")
 
@@ -1855,9 +1892,9 @@ class OrderService:
                 lines=lines,
             )
             if order.completed_at is None:
-                patch = _off("staff", reason)
+                patch = off("staff", reason)
         elif to == S.CANCELLED:
-            patch = _off("staff", reason)
+            patch = off("staff", reason)
         elif to == S.COMPLETED:
             if order.completed_at is None:
                 patch = await self._completed(now)
@@ -1880,7 +1917,7 @@ class OrderService:
             order = await self._collected(order, now, now, **step)
         else:
             order = await self.transition(order_id, to, patch=patch, **step)
-        await self._for_the_shop(
+        await self.for_the_shop(
             principal,
             order,
             "moved",
@@ -2071,7 +2108,7 @@ def why_it_ends(order: Order) -> ReasonCode:
     return "customer_cancelled" if order.accepted_at is None else "cancelled_after_accept"
 
 
-def _off(by: Literal["customer", "restaurant", "rider", "system", "staff"], reason: str) -> dict[str, Any]:
+def off(by: Literal["customer", "restaurant", "rider", "system", "staff"], reason: str) -> dict[str, Any]:
     """Fields of an order that is called off now."""
     return {"cancelled_at": utcnow(), "cancelled_by": by, "cancellation_reason": reason}
 
@@ -2147,9 +2184,27 @@ def _flow_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:
         raise InvalidTransition("Packages are not sent to a merchant")
 
 
+def _change_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:
+    """Something is sold out, and the customer is choosing what happens (services/changes.py): nothing leaves the shop
+    before they did. Only then can the server end an order the shop works on, or the customer one with a rider."""
+    waiting = open_changes(order)
+    if waiting and to in (S.READY_FOR_PICKUP, S.PICKED_UP):
+        raise InvalidTransition(
+            f"{waiting[0].name} is sold out, and the customer has not chosen yet what to do about it",
+            details={"change_id": waiting[0].id},
+        )
+    if to == S.REFUND_PENDING and not waiting:
+        if actor == A.SYSTEM and order.status in COOKING:
+            raise InvalidTransition("The shop is working on this order")
+        if actor == A.CUSTOMER and order.status == S.RIDER_ASSIGNED:
+            raise InvalidTransition(
+                "This order can no longer be cancelled in the app; please contact support"
+            )
+
+
 def _rider_check(order: Order, uid: str) -> None:
     if order.rider_id != uid:
         raise PermissionDenied("This delivery is assigned to another rider")
 
 
-__all__ = ["ACTIVE_FULFILMENT", "Confirmation", "OrderService", "why_it_ends"]
+__all__ = ["ACTIVE_FULFILMENT", "Confirmation", "OrderService", "off", "why_it_ends"]

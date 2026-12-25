@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .models import Fulfillment, Order, WaybillStage
+from .models import Fulfillment, Order, OrderChange, WaybillStage
 from .order_state import OrderStatus
 from .times import COOKING
 
@@ -94,6 +94,16 @@ def customer_actions(order: Order, now: datetime) -> dict[str, bool]:
 # ---- the shop -------------------------------------------------------------------------------------------------
 
 
+def may_change_items(order: Order) -> bool:
+    """The shop has taken it and is not finished: it can still say that something is sold out."""
+    return order.status in COOKING and order.ready_at is None and needs_ready(order)
+
+
+def open_changes(order: Order) -> list[OrderChange]:
+    """What the shop ran out of, and the customer has not decided about yet."""
+    return [c for c in order.changes if c.state == "waiting"]
+
+
 def shop_actions(order: Order) -> dict[str, bool]:
     new = order.status == S.SUBMITTED_TO_RESTAURANT
     unfinished = order.status in COOKING and order.ready_at is None
@@ -101,8 +111,9 @@ def shop_actions(order: Order) -> dict[str, bool]:
         "accept": new,
         "reject": new,
         "preparing": order.status == S.RESTAURANT_ACCEPTED,
-        "ready": unfinished,
+        "ready": unfinished and not open_changes(order),
         "more_time": unfinished,
+        "change_items": may_change_items(order),
         "cannot_fulfil": order.status in AT_THE_SHOP,
         "handover": order.status == S.READY_FOR_PICKUP and order.fulfillment == Fulfillment.PICKUP,
     }
@@ -166,7 +177,8 @@ def staff_moves(order: Order) -> list[Move]:
             S.PARTIALLY_REFUNDED: [REVIEW, REFUND],
         }.get(order.status, [])
     call_off = Move(S.CANCELLED, "Cancel this rider job") if order.is_leg else CALL_OFF
-    ready = Move(S.READY_FOR_PICKUP, "Mark as ready")
+    asking = bool(open_changes(order))  # the customer is deciding about something that is sold out
+    ready = [] if asking or order.ready_at is not None else [Move(S.READY_FOR_PICKUP, "Mark as ready")]
     status = order.status
     if status in NOT_PAID:
         return [Move(S.CANCELLED, "Cancel the order")]
@@ -175,16 +187,16 @@ def staff_moves(order: Order) -> list[Move]:
     if status == S.SUBMITTED_TO_RESTAURANT:
         return [Move(S.RESTAURANT_ACCEPTED, "Accept it for the shop"), CALL_OFF]
     if status == S.RESTAURANT_ACCEPTED:
-        return [Move(S.PREPARING, "Being prepared"), ready, CALL_OFF]
+        return [Move(S.PREPARING, "Being prepared"), *ready, CALL_OFF]
     if status == S.PREPARING:
-        return [ready, CALL_OFF]
+        return [*ready, CALL_OFF]
     if status == S.READY_FOR_PICKUP:
         collected = [Move(S.COMPLETED, "Handed over to the customer", needs_confirmation=True)]
         return [*(collected if order.fulfillment == Fulfillment.PICKUP else []), call_off]
     if status == S.RIDER_ASSIGNED:
         return [
-            *([ready] if order.ready_at is None else []),
-            Move(S.PICKED_UP, "The rider has collected it"),
+            *ready,
+            *([] if asking else [Move(S.PICKED_UP, "The rider has collected it")]),
             call_off,
         ]
     if status == S.PICKED_UP:

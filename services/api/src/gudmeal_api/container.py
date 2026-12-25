@@ -38,6 +38,7 @@ from .services.business import BusinessService
 from .services.calls import Calls
 from .services.carriers import CarrierService
 from .services.catalog import CatalogService
+from .services.changes import TASK_CHANGE_ANSWER, OrderChanges
 from .services.channels import channels_from
 from .services.dispatch import DispatchService
 from .services.engagement import (
@@ -134,6 +135,7 @@ class Container:
     whatsapp: WhatsAppService
     calls: Calls
     orders: OrderService
+    changes: OrderChanges
     dispatch: DispatchService
     watch: OrderWatch
     profiles: ProfileService
@@ -478,6 +480,9 @@ async def build_container(
             unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
         ),
         orders=orders,
+        changes=OrderChanges(
+            repos, orders, payments, limits=limits, notifier=notifier, tasks=tasks, emitter=emitter
+        ),
         dispatch=dispatch,
         watch=watch,
         profiles=ProfileService(
@@ -524,6 +529,7 @@ def register_handlers(c: Container) -> None:
     h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.refund_pending", c.refunds.from_event)
     h.on("order.submitted_to_restaurant", c.stock.take)
+    h.on("order.item_changed", c.changes.pay_back)
     h.on("order.refund_pending", c.stock.give_back)
     h.on("order.cancelled", c.stock.give_back)
     h.on("refund.succeeded", c.orders.on_refund_succeeded)
@@ -567,6 +573,7 @@ def register_handlers(c: Container) -> None:
     r = c.task_router
     r.route(orders_mod.TASK_RESTAURANT_TIMEOUT, c.orders.restaurant_timeout)
     r.route(orders_mod.TASK_UNPAID_EXPIRY, c.orders.expire_unpaid)
+    r.route(TASK_CHANGE_ANSWER, c.changes.time_is_up)
     r.route(orders_mod.TASK_PARCEL_RELEASE, c.orders.release_parcel)
     r.route(orders_mod.TASK_SCHEDULED_RELEASE, c.orders.release_scheduled)
     r.route(dispatch_mod.TASK_OFFER_TIMEOUT, c.dispatch.handle_offer_timeout)

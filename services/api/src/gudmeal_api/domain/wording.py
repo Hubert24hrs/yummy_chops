@@ -6,10 +6,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
+from .changes import SOLD_OUT, choices
 from .hours import LAGOS
-from .models import Fulfillment, Order, OrderEvent, Vertical
+from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical
+from .money import format_naira
 from .order_rules import AT_THE_SHOP, WAITING, needs_ready
 from .order_state import ActorType, OrderStatus, progress_label
+from .refunds import SMALLER_ORDER
 
 S = OrderStatus
 A = ActorType
@@ -103,6 +106,7 @@ OWN_REASONS = frozenset(
         "waybill_called_off",
         "dropped_at_hub",
         "no_rider",
+        SOLD_OUT,
     }
 )
 _BY: dict[str, By] = {
@@ -141,6 +145,10 @@ def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) ->
         return None
     by, reason, why = cancelled_by(order), order.cancellation_reason, _typed(order)
     shop = order.restaurant_name
+    if reason == SOLD_OUT:
+        gone = next((c.name for c in order.changes if c.state == "order_cancelled"), "something")
+        who = "You" if audience == "customer" else "The customer"
+        return {"by": by, "text": f"{who} cancelled this order because {gone} was sold out."}
     if audience == "team":
         text = {
             "customer": "The customer cancelled it",
@@ -209,6 +217,8 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
     if note == "late_told":
         at = data.get("arrives_at")
         return f"It takes longer. New time: about {clock(datetime.fromisoformat(at))}" if at else None
+    if note in ("sold_out", "sold_out_removed", "sold_out_replaced", "sold_out_found"):
+        return _change_text(note, data, shop)
     return {
         "looking_for_rider_told": "We are still looking for a rider",
         "cancel_offered": "No rider yet. You may cancel and get all your money back",
@@ -216,6 +226,18 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
         "instructions_changed": "The delivery instructions were changed",
         "problem_reported": "The rider reported a problem. Our team is looking into it",
     }.get(note)
+
+
+def _change_text(note: str, data: dict[str, Any], shop: str) -> str:
+    gone, instead = data.get("gone"), data.get("instead")
+    if note == "sold_out":
+        return f"{gone} is sold out" + (f". {shop} offers {instead} instead" if instead else "")
+    if note == "sold_out_replaced":
+        return f"{instead} instead of {gone}"
+    if note == "sold_out_found":
+        return f"{shop} has {gone} after all"
+    money = format_naira(int(data.get("refund_kobo") or 0))
+    return f"{gone} was sold out and is off the order. {money} goes back to you"
 
 
 def event_text(event: OrderEvent, order: Order) -> str | None:
@@ -413,6 +435,101 @@ def rider_at_sender(order: Order) -> Words:
     return "Your rider is here", f"{rider} is here to collect your package"
 
 
+# ---- something is sold out (domain/changes.py) ----------------------------------------------------------------
+
+
+def some(quantity: int, name: str) -> str:
+    """ "Chapman", "2 × Chapman"."""
+    return name if quantity == 1 else f"{quantity} × {name}"
+
+
+def gone(change: OrderChange) -> str:
+    return some(change.quantity, change.name)
+
+
+def _instead(offer: PricedLine) -> str:
+    return some(offer.quantity, offer.name)
+
+
+def change_text(order: Order, change: OrderChange, audience: Literal["customer", "shop", "team"]) -> str:
+    """What became of it so far, for the page of the order."""
+    shop, thing, offer = order.restaurant_name, gone(change), change.replacement
+    ours = audience == "customer"
+    back = f" {format_naira(change.refund_kobo)} goes back to you." if ours and change.refund_kobo else ""
+    match change.state:
+        case "waiting" if ours:
+            offers = f" They offer {_instead(offer)} instead." if offer else ""
+            return f"{thing} is sold out at {shop}.{offers}"
+        case "waiting":
+            until = f" until {clock(change.answer_by)}" if change.answer_by else ""
+            return f"The customer can choose{until} what to do about {thing}."
+        case "accepted":
+            assert offer is not None
+            chosen = "You chose" if ours else "The customer chose"
+            return f"{chosen} {_instead(offer)} instead of {thing}.{back}"
+        case "removed":
+            why = {
+                "nobody": " We had no answer in time." if ours else " The customer did not answer in time.",
+                "rule": " You asked us to leave out what is sold out."
+                if ours
+                else " The customer asked us to leave out what is sold out.",
+            }.get(change.answered_by or "", "")
+            return f"{thing} was sold out and is off {'your' if ours else 'the'} order.{why}{back}"
+        case "order_cancelled":
+            return f"{thing} was sold out, and the order was cancelled."
+    if change.answered_by == "shop":
+        return f"You have {thing} after all." if audience == "shop" else f"{shop} has {thing} after all."
+    return f"{thing} was sold out."
+
+
+def please_choose(order: Order, change: OrderChange) -> Words:
+    """The question, and what happens without an answer."""
+    assert change.answer_by is not None
+    until, offer = clock(change.answer_by), change.replacement
+    offers = f"{order.restaurant_name} offers {_instead(offer)} instead. " if offer else ""
+    without = next((c for c in choices(order, change) if c["answer"] == "remove"), None)
+    then = (
+        f"we take it off your order and pay you back {format_naira(without['refund_kobo'])}"
+        if without
+        else "we cancel your order, and you get all your money back"
+    )
+    return (
+        f"{change.name} is sold out",
+        f"{offers}Please choose what we do by {until}. If we don't hear from you, {then}",
+    )
+
+
+def change_news(order: Order, change: OrderChange) -> Words | None:
+    """What the customer hears about it when they did not decide it themselves just now."""
+    if change.state == "removed":
+        return f"{change.name} is off your order", change_text(order, change, "customer")
+    if change.state == "withdrawn" and change.answered_by == "shop":
+        return (
+            f"{change.name} is there after all",
+            f"{order.restaurant_name} found it: your order stays as it was",
+        )
+    return None
+
+
+def change_news_for_shop(order: Order, change: OrderChange) -> Words | None:
+    """The kitchen waits for this answer. That the customer cancelled the order it hears as always."""
+    if change.state == "accepted" and change.replacement is not None:
+        return (
+            f"Order {order.short_code}: {_instead(change.replacement)}",
+            f"The customer agreed to {_instead(change.replacement)} instead of {gone(change)}.",
+        )
+    if change.state == "removed":
+        why = "did not answer in time" if change.answered_by == "nobody" else "does not want anything instead"
+        return f"Order {order.short_code}: leave out {gone(change)}", f"The customer {why}. The rest stays."
+    if change.state == "order_cancelled" and change.answered_by == "nobody":
+        return (
+            f"Order {order.short_code} was cancelled",
+            f"The customer did not answer about {gone(change)}, and nothing else was in the order. "
+            "Please stop working on it.",
+        )
+    return None
+
+
 # ---- notices to the shop --------------------------------------------------------------------------------------
 
 
@@ -539,6 +656,11 @@ def refund_news(step: str, reason_code: str | None, money: str, what: str, desti
             "Your refund takes longer",
             f"The bank has not taken your refund of {money} for {what} yet. Our team is sorting it out: you don't have to "
             "do anything.",
+        )
+    if step == "succeeded" and reason_code == SMALLER_ORDER:
+        return (
+            "Refund paid",
+            f"{money} for what was sold out in {what} went back to {destination}. {BANK_TIME}",
         )
     if step == "succeeded" and reason_code != "chargeback":
         return "Refund paid", f"{money} for {what} went back to {destination}. {BANK_TIME}"

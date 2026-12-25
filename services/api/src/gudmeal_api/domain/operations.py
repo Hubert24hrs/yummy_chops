@@ -56,6 +56,13 @@ class CancellationLimits(BaseModel):
     dispute_hours: int = Field(default=48, ge=1, le=720)
 
 
+class ChangeLimits(BaseModel):
+    """Something is sold out after the shop took the order (ADR-0046)."""
+
+    #: How long the customer has to choose; after that it comes off the order and is refunded.
+    answer_minutes: int = Field(default=8, ge=2, le=60)
+
+
 Priority = Literal["low", "normal", "high", "urgent"]
 PRIORITIES: tuple[Priority, ...] = get_args(Priority)
 
@@ -121,6 +128,7 @@ class OperationsConfig(BaseModel):
     riders: RiderLimits = Field(default_factory=RiderLimits)
     delivery: DeliveryLimits = Field(default_factory=DeliveryLimits)
     cancellations: CancellationLimits = Field(default_factory=CancellationLimits)
+    changes: ChangeLimits = Field(default_factory=ChangeLimits)
     support: SupportTargets = Field(default_factory=SupportTargets)
     reliability: ReliabilityRules = Field(default_factory=ReliabilityRules)
 

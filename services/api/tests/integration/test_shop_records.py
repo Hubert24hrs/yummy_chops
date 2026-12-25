@@ -62,6 +62,7 @@ async def test_a_shop_sees_its_own_figures_but_no_score(flow, client, container)
         "unanswered": 0,
         "called_off": 0,
         "cancelled_by_customers": 1,
+        "sold_out": 0,
         "late": 0,
         "completed": 1,
         "wrong": 0,

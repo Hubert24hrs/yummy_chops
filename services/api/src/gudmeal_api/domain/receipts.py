@@ -11,6 +11,7 @@ from datetime import datetime
 from pydantic import Field
 
 from .models import Model, Order, Vertical
+from .money import format_naira
 
 SERVICE_NAMES = {
     Vertical.FOOD: "Order Food",
@@ -62,7 +63,8 @@ class Receipt(Model):
     service_name: str
     seller: str
     seller_address: str = ""
-    summary: list[str] = Field(default_factory=list)  # packages: the route, size and tracking code
+    # packages: the route, size and tracking code; shop orders: what was sold out and went back
+    summary: list[str] = Field(default_factory=list)
     lines: list[ReceiptLine] = Field(default_factory=list)
     charges: list[ReceiptCharge] = Field(default_factory=list)
     total_kobo: int
@@ -104,7 +106,12 @@ def _summary(order: Order) -> list[str]:
         if w.tracking_code:
             out.append(f"Tracking number {w.tracking_code}")
         return out
-    return []
+    # The bank shows the first amount and what went back; the total here is what is left of it.
+    return [
+        f"{c.quantity} × {c.name}: sold out, {format_naira(c.refund_kobo)} refunded separately"
+        for c in order.changes
+        if c.refund_kobo
+    ]
 
 
 def _charges(order: Order) -> list[ReceiptCharge]:
@@ -116,6 +123,14 @@ def _charges(order: Order) -> list[ReceiptCharge]:
     ]
     # Never print rows that do not add up to what was charged: fall back to the total alone.
     return rows if sum(r.amount_kobo for r in rows) == b.total_kobo else []
+
+
+def follow(kept: Receipt, order: Order) -> Receipt:
+    """A receipt the customer keeps, for the order as it is now: something may have been sold out since."""
+    fresh = build_receipt(order, kept.issued_at)
+    return fresh.model_copy(
+        update={"saved": True, "printed_at": kept.printed_at, "print_count": kept.print_count}
+    )
 
 
 def build_receipt(order: Order, now: datetime) -> Receipt:

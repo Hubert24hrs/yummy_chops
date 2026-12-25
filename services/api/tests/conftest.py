@@ -263,7 +263,14 @@ class Flow:
         """Time passes for this order: everything that happened to it happened this much earlier."""
         back = timedelta(**by)
         order = await self.doc(order_id)
-        moved = {k: v - back for k, v in order.model_dump().items() if isinstance(v, datetime)}
+        moved: dict[str, Any] = {
+            k: v - back for k, v in order.model_dump().items() if isinstance(v, datetime)
+        }
+        if order.changes:
+            moved["changes"] = [
+                {k: v - back if isinstance(v, datetime) else v for k, v in change.model_dump().items()}
+                for change in order.changes
+            ]
         await self.c.repos.orders.update(order_id, moved)
         for alert in await self.c.repos.tickets.find(where=[("order_id", "==", order_id)]):
             if since := alert.facts.get("since"):

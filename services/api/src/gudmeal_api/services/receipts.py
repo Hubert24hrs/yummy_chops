@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from ..domain.models import Order
-from ..domain.receipts import Receipt, build_receipt, is_paid
+from ..domain.receipts import Receipt, build_receipt, follow, is_paid
 from ..errors import Conflict, NotFound
 from ..repositories import Repositories
 from ..repositories.repos import TypedCollection
@@ -50,25 +50,23 @@ class ReceiptService:
         kept = await self._kept(principal.uid).get(order_id)
         if kept is None:
             return build_receipt(order, utcnow())
-        return kept.model_copy(update={"saved": True, "refunded_kobo": order.refund_total_kobo})
+        return follow(kept, order)
 
     async def print(self, principal: Principal, order_id: str) -> Receipt:
         """The customer pressed PRINT: keep the receipt (once per order) and count the print."""
         order = await self._paid_order(principal, order_id)
         now = utcnow()
         kept = self._kept(principal.uid)
-        receipt = await kept.get(order_id) or build_receipt(order, now)
+        before = await kept.get(order_id)
+        receipt = follow(before, order) if before else build_receipt(order, now)
         receipt = receipt.model_copy(
-            update={
-                "saved": True,
-                "printed_at": now,
-                "print_count": receipt.print_count + 1,
-                "refunded_kobo": order.refund_total_kobo,
-            }
+            update={"saved": True, "printed_at": now, "print_count": receipt.print_count + 1}
         )
         await kept.save(receipt)
         return receipt
 
     async def list(self, principal: Principal, limit: int = 50) -> list[Receipt]:
-        """My receipts, newest first."""
-        return await self._kept(principal.uid).find(order_by=[("issued_at", "desc")], limit=min(limit, 100))
+        """My receipts, newest first, each for its order as it is now: something may have been refunded since."""
+        kept = await self._kept(principal.uid).find(order_by=[("issued_at", "desc")], limit=min(limit, 100))
+        orders = await self.repos.orders.get_many([receipt.order_id for receipt in kept])
+        return [follow(r, orders[r.order_id]) if r.order_id in orders else r for r in kept]

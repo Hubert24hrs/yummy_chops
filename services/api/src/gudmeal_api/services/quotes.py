@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from ..domain.allergens import found_in
 from ..domain.geo import haversine_km
@@ -12,7 +12,9 @@ from ..domain.growth import PlusConfig, membership_active
 from ..domain.hours import is_open, scheduled_start
 from ..domain.models import (
     CartLine,
+    CustomerProfile,
     Fulfillment,
+    MenuItem,
     OptionGroup,
     Order,
     Quote,
@@ -298,6 +300,9 @@ class QuoteService:
             req, customer_id=principal.uid, now=now
         )
         cfg = await self.repos.get_pricing_config()
+        profile = await self.repos.customers.get(principal.uid)
+        items = await self.repos.items.get_many([line.item_id for line in req.lines])
+        warned = self.allergies(profile, items.values(), restaurant.vertical)
         lead = timedelta(minutes=eta)
         start = (
             now if req.scheduled_for is None else scheduled_start(restaurant.opening_hours, target, lead, now)
@@ -326,21 +331,22 @@ class QuoteService:
             menu_fingerprint=menu_fingerprint(priced),
             created_at=now,
             expires_at=now + self.ttl,
-            allergy_warnings=await self._allergy_warnings(principal.uid, req, restaurant),
+            allergy_warnings=[{"item": items[i].name, "allergies": words} for i, words in warned.items()],
+            if_unavailable=req.if_unavailable or (profile.if_unavailable if profile else "ask"),
         )
         await self.repos.quotes.create(quote)
         return quote
 
-    async def _allergy_warnings(
-        self, customer_id: str, req: QuoteRequest, restaurant: Restaurant
-    ) -> list[dict[str, Any]]:
-        profile = await self.repos.customers.get(customer_id)
+    @staticmethod
+    def allergies(
+        profile: CustomerProfile | None, items: Iterable[MenuItem], vertical: Vertical
+    ) -> dict[str, list[str]]:
+        """The items with something this customer told us they are allergic to, by id, and what: in their own words."""
         if profile is None or not profile.allergens:
-            return []
-        items = await self.repos.items.get_many([ln.item_id for ln in req.lines])
-        food = restaurant.vertical in (Vertical.FOOD, Vertical.GROCERY, Vertical.MARKET)
-        found = {i.name: found_in(profile.allergens, i, read_text=food) for i in items.values()}
-        return [{"item": name, "allergies": words} for name, words in found.items() if words]
+            return {}
+        food = vertical in (Vertical.FOOD, Vertical.GROCERY, Vertical.MARKET)
+        found = {i.id: found_in(profile.allergens, i, read_text=food) for i in items}
+        return {item_id: words for item_id, words in found.items() if words}
 
     async def get_quote(self, principal: Principal, quote_id: str) -> Quote:
         quote = await self.repos.quotes.get(quote_id)

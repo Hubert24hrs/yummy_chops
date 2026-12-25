@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from gudmeal_api.domain.hours import availability, tomorrow_morning
-from gudmeal_api.domain.models import NotCounted, Order, Restaurant
+from gudmeal_api.domain.models import NotCounted, Order, OrderChange, Restaurant
 from gudmeal_api.domain.operations import ReliabilityRules, ReliabilityWeights
 from gudmeal_api.domain.reliability import acceptance_rate, against, figures, score, was_late
 from gudmeal_api.services.engagement import with_stars
@@ -33,6 +33,7 @@ def order(number: int = 1, **changes) -> Order:
             "cancelled_by": None,
             "cancellation_reason": None,
             "not_counted": None,
+            "changes": [],
             **changes,
         }
     )
@@ -48,6 +49,9 @@ CALLED_OFF = {
     "cancellation_reason": "No light",
 }
 LATE = {"ready_at": T0 + timedelta(minutes=28)}
+SOLD_OUT = OrderChange(
+    id="c1", line=0, item_id="z", name="Zobo", quantity=1, state="removed", asked_at=T0, asked_by="kitchen"
+)
 
 
 @pytest.mark.parametrize(
@@ -67,6 +71,8 @@ LATE = {"ready_at": T0 + timedelta(minutes=28)}
             {**CALLED_OFF, "cancelled_by": "staff", "cancellation_reason": "No rider"},
             [],
         ),
+        # The customer did, because the shop had not got what they wanted (ADR-0046).
+        ({**CALLED_OFF, "cancelled_by": "customer", "cancellation_reason": "item_sold_out"}, ["called_off"]),
     ],
 )
 def test_what_counts_against_a_shop(what_happened, counts):
@@ -75,7 +81,11 @@ def test_what_counts_against_a_shop(what_happened, counts):
 
 def test_the_figures_of_a_shop():
     orders = [
-        *(order(n) for n in range(1, 7)),
+        *(order(n) for n in range(1, 5)),
+        order(5, changes=[SOLD_OUT]),
+        order(
+            6, changes=[SOLD_OUT.model_copy(update={"state": "withdrawn", "answered_by": "shop"})]
+        ),  # found
         order(7, **LATE),
         order(8, **REJECTED),
         order(9, **{**REJECTED, "cancellation_reason": "Sold out"}),
@@ -91,6 +101,7 @@ def test_the_figures_of_a_shop():
         "unanswered": 1,
         "called_off": 1,
         "cancelled_by_customers": 1,
+        "sold_out": 1,
         "late": 1,
         "completed": 7,
         "wrong": 1,

@@ -314,6 +314,10 @@ class DeliveryAddress(Model):
     place_id: str | None = Field(default=None, max_length=300)
 
 
+#: What to do when the shop runs out of something after it took the order (ADR-0046).
+IfUnavailable = Literal["ask", "remove", "cancel"]
+
+
 class QuoteRequest(Model):
     restaurant_id: str
     lines: list[CartLine] = Field(min_length=1, max_length=50)
@@ -321,6 +325,7 @@ class QuoteRequest(Model):
     delivery_address: DeliveryAddress | None = None
     scheduled_for: datetime | None = None
     voucher_code: str | None = Field(default=None, max_length=40)
+    if_unavailable: IfUnavailable | None = None  # None: what this customer chose the last time
 
     @model_validator(mode="after")
     def _address_required(self) -> QuoteRequest:
@@ -476,6 +481,7 @@ class PricedLine(Model):
     selections: list[OptionSelection] = Field(default_factory=list)
     selection_labels: list[str] = Field(default_factory=list)
     notes: str | None = None
+    member_uid: str | None = None  # whose it is, in a group order
 
 
 class PriceBreakdown(Model):
@@ -533,6 +539,7 @@ class Quote(Model):
     order_id: str | None = None  # set once an order has been created from the quote
     # Lines with something the customer told us they are allergic to: [{"item": name, "allergies": [their words]}].
     allergy_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    if_unavailable: IfUnavailable = "ask"
 
 
 class ParcelQuote(Model):
@@ -593,6 +600,34 @@ class NotCounted(Model):
     at: datetime
 
 
+class OrderChange(Model):
+    """Something the shop ran out of after it took the order, and what became of it (domain/changes.py)."""
+
+    id: str
+    line: int  # its place in the order; it only counts until this is decided
+    item_id: str
+    name: str
+    options: list[str] = Field(default_factory=list)
+    quantity: int
+    member_uid: str | None = None  # whose it was, in a group order
+    replacement: PricedLine | None = None  # what the shop offers instead, at the price the customer would pay
+    allergies: list[str] = Field(
+        default_factory=list
+    )  # the customer's own words, for what the offer may contain
+    note: str | None = None  # what the shop says about it
+    # withdrawn: the shop had it after all, or the order ended before anybody answered
+    state: Literal["waiting", "accepted", "removed", "order_cancelled", "withdrawn"] = "waiting"
+    asked_at: datetime
+    asked_by: str
+    answer_by: datetime | None = None
+    answered_at: datetime | None = None
+    # rule: what the customer chose at checkout; nobody: the time to answer was over
+    answered_by: Literal["customer", "nobody", "rule", "shop"] | None = None
+    refund_kobo: int = 0  # what the customer gets back for it, with its part of the fees
+    refund_parts: dict[str, int] = Field(default_factory=dict)
+    refund_id: str | None = None
+
+
 class Order(Model):
     id: str
     short_code: str
@@ -636,6 +671,13 @@ class Order(Model):
     checked_lines: list[int] = Field(default_factory=list)  # the items the shop ticked off before "Ready"
     stock_taken: dict[str, int] | None = (
         None  # what it took of the things the shop counts (services/stock.py)
+    )
+    if_unavailable: IfUnavailable = "ask"
+    changes: list[OrderChange] = Field(
+        default_factory=list
+    )  # what was sold out after the shop took it (ADR-0046)
+    change_due_at: datetime | None = (
+        None  # when one of them needs its next step: time is up, or its refund has to be made
     )
     # When it should arrive (ADR-0040): as we know it now, as it was first promised, and as the customer was last told.
     estimated_delivery_at: datetime | None = None
@@ -887,6 +929,7 @@ class CustomerProfile(Model):
     favourite_restaurant_ids: list[str] = Field(default_factory=list, max_length=100)
     personalisation_consent: bool = True
     marketing_consent: bool = False
+    if_unavailable: IfUnavailable = "ask"  # what they chose the last time (ADR-0046)
     notices: NoticeChoices = Field(default_factory=NoticeChoices)
     loyalty_points: int = 0
     created_at: datetime | None = None

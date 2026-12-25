@@ -83,13 +83,14 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], TransitionRule] = {
     (S.RESTAURANT_ACCEPTED, S.RIDER_ASSIGNED): _rule(A.SYSTEM, A.STAFF),
     # Customers: only within the minutes the team allows after the shop accepted, or when no rider can be found for
     # long (domain/order_rules.py; OrderService checks it).
+    # SYSTEM, here and in the next two: the last thing in the order is sold out, and the customer did not answer.
     (S.RESTAURANT_ACCEPTED, S.REFUND_PENDING): _rule(
-        A.RESTAURANT, A.CUSTOMER, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)
+        A.RESTAURANT, A.CUSTOMER, A.SYSTEM, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)
     ),
     (S.PREPARING, S.READY_FOR_PICKUP): _rule(A.RESTAURANT, A.STAFF),
     (S.PREPARING, S.RIDER_ASSIGNED): _rule(A.SYSTEM, A.STAFF),
     (S.PREPARING, S.REFUND_PENDING): _rule(
-        A.RESTAURANT, A.CUSTOMER, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)
+        A.RESTAURANT, A.CUSTOMER, A.SYSTEM, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)
     ),
     (S.READY_FOR_PICKUP, S.RIDER_ASSIGNED): _rule(A.SYSTEM, A.STAFF),
     (S.READY_FOR_PICKUP, S.COMPLETED): _rule(A.RESTAURANT, A.STAFF),  # pickup orders, code checked
@@ -102,7 +103,10 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], TransitionRule] = {
     (S.RIDER_ASSIGNED, S.PICKED_UP): _rule(A.RIDER, A.STAFF),
     (S.RIDER_ASSIGNED, S.PREPARING): _rule(A.SYSTEM, A.STAFF),  # rider unassigned, food not ready
     (S.RIDER_ASSIGNED, S.READY_FOR_PICKUP): _rule(A.SYSTEM, A.STAFF),  # rider unassigned, food ready
-    (S.RIDER_ASSIGNED, S.REFUND_PENDING): _rule(A.RESTAURANT, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)),
+    # Customers: only when something is sold out (ADR-0046).
+    (S.RIDER_ASSIGNED, S.REFUND_PENDING): _rule(
+        A.RESTAURANT, A.CUSTOMER, A.SYSTEM, A.STAFF, reason_for=(A.RESTAURANT, A.STAFF)
+    ),
     (S.PICKED_UP, S.IN_TRANSIT): _rule(A.RIDER, A.STAFF),
     (S.PICKED_UP, S.DELIVERED): _rule(A.RIDER, A.STAFF),
     (S.PICKED_UP, S.DISPUTED): _rule(A.STAFF),

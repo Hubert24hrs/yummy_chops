@@ -16,6 +16,7 @@ from ..domain.models import (
     Application,
     CustomerProfile,
     DeliveryAddress,
+    IfUnavailable,
     MenuCategory,
     PlainText,
     Restaurant,
@@ -29,7 +30,7 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
-from ..domain.people import search_names
+from ..domain.people import first_profile, search_names
 from ..domain.wording import CARE_EMAIL
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -70,6 +71,7 @@ class ProfileUpdate(BaseModel):
     favourite_cuisines: list[str] | None = Field(default=None, max_length=15)
     personalisation_consent: bool | None = None
     marketing_consent: bool | None = None
+    if_unavailable: IfUnavailable | None = None  # when something is sold out after they ordered
     notices: NoticeChoicesUpdate | None = None  # only the ones that change
 
 
@@ -114,6 +116,17 @@ def _scrub_address(address: Any) -> Any:
     }
 
 
+def _scrub_change(change: dict[str, Any]) -> dict[str, Any]:
+    """Something that was sold out, and what came instead (ADR-0046)."""
+    offer = change.get("replacement")
+    return {
+        **change,
+        "allergies": [],
+        "note": None,
+        "replacement": {**offer, "notes": None} if offer else None,
+    }
+
+
 def _scrub_party(party: Any) -> Any:
     """A parcel stop or waybill party: name, phone and street go; the city stays."""
     if not isinstance(party, dict):
@@ -149,16 +162,9 @@ class ProfileService:
     async def get(self, principal: Principal) -> CustomerProfile:
         doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
         if doc is None:
-            profile = CustomerProfile(
-                uid=principal.uid,
-                display_name=principal.name,
-                phone=principal.phone,
-                email=principal.email,
-                created_at=utcnow(),
-                updated_at=utcnow(),
-            )
-            await self._save(profile)
-            return profile
+            doc = first_profile(principal.uid, principal.name, principal.phone, principal.email, utcnow())
+            await self.repos.store.set(self.repos.customers.path(principal.uid), to_doc(doc))
+            return self.repos.customers.parse(doc)
         profile = self.repos.customers.parse(doc)
         # Our team finds people by these. The number and the address are the ones they sign in with now.
         now = {k: v for k, v in (("phone", principal.phone), ("email", principal.email)) if v}
@@ -327,12 +333,16 @@ class ProfileService:
         return bool(await self.repos.businesses.find(where=[("owner_uid", "==", uid)], limit=1))
 
     async def _scrub_order(self, order_id: str) -> None:
-        """Contact details off a finished order. Status, money, lines and version stay as they are: this is not a
-        status change, and the ledger never sees it."""
+        """Contact details off a finished order, and what they wrote and are allergic to. Status, money, things and
+        version stay as they are: this is not a status change, and the ledger never sees it."""
         doc = await self.repos.store.get(f"orders/{order_id}")
         if doc is None:
             return
         fields: dict[str, Any] = {"customer_name": None, "customer_phone": None}
+        if doc.get("lines"):
+            fields["lines"] = [{**line, "notes": None} for line in doc["lines"]]
+        if doc.get("changes"):
+            fields["changes"] = [_scrub_change(change) for change in doc["changes"]]
         if doc.get("delivery_address"):
             fields["delivery_address"] = _scrub_address(doc["delivery_address"])
         if isinstance(doc.get("parcel"), dict):
@@ -368,6 +378,10 @@ class ProfileService:
                 if g.delivery_address is not None:
                     fields["delivery_address"] = _scrub_address(to_doc(g.delivery_address))
             await self.repos.group_orders.update(g.id, fields)
+            order = await self.repos.store.get(f"orders/{g.order_id}") if g.order_id else None
+            if order and any(c.get("member_uid") == uid for c in order.get("changes") or []):
+                changes = [_scrub_change(c) if c.get("member_uid") == uid else c for c in order["changes"]]
+                await self.repos.orders.update(order["id"], {"changes": changes})
         return len(groups)
 
 

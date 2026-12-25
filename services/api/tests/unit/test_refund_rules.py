@@ -21,6 +21,7 @@ from gudmeal_api.domain.pricing import PricingConfig, check_prices, compute_parc
 from gudmeal_api.domain.refunds import (
     ALL_BACK,
     IN_WORDS,
+    SMALLER_ORDER,
     RefundConfig,
     RefundLine,
     RefundRule,
@@ -351,7 +352,8 @@ def test_an_old_refund_is_booked_as_it_was():
 def test_the_rules_can_be_changed_but_not_against_a_customer_who_got_nothing():
     cfg = PricingConfig(refunds={"rules": {"late_delivery": {"food": 0, "delivery": 50, "fees": 0}}})
     check_prices(cfg)
-    assert set(cfg.refunds.rules) == set(IN_WORDS)  # the others are ours
+    # The others are ours. For something that was sold out there is none: what the order costs less goes back.
+    assert set(cfg.refunds.rules) == set(IN_WORDS) - {SMALLER_ORDER}
     o = order()
     half = propose(o, "late_delivery", cfg.refunds)
     assert half.parts["delivery"] == round(paid_parts(o)["delivery"] / 2)

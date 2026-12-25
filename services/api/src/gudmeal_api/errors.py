@@ -78,6 +78,12 @@ class NoLongerAvailable(Conflict):
     code = "no_longer_available"
 
 
+class AlreadyDecided(Conflict):
+    """What to do about something that is sold out was decided before; `details.state` says how."""
+
+    code = "already_decided"
+
+
 class VersionConflict(Conflict):
     """Somebody else saved the same document in the meantime."""
 
@@ -117,6 +123,13 @@ class IncorrectCode(ValidationFailed):
     """A wrong confirmation code. Only wrong codes count against the code limit."""
 
     code = "incorrect_code"
+
+
+class DearerReplacement(ValidationFailed):
+    """A shop offers something that costs more than what is sold out; `details.difference_kobo` says how much. It may
+    give the difference itself."""
+
+    code = "dearer_replacement"
 
 
 class VoucherInvalid(ValidationFailed):

@@ -126,7 +126,9 @@ def page_for(data: Mapping[str, str]) -> str:
     return "/account"
 
 
-_IN_A_TEXT = str.maketrans({"₦": "N", "’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "·": "-"})
+_IN_A_TEXT = str.maketrans(
+    {"₦": "N", "×": "x", "’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "·": "-"}
+)
 
 
 def sms_text(title: str, body: str) -> str:

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from typing import Any
 
 from .logistics import TRACKING_PATTERN
+from .models import CustomerProfile
 from .search import words_of
 
 WORDS = 6
@@ -17,6 +20,16 @@ def search_names(name: str | None) -> list[str]:
     return sorted(
         {word[:n] for word in words_of(name)[:WORDS] for n in range(SHORTEST, min(len(word), LONGEST) + 1)}
     )
+
+
+def first_profile(
+    uid: str, name: str | None, phone: str | None, email: str | None, now: datetime, **chosen: Any
+) -> dict[str, Any]:
+    """The document of a customer we have none of yet: how they sign in, and what they have just chosen."""
+    profile = CustomerProfile(
+        uid=uid, display_name=name, phone=phone, email=email, created_at=now, updated_at=now, **chosen
+    )
+    return {**profile.model_dump(), "search_names": search_names(name)}
 
 
 def name_matches(name: str | None, asked: list[str]) -> bool:

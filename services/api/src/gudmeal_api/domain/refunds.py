@@ -12,7 +12,7 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel, Field, field_validator
 
 from ..errors import ValidationFailed
-from .models import Order
+from .models import Order, PriceBreakdown
 from .money import allocate, apply_bps, format_naira
 
 Part = Literal["food", "delivery", "service", "vat"]
@@ -37,6 +37,7 @@ ReasonCode = Literal[
     "damaged",
     "late_delivery",
     "chargeback",
+    "item_removed",
     "other",
 ]
 #: The team's words for a reason; the clients show these and have no list of their own.
@@ -58,6 +59,7 @@ IN_WORDS: dict[ReasonCode, str] = {
     "damaged": "Damaged on the way",
     "late_delivery": "It came very late",
     "chargeback": "The customer's bank took it back",
+    "item_removed": "Something was sold out",
     "other": "Something else",
 }
 #: The order ends without ever being completed, or a payment has no order: the customer gets everything back.
@@ -78,6 +80,9 @@ ALL_BACK: frozenset[ReasonCode] = frozenset(
 )
 #: A payment of its own goes back, not what the order was paid with: it takes nothing from the order's parts.
 OTHER_PAYMENT: frozenset[str] = frozenset({"duplicate_payment", "late_payment", "payment_mismatch"})
+#: The order became smaller (domain/changes.py), and its price says so already: what is paid for it now is all that a
+#: later refund can give back.
+SMALLER_ORDER = "item_removed"
 #: What the team can choose while an order is not completed, and afterwards.
 WHILE_OPEN: tuple[ReasonCode, ...] = (
     "customer_cancelled",
@@ -154,7 +159,8 @@ def default_rules() -> dict[ReasonCode, RefundRule]:
 
 
 class RefundConfig(BaseModel):
-    """The owner's refund rules, published with the prices."""
+    """The owner's refund rules, published with the prices. For something that was sold out there is no rule: what the
+    order costs less goes back."""
 
     rules: dict[ReasonCode, RefundRule] = Field(default_factory=default_rules)
 
@@ -180,7 +186,10 @@ def check_refund_rules(cfg: RefundConfig) -> None:
 
 def paid_parts(order: Order) -> dict[Part, int]:
     """What the customer paid, by part. The sum is the order's total."""
-    b = order.breakdown
+    return parts_of(order.breakdown)
+
+
+def parts_of(b: PriceBreakdown) -> dict[Part, int]:
     food = max(0, b.subtotal_kobo - (b.discount_kobo - b.delivery_discount_kobo))
     service = b.service_fee_kobo + b.small_order_fee_kobo
     # Everything that moves it: the delivery, and for a waybill the ride to the hub and between the cities.

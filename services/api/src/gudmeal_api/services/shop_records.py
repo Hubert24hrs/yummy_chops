@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..domain.models import NotCounted, Order, Restaurant, RestaurantStatus, ShopRecord
 from ..domain.operations import ReliabilityRules
-from ..domain.reliability import AGAINST, against, figures, reached_the_shop, score
+from ..domain.reliability import AGAINST, against, figures, reached_the_shop, score, why_called_off
 from ..domain.support import is_complaint
 from ..errors import NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -102,7 +102,7 @@ class ShopRecords:
                         "at": order.created_at,
                         "why": why,
                         "text": [AGAINST[w] for w in why],
-                        "reason": order.cancellation_reason if order.cancelled_by == "restaurant" else None,
+                        "reason": why_called_off(order),
                         "not_counted": order.not_counted,
                     }
                 )

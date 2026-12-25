@@ -157,6 +157,29 @@ async def test_who_cancels_themselves_needs_no_message(flow, client, container, 
     assert ways.sms.sent == []
 
 
+async def test_something_is_sold_out_and_they_have_to_choose(flow, client, container, ways):
+    """It can't wait until they look at the website again (ADR-0046)."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    await send(container)
+    before = len(ways.sms.sent)
+    r = await client.post(
+        f"/v1/partner/restaurants/{SHOP}/orders/{order['id']}/changes",
+        json={"line": 1, "item_id": f"{SHOP}-drink-0", "quantity": 2},
+        headers=auth("kitchen"),
+    )
+    assert r.status_code == 200, r.text
+    await send(container)
+    [(number, text)] = ways.sms.sent[before:]
+    assert number == "2348011111111" and text.startswith("Yummy Chops: Chapman is sold out.")
+    # An answer that is no longer wanted is not asked for.
+    await flow.later(order["id"], minutes=9)
+    question = (await flow.get(order["id"]))["changes"][0]
+    await container.changes.time_is_up({"order_id": order["id"], "change_id": question["id"]})
+    await send(container)
+    assert len(ways.sms.sent) == before + 1
+
+
 async def test_the_rider_outside_and_the_receipt(flow, client, container, ways):
     order = await flow.paid_order()
     r = await client.patch(

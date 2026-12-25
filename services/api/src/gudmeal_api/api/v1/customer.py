@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
+from ...domain.changes import Answer
 from ...domain.geo import GeoPoint
 from ...domain.models import DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
 from ...domain.notices import PhoneApp
@@ -31,6 +32,10 @@ from ..serializers import event_view, order_view, quote_view, rider_of
 
 router = APIRouter(prefix="/v1", tags=["customer"])
 IdemKey = Annotated[str | None, Header(alias="Idempotency-Key")]
+
+
+class ChangeAnswerInput(BaseModel):
+    answer: Answer
 
 
 class CreateOrderInput(BaseModel):
@@ -418,6 +423,15 @@ async def edit_instructions(
     """How the rider finds the customer, until the order is delivered. The rider who has it is told."""
     order = await c.orders.edit_instructions(principal, order_id, data.model_dump(exclude_none=True))
     return order_view(order, principal)
+
+
+@router.post("/orders/{order_id}/changes/{change_id}", dependencies=[Depends(limit("order_change"))])
+async def answer_change(
+    order_id: str, change_id: str, data: ChangeAnswerInput, c: Ctr, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    """Something is sold out: `accept` what the shop offers instead, `remove` it, or `cancel_order`. The order says what
+    each of them pays back (`changes[].choices`)."""
+    return order_view(await c.changes.answer(principal, order_id, change_id, data.answer), principal)
 
 
 @router.post("/orders/{order_id}/cancel", dependencies=[Depends(limit("order_change"))])

@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ..domain.changes import given_back
 from ..domain.growth import (
     REFERRAL_PATTERN,
     GrowthConfig,
@@ -380,7 +381,7 @@ class RewardsService:
                 spent: dict[str, int] = {}
                 for share in group.shares:
                     payer = share.paid_by or share.uid
-                    spent[payer] = spent.get(payer, 0) + share.amount_kobo
+                    spent[payer] = spent.get(payer, 0) + share.amount_kobo - given_back(order, share.uid)
                 return [(uid, f"order:{order.id}:{uid}", amount) for uid, amount in sorted(spent.items())]
         return [(order.customer_id, f"order:{order.id}", order.breakdown.total_kobo)]
 
