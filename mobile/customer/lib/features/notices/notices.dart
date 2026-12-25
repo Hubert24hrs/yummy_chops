@@ -35,7 +35,7 @@ class CustomerNoticeDesk extends NoticeDesk {
         NoticeKind.plus => '/plus',
         NoticeKind.rewards => '/rewards',
         NoticeKind.support => '/support',
-        _ => null, // a sign-up that was answered, or something newer than this app
+        _ => null, // a sign-up that was answered, a shop's bank account, or something newer than this app
       };
 
   /// What the customer has in front of them is no news any more.
@@ -154,7 +154,7 @@ class _OrderNewsCardState extends ConsumerState<OrderNewsCard> {
                     const Expanded(child: Text('Get news about this order', style: TextStyle(fontWeight: FontWeight.w800))),
                   ]),
                   const SizedBox(height: 4),
-                  const Text('Your phone tells you when it is accepted, on its way and delivered.'),
+                  const Text('Your phone tells you when something changes, also with the app closed.'),
                   OverflowBar(alignment: MainAxisAlignment.end, children: [
                     TextButton(onPressed: () => _answer(yes: false), child: const Text('Not now')),
                     TextButton(onPressed: () => _answer(yes: true), child: const Text('Turn on')),

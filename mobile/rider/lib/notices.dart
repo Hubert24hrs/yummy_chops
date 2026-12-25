@@ -27,14 +27,18 @@ class OfferBell {
   Set<String> _open = const {};
   String? _rangFor; // the offer in the notice this app showed
   int _empty = 0;
+  bool _wasInFront = false;
 
   /// What the server offers this rider now; called after every look.
   Future<void> look(List<DeliveryOffer> offers) async {
+    // On the screen since the last look: Google showed nothing meanwhile, so a notice that is here is of an older offer.
+    final watched = _wasInFront && _notices.inFront;
+    _wasInFront = _notices.inFront;
     _open = {for (final offer in offers) offer.id};
     if (_rangFor != null && !_open.contains(_rangFor)) await silence();
-    // Nothing twice in a row: an answer may have left the server just before an offer was made whose notice is
-    // already here.
-    _empty = offers.isEmpty ? _empty + 1 : 0;
+    // Nothing twice in a row while a notice is here: an answer may have left the server just before the offer was made
+    // that this notice is about.
+    _empty = offers.isEmpty && await _notices.isShowing(offerTag) ? _empty + 1 : 0;
     if (_empty >= 2) await silence();
     final fresh = offers.where((offer) => _known.add(offer.id)).toList();
     if (fresh.isEmpty) return;
@@ -43,7 +47,7 @@ class OfferBell {
     if (!_notices.inFront) await Future<void>.delayed(googleHas);
     if (!_open.contains(offer.id) || _opened.contains(offer.id)) return;
     if (_notices.allowed.value != true && _notices.inFront) unawaited(HapticFeedback.vibrate());
-    if (_rangFor == null && await _notices.isShowing(offerTag)) return; // Google's
+    if (_rangFor == null && !watched && await _notices.isShowing(offerTag)) return; // Google's
     _rangFor = offer.id;
     final left = (offer.expiresInSeconds ?? 45) - seen.elapsed.inSeconds;
     await _notices.show(offerNotice(offer, left), goesAfter: Duration(seconds: left < 1 ? 1 : left));
@@ -63,15 +67,18 @@ class OfferBell {
   }
 }
 
-/// In the server's words (`DispatchService.dispatch`), so the notice reads the same whoever rings.
+/// In the server's words (`DispatchService`), so the notice reads the same whoever rings.
 Notice offerNotice(DeliveryOffer offer, int secondsLeft) => Notice(
       kind: NoticeKind.jobOffer,
       title: 'New delivery offer',
       body: [
-        if (offer.pickups.length > 1)
+        if (offer.job.isNotEmpty)
+          offer.job
+        else if (offer.pickups.length > 1)
           '${offer.pickups.length} pickups (${offer.pickups.map((p) => p.name).join(', ')}) · one customer'
         else
-          'Pickup at ${offer.restaurantName} · ${offer.distanceToRestaurantKm} km away',
+          'Pickup at ${offer.restaurantName}',
+        if (offer.pickups.length <= 1) '${offer.distanceToRestaurantKm} km away',
         '$secondsLeft seconds to answer',
       ].join(' · '),
       data: {'assignment_id': offer.id, 'order_id': offer.orderId},

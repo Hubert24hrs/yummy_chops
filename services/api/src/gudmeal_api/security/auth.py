@@ -65,7 +65,8 @@ def get_firebase_app(project_id: str) -> firebase_admin.App:
         return firebase_admin.get_app()
     except ValueError:
         # Uses Application Default Credentials on Cloud Run; FIREBASE_AUTH_EMULATOR_HOST locally.
-        return firebase_admin.initialize_app(options={"projectId": project_id})
+        # httpTimeout: the library's own two minutes per request is longer than a request to this server may take.
+        return firebase_admin.initialize_app(options={"projectId": project_id, "httpTimeout": 15})
 
 
 class FirebaseTokenVerifier:

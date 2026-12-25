@@ -126,7 +126,9 @@ shop and the rider of an order.
 
 Yummy, the assistant, uses Google's Gemini on our own Google Cloud project; the chats don't train Google's products.
 Google's sign-in library sees the phone's internet address and app version to stop abuse, and Firebase keeps an
-installation number that, Google writes, does not identify a person or a phone.
+installation number that, Google writes, does not identify a person or a phone. Signing out or deleting the account ends
+its link to that person; the customer app then goes on as a guest, and with notifications on the number is kept for that
+guest account.
 
 ## 4. Step by step in Play Console
 

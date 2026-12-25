@@ -352,3 +352,44 @@ async def test_group_rules(client, container):
     ).json()
     assert cancelled["status"] == "cancelled"
     assert (await create(client, fulfillment="pickup", delivery_address=None))["fulfillment"] == "pickup"
+
+
+async def paid_up(client) -> dict:
+    """Three friends, each with their own share paid by card; the order is with the shop."""
+    g = await three_friends(client)
+    placed = await place(client, g["id"])
+    for who in ("customer2", "customer3", "customer"):
+        await card(client, await pay(client, g["id"], who))
+    return placed
+
+
+async def test_a_share_event_that_comes_twice_refunds_nobody(client, container):
+    """Pub/Sub may send an event again: the last share is paid, the order is with the shop, and then it comes once more.
+    That looked like a payment that was too late, and the whole share went back although the food was on its way."""
+    order_id = (await paid_up(client))["order"]["id"]
+    events = [p for topic, p in container.emitter.bus.published if topic == "group_share.paid"]
+    assert len(events) == 3
+    for event in events:
+        await container.handlers.dispatch("group_share.paid", event)
+    payments = await container.payments.group_share_payments(order_id)
+    assert len(payments) == 3 and all(p["refunded_kobo"] == 0 for p in payments)
+    assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
+
+
+async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, container):
+    placed = await paid_up(client)
+    order_id = placed["order"]["id"]
+    r = await client.post(
+        f"/v1/partner/restaurants/r-jollof-junction/orders/{order_id}/reject",
+        json={"reason": "Out of rice"},
+        headers=auth("kitchen"),
+    )
+    assert r.status_code == 200, r.text
+    told = {n.recipient_uid: n for n in container.notifier.sent if n.title == "Group order called off"}
+    assert set(told) == {"cust-2", "cust-3"}  # the host hears about their order
+    assert "is being refunded" in told["cust-2"].body and "Jollof Junction" in told["cust-2"].body
+    # The same event once more tells nobody again.
+    before = len(container.notifier.sent)
+    [event] = [p for topic, p in container.emitter.bus.published if topic == "order.refund_pending"]
+    await container.groups.on_refund_pending(event)
+    assert len(container.notifier.sent) == before

@@ -159,6 +159,33 @@ async def test_only_an_offer_they_could_see_lowers_the_acceptance_rate(client, c
     assert (await container.repos.riders.get(RIDER1)).offers_received == before + opened
 
 
+async def test_opening_the_app_just_after_the_offer_ran_out_brings_the_job(client, container, google):
+    """They picked the phone up a moment too late. Nobody else is there, so the job must not wait five minutes."""
+    await only_online(container, RIDER1)
+    await has_phone(client, "rider1")
+    await last_heard(container, RIDER1, timedelta(minutes=20))
+    order_id = await paid_parcel(client)
+    await offer_runs_out(container, order_id)
+    assert await offered_to(client, "rider1") == []
+    where = (await container.repos.riders.get(RIDER1)).last_location
+    r = await client.post("/v1/rider/location", json=where.model_dump(), headers=auth("rider1"))
+    assert r.status_code == 204, r.text
+    assert await offered_to(client, "rider1") == [order_id]
+
+
+async def test_two_offers_missed_with_the_app_closed_count_for_nothing(client, container, google):
+    await only_online(container, RIDER1)
+    await has_phone(client, "rider1")
+    await last_heard(container, RIDER1, timedelta(minutes=20))
+    before = await container.repos.riders.get(RIDER1)
+    orders = [await paid_parcel(client), await paid_parcel(client)]
+    assert sorted(await offered_to(client, "rider1")) == sorted(orders)
+    for order_id in orders:
+        await offer_runs_out(container, order_id)
+    after = await container.repos.riders.get(RIDER1)
+    assert (after.offers_received, after.acceptance_rate) == (before.offers_received, before.acceptance_rate)
+
+
 async def test_a_rider_not_heard_from_for_long_is_left_alone(client, container, google):
     await only_online(container, RIDER1)
     await has_phone(client, "rider1")

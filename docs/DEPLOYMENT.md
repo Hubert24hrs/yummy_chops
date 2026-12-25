@@ -342,6 +342,10 @@ gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy
 (the same for `gudmeal-agents`; run `alembic upgrade head` first when `services/api/migrations` changed). Roll back
 with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100`.
 
+The apps get their notifications through two Google services that also have to be on in the project (they are, seen on
+25 December): `gcloud services list --enabled --project yummy-chops-dev` shows `fcmregistrations.googleapis.com` and
+`firebaseinstallations.googleapis.com`, and an API restriction on the Android key has to allow both.
+
 The database (`gudmeal-sql`, db-f1-micro, one zone) restarted for Google's maintenance three times in December
 (6, 7 and 15 Dec); each time the jobs that run every minute failed for a minute or two and then carried on. Production needs a standby
 (regional) instance and a maintenance window at a quiet hour.

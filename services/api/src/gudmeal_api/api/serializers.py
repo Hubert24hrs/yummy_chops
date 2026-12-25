@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from ..domain.logistics import WAYBILL_STEPS, stage_label, stage_step
-from ..domain.models import Order, Quote
+from ..domain.models import DeliveryAssignment, Order, Quote
 from ..domain.order_state import OrderStatus, progress_label
 from ..security.rbac import Permission, Principal
 
@@ -65,6 +66,17 @@ def order_view(order: Order, principal: Principal) -> dict[str, Any]:
     if order.rider_id == principal.uid:
         return rider_view(order)
     raise PermissionError("no view")  # callers must check access first
+
+
+def offer_view(offer: DeliveryAssignment, now: datetime) -> dict[str, Any]:
+    """A job as the rider who is asked sees it. `expires_in_seconds` is how long it has left by the server's clock: apps
+    count down from it, so a phone (or server) whose clock is wrong still shows the right time to answer."""
+    return {
+        **offer.model_dump(
+            mode="json", exclude={"score", "attempt", "unseen", "decline_reason", "responded_at"}
+        ),
+        "expires_in_seconds": max(0, int((offer.expires_at - now).total_seconds())),
+    }
 
 
 def rider_view(order: Order) -> dict[str, Any]:

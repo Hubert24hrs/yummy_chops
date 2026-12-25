@@ -138,6 +138,26 @@ void main() {
     }, on: false);
   });
 
+  test('going online does not wait for Google, and a phone without an address says so', () {
+    run((clock) {
+      phone.answer = true;
+      phone.hold = Completer<void>(); // Google does not answer
+      var asked = false;
+      notices.ask().then((_) => asked = true);
+      clock.flushMicrotasks();
+      expect(asked, isTrue);
+      expect(notices.allowed.value, isTrue);
+      expect(notices.unreachable.value, isFalse, reason: 'not known yet');
+      clock.elapse(const Duration(minutes: 1));
+      expect(notices.unreachable.value, isTrue);
+      phone.hold!.complete();
+      notices.refresh();
+      clock.flushMicrotasks();
+      expect(notices.unreachable.value, isFalse);
+      expect(api.told.last, 'rider at phone-1 for ada');
+    }, on: false);
+  });
+
   test('switched off in the phone settings: the server forgets the phone, and Google stops', () {
     run((clock) {
       phone.on = false;
@@ -443,6 +463,42 @@ void main() {
     expect(await start(), isNull);
     tapped = const Notice(kind: NoticeKind.jobOffer, data: {'assignment_id': 'a2'}, tag: offerTag);
     expect((await start())?.assignmentId, 'a2');
+  });
+
+  test('notices that stand side by side open their own pages, and one is taken off whoever showed it', () async {
+    // Android keeps one thing to open per number: with the same number for all, the older notice opened the newer's page.
+    TestWidgetsFlutterBinding.ensureInitialized();
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    const plugin = MethodChannel('dexterous.com/flutter/local_notifications');
+    final onPhone = <(int, String)>{(0, 'order-o1'), (0, offerTag), (0, 'support')}; // Google's
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(plugin, (call) async {
+      final arguments = call.arguments as Map?;
+      switch (call.method) {
+        case 'show':
+          onPhone.add((arguments!['id'] as int, (arguments['platformSpecifics'] as Map)['tag'] as String));
+        case 'cancel':
+          onPhone.remove((arguments!['id'] as int, arguments['tag'] as String));
+        case 'getActiveNotifications':
+          return [for (final (id, tag) in onPhone) {'id': id, 'tag': tag}];
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(plugin, null));
+
+    final here = AndroidNoticePhone(googleMessages: false);
+    final channel = channelsOf(PhoneApp.customer).first;
+    for (final id in ['o1', 'o2']) {
+      await here.show(Notice(kind: NoticeKind.order, title: 'Order accepted', data: {'order_id': id}, tag: 'order-$id'), channel);
+    }
+    await here.show(_offer, channelsOf(PhoneApp.rider).first);
+    int numberOf(String tag) => onPhone.where((n) => n.$2 == tag).single.$1; // one each: Google's older one went
+    expect({numberOf('order-o1'), numberOf('order-o2'), 0}, hasLength(3));
+    expect(numberOf(offerTag), 0, reason: "the ring for a job and Google's replace each other");
+
+    onPhone.add((0, 'order-o1')); // a later one from Google stands beside it
+    await here.clear('order-o1');
+    expect(onPhone.map((n) => n.$2), unorderedEquals(['order-o2', offerTag, 'support']));
   });
 
   test("Google's message becomes the notice the server meant", () {

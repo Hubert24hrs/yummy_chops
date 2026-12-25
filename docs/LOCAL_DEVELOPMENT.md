@@ -147,6 +147,19 @@ closed and opened again (the notice has the button). The payment page follows th
 (`SANDBOX_FOLLOWS_LAN_ADDRESS`, which `--lan` sets), so the stack needs no restart. Only the download page keeps
 the old address: make it again (`node scripts/build-test-apk.mjs --page`) before installing on another phone.
 
+**Over a USB cable, without Wi-Fi.** The phone reaches this computer through the cable, and nothing is open to the
+network. Turn on USB debugging on the phone, connect it, then:
+
+1. Start the preview server `phone-on-cable` (`node scripts/dev.mjs auth api agents --seed`: no `--lan`, so shops do not
+   accept by themselves and you play the shop in the partner dashboard, `npm run dev:partner`).
+2. Let the phone use the computer's ports, again after each time the cable was out: `adb reverse tcp:8000 tcp:8000`,
+   `adb reverse tcp:9099 tcp:9099` and `adb reverse tcp:8100 tcp:8100` (API, sign-in emulator, Yummy).
+3. Build for the phone's own address and install: `LAN_IP=127.0.0.1 node scripts/build-test-apk.mjs customer --arm64`
+   (in PowerShell set `$env:LAN_IP = "127.0.0.1"` first), then `adb install -r` with the file from `mobile/dist`. If the
+   app asks for the server's address, type `127.0.0.1`.
+
+`adb reverse --remove-all` undoes step 2.
+
 **Rider jobs:** locally only `rider@yummychops.test` is online among the demo riders (the API starts the others
 offline), so every job is offered to the rider app. Stay online: an offer lasts 45 seconds and the phone rings, also
 with another app in front (the countdown comes from the server's `expires_in_seconds`, so it is right even when the

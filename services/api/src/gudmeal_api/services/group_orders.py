@@ -635,6 +635,7 @@ class GroupOrderService:
         payer = str(payload["customer_id"])
         amount = int(payload["amount_kobo"])
         payment_id = str(payload["payment_id"])
+        reference = str(payload.get("reference") or payment_id)
         now = utcnow()
 
         async def fn(tx: Transaction) -> tuple[int, bool, GroupOrder | None]:
@@ -643,22 +644,28 @@ class GroupOrderService:
             if doc is None:
                 return amount, False, None
             g = GroupOrder.model_validate(doc)
-            live = order_doc is not None and order_doc.get("status") == S.PENDING_PAYMENT.value
-            if g.order_id != order_id or g.status != "ordered" or not live:
-                return amount, False, g  # cancelled, expired or replaced: give the money back
+            live = (
+                g.order_id == order_id
+                and g.status == "ordered"
+                and order_doc is not None
+                and order_doc.get("status") == S.PENDING_PAYMENT.value
+            )
             shares = [s.model_copy() for s in g.shares]
-            covered = [s.amount_kobo for s in shares if s.payment_reference == payload.get("reference")]
+            covered = [s.amount_kobo for s in shares if s.payment_reference == reference]
             if covered:
-                # Replayed event: nothing new to apply. What the payment did not cover is still handed back (the
-                # refund is made once, whatever happened to the first delivery of the event after it was applied).
-                return amount - sum(covered), all(s.status == "paid" for s in shares), g
+                # Replayed event: nothing new to apply, also when the order is long on its way. What the payment did
+                # not cover is still handed back (the refund is made once, whatever happened to the first delivery of
+                # the event after it was applied).
+                return amount - sum(covered), live and all(s.status == "paid" for s in shares), g
+            if not live:
+                return amount, False, g  # cancelled, expired or replaced: give the money back
             left = amount
 
             def settle(share: GroupShare) -> None:
                 nonlocal left
                 share.status = "paid"
                 share.paid_by = payer
-                share.payment_reference = str(payload.get("reference") or payment_id)
+                share.payment_reference = reference
                 share.paid_at = now
                 left -= share.amount_kobo
 
@@ -738,6 +745,38 @@ class GroupOrderService:
                 f"The {g.restaurant_name} group order was cancelled. {note}",
                 {"group_order_id": g.id},
                 kind=Notice.GROUP_ORDER,
+            )
+
+    async def on_refund_pending(self, payload: dict[str, Any]) -> None:
+        """A group order that was already paid for is called off (the shop could not make it, or staff stopped it).
+        The host hears so as the order's customer; the others would go on waiting for their food. The money itself
+        goes back by the order's own refund."""
+        meta = payload.get("metadata") or {}
+        if meta.get("refund_stage") != "before_completion":
+            return  # they have had their food
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None or not order.group_order_id:
+            return
+        g = await self.repos.group_orders.get(order.group_order_id)
+        if g is None or g.order_id != order.id:
+            return
+        for share in g.shares:
+            if share.uid == g.host_uid:
+                continue
+            money = format_naira(share.amount_kobo)
+            if share.status != "paid" or (share.paid_by or share.uid) != share.uid:
+                note = "Nothing was charged to you."  # the host paid for them
+            elif meta.get("refund_auto_approve"):
+                note = f"Your {money} is being refunded."
+            else:
+                note = f"We are checking the refund of your {money}."
+            await self.notifier.notify_user(
+                share.uid,
+                "Group order called off",
+                f"The {g.restaurant_name} group order is not coming. {note}",
+                {"group_order_id": g.id},
+                kind=Notice.GROUP_ORDER,
+                once=f"called-off:{payload.get('event_id') or order.id}",
             )
 
     async def _refund_payment(

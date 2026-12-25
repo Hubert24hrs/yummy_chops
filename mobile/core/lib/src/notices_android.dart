@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -22,9 +23,12 @@ class AndroidNoticePhone implements NoticePhone {
   /// Off in the phone test builds: their sign-in emulator has no Google project to send anything.
   final bool googleMessages;
 
-  /// Google's library posts every tagged notice under this number, so a notice of the app itself replaces it (and the
-  /// other way round) only with the same one.
-  static const _number = 0;
+  /// Google's library posts every tagged notice under this number.
+  static const _googles = 0;
+
+  /// A tap opens what was shown last under the notice's number (Android keeps one per number), so notices that can stand
+  /// side by side each have their own. Only the ring for a job takes Google's: the two replace each other, both ways.
+  static int _numberOf(String tag) => tag == offerTag ? _googles : max(1, tag.hashCode & 0x7fffffff);
 
   /// res/drawable-*/ic_notice.png, white on transparent (scripts/make-brand-assets.py).
   static const _icon = 'ic_notice';
@@ -103,33 +107,42 @@ class AndroidNoticePhone implements NoticePhone {
   final _lastTap = LastTap(File('${Directory.systemTemp.path}/last_notice_tap'));
 
   @override
-  Future<void> show(Notice notice, NoticeChannel channel, {Duration? goesAfter}) => _local.show(
-        id: _number,
-        title: notice.title,
-        body: notice.body,
-        payload: notice.toText(),
-        notificationDetails: AndroidNotificationDetails(
-          channel.id,
-          channel.name,
-          channelDescription: channel.description,
-          tag: notice.shownAs,
-          color: _colour,
-          // Long texts can be opened out, as with Google's own.
-          styleInformation: BigTextStyleInformation(notice.body),
-          timeoutAfter: goesAfter?.inMilliseconds,
-          // Android 7 has no channels: there the notice itself says how it sounds.
-          importance: channel.popsUp ? Importance.high : Importance.defaultImportance,
-          priority: channel.popsUp ? Priority.high : Priority.defaultPriority,
-          sound: channel.ring == null ? null : RawResourceAndroidNotificationSound(channel.ring),
-          vibrationPattern: channel.ring == null ? null : _longBuzz,
-        ),
-      );
+  Future<void> show(Notice notice, NoticeChannel channel, {Duration? goesAfter}) async {
+    final tag = notice.shownAs, number = _numberOf(tag);
+    if (number != _googles) await _local.cancel(id: _googles, tag: tag); // Google's older one about the same
+    await _local.show(
+      id: number,
+      title: notice.title,
+      body: notice.body,
+      payload: notice.toText(),
+      notificationDetails: AndroidNotificationDetails(
+        channel.id,
+        channel.name,
+        channelDescription: channel.description,
+        tag: tag,
+        color: _colour,
+        // Long texts can be opened out, as with Google's own.
+        styleInformation: BigTextStyleInformation(notice.body),
+        timeoutAfter: goesAfter?.inMilliseconds,
+        // Android 7 has no channels: there the notice itself says how it sounds.
+        importance: channel.popsUp ? Importance.high : Importance.defaultImportance,
+        priority: channel.popsUp ? Priority.high : Priority.defaultPriority,
+        sound: channel.ring == null ? null : RawResourceAndroidNotificationSound(channel.ring),
+        vibrationPattern: channel.ring == null ? null : _longBuzz,
+      ),
+    );
+  }
 
   @override
   Future<bool> isShowing(String tag) async => (await _local.getActiveNotifications()).any((n) => n.tag == tag);
 
+  /// By what the phone really shows: another build of the app may have given the same tag another number.
   @override
-  Future<void> clear(String tag) => _local.cancel(id: _number, tag: tag);
+  Future<void> clear(String tag) async {
+    for (final shown in await _local.getActiveNotifications()) {
+      if (shown.tag == tag) await _local.cancel(id: shown.id ?? _googles, tag: tag);
+    }
+  }
 
   @override
   Future<void> clearAll() => _local.cancelAll();

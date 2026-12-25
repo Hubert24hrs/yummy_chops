@@ -16,7 +16,7 @@ from ...security.rbac import require_rider
 from ...services.business import BankInput
 from ...services.rider_kyc import KycDetailsInput, KycUploadInput
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
-from ..serializers import rider_view
+from ..serializers import offer_view, rider_view
 
 router = APIRouter(prefix="/v1/rider", tags=["rider"])
 ACTIVE = [OrderStatus.RIDER_ASSIGNED, OrderStatus.PICKED_UP, OrderStatus.IN_TRANSIT]
@@ -77,17 +77,10 @@ async def location(data: LocationInput, c: Ctr, principal: CurrentPrincipal) -> 
 
 @router.get("/offers")
 async def offers(c: Ctr, principal: CurrentPrincipal) -> Any:
-    """Offers waiting for this rider. `expires_in_seconds` is how long each has left by the server's clock: apps
-    count down from it, so a phone (or server) whose clock is wrong still shows the right time to answer."""
+    """Offers waiting for this rider."""
     pending = await c.dispatch.pending_offers(principal)
     now = datetime.now(UTC)
-    return [
-        {
-            **offer.model_dump(mode="json"),
-            "expires_in_seconds": max(0, int((offer.expires_at - now).total_seconds())),
-        }
-        for offer in pending
-    ]
+    return [offer_view(offer, now) for offer in pending]
 
 
 @router.post("/offers/{assignment_id}/accept")

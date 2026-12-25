@@ -307,6 +307,7 @@ class BusinessService:
                 "settlement_bank_name": bank_name,
                 "settlement_account_name": account_name,
                 "settlement_account_last4": data.account_number[-4:],
+                "settlement_changed_at": datetime.now(UTC),
             },
         )
         last4 = data.account_number[-4:]
@@ -324,7 +325,7 @@ class BusinessService:
                 f"{business.name} is now paid into {bank_name}, account ending {last4} ({account_name}). "
                 "If you did not do this, contact support straight away.",
                 {"business_id": business.id},
-                kind=Notice.SHOP,
+                kind=Notice.BUSINESS,
             )
         return await self.view(await self._owned(principal, business_id))
 

@@ -28,6 +28,7 @@ it sounds, how long it is worth delivering and which older one it replaces.
 | `job` | rider | Your deliveries | 2 hours | the delivery, or the text when it is over |
 | `rider_bank`, `rider_payout` | rider | Your account | 1 day | Earnings |
 | `rider_kyc` | rider | Your account | 1 day | the checks |
+| `business` | both | Your account | 1 day | the text (a shop's bank account was changed) |
 | `shop` | none: the partner website shows new orders, and rings, by itself | – | – | – |
 
 **2. A phone belongs to whoever is signed in on it.** The app tells the server its installation ID at every start and
@@ -56,7 +57,8 @@ looking further each round. Only when none of them can take the job, however far
 online but whose app has not been heard from (closed, or stopped by the phone to save battery), if their phone can be told
 and they were near the pickup within the last hour. Once: after an offer they did not answer, not again until the app is
 back. An offer that ran out with the app still closed does not lower their acceptance rate: the phone may never have shown
-it.
+it. An offer names the shop, or for a package only the part of town: it is read on a locked screen by riders who may not
+take the job.
 
 **6. We ask when it is clear what for.** Android 13 and later show nothing until the app has asked. The rider app asks when
 the rider goes online, and shows a card while new-job notifications are off. The customer app asks on the page of an order
@@ -79,5 +81,10 @@ that is under way ("Turn on" or "Not now", once) and has a Notifications line in
 - With the test server on this computer there are no messages from Google: the sign-in emulator has no Google project.
   The rider app's own ring works there. Google's are tried with the online test server.
 - Text can show on the lock screen, as the phone's owner has set it. Delivery codes are never in a notification.
+- **A phone without a connection cannot be signed out completely.** The server hears of a sign-out, or of a lost phone,
+  only from the app: until it is opened with a connection again, that phone may still get its last person's messages.
+  They name an order and an amount, never a code, an address or a card.
+- The same event can come twice from Google's queues. Money news and calls to several people carry a key, so they are
+  told once; order news replaces the older one about the same order.
 - iPhones come with the iPhone apps (Apple account). Browser versions of the apps have no notifications. The messages the
   server used to send to a topic for each shop are gone: no app listened to them.

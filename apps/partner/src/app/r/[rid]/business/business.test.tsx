@@ -45,7 +45,7 @@ const api = {
     banks: vi.fn(async () => [{ code: "044", name: "Access Bank" }, { code: "058", name: "Guaranty Trust Bank" }]),
     connectBank: vi.fn(async (_bid: string, code: string, account: string): Promise<Business> => ({
       ...BUSINESS, bank_connected: true, settlement_bank_code: code, settlement_bank_name: "Guaranty Trust Bank",
-      settlement_account_name: "OFADA HUB LTD", settlement_account_last4: account.slice(-4),
+      settlement_account_name: "OFADA HUB LTD", settlement_account_last4: account.slice(-4), settlement_changed_at: "2026-12-25T08:30:00Z",
     })),
   },
   places: {
@@ -113,6 +113,7 @@ describe("the business page (ADR-0028)", () => {
     await waitFor(() => expect(api.partner.connectBank).toHaveBeenCalledWith("YCB-7KQ2MX", "058", "0123456789"));
     expect(await screen.findByText("Connected for split payments")).toBeTruthy();
     expect(screen.getByText("Guaranty Trust Bank · account ending 6789")).toBeTruthy();
+    expect(screen.getByText(/^Connected on .*25/)).toBeTruthy(); // an owner sees when it was last changed
     expect(screen.queryByText(/0123456789/)).toBeNull();
   });
 

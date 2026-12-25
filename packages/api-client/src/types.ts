@@ -673,7 +673,8 @@ export interface BusinessBranch {
 export interface Business {
   id: string; name: string; owner_uid: string; vertical: MerchantVertical; phone: string | null; email: string | null;
   main_restaurant_id: string; settlement_bank_code: string | null; settlement_bank_name: string | null;
-  settlement_account_name: string | null; settlement_account_last4: string | null; created_at: string;
+  settlement_account_name: string | null; settlement_account_last4: string | null;
+  settlement_changed_at?: string | null; created_at: string;
   bank_connected: boolean; branches: BusinessBranch[];
 }
 export interface MyBusinesses {

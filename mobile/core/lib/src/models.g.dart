@@ -1432,6 +1432,7 @@ _DeliveryOffer _$DeliveryOfferFromJson(Map<String, dynamic> json) =>
       id: json['id'] as String,
       orderId: json['order_id'] as String,
       restaurantName: json['restaurant_name'] as String,
+      job: json['job'] as String? ?? '',
       distanceToRestaurantKm: (json['distance_to_restaurant_km'] as num)
           .toDouble(),
       payoutKobo: (json['payout_kobo'] as num).toInt(),
@@ -1459,6 +1460,7 @@ Map<String, dynamic> _$DeliveryOfferToJson(_DeliveryOffer instance) =>
       'id': instance.id,
       'order_id': instance.orderId,
       'restaurant_name': instance.restaurantName,
+      'job': instance.job,
       'distance_to_restaurant_km': instance.distanceToRestaurantKm,
       'payout_kobo': instance.payoutKobo,
       'expires_at': instance.expiresAt.toIso8601String(),

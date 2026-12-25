@@ -816,6 +816,9 @@ abstract class DeliveryOffer with _$DeliveryOffer {
     required String id,
     required String orderId,
     required String restaurantName,
+
+    /// Where the job starts, as the server words it in its notice ("Pickup at Suya Lane"); empty on older servers.
+    @Default('') String job,
     required double distanceToRestaurantKm,
     required int payoutKobo,
     required DateTime expiresAt,

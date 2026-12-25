@@ -290,6 +290,10 @@ void main() {
     await tester.tap(line);
     await tester.pumpAndSettle();
     expect(phone.asked.last, 'settings');
+    // Google's service on the phone stops answering: "On" would be a promise nothing keeps.
+    notices.unreachable.value = true;
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: line, matching: find.text('Not working')), findsOneWidget);
     await close(tester);
   });
 }

@@ -27,6 +27,7 @@ class Notice(StrEnum):
     REWARDS = "rewards"
     SUPPORT = "support"  # an answer to a support request
     APPLICATION = "application"  # to ride or to sell on Yummy Chops
+    BUSINESS = "business"  # to the owner of a business, about its bank account
     JOB_OFFER = "job_offer"  # a delivery offered to a rider, for some seconds
     JOB = "job"  # news about a delivery the rider has
     RIDER_BANK = "rider_bank"
@@ -74,6 +75,7 @@ RULES: dict[Notice, NoticeRule] = {
     Notice.REWARDS: NoticeRule(_CUSTOMER, ACCOUNT_CHANNEL, _DAY),
     Notice.SUPPORT: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY, urgent=True, tag="ticket-{ticket_id}"),
     Notice.APPLICATION: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY),
+    Notice.BUSINESS: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY, urgent=True),
     # An offer lasts seconds (its own `expires_at`); the lifetime here is only the most it could ever be.
     Notice.JOB_OFFER: NoticeRule(
         _RIDER, JOBS_CHANNEL, timedelta(minutes=5), urgent=True, tag="offer", sound=JOB_SOUND

@@ -96,7 +96,9 @@ Future<void> connectAuthEmulator(fb.FirebaseAuth auth, String host, {int port = 
     await auth.setPersistence(fb.Persistence.NONE);
     if (auth.currentUser != null) await auth.signOut();
   }
-  await auth.useAuthEmulator(host, port);
+  // Exactly this address: the plugin would turn 127.0.0.1 into the Android emulator's 10.0.2.2, but on a phone with a
+  // USB cable (`adb reverse`) it is this computer. `AppConfig` knows the emulator's address itself.
+  await auth.useAuthEmulator(host, port, automaticHostMapping: false);
 }
 
 class FirebaseAuthRepository implements AuthRepository {

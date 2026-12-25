@@ -13,6 +13,7 @@ import re
 import uuid
 from collections import deque
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -20,6 +21,7 @@ from typing import Any, NamedTuple, Protocol
 
 from ..domain.models import AssignmentStatus, Notification, PushDevice
 from ..domain.notices import RULES, Notice, PhoneApp, tag_for
+from ..errors import Conflict
 from ..logging_setup import log_event
 from ..repositories import Repositories
 from .infra import TaskQueue
@@ -82,13 +84,20 @@ class FcmSender:
     """Firebase Cloud Messaging, addressed by installation ID (Google is retiring registration tokens)."""
 
     INSTALLATION_ID = re.compile(r"[\w-]{22}", re.ASCII)
+    #: Seconds. Google's library waits for as long as Google asks it to (minutes, when it is busy), but the task behind
+    #: a notice has to end within one; what did not get through is tried again later anyway.
+    TIME_LIMIT = 20
+
+    def __init__(self) -> None:
+        # Threads of its own: the shared ones check everybody's sign-in, which must not wait when Google's messages do.
+        self._threads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="fcm")
 
     async def send(self, message: PushMessage, installation_ids: Sequence[str]) -> list[PushResult]:
         from firebase_admin import messaging
 
-        batch = await asyncio.to_thread(
-            messaging.send_each, [self.envelope(message, address) for address in installation_ids]
-        )
+        messages = [self.envelope(message, address) for address in installation_ids]
+        sending = asyncio.get_running_loop().run_in_executor(self._threads, messaging.send_each, messages)
+        batch = await asyncio.wait_for(sending, self.TIME_LIMIT)
         return [
             PushResult(PushOutcome.SENT) if r.success else self.reason_for(r.exception)
             for r in batch.responses
@@ -161,11 +170,14 @@ class Notifier:
         *,
         kind: Notice,
         until: datetime | None = None,
+        once: str | None = None,
     ) -> None:
-        """`until`: when the news is out of date (a delivery offer); otherwise as long as its kind is worth sending."""
+        """`until`: when the news is out of date (a delivery offer); otherwise as long as its kind is worth sending.
+        `once`: what the notice is about, for a sender that may run twice (events arrive at least once): a person is
+        told of it a single time."""
         now = utcnow()
         note = Notification(
-            id=uuid.uuid4().hex,
+            id=hashlib.sha256(f"{uid}:{once}".encode()).hexdigest()[:32] if once else uuid.uuid4().hex,
             recipient_uid=uid,
             kind=kind,
             title=title,
@@ -175,11 +187,13 @@ class Notifier:
             created_at=now,
             push_until=until or now + RULES[kind].lifetime,
         )
-        self.sent.append(note)
         try:
             await self.repos.notifications.create(note)
+            self.sent.append(note)
             if self.sender is not None and self.tasks is not None and RULES[kind].apps:
                 await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note.id})
+        except Conflict:
+            return  # told already
         except Exception:
             logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
         log_event(logger, "notification", uid=uid, title=title)
@@ -286,7 +300,8 @@ class Notifier:
             channel=rule.channel,
             urgent=rule.urgent,
             lifetime=note.push_until - now,
-            tag=note.tag,
+            tag=note.tag
+            or note.id,  # the queue may run a task twice: the second copy takes the first one's place
             sound=rule.sound,
         )
         try:

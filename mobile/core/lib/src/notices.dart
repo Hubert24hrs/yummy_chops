@@ -28,6 +28,7 @@ enum NoticeKind {
   rewards('rewards'),
   support('support'),
   application('application'),
+  business('business'),
   jobOffer('job_offer'),
   job('job'),
   riderBank('rider_bank'),
@@ -224,6 +225,9 @@ class PhoneNotices {
   /// none.
   final allowed = ValueNotifier<bool?>(null);
 
+  /// Notices are on, but Google gave this phone no address: nothing it sends can arrive.
+  final unreachable = ValueNotifier<bool>(false);
+
   /// The notice that was tapped, until its page was opened ([take]).
   final tapped = ValueNotifier<Notice?>(null);
 
@@ -352,9 +356,11 @@ class PhoneNotices {
         try {
           await phone.register().timeout(_patience); // answers through `addresses`
         } catch (e) {
+          unreachable.value = true;
           unawaited(_report('$e'));
           rethrow;
         }
+        unreachable.value = false;
         _registered = true;
       } else if (_told != (uid: uid, address: address) || _longAgo(_toldAt!)) {
         await api.registerPhone(address, app.name);
@@ -440,12 +446,12 @@ class PhoneNotices {
   Future<void> clear(String tag) => _quietly(() async => _phone?.clear(tag));
 
   /// Lets the phone ask whether this app may show notices, at a moment where it is clear why. A no keeps nobody from
-  /// anything.
+  /// anything, nor does a slow connection: telling Google and the server goes on by itself.
   Future<void> ask() => _quietly(() async {
         final phone = _phone;
         if (phone == null || !_ready || await phone.allowed()) return;
         await phone.ask().timeout(const Duration(minutes: 1), onTimeout: () => true); // left unanswered
-        await refresh();
+        unawaited(refresh());
       });
 
   /// "Turn on notifications": the phone's question, or its settings when it will not ask (again).
@@ -453,7 +459,7 @@ class PhoneNotices {
         final phone = _phone;
         if (phone == null || !_ready) return;
         if (await phone.allowed() || !await phone.ask()) await phone.openSettings();
-        await refresh();
+        unawaited(refresh());
       });
 
   /// The phone's settings page for this app, where each channel has its own switch.

@@ -1,6 +1,6 @@
 "use client";
 
-import type { Business, BusinessBranch, MyBusinesses, PlaceLookup } from "@gudmeal/api-client";
+import { formatDateTime, type Business, type BusinessBranch, type MyBusinesses, type PlaceLookup } from "@gudmeal/api-client";
 import { AddressSearch, Badge, Button, Card, Dialog, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Building2, Check, Copy, Landmark, MapPin, Phone, Plus } from "lucide-react";
@@ -297,6 +297,7 @@ function BankCard({ business }: { business: Business }) {
           <Badge tone="success">Connected for split payments</Badge>
           <p className="font-semibold">{business.settlement_account_name}</p>
           <p className="text-muted">{business.settlement_bank_name} · account ending {business.settlement_account_last4}</p>
+          {business.settlement_changed_at && <p className="text-muted">Connected on {formatDateTime(business.settlement_changed_at)}</p>}
           <Button size="sm" variant="outline" onClick={() => setChanging(true)}>Change account</Button>
         </div>
       )}

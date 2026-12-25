@@ -484,6 +484,7 @@ def register_handlers(c: Container) -> None:
             "Wallet topped up",
             f"{format_naira(int(payload['amount_kobo']))} was added to your Yummy Chops wallet",
             kind=Notice.WALLET,
+            once=f"top-up:{payload['payment_id']}",
         )
 
     async def refund_in_wallet(payload: dict[str, Any]) -> None:
@@ -494,6 +495,7 @@ def register_handlers(c: Container) -> None:
                 f"{format_naira(int(payload['amount_kobo']))} is back in your Yummy Chops wallet",
                 {"order_id": str(payload["order_id"])},
                 kind=Notice.WALLET,
+                once=f"refund:{payload['refund_id']}",
             )
 
     async def dispatch_start(payload: dict[str, Any]) -> None:
@@ -519,6 +521,7 @@ def register_handlers(c: Container) -> None:
     # Group orders: share payments, and refunds of paid shares when the order is called off unpaid.
     h.on("group_share.paid", c.groups.on_share_paid)
     h.on("order.cancelled", c.groups.on_order_called_off)
+    h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.cancelled", c.payments.on_order_cancelled)
     h.on("order.cancelled", c.dispatch.on_order_called_off)
     h.on("order.refund_pending", c.dispatch.on_order_called_off)

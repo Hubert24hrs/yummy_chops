@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ..domain.dispatch import DispatchConfig, RankedRider, rank_riders
+from ..domain.dispatch import DispatchConfig, RankedRider, acceptance_rate, rank_riders
 from ..domain.geo import GeoPoint, geohash_decode, geohash_encode, haversine_km
 from ..domain.models import (
     AssignmentStatus,
@@ -18,6 +18,7 @@ from ..domain.models import (
     Order,
     RiderProfile,
     RiderStatus,
+    Vertical,
 )
 from ..domain.money import format_naira
 from ..domain.notices import Notice, PhoneApp
@@ -70,6 +71,15 @@ def coarse_cell(point: GeoPoint) -> GeoPoint:
     """The centre of the coarse cell a point is in: all that is kept of an online rider who is not on a delivery."""
     lat, lng, _, _ = geohash_decode(geohash_encode(point.lat, point.lng, COARSE_GEOHASH))
     return GeoPoint(lat=round(lat, 5), lng=round(lng, 5))
+
+
+def _start_of(order: Order) -> tuple[str, GeoPoint]:
+    """Where an offer's job starts, as every rider who is asked may know it. The sender of a package is a private person:
+    their name and street are for the rider who takes the job."""
+    if order.parcel is not None and not order.is_leg:
+        sender = order.parcel.pickup
+        return f"Package pickup in {sender.area or sender.city}", coarse_cell(sender.location)
+    return order.restaurant_name, order.restaurant_location
 
 
 class DispatchService:
@@ -283,12 +293,20 @@ class DispatchService:
                 if a.id not in known and a.status in (AssignmentStatus.DECLINED, AssignmentStatus.EXPIRED)
             ]
         # Riders who declined or handed the job back are not asked again; a rider whose offer just ran out is
-        # skipped for a while (they may be away from the phone), then asked again.
-        excluded = (exclude or set()) | {
-            a.rider_id
+        # skipped for a while (they may be away from the phone), then asked again. One whose app was closed at the
+        # time waits for nothing: `_asleep` keeps them from being asked twice, and once the app is back it is theirs.
+        resting = [
+            a
             for a in previous
-            if a.status != AssignmentStatus.EXPIRED or now - a.expires_at < self.reoffer_after
-        }
+            if a.status == AssignmentStatus.EXPIRED
+            and not a.unseen
+            and now - a.expires_at < self.reoffer_after
+        ]
+        excluded = (
+            (exclude or set())
+            | {a.rider_id for a in previous if a.status != AssignmentStatus.EXPIRED}
+            | {a.rider_id for a in resting}
+        )
         excluded.add(order.customer_id)  # they hold the delivery code: nobody delivers to themselves
         riders = await self.repos.riders.find(
             where=[("is_online", "==", True), ("status", "==", RiderStatus.ACTIVE.value)], limit=500
@@ -337,11 +355,7 @@ class DispatchService:
                 log_event(logger, "dispatch exhausted", logging.WARNING, order_id=order_id)
             delay = RETRY_SECONDS if attempts < MAX_ATTEMPTS else SLOW_RETRY_SECONDS
             # A rider who missed the offer can be asked again soon: come back as soon as that wait is over.
-            waits = [
-                (self.reoffer_after - (now - a.expires_at)).total_seconds()
-                for a in previous
-                if a.status == AssignmentStatus.EXPIRED and now - a.expires_at < self.reoffer_after
-            ]
+            waits = [(self.reoffer_after - (now - a.expires_at)).total_seconds() for a in resting]
             if waits:
                 delay = max(1, min(delay, math.ceil(min(waits))))
             await self.tasks.enqueue(TASK_DISPATCH_RETRY, {"order_id": order_id}, delay_seconds=delay)
@@ -351,6 +365,11 @@ class DispatchService:
         planned = quickest_order(
             rider.last_location, jobs, dropoff, lambda o: o.restaurant_location, self._leg_cost
         )
+        place, near = _start_of(order)
+        if len(jobs) > 1:
+            job = f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer"
+        else:  # a package's place says what is to be done by itself, and so does a waybill's
+            job = place if order.vertical == Vertical.PARCEL else f"Pickup at {place}"
         assignment = DeliveryAssignment(
             id=uuid.uuid4().hex,
             order_id=order_id,
@@ -359,9 +378,10 @@ class DispatchService:
             attempt=attempt,
             score=best.score,
             distance_to_restaurant_km=best.distance_to_restaurant_km,
-            restaurant_name=order.restaurant_name,
-            pickup=order.restaurant_location,
-            dropoff=order.delivery_address.location if order.delivery_address else None,
+            restaurant_name=place,
+            job=job,
+            cash_to_collect_kobo=cash_due,
+            pickup=near,
             dropoff_area=order.delivery_address.area if order.delivery_address else None,
             payout_kobo=sum(o.settlement.rider_pay_kobo for o in jobs),
             offered_at=now,
@@ -380,20 +400,20 @@ class DispatchService:
             else [],
         )
         await self.repos.assignments.create(assignment)
-        await self.repos.riders.update(rider.uid, {"offers_received": rider.offers_received + 1})
+        await self._count_offers(rider.uid, 1)
         await self.tasks.enqueue(
             TASK_OFFER_TIMEOUT, {"assignment_id": assignment.id}, delay_seconds=self.offer_timeout
         )
-        away = "from where you last were" if asleep else "away"
-        job = (
-            f"Pickup at {order.restaurant_name} · {best.distance_to_restaurant_km} km {away}"
-            if len(jobs) == 1
-            else f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer"
-        )
+        words = [job]
+        if len(jobs) == 1:
+            away = "from where you last were" if asleep else "away"
+            words.append(f"{best.distance_to_restaurant_km} km {away}")
+        if cash_due:
+            words.append(f"{format_naira(cash_due)} cash to collect")
         await self.notifier.notify_user(
             best.rider_id,
             "New delivery offer",
-            f"{job} · {self.offer_timeout} seconds to answer",
+            " · ".join([*words, f"{self.offer_timeout} seconds to answer"]),
             {"assignment_id": assignment.id, "order_id": order_id},
             kind=Notice.JOB_OFFER,
             until=assignment.expires_at,
@@ -428,13 +448,37 @@ class DispatchService:
             return candidate
         return None
 
-    def _asleep(self, rider: RiderProfile, now: datetime) -> bool:
-        """Online, but the app has not been heard from for a few minutes. Asked once: after an offer they did not
-        answer, not again until the app is back."""
+    def _silent(self, rider: RiderProfile, at: datetime) -> bool:
+        """At that time the app had not been heard from for a few minutes. (Without a position they went offline, which
+        only the app can do.)"""
         seen = rider.last_location_at
-        if seen is None or (now - seen).total_seconds() <= self.cfg.max_location_age_seconds:
+        return seen is not None and (at - seen).total_seconds() > self.cfg.max_location_age_seconds
+
+    def _asleep(self, rider: RiderProfile, now: datetime) -> bool:
+        """Online, but silent. Asked once: after an offer they did not answer, not again until the app is back."""
+        seen = rider.last_location_at
+        if seen is None or not self._silent(rider, now):
             return False
         return rider.missed_offer_at is None or rider.missed_offer_at < seen
+
+    async def _count_offers(
+        self, rider_id: str, change: int = 0, *, answered: bool = False, **more: Any
+    ) -> None:
+        """In a transaction: two orders may be looked at in the same moment, and both offers count. Once an offer is
+        `answered` (or ran out) the acceptance rate is worked out again."""
+        path = self.repos.riders.path(rider_id)
+
+        async def fn(tx: Transaction) -> None:
+            doc = await tx.get(path)
+            if doc is None:
+                return
+            received = max(0, int(doc.get("offers_received") or 0) + change)
+            changes: dict[str, Any] = {"offers_received": received, **more}
+            if answered:
+                changes["acceptance_rate"] = acceptance_rate(int(doc.get("offers_accepted") or 0), received)
+            tx.update(path, changes)
+
+        await self.repos.store.run_transaction(fn)
 
     async def _cash_jobs(self, rider: RiderProfile, *, offers: bool) -> dict[str, Order]:
         """The orders this rider is going to collect cash for: the deliveries they have (with the rest of a trip they
@@ -539,7 +583,7 @@ class DispatchService:
                 {
                     "active_order_ids": [*rider.active_order_ids, order.id],
                     "offers_accepted": accepted,
-                    "acceptance_rate": round(accepted / max(1, rider.offers_received), 3),
+                    "acceptance_rate": acceptance_rate(accepted, rider.offers_received),
                 },
             )
             captured.update(
@@ -572,13 +616,8 @@ class DispatchService:
             raise NotFound("Offer not found")
         if not await self._close_offer(assignment_id, AssignmentStatus.DECLINED, reason):
             return
-        rider = await self.repos.riders.get(principal.uid)
-        if rider:
-            await self.repos.riders.update(
-                rider.uid,
-                {"acceptance_rate": round(rider.offers_accepted / max(1, rider.offers_received), 3)},
-            )
         await self._restart(assignment)
+        await self._count_offers(principal.uid, answered=True)
 
     async def _close_offer(
         self, assignment_id: str, status: AssignmentStatus, reason: str | None = None
@@ -602,13 +641,17 @@ class DispatchService:
         if assignment is None or assignment.status != AssignmentStatus.OFFERED:
             return
         if await self._close_offer(assignment.id, AssignmentStatus.EXPIRED):
-            rider = await self.repos.riders.get(assignment.rider_id)
-            if rider is not None:
-                missed: dict[str, Any] = {"missed_offer_at": utcnow()}
-                if self._asleep(rider, assignment.offered_at):
-                    # Told by a notice, which their phone may never have shown: not held against them.
-                    missed["offers_received"] = max(0, rider.offers_received - 1)
-                await self.repos.riders.update(rider.uid, missed)
+            try:
+                rider = await self.repos.riders.get(assignment.rider_id)
+                # Told by a notice, which their phone may never have shown: not held against them.
+                unseen = rider is not None and self._silent(rider, assignment.offered_at)
+                await self._count_offers(
+                    assignment.rider_id, -1 if unseen else 0, answered=True, missed_offer_at=utcnow()
+                )
+                if unseen:
+                    await self.repos.assignments.update(assignment.id, {"unseen": True})
+            except Exception:  # only notes about the rider: the order must still find another one
+                logger.exception("missed offer not noted", extra={"extra_fields": {"offer": assignment.id}})
             await self._restart(assignment)
 
     async def _restart(self, assignment: DeliveryAssignment) -> None:
@@ -787,7 +830,6 @@ class DispatchService:
             else 0.0,
             restaurant_name=order.restaurant_name,
             pickup=order.restaurant_location,
-            dropoff=order.delivery_address.location if order.delivery_address else None,
             dropoff_area=order.delivery_address.area if order.delivery_address else None,
             payout_kobo=order.settlement.rider_pay_kobo,
             offered_at=now,

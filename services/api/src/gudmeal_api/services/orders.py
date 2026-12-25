@@ -106,6 +106,35 @@ CUSTOMER_NOTIFY: dict[OrderStatus, tuple[str, str]] = {
 }
 
 
+def news_for_customer(order: Order, event: OrderEvent) -> tuple[str, str] | None:
+    """Title and text of what the customer hears about this step, if anything."""
+    booking = {Vertical.PARCEL: "package booking", Vertical.WAYBILL: "waybill booking"}.get(order.vertical)
+    if order.status == S.CANCELLED and order.cancellation_reason == "payment_timeout":
+        # They may have paid for another order from the same shop meanwhile: say which one it is.
+        if booking:
+            return (
+                "Not paid in time",
+                f"Your {booking} {order.short_code} was not paid in time and is cancelled",
+            )
+        return (
+            "Not paid in time",
+            f"Order {order.short_code} was not paid in time, so it was not sent to {order.restaurant_name}",
+        )
+    if order.status == S.REFUND_PENDING and event.metadata.get("refund_auto_approve") is False:
+        # Staff asked for it, and finance may still say no: no promise yet.
+        return (
+            "Refund requested",
+            f"We are checking a refund for your {booking or f'order from {order.restaurant_name}'}",
+        )
+    template = NOTIFY_BY_VERTICAL.get(order.vertical, {}).get(order.status) or CUSTOMER_NOTIFY.get(
+        order.status
+    )
+    if template is None:
+        return None
+    title, body = template
+    return title, body.format(restaurant=order.restaurant_name, rider=order.rider_name or "Your rider")
+
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -231,15 +260,10 @@ class OrderService:
         await self.emitter.emit(f"order.{order.status.value}", _event_payload(order, previous, event))
         if order.is_leg:
             return  # internal rider job of a waybill: the waybill sends the customer its own updates
-        template = NOTIFY_BY_VERTICAL.get(order.vertical, {}).get(order.status) or CUSTOMER_NOTIFY.get(
-            order.status
-        )
-        if template:
-            title, body = template
+        if news := news_for_customer(order, event):
             await self.notifier.notify_user(
                 order.customer_id,
-                title,
-                body.format(restaurant=order.restaurant_name, rider=order.rider_name or "Your rider"),
+                *news,
                 {"order_id": order.id, "status": order.status.value},
                 kind=Notice.ORDER,
             )

@@ -136,6 +136,9 @@ class Business(Model):
     settlement_bank_name: str | None = None
     settlement_account_name: str | None = None
     settlement_account_last4: str | None = None  # never the full account number
+    settlement_changed_at: datetime | None = (
+        None  # shown next to it: a change the owner did not make stands out
+    )
     created_at: datetime
 
 
@@ -733,13 +736,19 @@ class DeliveryAssignment(Model):
     distance_to_restaurant_km: float
     restaurant_name: str
     pickup: GeoPoint
-    dropoff: GeoPoint | None
-    dropoff_area: str | None = None
+    dropoff_area: str | None = None  # not the door: riders who are only asked have no use for it
     payout_kobo: int
     offered_at: datetime
     expires_at: datetime
     responded_at: datetime | None = None
     decline_reason: str | None = None
+    job: str = (
+        ""  # what it is, in the words of the notice: "Pickup at Jollof Junction", "Package pickup in Ikate"
+    )
+    cash_to_collect_kobo: int = 0  # at the customer's door, for the whole trip
+    unseen: bool = (
+        False  # ran out while the rider's app was closed: they may be asked again as soon as it is back
+    )
     # A mixed cart's trip (ADR-0031): every order the offer covers and the places to collect them from, in order.
     trip_order_ids: list[str] = Field(default_factory=list)
     pickups: list[dict[str, Any]] = Field(default_factory=list)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from firebase_admin import _messaging_encoder, exceptions, messaging
 
+from gudmeal_api.domain.dispatch import acceptance_rate
 from gudmeal_api.domain.notices import JOB_SOUND, JOBS_CHANNEL, RULES, Notice, PhoneApp, tag_for
 from gudmeal_api.services.notices import FcmSender, PushMessage, PushOutcome, phone_key
 
@@ -112,6 +115,23 @@ async def test_every_phone_keeps_its_own_answer(monkeypatch):
     assert [a.outcome for a in answers] == [PushOutcome.SENT, PushOutcome.GONE, PushOutcome.SENT]
 
 
+async def test_google_may_not_keep_us_waiting(monkeypatch):
+    """The task behind a notice has to end within a minute, and the shared threads check everybody's sign-in."""
+    threads = []
+
+    def hangs(messages):
+        threads.append(threading.current_thread().name)
+        time.sleep(0.3)
+
+    monkeypatch.setattr(messaging, "send_each", hangs)
+    monkeypatch.setattr(FcmSender, "TIME_LIMIT", 0.05)
+    with pytest.raises(
+        TimeoutError
+    ):  # the notifier tries again later, as for a phone Google was too busy for
+        await FcmSender().send(QUIET_NEWS, [INSTALLATION_ID])
+    assert threads[0].startswith("fcm")
+
+
 @pytest.mark.parametrize(
     ("error", "outcome"),
     [
@@ -127,6 +147,13 @@ async def test_every_phone_keeps_its_own_answer(monkeypatch):
 )
 def test_what_an_answer_from_google_means(error, outcome):
     assert FcmSender.reason_for(error).outcome == outcome
+
+
+@pytest.mark.parametrize(
+    ("accepted", "received", "rate"), [(0, 0, 0.0), (1, 4, 0.25), (3, 3, 1.0), (5, 4, 1.0), (2, 0, 1.0)]
+)
+def test_an_acceptance_rate_is_never_above_one(accepted, received, rate):
+    assert acceptance_rate(accepted, received) == rate
 
 
 # --- the server and the apps: the same names on both sides, or notices arrive silent or open nothing

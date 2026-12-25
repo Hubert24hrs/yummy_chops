@@ -97,6 +97,42 @@ async def test_each_step_is_told_as_it_happens(flow, client, container, google):
     assert google.titles("ada-phone-1")[-1] == "Order accepted"
 
 
+async def test_an_event_that_comes_twice_is_told_once(client, container, google):
+    await register(client, "customer", "ada-phone-1")
+    for payment in ("one", "one", "two"):
+        await container.notifier.notify_user(
+            CUSTOMER, "Plus is on", f"Payment {payment}", kind=Notice.PLUS, once=f"plus:{payment}"
+        )
+    await send(container)
+    assert [m.body for _, m in google.sent] == ["Payment one", "Payment two"]
+    # A queue may also run one task twice: the copy takes the first one's place on the phone.
+    assert len({m.tag for _, m in google.sent}) == 2 and None not in {m.tag for _, m in google.sent}
+
+
+async def test_an_order_that_was_never_paid_says_which_one(flow, client, container, google):
+    await register(client, "customer", "ada-phone-1")
+    order = await flow.order()
+    await container.orders.expire_unpaid({"order_id": order["id"]})
+    await send(container)
+    [(_, message)] = google.sent
+    assert message.title == "Not paid in time"
+    assert order["short_code"] in message.body and "not sent to Jollof Junction" in message.body
+
+
+async def test_a_refund_finance_has_not_agreed_to_is_not_promised(flow, client, container, google):
+    await register(client, "customer", "ada-phone-1")
+    order = await flow.paid_order()
+    r = await client.post(
+        f"/v1/admin/orders/{order['id']}/transition",
+        json={"to": "refund_pending", "reason": "The shop called: no gas"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    await send(container)
+    [(_, message)] = google.sent
+    assert message.title == "Refund requested" and "checking" in message.body
+
+
 async def test_nothing_is_queued_without_a_way_to_send(flow, client, container):
     await register(client, "customer", "ada-phone-1")
     await flow.paid_order()

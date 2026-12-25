@@ -125,17 +125,21 @@ class ProfileScreen extends ConsumerWidget {
                     ),
                     _tile(context, Icons.settings_outlined, 'App settings', onTap: () => _settings(context, ref)),
                     // Nothing in browser builds, which have no notices.
-                    ValueListenableBuilder(
-                      valueListenable: ref.watch(phoneNoticesProvider).allowed,
-                      builder: (context, on, _) => on == null
-                          ? const SizedBox.shrink()
-                          : _tile(
-                              context,
-                              Icons.notifications_outlined,
-                              'Notifications',
-                              badge: on ? 'On' : 'Off',
-                              onTap: on ? ref.read(phoneNoticesProvider).openSettings : ref.read(phoneNoticesProvider).turnOn,
-                            ),
+                    ListenableBuilder(
+                      listenable: Listenable.merge([ref.watch(phoneNoticesProvider).allowed, ref.watch(phoneNoticesProvider).unreachable]),
+                      builder: (context, _) {
+                        final notices = ref.read(phoneNoticesProvider);
+                        final on = notices.allowed.value;
+                        if (on == null) return const SizedBox.shrink();
+                        return _tile(
+                          context,
+                          Icons.notifications_outlined,
+                          'Notifications',
+                          // Google's service on the phone gave no address (or there is none on it): nothing can arrive.
+                          badge: !on ? 'Off' : notices.unreachable.value ? 'Not working' : 'On',
+                          onTap: on ? notices.openSettings : notices.turnOn,
+                        );
+                      },
                     ),
                     _tile(context, Icons.local_shipping_outlined, 'Track a package', onTap: () => context.push('/track')),
                     _tile(context, Icons.storefront_outlined, 'Register your business', onTap: () => context.push('/partner-with-us')),

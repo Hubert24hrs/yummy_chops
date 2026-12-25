@@ -13,10 +13,11 @@ import 'package:gud_meal_rider/screens/home_screen.dart';
 import 'package:gud_meal_rider/screens/kyc_screen.dart';
 import 'package:gud_meal_rider/screens/trip_screen.dart';
 
-DeliveryOffer _offer(String id, {String shop = 'Suya Lane', int left = 40, List<OfferPickup> pickups = const []}) => DeliveryOffer(
+DeliveryOffer _offer(String id, {String shop = 'Suya Lane', String job = '', int left = 40, List<OfferPickup> pickups = const []}) => DeliveryOffer(
       id: id,
       orderId: 'o-$id',
       restaurantName: shop,
+      job: job,
       distanceToRestaurantKm: 1.2,
       payoutKobo: 121960,
       expiresAt: DateTime.utc(2030),
@@ -123,10 +124,24 @@ void main() {
     });
 
     testWidgets('names every pickup of a trip', (tester) async {
-      await bell.look([
-        _offer('a1', pickups: const [OfferPickup(orderId: 'o1', name: 'Suya Lane'), OfferPickup(orderId: 'o2', name: 'Mama Put')]),
-      ]);
+      const pickups = [OfferPickup(orderId: 'o1', name: 'Suya Lane'), OfferPickup(orderId: 'o2', name: 'Mama Put')];
+      await bell.look([_offer('a1', pickups: pickups)]);
       expect(phone.shown.single.body, '2 pickups (Suya Lane, Mama Put) · one customer · 40 seconds to answer');
+      await bell.look([_offer('a2', pickups: pickups, job: '2 pickups (Mama Put, Suya Lane) · one customer')]);
+      expect(phone.shown.last.body, '2 pickups (Mama Put, Suya Lane) · one customer · 40 seconds to answer');
+    });
+
+    testWidgets("a package is no shop: the job is named as the server names it", (tester) async {
+      await bell.look([_offer('a1', shop: 'Package pickup in Ikate', job: 'Package pickup in Ikate')]);
+      expect(phone.shown.single.body, 'Package pickup in Ikate · 1.2 km away · 40 seconds to answer');
+    });
+
+    testWidgets('a notice left over from an earlier offer does not keep the next one silent', (tester) async {
+      phone.showByItself(_google); // it rang with the app closed, and the offer ran out
+      await bell.look(const []); // the app is opened from its icon
+      await bell.look([_offer('b1')]);
+      expect(phone.shown.single.assignmentId, 'b1');
+      expect(phone.showing, hasLength(1));
     });
 
     testWidgets('stops when the offer is gone', (tester) async {
@@ -167,16 +182,22 @@ void main() {
     });
 
     testWidgets('an answer that left just before the offer was made does not take its notice away', (tester) async {
+      toBackground(tester);
+      for (var i = 0; i < 5; i++) {
+        await bell.look(const []); // a quiet hour
+      }
+      phone.showByItself(_google); // made after the answer that comes now had left the server
       await bell.look(const []);
-      await bell.look([_offer('a0')]);
-      await bell.look(const []);
-      phone.showByItself(_google); // a1, made after that answer
       expect(phone.showing, isNotEmpty);
-      await bell.look([_offer('a1')]);
+      unawaited(bell.look([_offer('a1')]));
+      await tester.pump(const Duration(seconds: 4));
       expect(phone.showing, isNotEmpty);
+      expect(phone.shown, isEmpty);
       await bell.look(const []);
-      await bell.look(const []);
+      expect(phone.showing, isNotEmpty);
+      await bell.look(const []); // twice in a row: the offer is gone
       expect(phone.showing, isEmpty);
+      toFront(tester);
     });
 
     testWidgets('buzzes when the phone shows no notices', (tester) async {
