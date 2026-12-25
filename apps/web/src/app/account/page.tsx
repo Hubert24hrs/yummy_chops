@@ -131,6 +131,7 @@ function Account() {
             <button className="text-danger" onClick={() => remove.mutate(a.id)}>Remove</button>
           </div>
         )) : <p className="text-sm text-muted">Addresses you use at checkout are saved here.</p>}
+        {remove.error && <p role="alert" className="text-sm text-danger">{remove.error.message}</p>}
       </Card>
       <Card className="space-y-2 p-5 text-sm">
         <h2 className="font-semibold">Your data</h2>

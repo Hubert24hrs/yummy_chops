@@ -42,9 +42,9 @@ export function Sheet({ open, onClose, title, children, footer, hideTitle, class
           "pb-[env(safe-area-inset-bottom)] sm:max-w-md sm:rounded-[28px]", className)}>
         <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-border sm:hidden" aria-hidden="true" />
         <div className={cn("flex items-start justify-between gap-3 px-6 pt-4", hideTitle && "sr-only")}>
-          <h2 id={titleId} className="font-display text-2xl leading-tight">{title}</h2>
+          <h2 id={titleId} className="min-w-0 break-words font-display text-2xl leading-tight">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Close"
-            className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-muted hover:bg-border">
+            className="-mr-1 -mt-1 grid size-11 shrink-0 place-items-center rounded-full bg-surface-muted hover:bg-border">
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>

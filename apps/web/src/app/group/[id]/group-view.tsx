@@ -2,15 +2,18 @@
 
 import { ApiError, formatNaira, formatTime, idempotentCalls, type CartLine, type GroupOrder, type MenuItem, type SplitMode } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, Field, Input, Price, Skeleton, Toggle, cn } from "@gudmeal/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, LockOpen, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CodeChip, GroupBill, GroupItems, groupStatusLabel, ShareButton } from "@/components/growth";
+import { CodeChip, GroupBill, GroupItems, groupIsUnpaid, groupStatusLabel, groupStatusTone, ShareButton } from "@/components/growth";
 import { ItemDialog } from "@/components/item-dialog";
+import { ArrivalTime, StaleNote } from "@/components/order-parts";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { useApi } from "@/lib/api";
+import { useAction } from "@/lib/order-actions";
+import { arrival, isInProgress, type Timed } from "@/lib/orders";
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Please try again.");
 
@@ -21,11 +24,19 @@ function myCartLines(g: GroupOrder, exceptLineId?: string): CartLine[] {
     .map((l) => ({ item_id: l.item_id, quantity: l.quantity, selections: l.selections, notes: l.notes }));
 }
 
+/** Nothing happens to it any more, so nobody needs to ask again and again. When its order was cancelled the group itself is
+ * closed a moment later, and only then it says why. */
+const isOver = (g: GroupOrder) => g.status === "cancelled" || g.status === "expired"
+  || (!!g.order && g.order.status !== "cancelled" && !isInProgress(g.order));
+
 export function GroupView({ id }: { id: string }) {
   const api = useApi();
   const qc = useQueryClient();
   const router = useRouter();
-  const group = useQuery({ queryKey: ["group", id], queryFn: () => api.groups.get(id), refetchInterval: 5000 });
+  const group = useQuery({
+    queryKey: ["group", id], queryFn: () => api.groups.get(id), networkMode: "always", refetchOnReconnect: true,
+    refetchInterval: ({ state }) => (state.data && isOver(state.data) ? false : 5000),
+  });
   const g = group.data;
   const menu = useQuery({
     queryKey: ["restaurant", g?.restaurant.id],
@@ -42,40 +53,40 @@ export function GroupView({ id }: { id: string }) {
   }));
   const set = (next: GroupOrder) => qc.setQueryData(["group", id], next);
 
-  const lines = useMutation({ mutationFn: (next: CartLine[]) => api.groups.setLines(id, next), onSuccess: set });
-  const ready = useMutation({ mutationFn: (v: boolean) => api.groups.setReady(id, v), onSuccess: set });
-  const lock = useMutation({ mutationFn: (v: boolean) => (v ? api.groups.lock(id) : api.groups.unlock(id)), onSuccess: set });
-  const split = useMutation({ mutationFn: (mode: SplitMode) => api.groups.setSplitMode(id, mode), onSuccess: set });
-  const place = useMutation({
+  const lines = useAction({ mutationFn: (next: CartLine[]) => api.groups.setLines(id, next), onSuccess: set });
+  const ready = useAction({ mutationFn: (v: boolean) => api.groups.setReady(id, v), onSuccess: set });
+  const lock = useAction({ mutationFn: (v: boolean) => (v ? api.groups.lock(id) : api.groups.unlock(id)), onSuccess: set });
+  const split = useAction({ mutationFn: (mode: SplitMode) => api.groups.setSplitMode(id, mode), onSuccess: set });
+  const place = useAction({
     mutationFn: () => {
       const body = { voucher_code: voucher.trim() || undefined };
       return send.checkout(body, (key) => api.groups.checkout(id, key, body));
     },
     onSuccess: set,
   });
-  const pay = useMutation({
+  const pay = useAction({
     mutationFn: (rest: boolean) => {
       const body = { cover_rest: rest };
       return (rest ? send.rest : send.share)(body, (key) => api.groups.pay(id, key, body));
     },
     onSuccess: (res) => goToPaymentPage(res.payment),
   });
-  const hostPays = useMutation({
+  const hostPays = useAction({
     mutationFn: () => {
       const order = g!.order!.id;
       return send.order({ order }, (key) => api.orders.checkout(order, key));
     },
     onSuccess: goToPaymentPage,
   });
-  const cancel = useMutation({ mutationFn: () => api.groups.cancel(id), onSuccess: set });
-  const leave = useMutation({
+  const cancel = useAction({ mutationFn: () => api.groups.cancel(id), onSuccess: set });
+  const leave = useAction({
     mutationFn: () => api.groups.removeMember(id, g!.members.find((m) => m.me)!.uid),
     onSuccess: () => router.push("/group"),
   });
 
   if (group.isLoading) return <div className="container-page max-w-3xl py-8"><Skeleton className="h-96" /></div>;
-  if (group.error || !g) {
-    const missing = group.error instanceof ApiError && group.error.status === 404;
+  const missing = group.error instanceof ApiError && group.error.status === 404;
+  if (!g || missing) {
     return (
       <div className="container-page max-w-3xl py-8">
         <ErrorState message={missing ? "This group order isn't available. Ask the host for the code and join from the Group orders page." : errorText(group.error)}
@@ -88,9 +99,12 @@ export function GroupView({ id }: { id: string }) {
   const beforeOrder = g.status === "open" || g.status === "locked";
   const error = [lines, ready, lock, split, place, pay, hostPays, cancel, leave].map((m) => m.error).find(Boolean);
   const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const timed: Timed | null = g.order?.progress
+    ? { progress: g.order.progress, fulfillment: g.fulfillment, estimated_delivery_at: g.order.estimated_delivery_at ?? null } : null;
 
   return (
     <div className="container-page max-w-3xl space-y-5 py-8 pb-28 md:pb-12">
+      {group.error && <StaleNote error={group.error} since={group.dataUpdatedAt} onRetry={() => group.refetch()} />}
       <Card className="space-y-3 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -103,10 +117,9 @@ export function GroupView({ id }: { id: string }) {
               {g.split_mode === "each" ? "everyone pays their share" : `${g.host_name} pays for everyone`}
             </p>
           </div>
-          <Badge tone={g.status === "cancelled" || g.status === "expired" ? "danger" : g.status === "ordered" ? "success" : "progress"}>
-            {groupStatusLabel(g)}
-          </Badge>
+          <Badge tone={groupStatusTone(g)}>{groupStatusLabel(g)}</Badge>
         </div>
+        {timed && arrival(timed) && <p className="text-lg"><ArrivalTime order={timed} /></p>}
         {g.status === "open" && (
           <div className="flex flex-wrap items-center gap-3">
             <CodeChip code={g.code} />
@@ -206,7 +219,7 @@ export function GroupView({ id }: { id: string }) {
           {g.split_mode === "each" && g.my_share?.status === "paid" && g.remaining_kobo > 0 && (
             <p className="text-sm text-secondary">You&apos;ve paid your share. Waiting for the others.</p>
           )}
-          {g.split_mode === "host" && g.is_host && g.order?.status === "draft" && (
+          {g.split_mode === "host" && g.is_host && groupIsUnpaid(g) && (
             <div className="space-y-3 border-t border-border pt-3">
               <HowToPay className="text-sm" />
               <Button block size="lg" loading={hostPays.isPending} onClick={() => hostPays.mutate()}>Pay {formatNaira(g.total_kobo)}</Button>

@@ -61,6 +61,13 @@ describe("profile page (audit of 24 December 2026)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says why an address could not be removed", async () => {
+    api.me.deleteAddress.mockRejectedValueOnce(new Error("We couldn't reach Yummy Chops"));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("We couldn't reach Yummy Chops");
+  });
+
   it("does not ask when it has one", async () => {
     saved = [{ ...home, contact_phone: "+2348035550000" }];
     show();

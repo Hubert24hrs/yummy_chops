@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira, formatTime, ORDER_STATUS, type GroupOrder, type PlusOverview, type RewardsOverview } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatTime, ORDER_STATUS, type GroupOrder, type PlusOverview, type RewardsOverview, type Tone } from "@gudmeal/api-client";
 import { Badge, Button, Card, cn } from "@gudmeal/ui";
 import { BadgeCheck, Check, Copy, Crown, Gift, Share2, Trash2, Users } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -149,14 +149,27 @@ export function RewardsSummary({ data, onRedeem, redeeming = false }: {
 }
 
 // ------------------------------------------------------------------------------------------- group orders
-export function groupStatusLabel(g: Pick<GroupOrder, "status" | "order" | "split_mode">): string {
+export function groupStatusLabel(g: Pick<GroupOrder, "status" | "order" | "split_mode" | "restaurant">): string {
   if (g.status === "open") return "Collecting orders";
   if (g.status === "locked") return "Cart locked by the host";
   if (g.status === "cancelled") return "Cancelled";
   if (g.status === "expired") return "Expired";
-  if (g.order?.status === "pending_payment") return "Waiting for everyone to pay";
-  if (g.order?.status === "draft") return g.split_mode === "host" ? "Waiting for the host to pay" : "Order placed";
-  return g.order ? ORDER_STATUS[g.order.status]?.label ?? g.order.status : "Order placed";
+  if (!g.order) return "Order placed";
+  if (groupIsUnpaid(g)) return g.split_mode === "host" ? "Waiting for the host to pay" : "Waiting for everyone to pay";
+  if (g.order.progress) return g.order.progress.label; // the server's words fit the shop: "Packing your order"
+  if (g.order.status === "submitted_to_restaurant") return `Sent to ${g.restaurant.name}`; // "New order" is what the shop reads
+  return ORDER_STATUS[g.order.status]?.label ?? g.order.status;
+}
+
+/** The order is placed and nobody, or not everybody, has paid for it yet. */
+export function groupIsUnpaid(g: Pick<GroupOrder, "order">): boolean {
+  return g.order?.status === "draft" || g.order?.status === "pending_payment";
+}
+
+/** Once it is ordered, the colour of the order itself: a cancelled one is not green. */
+export function groupStatusTone(g: Pick<GroupOrder, "status" | "order">): Tone {
+  if (g.status === "cancelled" || g.status === "expired") return "danger";
+  return (g.order && ORDER_STATUS[g.order.status]?.tone) ?? "progress";
 }
 
 export function GroupItems({ group, onRemove, busy = false }: { group: GroupOrder; onRemove?: (lineId: string) => void; busy?: boolean }) {

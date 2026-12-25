@@ -1,15 +1,18 @@
+import { ApiError } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const order = (status: string) => ({
-  id: "o1", short_code: "ABC123", status, vertical: "food", restaurant_name: "Ofada Hub", lines: [{ quantity: 1, name: "Ofada rice" }],
-  breakdown: { total_kobo: 450_000 }, created_at: "2026-11-24T12:00:00Z",
+const push = vi.fn();
+const order = (status: string, over: object = {}) => ({
+  id: "o1", short_code: "ABC123", status, vertical: "food", fulfillment: "delivery", restaurant_name: "Ofada Hub", lines: [{ quantity: 1, name: "Ofada rice" }],
+  breakdown: { total_kobo: 450_000 }, created_at: "2026-11-24T12:00:00Z", progress: { step: 2, total_steps: 5, label: "Preparing your food" },
+  estimated_delivery_at: null, ...over,
 });
-const api = { orders: { list: vi.fn(async () => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })) } };
+const api = { orders: { list: vi.fn(async () => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorder: vi.fn() } };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/orders" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/orders" }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 
 const { default: OrdersPage } = await import("./page");
@@ -23,6 +26,7 @@ function show(qc = new QueryClient({ defaultOptions: { queries: { retry: false, 
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.useRealTimers();
   vi.clearAllMocks();
   api.orders.list.mockImplementation(async () => []);
@@ -57,5 +61,80 @@ describe("orders page", () => {
     act(() => { focusManager.setFocused(true); });
     await waitFor(() => expect(api.orders.list).toHaveBeenCalledTimes(4));
     focusManager.setFocused(undefined);
+  });
+
+  it("says where each order is in the server's words, and when it arrives", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T12:30:00Z") });
+    api.orders.list.mockResolvedValue([
+      order("rider_assigned", {
+        progress: { step: 2, total_steps: 5, label: "Preparing your food, rider on the way" }, late: true,
+        estimated_delivery_at: "2026-12-25T13:20:00Z", promised_delivery_at: "2026-12-25T13:05:00Z",
+      }),
+      order("submitted_to_restaurant", { id: "o2", progress: { step: 1, total_steps: 5, label: "Sent to restaurant" } }),
+    ]);
+    show();
+    expect(await screen.findByText("Preparing your food, rider on the way")).toBeTruthy();
+    expect(screen.getByText("2:20 PM").parentElement!.textContent).toBe("Arrives about 2:20 PM was 2:05 PM");
+    expect(screen.getByText("Sent to restaurant")).toBeTruthy();
+    expect(screen.queryByText("New order")).toBeNull(); // that is what the shop reads
+  });
+
+  it("keeps an order that still has to be paid under In progress, and finished ones under History", async () => {
+    api.orders.list.mockResolvedValue([
+      order("draft", { restaurant_name: "Unpaid Kitchen", actions: { pay: true } }),
+      order("refunded", {
+        id: "o2", restaurant_name: "Closed Kitchen", progress: { step: -1, total_steps: 5, label: "Refunded" },
+        cancellation: { by: "shop", text: "Closed Kitchen could not take your order: the kitchen is closed." },
+      }),
+    ]);
+    show();
+    expect(await screen.findByText("Unpaid Kitchen")).toBeTruthy();
+    expect(screen.queryByText("Closed Kitchen")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(screen.getByText("Closed Kitchen")).toBeTruthy();
+    expect(screen.getByText("Closed Kitchen could not take your order: the kitchen is closed.")).toBeTruthy();
+    expect(screen.queryByText("Unpaid Kitchen")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Order again" })).toBeNull(); // only when the server allows it
+  });
+
+  it("orders a finished one again from the list", async () => {
+    api.orders.list.mockResolvedValue([order("completed", { actions: { reorder: true } })]);
+    api.orders.reorder.mockResolvedValue({
+      restaurant_id: "r1", restaurant_name: "Ofada Hub",
+      lines: [{ item_id: "ofada", name: "Ofada rice", quantity: 1, unit_price_kobo: 350_000, options_unit_price_kobo: 0, selections: [], selection_labels: [], notes: null }],
+    });
+    show();
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Order again" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/cart"));
+    expect(api.orders.reorder).toHaveBeenCalledWith("o1");
+  });
+
+  it("keeps the list when it cannot be read again, and says so", async () => {
+    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
+    api.orders.list.mockRejectedValueOnce(offline);
+    const qc = show();
+    expect(await screen.findByText(offline.message)).toBeTruthy(); // nothing known yet: the error alone
+    api.orders.list.mockResolvedValueOnce([order("preparing")]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Ofada Hub")).toBeTruthy();
+    expect(screen.queryByText(offline.message)).toBeNull();
+
+    api.orders.list.mockRejectedValueOnce(offline);
+    await act(() => qc.refetchQueries({ queryKey: ["orders"] }));
+    expect(await screen.findByText(offline.message)).toBeTruthy();
+    expect(screen.getByText(/^What you see here is from /)).toBeTruthy();
+    expect(screen.getByText("Ofada Hub")).toBeTruthy();
+  });
+
+  it("names a package by who it goes to", async () => {
+    api.orders.list.mockResolvedValue([order("paid", {
+      vertical: "parcel", restaurant_name: "Package delivery", progress: { step: 1, total_steps: 5, label: "Finding a rider" },
+      parcel: { pickup: { area: "Ikeja", line1: "2 Test Street" }, dropoff: { name: "Ngozi Test", area: "Yaba", line1: "1 Test Street" } },
+    })]);
+    show();
+    expect(await screen.findByText("Package to Ngozi Test")).toBeTruthy();
+    expect(screen.getByText("Ikeja → Yaba")).toBeTruthy();
+    expect(screen.getByText("Finding a rider")).toBeTruthy();
   });
 });

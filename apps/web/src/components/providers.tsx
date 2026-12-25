@@ -11,6 +11,8 @@ export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient({
     defaultOptions: {
       queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+      // A form that is sent without a connection says so. By itself it would wait in silence, and go out some time later.
+      mutations: { networkMode: "always" },
     },
   }));
   return (

@@ -1,22 +1,73 @@
-import type { Order } from "@gudmeal/api-client";
+import { formatWhen, type Order } from "@gudmeal/api-client";
+import { serviceCopy } from "./services";
+
+const OVER = new Set<Order["status"]>(["completed", "cancelled", "partially_refunded", "refunded"]);
+
+/** It still moves on by itself, so the pages keep reading it. (One that nobody pays for is cancelled after a while.) */
+export function isInProgress(o: Pick<Order, "status">): boolean {
+  return !OVER.has(o.status);
+}
 
 /** A paid shop order for later: it waits, and goes to the shop in time for the chosen time. */
 export function isWaitingForItsTime(o: Pick<Order, "status" | "parcel" | "waybill" | "scheduled_for">): boolean {
   return o.status === "paid" && Boolean(o.scheduled_for) && !o.parcel && !o.waybill;
 }
 
+/** A package or a waybill: it was booked, no shop makes it, and it goes to somebody else. */
+export function isPackage(o: Pick<Order, "parcel" | "waybill">): boolean {
+  return Boolean(o.parcel || o.waybill);
+}
+
+/** What an order is called: its shop, or who the package goes to. */
+export function orderTitle(o: Pick<Order, "restaurant_name" | "parcel" | "waybill">): string {
+  if (o.waybill) return `Waybill to ${o.waybill.recipient.name}`;
+  return o.parcel ? `Package to ${o.parcel.dropoff.name}` : o.restaurant_name;
+}
+
+const PACKAGE_STEPS = ["Booked", "Rider found", "Heading to pickup", "On the way", "Delivered"] as const;
+
+/** The steps of its timeline, in the words of its service; `progress.step` says which one it is at. Waybills send their own. */
+export function orderSteps(o: Pick<Order, "parcel" | "vertical" | "fulfillment">): readonly string[] {
+  if (o.parcel) return PACKAGE_STEPS;
+  const { steps } = serviceCopy(o.vertical);
+  return o.fulfillment === "pickup" ? [...steps.slice(0, 3), "Ready", "Collected"] : steps;
+}
+
+/** What `arrival` needs of an order; a group order has that much of it for everybody in the group. */
+export type Timed = Pick<Order,
+  "progress" | "fulfillment" | "waybill" | "estimated_delivery_at" | "promised_delivery_at" | "late" | "arrived_at_door_at">;
+
 /**
- * Whether the customer may cancel this order themselves. It follows the API (`OrdersService.cancel_by_customer`) and
- * the app's Cancel button: until the shop accepts it (a scheduled order also while it waits), a same-city package until
- * a rider is assigned, and a waybill until the package has been picked up or dropped off. A waybill's rider jobs (legs)
- * are not cancelled on their own.
+ * When it should be there, which the server keeps up to date, and what was promised first when it comes later. Null when
+ * there is nothing to say: before it is paid (that time is only from the price check), once it is ready to collect, the
+ * rider is outside or it is over, and for waybills, which take days (WaybillPanel has their dates).
  */
-export function customerCanCancel(o: Pick<Order, "status" | "parcel" | "waybill" | "leg_kind">): boolean {
-  if (o.leg_kind) return false;
-  if (["draft", "pending_payment", "submitted_to_restaurant"].includes(o.status)) return true;
-  const waybill = o.waybill ?? null;
-  if (waybill) return o.status === "paid" && [null, "awaiting_dropoff", "pickup_scheduled"].includes(waybill.stage);
-  return o.status === "paid" || (Boolean(o.parcel) && o.status === "ready_for_pickup");
+export function arrival(o: Timed): { words: string; at: string; was: string | null } | null {
+  const collect = o.fulfillment === "pickup";
+  const { step } = o.progress;
+  if (o.waybill || !o.estimated_delivery_at || o.arrived_at_door_at || step < 1 || step > (collect ? 2 : 4)) return null;
+  return {
+    words: collect ? "Ready about" : "Arrives about",
+    at: formatWhen(o.estimated_delivery_at),
+    was: o.late && o.promised_delivery_at ? formatWhen(o.promised_delivery_at) : null,
+  };
+}
+
+/** The rider's name, as far as we have it. */
+export function riderName(o: Pick<Order, "rider" | "rider_name">): string {
+  return o.rider?.name ?? o.rider_name ?? "Your rider";
+}
+
+/** What the rider who has the order is doing: "Musa is on the way to Ofada Hub". */
+export function riderNews(
+  o: Pick<Order, "status" | "parcel" | "restaurant_name" | "rider" | "rider_name" | "arrived_at_shop_at" | "arrived_at_door_at">,
+): string {
+  const rider = riderName(o);
+  if (o.status === "rider_assigned") {
+    return `${rider} is ${o.arrived_at_shop_at ? "at" : "on the way to"} ${o.parcel ? "the pickup" : o.restaurant_name}`;
+  }
+  if (o.arrived_at_door_at) return `${rider} is ${o.parcel ? "at the drop-off" : "outside"}`;
+  return `${rider} is on the way to ${o.parcel ? o.parcel.dropoff.name : "you"}`;
 }
 
 /**

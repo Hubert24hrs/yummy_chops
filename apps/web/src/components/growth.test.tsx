@@ -1,4 +1,4 @@
-import type { GroupOrder, PlusOverview, RewardsOverview } from "@gudmeal/api-client";
+import type { GroupOrder, OrderStatus, PlusOverview, RewardsOverview } from "@gudmeal/api-client";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const { GroupBill, GroupItems, groupStatusLabel, PlusSummary, RewardsSummary } = await import("./growth");
+const { GroupBill, GroupItems, groupStatusLabel, groupStatusTone, PlusSummary, RewardsSummary } = await import("./growth");
 const { routeForScreen } = await import("@/app/assistant/chat");
 
 const plan = {
@@ -117,8 +117,21 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
   it("labels group order states and routes Yummy's buttons", () => {
     expect(groupStatusLabel({ ...group, status: "open" })).toBe("Collecting orders");
     expect(groupStatusLabel(group)).toBe("Waiting for everyone to pay");
-    expect(groupStatusLabel({ ...group, split_mode: "host", order: { ...group.order!, status: "draft" } })).toBe("Waiting for the host to pay");
+    const at = (status: OrderStatus) => ({ ...group, order: { ...group.order!, status } });
+    for (const status of ["draft", "pending_payment"] as const) {
+      expect(groupStatusLabel({ ...at(status), split_mode: "host" })).toBe("Waiting for the host to pay");
+    }
+    expect(groupStatusLabel(at("submitted_to_restaurant"))).toBe("Sent to Jollof Junction"); // not the shop's "New order"
+    expect(groupStatusLabel(at("preparing"))).toBe("Preparing");
     expect(groupStatusLabel({ ...group, status: "expired" })).toBe("Expired");
+    // In the server's words, which fit the shop, where it sends them. Until it is paid, who has to pay says more.
+    const said = (status: OrderStatus, step: number, label: string) => ({ ...group, order: { ...group.order!, status, progress: { step, total_steps: 5, label } } });
+    expect(groupStatusLabel(said("preparing", 2, "Packing your order"))).toBe("Packing your order");
+    expect(groupStatusLabel(said("pending_payment", 0, "Awaiting payment"))).toBe("Waiting for everyone to pay");
+    expect(groupStatusTone(at("completed"))).toBe("success");
+    expect(groupStatusTone(at("cancelled"))).toBe("danger"); // was green like every other ordered group
+    expect(groupStatusTone(group)).toBe("warning");
+    expect(groupStatusTone({ status: "open", order: null })).toBe("progress");
     expect([routeForScreen("plus"), routeForScreen("rewards"), routeForScreen("group")]).toEqual(["/plus", "/rewards", "/group"]);
   });
 });
