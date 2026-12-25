@@ -215,7 +215,7 @@ async def report_problem(order_id: str, data: ReportInput, c: Ctr, principal: Cu
     return await c.watch.report(principal, order_id, data.kind, data.note)
 
 
-@router.post("/deliveries/{order_id}/unassign")
+@router.post("/deliveries/{order_id}/unassign", dependencies=[Depends(limit("hand_back"))])
 async def unassign(order_id: str, data: HandBackInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     """The rider can't bring it: before it is collected, with everything of the trip that is still at its shop."""
     require_rider(principal)
@@ -274,7 +274,7 @@ async def set_bank(data: BankInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.admin.set_rider_bank(principal, data)
 
 
-@router.post("/payouts", status_code=201)
+@router.post("/payouts", status_code=201, dependencies=[Depends(limit("payout"))])
 async def request_payout(
     data: PayoutInput,
     c: Ctr,

@@ -59,6 +59,9 @@ LIMITS: dict[str, tuple[int, float]] = {
     "quote": (30, 0.5),
     "order_create": (10, 0.1),
     "checkout": (10, 0.1),
+    "order_change": (20, 0.2),  # cancelling, disputing, another gate: each one tells the shop and the rider
+    "review": (10, 0.05),
+    "hand_back": (10, 0.02),  # a rider gives a delivery back: the search for another one starts
     "plus": (10, 0.1),
     "rewards": (20, 0.2),  # applying referral codes, redeeming points
     "group_join": (10, 0.05),  # joining a group order by code (slows down code guessing)

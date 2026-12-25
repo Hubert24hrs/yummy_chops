@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Any, TypeVar
 
@@ -10,9 +11,11 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from ..errors import Conflict, NotFound
+from ..logging_setup import watch_time
 from .store import SUPPORTED_OPS, Filter, OrderBy, Transaction, to_doc
 
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 _OPS = {"array_contains": "array_contains", "array_contains_any": "array_contains_any"}
 
@@ -88,7 +91,9 @@ class FirestoreDocumentStore:
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
         q: Any = self._client.collection(collection)
+        asked = []
         for field, op, value in where:
+            asked.append(f"{field} {op}")
             if op not in SUPPORTED_OPS:
                 raise ValueError(f"Unsupported operator {op}")
             q = q.where(filter=FieldFilter(field, _OPS.get(op, op), to_doc(value)))
@@ -99,7 +104,8 @@ class FirestoreDocumentStore:
             )
         if limit is not None:
             q = q.limit(limit)
-        return [snap.to_dict() async for snap in q.stream()]
+        with watch_time(logger, collection=collection, where=asked, limit=limit):
+            return [snap.to_dict() async for snap in q.stream()]
 
     async def run_transaction(self, fn: Callable[[Transaction], Awaitable[T]]) -> T:
         transaction = self._client.transaction()

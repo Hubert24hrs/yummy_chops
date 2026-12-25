@@ -6,6 +6,9 @@ import contextvars
 import json
 import logging
 import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
@@ -67,6 +70,22 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level.upper())
     for noisy in ("httpx", "httpcore", "google", "urllib3", "aiosqlite", "asyncio"):
         logging.getLogger(noisy).setLevel("WARNING")
+
+
+#: A question to a database that takes this many seconds is worth looking at (docs/DEPLOYMENT.md, "Watching it").
+SLOW = 0.7
+
+
+@contextmanager
+def watch_time(logger: logging.Logger, **what: object) -> Iterator[None]:
+    """Logs what took too long. `what` never holds what somebody typed or an order's data, only names of fields."""
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        took = time.perf_counter() - started
+        if took >= SLOW:
+            log_event(logger, "slow query", logging.WARNING, ms=round(took * 1000), **what)
 
 
 def log_event(logger: logging.Logger, message: str, level: int = logging.INFO, **fields: object) -> None:

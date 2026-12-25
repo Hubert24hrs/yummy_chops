@@ -87,13 +87,24 @@ done
 say "Pub/Sub, Cloud Tasks"
 exists gcloud pubsub topics describe gudmeal-domain-events || gcloud pubsub topics create gudmeal-domain-events
 exists gcloud pubsub topics describe gudmeal-domain-events-dlq || gcloud pubsub topics create gudmeal-domain-events-dlq
+# An event that failed ten times goes to the topic above. Without a subscription it would be gone at once: this one
+# keeps it for seven days, so somebody can read what happened and send it again (docs/DEPLOYMENT.md §4c).
+exists gcloud pubsub subscriptions describe gudmeal-events-dead ||
+  gcloud pubsub subscriptions create gudmeal-events-dead --topic gudmeal-domain-events-dlq \
+    --message-retention-duration 7d --expiration-period never
+# Pub/Sub moves the event there with its own identity.
+PUBSUB_AGENT="service-$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')@gcp-sa-pubsub.iam.gserviceaccount.com"
+gcloud beta services identity create --service pubsub.googleapis.com >/dev/null 2>&1 || true
+gcloud pubsub topics add-iam-policy-binding gudmeal-domain-events-dlq \
+  --member "serviceAccount:$PUBSUB_AGENT" --role roles/pubsub.publisher >/dev/null
 exists gcloud tasks queues describe gudmeal-default --location "$REGION" ||
   gcloud tasks queues create gudmeal-default --location "$REGION" --max-attempts 8 --min-backoff 5s --max-backoff 300s
 
 say "Secret Manager placeholders (add values yourself: gcloud secrets versions add NAME --data-file=-)"
 for s in api-database-url agents-database-url agents-checkpoint-url paystack-secret-key flutterwave-secret-key \
          flutterwave-secret-hash api-code-pepper gemini-api-key gemini-model google-maps-server-key \
-         channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token; do
+         channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token \
+         termii-api-key smtp-password call-masking-secret; do
   exists gcloud secrets describe "$s" || gcloud secrets create "$s" --replication-policy automatic
 done
 # Each service reads only its own secrets: Yummy, which talks to an AI model, never sees the payment keys or the
@@ -103,7 +114,8 @@ grant_secret() {
     --role roles/secretmanager.secretAccessor >/dev/null
 }
 for s in api-database-url paystack-secret-key flutterwave-secret-key flutterwave-secret-hash api-code-pepper \
-         google-maps-server-key channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token; do
+         google-maps-server-key channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token \
+         termii-api-key smtp-password call-masking-secret; do
   grant_secret gudmeal-api "$s"
 done
 for s in agents-database-url agents-checkpoint-url gemini-model channel-token-secret; do
@@ -132,7 +144,7 @@ EOF
     exists gcloud sql instances describe gudmeal-sql ||
       gcloud sql instances create gudmeal-sql --database-version POSTGRES_16 --region "$REGION" --tier "$TIER" \
         --availability-type "$AVAIL" --backup-start-time 02:00 --enable-point-in-time-recovery \
-        --storage-auto-increase --deletion-protection
+        --storage-auto-increase --deletion-protection --insights-config-query-insights-enabled
     for db in gudmeal gudmeal_agents; do
       exists gcloud sql databases describe "$db" --instance gudmeal-sql || gcloud sql databases create "$db" --instance gudmeal-sql
     done
@@ -160,7 +172,10 @@ Next steps (after the first deploy):
     --member serviceAccount:gudmeal-tasks@$PROJECT.iam.gserviceaccount.com --role roles/run.invoker
   gcloud pubsub subscriptions create gudmeal-events-push --topic gudmeal-domain-events \\
     --push-endpoint "\$API_URL/internal/events" --push-auth-service-account gudmeal-tasks@$PROJECT.iam.gserviceaccount.com \\
-    --push-auth-token-audience "\$API_URL" --dead-letter-topic gudmeal-domain-events-dlq --max-delivery-attempts 10
+    --push-auth-token-audience "\$API_URL" --dead-letter-topic gudmeal-domain-events-dlq --max-delivery-attempts 10 \\
+    --ack-deadline 60 --min-retry-delay 10s --max-retry-delay 300s
+  gcloud pubsub subscriptions add-iam-policy-binding gudmeal-events-push \\
+    --member serviceAccount:$PUBSUB_AGENT --role roles/pubsub.subscriber
   for job in "relay-outbox|* * * * *" "reconcile-payments|*/10 * * * *" "sweep|*/5 * * * *" "renew-plus|0 8 * * *" "daily-check|0 4 * * *"; do
     gcloud scheduler jobs create http "gudmeal-\${job%%|*}" --location $REGION --schedule "\${job##*|}" --time-zone Africa/Lagos \\
       --uri "\$API_URL/internal/jobs/\${job%%|*}" --http-method POST \\

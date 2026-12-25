@@ -9,10 +9,12 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
+from ...domain.geo import GeoPoint
 from ...domain.models import DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
 from ...domain.notices import PhoneApp
-from ...errors import ItemUnavailable, NotFound, PermissionDenied
+from ...errors import ItemUnavailable, NotFound, PermissionDenied, ValidationFailed
 from ...security.rbac import Permission
+from ...services.discover import DiscoverSection, DiscoverService
 from ...services.engagement import (
     MealPlanInput,
     ProfileUpdate,
@@ -228,6 +230,24 @@ async def read_notifications(data: ReadInput, c: Ctr, principal: CurrentPrincipa
     return {"unread": await c.notifier.mark_read(principal.uid, data.ids, data.app)}
 
 
+@router.get("/me/for-you")
+async def for_you(
+    c: Ctr,
+    principal: CurrentPrincipal,
+    city: Annotated[str | None, Query(max_length=30)] = None,
+    lat: Annotated[float | None, Query(ge=-90, le=90)] = None,
+    lng: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    limit: Annotated[int, Query(ge=1, le=12)] = 6,
+) -> DiscoverSection:
+    """Dishes for this customer, for the top of Discover: what they order again, their favourite shops, the kinds of food
+    they named. Empty once they switched it off (`personalisation_consent`)."""
+    if (lat is None) != (lng is None):
+        raise ValidationFailed("Provide both lat and lng")
+    here = GeoPoint(lat=lat, lng=lng) if lat is not None and lng is not None else None
+    discover = DiscoverService(c.repos, c.catalog)
+    return await discover.for_you(principal.uid, city=city, location=here, limit=limit)
+
+
 # ---------------------------------------------------------------- quotes & orders ---------------
 @router.post("/quotes", status_code=201, dependencies=[Depends(limit("quote"))])
 async def create_quote(req: QuoteRequest, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
@@ -391,7 +411,7 @@ async def checkout_many(
     )
 
 
-@router.patch("/orders/{order_id}/instructions")
+@router.patch("/orders/{order_id}/instructions", dependencies=[Depends(limit("order_change"))])
 async def edit_instructions(
     order_id: str, data: InstructionsInput, c: Ctr, principal: CurrentPrincipal
 ) -> dict[str, Any]:
@@ -400,14 +420,14 @@ async def edit_instructions(
     return order_view(order, principal)
 
 
-@router.post("/orders/{order_id}/cancel")
+@router.post("/orders/{order_id}/cancel", dependencies=[Depends(limit("order_change"))])
 async def cancel_order(
     order_id: str, data: ReasonInput, c: Ctr, principal: CurrentPrincipal
 ) -> dict[str, Any]:
     return order_view(await c.orders.cancel_by_customer(principal, order_id, data.reason), principal)
 
 
-@router.post("/orders/{order_id}/dispute")
+@router.post("/orders/{order_id}/dispute", dependencies=[Depends(limit("order_change"))])
 async def dispute_order(
     order_id: str, data: ReasonInput, c: Ctr, principal: CurrentPrincipal
 ) -> dict[str, Any]:
@@ -423,7 +443,7 @@ async def delivery_photo(order_id: str, c: Ctr, principal: CurrentPrincipal) -> 
     return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
 
 
-@router.post("/orders/{order_id}/review", status_code=201)
+@router.post("/orders/{order_id}/review", status_code=201, dependencies=[Depends(limit("review"))])
 async def review_order(order_id: str, data: ReviewInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.reviews.create(principal, order_id, data)
 

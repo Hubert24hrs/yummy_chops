@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -10,7 +12,10 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from .. import logging_setup
 from .tables import Base
+
+logger = logging.getLogger(__name__)
 
 
 class Database:
@@ -27,6 +32,8 @@ class Database:
         self.engine: AsyncEngine = create_async_engine(url, **kwargs)
         if self.dialect == "sqlite":
             event.listen(self.engine.sync_engine, "connect", _sqlite_pragmas)
+        event.listen(self.engine.sync_engine, "before_cursor_execute", _started)
+        event.listen(self.engine.sync_engine, "after_cursor_execute", _finished)
         self.sessionmaker = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @property
@@ -50,6 +57,20 @@ class Database:
     async def session(self) -> AsyncIterator[AsyncSession]:
         async with self.sessionmaker() as session:
             yield session
+
+
+def _started(_conn: Any, _cursor: Any, _sql: str, _values: Any, context: Any, _many: bool) -> None:
+    if context is not None:
+        context.started_at = time.perf_counter()
+
+
+def _finished(_conn: Any, _cursor: Any, sql: str, _values: Any, context: Any, _many: bool) -> None:
+    """A slow question goes to the log without its values: those are people's data."""
+    took = time.perf_counter() - getattr(context, "started_at", time.perf_counter())
+    if took >= logging_setup.SLOW:
+        logging_setup.log_event(
+            logger, "slow query", logging.WARNING, ms=round(took * 1000), sql=" ".join(sql.split())[:400]
+        )
 
 
 def _sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
