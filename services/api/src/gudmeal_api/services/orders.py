@@ -850,15 +850,15 @@ class OrderService:
         order = await self.get(order_id)
         if order.customer_id != principal.uid:
             raise NotFound("Order not found")
-        phone = given.get("contact_phone")
-        if phone is not None and len([c for c in phone if c.isdigit()]) < 10:
+        number = _dialled(given["contact_phone"]) if "contact_phone" in given else None
+        if number is not None and len(number.removeprefix("+")) < 10:
             raise ValidationFailed(
                 "Give a phone number the rider can call", details={"field": "contact_phone"}
             )
         wanted = {field: text.strip() or None for field, text in given.items()}
         at_the_door = {  # the same for the person who gets a package
             **({"instructions": wanted["instructions"]} if "instructions" in wanted else {}),
-            **({"phone": _dialled(phone)} if phone is not None else {}),
+            **({"phone": number} if number is not None else {}),
         }
 
         def change(o: Order) -> dict[str, Any] | None:
@@ -2194,8 +2194,9 @@ def _flow_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:
 
 
 def _dialled(phone: str) -> str:
-    """A phone number without brackets and dashes, as the address of a package keeps it."""
-    return ("+" if phone.strip().startswith("+") else "") + "".join(c for c in phone if c.isdigit())
+    """Only what is dialled, in 0 to 9, as the address of a package keeps it: "+234 (0) 803 555-0199" → "+2348035550199"."""
+    digits = "".join(str(int(c)) for c in phone.replace("(0)", "") if c.isdecimal())
+    return f"+{digits}" if phone.strip().startswith("+") else digits
 
 
 def _change_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:

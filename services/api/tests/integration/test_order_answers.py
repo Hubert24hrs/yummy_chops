@@ -109,6 +109,26 @@ async def test_a_package_goes_to_the_number_that_was_changed(client, container):
     assert job["parcel"]["dropoff"]["instructions"] == "Ask at the gate"
     assert job["parcel"]["pickup"]["phone"] == order["parcel"]["pickup"]["phone"]
 
+    # Whatever is typed, the order can still be read, and the rider has a number to call.
+    for typed, kept in (
+        ("", None),
+        ("0803 55", None),
+        ("call me", None),
+        ("08035550123", "08035550123"),
+        ("+234 (0) 803 5550124", "+2348035550124"),
+        ("٠٨٠٣٥٥٥٠١٢٥", "08035550125"),
+        ("²" * 12, None),
+        ("1" * 20, "1" * 20),
+    ):
+        before = (await container.repos.orders.get(order["id"])).parcel.dropoff.phone
+        r = await client.patch(
+            f"/v1/orders/{order['id']}/instructions", json={"contact_phone": typed}, headers=auth("customer")
+        )
+        assert r.status_code == (200 if kept else 422), (typed, r.text)
+        after = await container.repos.orders.get(order["id"])
+        assert after.parcel.dropoff.phone == (kept or before), typed
+        assert (await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))).status_code == 200
+
 
 async def test_wrong_input_says_what_is_wrong(flow, client):
     order = await flow.paid_order()
