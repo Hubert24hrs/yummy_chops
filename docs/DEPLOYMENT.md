@@ -152,6 +152,51 @@ the owner approves the cost ([ADR-0017](adr/0017-assistant-on-whatsapp.md)). To 
 The bootstrap script also turns on Firestore TTL for `whatsapp_messages` and `whatsapp_link_codes` (field
 `expire_at`), so de-duplication records and old link codes delete themselves.
 
+## 4b. Text messages, e-mail, WhatsApp notices and masked calls (optional; paid services)
+
+All off at first ([ADR-0044](adr/0044-reaching-people.md)); the apps' own notices work without them. Each needs a contract that only the
+owner can make. **None of them has been tried with a real account yet**: after setting one up, do the check in the last column before telling
+anybody that it works.
+
+| What | What you need | Secret in Secret Manager | Settings for `deploy.sh` | Then check |
+|---|---|---|---|---|
+| Text messages | A [Termii](https://termii.com) account, a sender name they approved, and their "DND" route switched on for it (without that MTN blocks messages at night) | `termii-api-key` | `TERMII_BASE_URL`, `SMS_SENDER_ID` | An order on the website from an account without the app, called off by the shop: the text message arrives |
+| E-mail | A mail service that takes mail over SMTP, for an address of yummy247.com (SPF and DKIM as in §5b). A mailbox like Zoho's allows only so many messages a day: enough for the start, not for many orders | `smtp-password` | `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USERNAME`, `EMAIL_FROM` | An order that is delivered: the e-mail arrives, not in the spam folder |
+| WhatsApp notices | §4a, and a message template approved by Meta: category "Utility", text with two gaps, for example `*{{1}}*` and below it `{{2}}` | the ones of §4a | also `WHATSAPP_NOTICE_TEMPLATE`, `WHATSAPP_NOTICE_LANGUAGE` (`en`) | A connected number that switched on WhatsApp news in the profile gets "Rider assigned" |
+| Masked calls | A phone number from a provider that asks our server where to put a call through. `POST /v1/webhooks/calls` answers `{"connect_to", "say"}`; most providers want their own format, so a small translation has to be written once the provider is chosen | `call-masking-secret` (32 characters or more; the provider sends it as `X-Call-Token`) | `CALL_MASKING_NUMBER` | A rider with an order calls the number and reaches the customer; after the delivery the call is not put through |
+
+Put the secret in first, then deploy with the settings, for example:
+
+```bash
+gcloud secrets versions add termii-api-key --data-file=- --project <project>   # paste the key, then Ctrl-D
+TERMII_BASE_URL=<from the Termii dashboard> SMS_SENDER_ID=<approved name> \
+  infra/scripts/deploy.sh <environment> <project> <region> <repo> <tag>
+```
+
+`deploy.sh` replaces all settings on each run, so they have to be given every time (in GitHub: as variables of the environment). The API
+does not start when one of them is there and the rest is missing. `GET /v1/config/public` shows under `notices` what is switched on. An
+environment from before 2026-12-25 needs the three new secrets first: run `bootstrap-gcp.sh` again, it skips what is there.
+
+## 4c. Watching it: events that were given up, slow questions
+
+- **Events nobody could handle.** An event that fails ten times goes to `gudmeal-domain-events-dlq`, and the subscription `gudmeal-events-dead` keeps it
+  for seven days. An alert for it (the notification channel is made in the console under Monitoring → Alerting → Edit notification channels):
+
+  ```bash
+  gcloud monitoring policies create --project <project> --display-name "An event was given up" --combiner OR \
+    --condition-display-name "Events waiting in gudmeal-events-dead" --duration 0s --if "> 0" \
+    --condition-filter 'resource.type="pubsub_subscription" AND resource.labels.subscription_id="gudmeal-events-dead" AND metric.type="pubsub.googleapis.com/subscription/num_undelivered_messages"' \
+    --aggregation '{"alignmentPeriod":"300s","perSeriesAligner":"ALIGN_MAX"}' --notification-channels <channel>
+  ```
+
+  Read them with `gcloud pubsub subscriptions pull gudmeal-events-dead --limit 20`: the log of the API has the reason under the same time. Most are made
+  good by the server itself: the sweep looks every five minutes for orders, refunds and riders that wait for something.
+- **An environment from before 2026-12-25** also needs `gcloud pubsub subscriptions update gudmeal-events-push --ack-deadline 60 --min-retry-delay 10s
+  --max-retry-delay 300s`: with the ten seconds of before, an event that takes longer was sent a second time while the first was still at work.
+- **Slow questions.** The API writes "slow query" to its log when a database takes 0.7 seconds or more: the statement or the collection and the
+  fields, never the values. In Logs Explorer: `jsonPayload.message="slow query"`. Query Insights is switched on for new Cloud SQL instances; for one that is there:
+  `gcloud sql instances patch gudmeal-sql --insights-config-query-insights-enabled`.
+
 ## 5. Websites
 
 **Since 2026-11-20 the live websites are on Vercel (section 5a).** The Cloud Run setup below still works and is

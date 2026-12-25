@@ -33,7 +33,7 @@
 |---|---|---|
 | `GET /v1/services?city=` | public | Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff, Package Delivery (ids `food`, `pharmacy`, `beauty`, `grocery`, `market`, `parcel`, in that order): availability, partner counts, coming-soon options |
 | `GET /v1/services/{food\|pharmacy\|beauty\|grocery\|market}/categories?city=` | public | Browse categories with merchant counts (Promotions, Local food, Drinks, Pain & fever, Skincare…) |
-| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` and, for market shoppers, `badge: "Shopper"` |
+| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` and, for market shoppers, `badge: "Shopper"`. Filters: `min_rating` (1–5), `price_level` (1–4, may be repeated), `max_km` and `max_minutes` (count only with `lat` and `lng`), `ids` (favourites, comma separated); `sort=eta` puts the soonest first ([ADR-0045](adr/0045-choosing-food.md)) |
 | `GET /v1/search?q=&vertical=&city=` | public | Dishes/products and stores; each hit carries its `vertical` |
 | `GET /v1/cities` · `GET /v1/places/areas?city=` · `GET /v1/places/resolve?q=` | public | Launch cities and neighbourhood centres for addresses without a map pin |
 | `POST /v1/parcels/quotes` · `GET /v1/parcels/quotes/{id}` | customer | Price a package delivery (same city, size, contents, optional `scheduled_for`) |
@@ -255,6 +255,18 @@ Related fields in other responses:
 |---|---|---|
 | `GET /v1/me/deletion-check` | customer | 204 when the account can be deleted now, else the 409 `DELETE /v1/me` would give. Asked before the chats with Yummy are erased |
 | `POST /v1/me/closure-request` | riders, shops, team | Asks customer care to close an account `DELETE /v1/me` refuses ([ADR-0035](adr/0035-account-deletion-and-privacy-policy.md)). Asking twice makes one ticket |
+
+**Choosing food, and reaching people** ([ADR-0045](adr/0045-choosing-food.md), [ADR-0044](adr/0044-reaching-people.md))
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /v1/me/for-you?city=&lat=&lng=&limit=` | customer | A section like those of `GET /v1/discover/dishes`: what they order again, their favourite shops, the kinds of food they named; `eyebrow` says why. Empty when they switched personalisation off |
+| `POST /v1/orders/{id}/reorder` `{"cart_only"?}` | customer | A new price for the same things, with `missing`: the names of what the shop no longer sells. With `cart_only` no price: `restaurant_id`, `restaurant_name`, `vertical`, `lines`, `missing`. When nothing is left: 409 `item_unavailable`, with `cart_only` empty `lines` |
+| `PATCH /v1/orders/{id}/instructions` | customer | Also `estate`, `building` and `gate`; an empty text clears a field. Saved addresses have the same three |
+| `GET /v1/me/notifications?app=` | signed in | The latest 50 notices, the newest first, with `read_at`; `app` is `customer` or `rider` |
+| `GET /v1/me/notifications/unread?app=` · `POST /v1/me/notifications/read` `{"ids"?, "app"?}` | signed in | `{"unread"}`: how many were not opened, counted up to 100. Without `ids` all are read |
+| `PATCH /v1/me/profile` `{"notices": {"rewards"?, "email"?, "sms"?, "whatsapp"?}}` | signed in | Only what changes. `notices` in `GET /v1/config/public` says which of e-mail, text messages and WhatsApp exist here |
+| `POST /v1/webhooks/calls` `{"caller"}`, header `X-Call-Token` | the phone provider | `{"connect_to", "say"}`: whom to put a caller through to who rang our number, or what to tell them. 404 while masked calls are not set up |
 
 **Shops** ([ADR-0043](adr/0043-shop-and-rider-records.md))
 
