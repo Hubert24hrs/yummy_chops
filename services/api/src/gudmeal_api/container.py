@@ -557,6 +557,7 @@ def register_handlers(c: Container) -> None:
     for step in ("ready_for_pickup", "rider_assigned", "picked_up"):
         h.on(f"order.{step}", c.waybills.on_leg_event)
     h.on("order.delivered", c.waybills.on_leg_event)
+    h.on("order.disputed", c.waybills.on_stopped)
     h.on("order.refund_pending", c.waybills.on_called_off)
     h.on("order.cancelled", c.waybills.on_called_off)
     h.on("order.restaurant_accepted", dispatch_start)

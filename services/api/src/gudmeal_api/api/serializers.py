@@ -348,7 +348,8 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
         "rider_pay_kobo": order.settlement.rider_pay_kobo,
         # Waybill rider jobs: first mile ends at a hub (staff confirm the hand-over), last mile at the door.
         "leg_kind": order.leg_kind,
-        "hub_handover": order.leg_kind == "first_mile",
+        "hub_handover": order.leg_kind == "first_mile" or order.recalled_at is not None,
+        "called_back": order.recalled_at is not None,  # stopped: the package goes to the hub
         "ready": order.ready_at is not None or not needs_ready(order),
         "customer_is_choosing": bool(open_changes(order)),  # something is sold out: it can't be ready yet
         "ready_by": due.isoformat() if due else None,  # when the shop said it would be

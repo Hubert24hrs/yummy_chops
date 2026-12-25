@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from .changes import SOLD_OUT, choices
 from .hours import LAGOS
+from .logistics import Hub
 from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical, WaybillDetails
 from .money import format_naira
 from .order_rules import AT_THE_SHOP, WAITING, free_window, needs_ready, open_changes
@@ -157,7 +158,7 @@ def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) ->
             "system": {
                 "payment_timeout": "It was not paid in time",
                 "restaurant_timeout": f"{shop} did not answer in time",
-                "waybill_called_off": "Its waybill was called off",
+                "waybill_called_off": "Its waybill was stopped or called off",
             }.get(reason or "", "It was cancelled automatically"),
             "team": "The team cancelled it",
         }.get(by or "", "It was cancelled")
@@ -226,6 +227,7 @@ def _note_text(event: OrderEvent, order: Order) -> str | None:
         "ready": "Your order is ready",
         "instructions_changed": "The delivery instructions were changed",
         "problem_reported": "The rider reported a problem. Our team is looking into it",
+        "called_back": "The waybill was stopped. The rider brings the package to the hub",
     }.get(note)
 
 
@@ -436,6 +438,30 @@ def still_at_hub(w: WaybillDetails) -> Words:
         f"{w.recipient.name} has not collected waybill {w.tracking_code} at {w.destination_hub_name} yet. Remind them, or "
         "write to us in the app",
     )
+
+
+def bring_to_hub(w: WaybillDetails, hub: Hub, *, back: bool) -> Words:
+    """To the rider who has the package of a waybill that was stopped or called off."""
+    do = "Please don't deliver it: bring it back" if back else "Please bring it"
+    return (
+        "Bring the package to the hub",
+        f"Waybill {w.tracking_code} was stopped. {do} to {hub.name}, {hub.address}. The team there takes it in, and you "
+        "are paid for the trip",
+    )
+
+
+def package_at_hub(order: Order, w: WaybillDetails, hub: Hub) -> Words:
+    """To the sender, when a rider brought it there because the waybill was stopped or called off."""
+    if order.status == S.DISPUTED:
+        now = f"{hub.name} keeps your package while our team looks into waybill {w.tracking_code}"
+    elif hub.id == w.origin_hub_id:
+        now = (
+            f"Your booking was called off. Collect your package at {hub.name}, {hub.address} ({hub.hours}) with tracking "
+            f"number {w.tracking_code}"
+        )
+    else:
+        now = f"{hub.name} keeps your package. Write to us in the app about how you get it back"
+    return "Your package is at the hub", now
 
 
 def almost_there(order: Order) -> Words:

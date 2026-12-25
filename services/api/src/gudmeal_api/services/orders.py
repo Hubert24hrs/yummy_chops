@@ -1809,6 +1809,10 @@ class OrderService:
             return order  # the answer to their first tap was lost
         _not_over(order)
         _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
+        if order.recalled_at is not None:
+            # Handed over before it was stopped, by a phone without a connection: the code will show that it is true.
+            if _when(tapped_at, order.picked_up_at, utcnow()) >= order.recalled_at:
+                raise InvalidTransition("This delivery was stopped. Please bring the package to the hub")
         # A trip's orders share one delivery code: wrong guesses count against all of them, or each extra order
         # of the cart would give the rider more tries at the same code.
         linked = [o.id for o in await self.trip_orders(order) if o.id != order.id]

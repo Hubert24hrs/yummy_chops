@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 
 from conftest import auth, idem
 from gudmeal_api.services.dispatch import coarse_cell
@@ -24,6 +25,7 @@ ENUGU_RECIPIENT = {
     "location": {"lat": 6.4473, "lng": 7.5214},
 }
 ABUJA_RECIPIENT = {"name": "Musa Bello", "phone": "+2348077777777"}
+LAST_HUB = "enugu-independence"
 ENUGU_SENDER = {
     "name": "Obinna Okeke",
     "phone": "+2348088888888",
@@ -385,6 +387,151 @@ async def test_dropoff_waybill_cannot_be_cancelled_once_at_the_hub(client, conta
     await hub(client, "receive", {"hub_id": order["waybill"]["origin_hub_id"], "tracking_code": code})
     r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
     assert r.status_code == 409
+
+
+# ------------------------------------------------------------------------------------ stopped on the way
+async def at_the_last_hub(client) -> tuple[str, str, str]:
+    """A paid waybill that has reached Enugu, where a rider is called. Its id, tracking number and rider job."""
+    order = await book_and_pay(client, await quote(client, first_mile="dropoff"))
+    w = order["waybill"]
+    code, origin = w["tracking_code"], w["origin_hub_id"]
+    await hub(client, "receive", {"hub_id": origin, "tracking_code": code})
+    await hub(client, "depart", {"hub_id": origin, "tracking_codes": [code], "trip_reference": "LAG-ENU-7"})
+    await hub(client, "arrive", {"hub_id": LAST_HUB, "tracking_code": code})
+    return order["id"], code, f"{order['id']}-lm"
+
+
+async def stop(client, order_id: str, to: str = "disputed") -> None:
+    body = {"to": to, "reason": "The sender called us"}
+    r = await client.post(f"/v1/admin/orders/{order_id}/transition", json=body, headers=auth("ops"))
+    assert r.status_code == 200, r.text
+
+
+async def free_and_paid(client, container, rider: str, leg_id: str) -> None:
+    """The rider can take other jobs, and got the money for this one."""
+    uid = next(u for u, name in RIDERS.items() if name == rider)
+    leg = await container.repos.orders.get(leg_id)
+    assert (await container.repos.riders.get(uid)).active_order_ids == []
+    assert leg.status == "completed" and leg.settled_at is not None
+    assert (await ledger(client))[f"liability:rider:{uid}"] == leg.settlement.rider_pay_kobo
+
+
+async def test_called_off_while_a_rider_brings_it_from_the_sender(flow, client, container):
+    order = await book_and_pay(client, await quote(client))
+    code, leg_id = order["waybill"]["tracking_code"], f"{order['id']}-fm"
+    rider = await accept_leg(client, container, leg_id)
+    await flow.collect(leg_id, rider)
+    await stop(client, order["id"], "refund_pending")
+    # The rider is told where to bring it. The job stays theirs until the hub has it.
+    assert flow.told(rider)[-1] == "Bring the package to the hub"
+    job = (await client.get(f"/v1/orders/{leg_id}", headers=auth(rider))).json()
+    assert job["hub_handover"] and job["called_back"] and "Lekki" in job["parcel"]["dropoff"]["name"]
+    await hub(client, "receive", {"hub_id": "lagos-ikeja", "tracking_code": code}, expect=422)
+    taken = await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code})
+    assert taken["stage"] == "cancelled" and "Keep it here for the sender" in taken["label"]
+    await free_and_paid(client, container, rider, leg_id)
+    assert flow.told("customer")[-1] == "Your package is at the hub"
+    # It is over: a second scan has nothing to take in, and it does not go on the road.
+    await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code}, expect=409)
+    sent = await hub(
+        client, "depart", {"hub_id": "lagos-lekki", "tracking_codes": [code], "trip_reference": "LAG-ENU-8"}
+    )
+    assert sent["departed"] == []
+
+
+async def test_stopped_before_the_last_rider_has_it(flow, client, container):
+    """Offered to one rider or taken by them: nobody comes for a package that has been stopped."""
+    for taken in (False, True):
+        order_id, _, leg_id = await at_the_last_hub(client)
+        offer = await flow.offer(leg_id)
+        rider = RIDERS[offer.rider_id]
+        if taken:
+            await accept_leg(client, container, leg_id)
+        await stop(client, order_id)
+        assert (await container.repos.orders.get(leg_id)).status == "cancelled"
+        if taken:
+            assert flow.told(rider)[-1] == "Delivery cancelled"
+            r = await client.post(f"/v1/rider/deliveries/{leg_id}/pickup", headers=auth(rider))
+        else:
+            r = await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
+        assert r.status_code == 409, r.text
+        assert (await container.repos.riders.get(offer.rider_id)).active_order_ids == []
+        await flow.later(order_id, minutes=5)
+        await flow.sweep()  # and nobody else is called
+        assert await flow.offer(leg_id) is None
+        doc = await flow.doc(order_id)
+        assert (doc.status, doc.waybill.stage) == ("disputed", "at_destination_hub")
+
+
+async def test_stopped_while_the_last_rider_has_it(flow, client, container):
+    order_id, code, leg_id = await at_the_last_hub(client)
+    rider = await accept_leg(client, container, leg_id)
+    await flow.collect(leg_id, rider)
+    pin = (await flow.codes(order_id))["delivery_code"]
+    await stop(client, order_id)
+    assert flow.told(rider)[-1] == "Bring the package to the hub"
+    job = (await client.get(f"/v1/orders/{leg_id}", headers=auth(rider))).json()
+    assert job["hub_handover"] and job["called_back"]
+    where = (job["parcel"]["dropoff"]["name"], job["delivery_address"]["line1"])
+    assert "Yummy Chops Hub" in where[0] and "21 Nike Lake" not in where[1]  # not to the recipient any more
+    r = await client.post(f"/v1/rider/deliveries/{leg_id}/deliver", json={"code": pin}, headers=auth(rider))
+    assert r.status_code == 409 and "bring the package to the hub" in r.json()["error"]["message"]
+
+    back = await hub(client, "arrive", {"hub_id": LAST_HUB, "tracking_code": code})
+    assert "Keep it here until our support team has decided" in back["label"]
+    await free_and_paid(client, container, rider, leg_id)
+    assert flow.told("customer")[-1] == "Your package is at the hub"
+    # The rider's job is done, the delivery is not: nothing says that it arrived, and nobody goes again.
+    await flow.later(order_id, minutes=5)
+    await flow.sweep()
+    doc = await flow.doc(order_id)
+    assert (doc.status, doc.waybill.stage, doc.delivered_at) == ("disputed", "at_destination_hub", None)
+    r = await client.get(f"/v1/admin/orders/{order_id}", headers=auth("ops"))
+    [complete] = [m for m in r.json()["moves"] if m["to"] == "completed"]
+    assert complete["needs_confirmation"]
+    await stop(client, order_id, "refund_pending")
+    assert (await flow.doc(order_id)).waybill.stage == "cancelled"
+    assert flow.told(rider).count("Bring the package to the hub") == 1
+
+
+async def test_delivered_just_before_it_was_stopped(flow, client, container):
+    """The recipient gave the code, and the rider's phone had no connection: it did arrive, and the team decides."""
+    order_id, _, leg_id = await at_the_last_hub(client)
+    rider = await accept_leg(client, container, leg_id)
+    await flow.collect(leg_id, rider)
+    pin = (await flow.codes(order_id))["delivery_code"]
+    await flow.later(leg_id, minutes=10)
+    tapped = datetime.now(UTC)
+    await stop(client, order_id)
+    body = {"code": pin, "at": tapped.isoformat()}
+    r = await client.post(f"/v1/rider/deliveries/{leg_id}/deliver", json=body, headers=auth(rider))
+    assert r.status_code == 200, r.text
+    await free_and_paid(client, container, rider, leg_id)
+    doc = await flow.doc(order_id)
+    assert (doc.status, doc.waybill.stage) == ("disputed", "delivered") and doc.delivered_at is not None
+
+
+async def test_the_sweep_stops_riders_when_the_news_was_lost(flow, client, container, monkeypatch):
+    for collected in (False, True):
+        order_id, _, leg_id = await at_the_last_hub(client)
+        rider = await accept_leg(client, container, leg_id)
+        if collected:
+            await flow.collect(leg_id, rider)
+
+        async def lost(*_: object) -> bool:
+            return False
+
+        with monkeypatch.context() as server:
+            server.setattr(container.waybills, "_stop_riders", lost)
+            await stop(client, order_id)
+        assert (await container.repos.orders.get(leg_id)).recalled_at is None
+        await flow.later(order_id, minutes=5)
+        assert (await flow.sweep())["waybills_moved_on"] == 1
+        assert (await flow.sweep())["waybills_moved_on"] == 0
+        leg = await container.repos.orders.get(leg_id)
+        assert leg.recalled_at is not None if collected else leg.status == "cancelled"
+        if collected:
+            assert flow.told(rider).count("Bring the package to the hub") == 1
 
 
 # ---------------------------------------------------------------------------------- permissions & config

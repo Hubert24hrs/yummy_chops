@@ -718,6 +718,8 @@ class Order(Model):
     # Orders of one mixed cart paid together (ADR-0030): one rider collects them all and delivers them in one trip.
     trip_id: str | None = None
     leg_kind: WaybillLegKind | None = None
+    recalled_at: datetime | None = None  # its waybill was stopped: the rider brings the package to the hub
+    back_at_hub: bool = False  # and the hub took it in, so it did not reach its recipient
     created_at: datetime
     updated_at: datetime
     version: int = 0
