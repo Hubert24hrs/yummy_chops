@@ -10,11 +10,11 @@ from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from .geo import GeoPoint
 from .hours import OpeningHours
-from .notices import PhoneApp, Way
+from .notices import Way
 from .order_state import ActorType, OrderStatus
 
 
@@ -1064,6 +1064,15 @@ class ShopResponse(Model):
     text: str = Field(max_length=2000)
 
 
+def _known_category(value: Any) -> Any:
+    return value if value in get_args(TicketCategory) else "other"
+
+
+#: On a request that is stored. A later version may have more categories: when the server goes back to this one, the list
+#: of requests can still be read.
+StoredCategory = Annotated[TicketCategory, BeforeValidator(_known_category)]
+
+
 class SupportTicket(Model):
     """A request to our team (domain/support.py), or an alert of the order watch."""
 
@@ -1076,7 +1085,7 @@ class SupportTicket(Model):
     order_code: str | None = None
     restaurant_name: str | None = None
     payment_reference: str | None = None
-    category: TicketCategory
+    category: StoredCategory
     description: str = Field(max_length=2000)
     missing_item_ids: list[str] = Field(default_factory=list)  # from before `lines`
     lines: list[TicketLine] = Field(default_factory=list)
@@ -1152,8 +1161,8 @@ class PushDevice(Model):
 
     id: str
     uid: str
-    app: PhoneApp
-    platform: Literal["android", "ios", "web"]
+    app: str  # PhoneApp; one that a later version adds must not stop the notices to the others
+    platform: str  # android, ios or web
     installation_id: str
     shops: list[str] = Field(default_factory=list)  # the shops' website: where this person works
     created_at: datetime
