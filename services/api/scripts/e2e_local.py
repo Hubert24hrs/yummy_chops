@@ -482,6 +482,17 @@ def other_limits(**groups: dict[str, Any]) -> Iterator[None]:
         call("PUT", path, "admin", before | {"version": call("GET", path, "admin")["version"]})
 
 
+@contextlib.contextmanager
+def nobody_rides() -> Iterator[None]:
+    """All riders are offline for a while."""
+    for rider in RIDERS:
+        call("PUT", "/v1/rider/availability", rider, {"online": False})
+    try:
+        yield
+    finally:
+        riders_online()
+
+
 def until(what: Callable[[], Any], seconds: float = 20, every: float = 1) -> Any:
     """Asks again until there is an answer (or gives back the last one that was none)."""
     deadline = time.time() + seconds
@@ -1753,34 +1764,38 @@ def shop_refuses() -> None:
         "kitchen",
         {"reason": "The Chapman is finished", "sold_out_item_ids": [CHAPMAN]},
     )
-    o = get_order(o["id"])
-    off = o["cancellation"] or {}
-    check(
-        "the customer reads who called it off, and why", off["by"] == "shop" and "Chapman" in off["text"], off
-    )
-    [refund] = refunds_of(o["id"])
-    check(
-        "everything goes back without anybody having to ask",
-        refund["status"] == "paid_back" and refund["amount_kobo"] == o["breakdown"]["total_kobo"],
-        refund,
-    )
-    menu = call("GET", f"/v1/restaurants/{JJ}")
-    item = next(i for s in menu["sections"] for i in s["items"] if i["id"] == CHAPMAN)
-    check("nobody else can order what ran out", item["is_available"] is False, item)
-    call(
-        "PATCH", f"/v1/partner/restaurants/{JJ}/items/{CHAPMAN}/availability", "kitchen", {"available": True}
-    )
+    try:
+        o = get_order(o["id"])
+        off = o["cancellation"] or {}
+        check(
+            "the customer reads who called it off, and why",
+            off["by"] == "shop" and "Chapman" in off["text"],
+            off,
+        )
+        [refund] = refunds_of(o["id"])
+        check(
+            "everything goes back without anybody having to ask",
+            refund["status"] == "paid_back" and refund["amount_kobo"] == o["breakdown"]["total_kobo"],
+            refund,
+        )
+        menu = call("GET", f"/v1/restaurants/{JJ}")
+        item = next(i for s in menu["sections"] for i in s["items"] if i["id"] == CHAPMAN)
+        check("nobody else can order what ran out", item["is_available"] is False, item)
+    finally:
+        path = f"/v1/partner/restaurants/{JJ}/items/{CHAPMAN}/availability"
+        call("PATCH", path, "kitchen", {"available": True})
     ledger_balanced()
 
 
 @flow
 def nobody_answers() -> None:
     """Nobody answers: a shop, a customer with a question, and no rider. Each order gets an answer all the same"""
-    for rider in RIDERS:
-        call("PUT", "/v1/rider/availability", rider, {"online": False})
-    with other_limits(
-        shops={"accept_seconds": 60}, riders={"no_rider_minutes": 1}, changes={"answer_minutes": 2}
-    ):
+    quick = {
+        "shops": {"accept_seconds": 60},
+        "riders": {"no_rider_minutes": 1},
+        "changes": {"answer_minutes": 2},
+    }
+    with nobody_rides(), other_limits(**quick):
         silent = paid_order(lines=ONE_DODO)
         asked = cooking()
         change = {"line": 1, "item_id": CHAPMAN, "quantity": 2, "sold_out": False}
@@ -1803,10 +1818,13 @@ def nobody_answers() -> None:
                 refunds_of(o["id"])[0]["status"] == "paid_back",
                 refunds_of(o["id"]),
             )
-        sweep()
-        alerts = call("GET", "/v1/admin/alerts", "support")["items"]
-        mine = [a for a in alerts if a["order_id"] == alone["id"] and a["rule"] == "no_rider"]
-        check("the team is alerted that no rider was found", mine, [a["rule"] for a in alerts])
+
+        def alerted() -> bool:
+            sweep()
+            alerts = call("GET", "/v1/admin/alerts", "support")["items"]
+            return any(a["order_id"] == alone["id"] and a["rule"] == "no_rider" for a in alerts)
+
+        check("the team is alerted that no rider was found", until(alerted, 40, 5), alone["id"])
         o = get_order(alone["id"])
         check("the customer knows what the order waits for", (o["waiting"] or {}).get("text"), o["waiting"])
 
@@ -1825,7 +1843,6 @@ def nobody_answers() -> None:
             [r["amount_kobo"] for r in refunds_of(asked["id"])] == [c["refund_kobo"]],
             refunds_of(asked["id"]),
         )
-    riders_online()
     sweep()
     rider, offer = find_offer(alone["id"], 60)
     check("as soon as a rider is there, the order that waited is offered to them", offer, offer)
@@ -2143,38 +2160,43 @@ def delivered_but_not_received() -> None:
 @flow
 def the_team_steps_in() -> None:
     """An order that is stuck: the team chooses the rider, delivers only with a confirmation, and all of it is on record"""
-    for rider in RIDERS:
-        call("PUT", "/v1/rider/availability", rider, {"online": False})
-    o = cooking(lines=ONE_DODO)
-    page = f"/v1/admin/orders/{o['id']}"
-    can = call("GET", page, "admin")["rider_actions"]
-    check("the team can choose a rider for it", can == {"choose": True, "take_off": False}, can)
-    given = {"rider_uid": RIDERS["rider2"], "reason": "E2E check: they are around the corner"}
-    r = call("POST", f"{page}/assign-rider", "admin", given, expect=409)
-    check("it is told what speaks against a rider", r["error"]["details"]["problems"], r)
-    r = call("POST", f"{page}/assign-rider", "admin", given | {"override": True})
-    check("and can decide all the same", r["rider_id"] == RIDERS["rider2"], r["rider_id"])
-    call("POST", f"{page}/unassign-rider", "admin", {"reason": "E2E check: they did not answer the phone"})
-    call("POST", f"{page}/assign-rider", "admin", given | {"rider_uid": RIDERS["rider3"], "override": True})
-    shop_step(base_of(o["id"]), "ready", "kitchen")
-    for to in ("picked_up", "in_transit"):
+    with nobody_rides():
+        o = cooking(lines=ONE_DODO)
+        page = f"/v1/admin/orders/{o['id']}"
+        can = call("GET", page, "admin")["rider_actions"]
+        check("the team can choose a rider for it", can == {"choose": True, "take_off": False}, can)
+        given = {"rider_uid": RIDERS["rider2"], "reason": "E2E check: they are around the corner"}
+        r = call("POST", f"{page}/assign-rider", "admin", given, expect=409)
+        check("it is told what speaks against a rider", r["error"]["details"]["problems"], r)
+        r = call("POST", f"{page}/assign-rider", "admin", given | {"override": True})
+        check("and can decide all the same", r["rider_id"] == RIDERS["rider2"], r["rider_id"])
         call(
-            "POST",
-            f"{page}/transition",
-            "admin",
-            {"to": to, "reason": "E2E check: the rider's phone is dead"},
+            "POST", f"{page}/unassign-rider", "admin", {"reason": "E2E check: they did not answer the phone"}
         )
-    done = {"to": "delivered", "reason": "E2E check: the rider's phone is dead"}
-    call("POST", f"{page}/transition", "admin", done, expect=422)
-    said = {"kind": "called_customer", "note": "Ada says that she has it"}
-    call("POST", f"{page}/transition", "admin", done | {"confirmation": said})
-    o = until(lambda: (x := get_order(o["id"]))["status"] == "completed" and x, 10, 0.5)
-    check("nothing is delivered without somebody confirming it", o, "not completed")
-    history = [e["actor_type"] for e in call("GET", page, "admin")["events"]]
-    check("the order says who did what", history.count("staff") >= 6, history)
-    audit = {a["action"] for a in items_of(call("GET", "/v1/admin/audit", "admin", params={"limit": 100}))}
-    needed = {"order.moved", "order.rider_assigned", "order.rider_removed"}
-    check("and so does the audit log", needed <= audit, needed - audit)
+        call(
+            "POST", f"{page}/assign-rider", "admin", given | {"rider_uid": RIDERS["rider3"], "override": True}
+        )
+        shop_step(base_of(o["id"]), "ready", "kitchen")
+        for to in ("picked_up", "in_transit"):
+            call(
+                "POST",
+                f"{page}/transition",
+                "admin",
+                {"to": to, "reason": "E2E check: the rider's phone is dead"},
+            )
+        done = {"to": "delivered", "reason": "E2E check: the rider's phone is dead"}
+        call("POST", f"{page}/transition", "admin", done, expect=422)
+        said = {"kind": "called_customer", "note": "Ada says that she has it"}
+        call("POST", f"{page}/transition", "admin", done | {"confirmation": said})
+        o = until(lambda: (x := get_order(o["id"]))["status"] == "completed" and x, 10, 0.5)
+        check("nothing is delivered without somebody confirming it", o, "not completed")
+        history = [e["actor_type"] for e in call("GET", page, "admin")["events"]]
+        check("the order says who did what", history.count("staff") >= 6, history)
+        audit = {
+            a["action"] for a in items_of(call("GET", "/v1/admin/audit", "admin", params={"limit": 100}))
+        }
+        needed = {"order.moved", "order.rider_assigned", "order.rider_removed"}
+        check("and so does the audit log", needed <= audit, needed - audit)
     i = {"title": "E2E check: rain in Lekki", "description": "Riders are slower today", "priority": "high"}
     alert = call("POST", "/v1/admin/incidents", "support", i, expect=201)
     call(
@@ -2182,7 +2204,6 @@ def the_team_steps_in() -> None:
     )
     left = [a["id"] for a in call("GET", "/v1/admin/alerts", "support")["items"]]
     check("an incident is opened and solved", alert["id"] not in left, left)
-    riders_online()
     ledger_balanced()
 
 

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 
+import firestore_rules
 from gudmeal_api.config import Settings
 from gudmeal_api.container import Container, build_container
 from gudmeal_api.domain.hours import OpeningHours
@@ -114,6 +115,29 @@ async def make_container(
             r.id, {"opening_hours": OpeningHours.every_day("00:00", "24:00").model_dump()}
         )
     return c
+
+
+@pytest.fixture(autouse=True)
+def as_firestore_would(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """What Firestore would refuse fails the test, also in handlers of events, which only log their errors."""
+    refused: list[str] = []
+    ask, apply = MemoryDocumentStore.query, MemoryDocumentStore._apply
+
+    async def query(self, collection, *, where=(), order_by=(), limit=None):
+        where, order_by = list(where), list(order_by)
+        if why := firestore_rules.problem(collection, where, order_by):
+            refused.append(why)
+        return await ask(self, collection, where=where, order_by=order_by, limit=limit)
+
+    def write(self, kind, path, data, merge):
+        if why := firestore_rules.bad_write(kind, path, data):
+            refused.append(why)
+        return apply(self, kind, path, data, merge)
+
+    monkeypatch.setattr(MemoryDocumentStore, "query", query)
+    monkeypatch.setattr(MemoryDocumentStore, "_apply", write)
+    yield
+    assert not refused, f"Firestore would refuse this: {sorted(set(refused))}"
 
 
 @pytest.fixture
