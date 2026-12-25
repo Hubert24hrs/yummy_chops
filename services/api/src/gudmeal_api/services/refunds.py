@@ -10,7 +10,7 @@ from pydantic import Field
 
 from ..domain.models import Order
 from ..domain.money import format_naira
-from ..domain.notices import Notice
+from ..domain.notices import Notice, Way
 from ..domain.refunds import (
     ABOUT_ITEMS,
     AFTERWARDS,
@@ -106,7 +106,12 @@ class RefundService:
         # One that was tried again can be held up again: that is news on another day, not a minute later.
         again = f":{payload.get('sent_to')}" if step == "needs_details" else ""
         await self.notifier.notify_user(
-            payer, *news, data, kind=kind, once=f"refund:{payload['refund_id']}:{step}{again}"
+            payer,
+            *news,
+            data,
+            kind=kind,
+            once=f"refund:{payload['refund_id']}:{step}{again}",
+            also=(Way.SMS, Way.EMAIL) if step == "needs_details" else (Way.EMAIL,),
         )
 
     # ============================================================================ the customer

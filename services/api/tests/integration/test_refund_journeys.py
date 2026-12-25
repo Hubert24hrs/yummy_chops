@@ -537,7 +537,9 @@ async def check(client) -> dict:
 async def test_the_daily_check_books_the_fees_once(flow, client, container):
     paid = await flow.paid_order()
     await yesterday(container)
-    assert await check(client) == {"days": 1, "checked": 1, "changed": 0, "errors": 0, "differences": 0}
+    done = await check(client)
+    assert (done["days"], done["checked"]) == (1, 1)
+    assert (done["changed"], done["errors"], done["differences"]) == (0, 0, 0)
     fee = container.sandbox.charges[paid["payment_reference"]].fee_kobo
     assert (await books(client))["expense:provider_fees"] == fee > 0
     await check(client)
@@ -661,7 +663,7 @@ async def test_nobody_pays_for_what_is_sold_out(flow, client, container):
     await container.repos.items.update("jj-party-jollof", {"is_available": True})
     await container.repos.restaurants.update("r-jollof-junction", {"is_accepting_orders": False})
     r = await client.post(**pay, headers={**auth("customer"), **idem()})
-    assert r.status_code == 409 and "not accepting orders" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "not taking orders right now" in r.json()["error"]["message"]
     await container.repos.restaurants.update("r-jollof-junction", {"is_accepting_orders": True})
     group = await container.repos.option_groups.get("r-jollof-junction-protein")
     gone = [c.model_copy(update={"is_available": c.id != "chicken"}).model_dump() for c in group.choices]

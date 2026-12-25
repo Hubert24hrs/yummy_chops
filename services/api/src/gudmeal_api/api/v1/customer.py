@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from ...domain.models import CartLine, DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
+from ...domain.models import DeliveryAddress, ParcelQuote, ParcelQuoteRequest, QuoteRequest
 from ...domain.notices import PhoneApp
-from ...errors import NotFound, PermissionDenied
+from ...errors import ItemUnavailable, NotFound, PermissionDenied
 from ...security.rbac import Permission
 from ...services.engagement import (
     MealPlanInput,
@@ -62,6 +62,9 @@ class InstructionsInput(BaseModel):
 
     instructions: str | None = Field(default=None, max_length=300)
     contact_phone: str | None = Field(default=None, max_length=20)
+    estate: str | None = Field(default=None, max_length=80)
+    building: str | None = Field(default=None, max_length=80)
+    gate: str | None = Field(default=None, max_length=120)
 
 
 class ReasonInput(BaseModel):
@@ -92,6 +95,11 @@ class DeviceInput(ForgetDeviceInput):
         return self
 
 
+class ReadInput(BaseModel):
+    ids: list[str] | None = Field(default=None, max_length=100)
+    app: PhoneApp | None = None
+
+
 class DeviceProblemInput(BaseModel):
     app: PhoneApp
     platform: Literal["android", "ios", "web"]
@@ -100,6 +108,7 @@ class DeviceProblemInput(BaseModel):
 
 class ReorderInput(BaseModel):
     delivery_address: DeliveryAddress | None = None
+    cart_only: bool = False  # for the cart, where people change things before they ask for a price
 
 
 # ---------------------------------------------------------------- identity & profile ------------
@@ -200,10 +209,23 @@ async def request_closure(c: Ctr, principal: CurrentPrincipal) -> Any:
 
 
 @router.get("/me/notifications")
-async def notifications(c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.repos.notifications.find(
-        where=[("recipient_uid", "==", principal.uid)], order_by=[("created_at", "desc")], limit=50
-    )
+async def notifications(c: Ctr, principal: CurrentPrincipal, app: PhoneApp | None = None) -> Any:
+    """The latest 50 notices; with `app` only those that belong there (a rider orders food too)."""
+    return await c.notifier.inbox(principal.uid, app)
+
+
+@router.get("/me/notifications/unread")
+async def unread_notifications(
+    c: Ctr, principal: CurrentPrincipal, app: PhoneApp | None = None
+) -> dict[str, int]:
+    """How many have not been opened yet, counted up to 100: for the dot on the bell."""
+    return {"unread": await c.notifier.unread(principal.uid, app)}
+
+
+@router.post("/me/notifications/read")
+async def read_notifications(data: ReadInput, c: Ctr, principal: CurrentPrincipal) -> dict[str, int]:
+    """These notices were seen; without `ids` all of them."""
+    return {"unread": await c.notifier.mark_read(principal.uid, data.ids, data.app)}
 
 
 # ---------------------------------------------------------------- quotes & orders ---------------
@@ -374,9 +396,7 @@ async def edit_instructions(
     order_id: str, data: InstructionsInput, c: Ctr, principal: CurrentPrincipal
 ) -> dict[str, Any]:
     """How the rider finds the customer, until the order is delivered. The rider who has it is told."""
-    order = await c.orders.edit_instructions(
-        principal, order_id, instructions=data.instructions, contact_phone=data.contact_phone
-    )
+    order = await c.orders.edit_instructions(principal, order_id, data.model_dump(exclude_none=True))
     return order_view(order, principal)
 
 
@@ -410,19 +430,29 @@ async def review_order(order_id: str, data: ReviewInput, c: Ctr, principal: Curr
 
 @router.post("/orders/{order_id}/reorder", status_code=201, dependencies=[Depends(limit("quote"))])
 async def reorder(order_id: str, data: ReorderInput, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
+    """The same again: a new price for what is still sold, or (`cart_only`) the things to put into the cart. `missing`
+    names what the shop no longer has."""
     order = await c.orders.get(order_id)
     if order.customer_id != principal.uid:
         raise NotFound("Order not found")
+    lines, missing = await c.quotes.again(order)
+    if data.cart_only:
+        return {
+            "restaurant_id": order.restaurant_id,
+            "restaurant_name": order.restaurant_name,
+            "vertical": order.vertical,
+            "lines": lines,
+            "missing": missing,
+        }
+    if not lines:
+        raise ItemUnavailable("Nothing from this order is sold any more", details={"items": missing})
     req = QuoteRequest(
         restaurant_id=order.restaurant_id,
-        lines=[
-            CartLine(item_id=ln.item_id, quantity=ln.quantity, selections=ln.selections, notes=ln.notes)
-            for ln in order.lines
-        ],
+        lines=lines,
         fulfillment=order.fulfillment,
         delivery_address=data.delivery_address or order.delivery_address,
     )
-    return quote_view(await c.quotes.create_quote(principal, req))
+    return {**quote_view(await c.quotes.create_quote(principal, req)), "missing": missing}
 
 
 # ---------------------------------------------------------------- payments --------------------

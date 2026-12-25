@@ -35,8 +35,10 @@ from .services import orders as orders_mod
 from .services.admin import AdminService, AnalyticsService
 from .services.arrivals import Arrivals
 from .services.business import BusinessService
+from .services.calls import Calls
 from .services.carriers import CarrierService
 from .services.catalog import CatalogService
+from .services.channels import channels_from
 from .services.dispatch import DispatchService
 from .services.engagement import (
     ApplicationService,
@@ -130,6 +132,7 @@ class Container:
     reports: ReportService
     groups: GroupOrderService
     whatsapp: WhatsAppService
+    calls: Calls
     orders: OrderService
     dispatch: DispatchService
     watch: OrderWatch
@@ -220,6 +223,21 @@ def _payment_callback_url(settings: Settings) -> str | Callable[[], str]:
     return lambda: f"{reachable_base_url(port, settings.public_base_url)}/v1/dev/payment-return"
 
 
+def _whatsapp_sender(settings: Settings, http: httpx.AsyncClient) -> CloudApiSender | SandboxSender:
+    if (
+        settings.whatsapp_provider == "cloud"
+        and settings.whatsapp_access_token
+        and settings.whatsapp_phone_number_id
+    ):
+        return CloudApiSender(
+            http,
+            token=settings.whatsapp_access_token.get_secret_value(),
+            phone_number_id=settings.whatsapp_phone_number_id,
+            version=settings.whatsapp_graph_version,
+        )
+    return SandboxSender()
+
+
 async def build_container(
     settings: Settings,
     *,
@@ -304,7 +322,15 @@ async def build_container(
     audit = AuditLog(db)
     relay = OutboxRelay(db, bus)
     emitter = Emitter(bus)
-    notifier = Notifier(repos, tasks=tasks, sender=FcmSender() if settings.notifier == "fcm" else None)
+    wa_sender = _whatsapp_sender(settings, http)
+    notifier = Notifier(
+        repos,
+        tasks=tasks,
+        sender=FcmSender() if settings.notifier == "fcm" else None,
+        channels=channels_from(settings, http, wa_sender),
+        identity=identity,
+        web_url=settings.public_web_url,
+    )
 
     # --- services ----------------------------------------------------------------------------------
     switches = Switches(repos, real=settings.environment in ("staging", "production"))
@@ -358,24 +384,13 @@ async def build_container(
         reoffer_after_seconds=settings.dispatch_reoffer_seconds,
         config=DispatchConfig(max_pickup_radius_km=settings.dispatch_pickup_radius_km),
         maps=maps,
+        call_number=settings.call_masking_number.strip(),
     )
     watch = OrderWatch(repos, db, limits, orders, dispatch, arrivals, notifier, audit)
     records = ShopRecords(repos, payments, limits, audit)
     rider_records = RiderRecords(repos, limits)
     analytics = AnalyticsService(repos, records)
     rate_limiter = RateLimiter()
-    wa_sender: CloudApiSender | SandboxSender = SandboxSender()
-    if (
-        settings.whatsapp_provider == "cloud"
-        and settings.whatsapp_access_token
-        and settings.whatsapp_phone_number_id
-    ):
-        wa_sender = CloudApiSender(
-            http,
-            token=settings.whatsapp_access_token.get_secret_value(),
-            phone_number_id=settings.whatsapp_phone_number_id,
-            version=settings.whatsapp_graph_version,
-        )
     file_store = files or _file_store(settings)
     proofs = Proofs(repos, file_store)
     kyc = RiderKycService(repos, file_store, identity, audit, notifier)
@@ -444,6 +459,7 @@ async def build_container(
         refunds=RefundService(repos, payments, orders, businesses, notifier),
         money_checks=MoneyChecks(db, ledger, payments, watch),
         reports=ReportService(db),
+        calls=Calls(repos, settings.call_masking_number.strip()),
         whatsapp=WhatsAppService(
             repos,
             settings=settings,

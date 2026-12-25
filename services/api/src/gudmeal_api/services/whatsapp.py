@@ -21,9 +21,7 @@ from ..domain.whatsapp import (
     HELP_COMMAND,
     LINK_COMMAND,
     MAX_INBOUND_CHARS,
-    NO,
     STOP_COMMAND,
-    YES,
     approval_message,
     digits,
     mask,
@@ -33,6 +31,7 @@ from ..domain.whatsapp import (
     signature_ok,
     support_line,
     text_message,
+    yes_or_no,
 )
 from ..errors import Conflict, NotFound, PermissionDenied, RateLimited, Unauthenticated, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -71,7 +70,10 @@ PENDING_TTL = timedelta(minutes=15)
 
 
 class WhatsAppSendError(Exception):
-    pass
+    def __init__(self, message: str, *, status: int = 0, code: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code  # Meta's own number for what went wrong
 
 
 class CloudApiSender:
@@ -91,7 +93,11 @@ class CloudApiSender:
                 if r.headers.get("content-type", "").startswith("application/json")
                 else None
             )
-            raise WhatsAppSendError(f"WhatsApp send failed ({r.status_code}, code {code}) to {mask(to)}")
+            raise WhatsAppSendError(
+                f"WhatsApp send failed ({r.status_code}, code {code}) to {mask(to)}",
+                status=r.status_code,
+                code=code,
+            )
 
 
 class SandboxSender:
@@ -340,10 +346,12 @@ class WhatsAppService:
                 result = await self.agents.approve(
                     token, thread, button.startswith("approve:"), button.split(":", 1)[1] or None
                 )
-            elif pending and thread and (YES.match(text) or NO.match(text)):
-                result = await self.agents.approve(
-                    token, thread, bool(YES.match(text)), pending.get("tool_call_id")
-                )
+            elif (
+                pending
+                and thread
+                and (answer := yes_or_no(text, str(pending.get("title") or ""))) is not None
+            ):
+                result = await self.agents.approve(token, thread, answer, pending.get("tool_call_id"))
             else:
                 fresh = not thread or last is None or now - last > THREAD_IDLE
                 address = await self._address(wa_id, link)

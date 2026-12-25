@@ -8,7 +8,7 @@ import logging
 import math
 import secrets
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -28,7 +28,7 @@ from ..domain.models import (
     WaybillStage,
 )
 from ..domain.money import format_naira
-from ..domain.notices import Notice
+from ..domain.notices import Notice, Way
 from ..domain.order_rules import (
     AT_THE_SHOP,
     MOVING,
@@ -59,6 +59,8 @@ from ..domain.refunds import (
 from ..domain.times import ready_by
 from ..domain.watch import TASK_WATCH_ORDER
 from ..domain.wording import (
+    called_off,
+    cancelled_by,
     clock,
     news_for_customer,
     news_for_shop,
@@ -266,6 +268,7 @@ class OrderService:
                 *news,
                 {"order_id": order.id, "status": order.status.value},
                 kind=Notice.ORDER,
+                also=_worth_more(order),
             )
 
     async def record(
@@ -811,24 +814,18 @@ class OrderService:
             check=lambda o: _expect(o, {S.PAID}),
         )
 
-    async def edit_instructions(
-        self, principal: Principal, order_id: str, *, instructions: str | None, contact_phone: str | None
-    ) -> Order:
+    async def edit_instructions(self, principal: Principal, order_id: str, given: dict[str, str]) -> Order:
         """The customer helps the rider find them: another gate, another phone. Orders of a trip go to one door, so it
-        counts for all of them. `None` leaves a field as it is."""
+        counts for all of them. `given`: the fields of the address to change; an empty text clears one."""
         order = await self.get(order_id)
         if order.customer_id != principal.uid:
             raise NotFound("Order not found")
-        if contact_phone is not None and len([c for c in contact_phone if c.isdigit()]) < 10:
+        phone = given.get("contact_phone")
+        if phone is not None and len([c for c in phone if c.isdigit()]) < 10:
             raise ValidationFailed(
                 "Give a phone number the rider can call", details={"field": "contact_phone"}
             )
-        said = {
-            "instructions": instructions.strip()[:300] or None if instructions is not None else None,
-            "contact_phone": contact_phone.strip() if contact_phone is not None else None,
-        }
-        given = {"instructions": instructions, "contact_phone": contact_phone}
-        wanted = {k: said[k] for k, v in given.items() if v is not None}
+        wanted = {field: text.strip() or None for field, text in given.items()}
 
         def change(o: Order) -> dict[str, Any] | None:
             if not may_edit_instructions(o):
@@ -1373,8 +1370,12 @@ class OrderService:
             await self._for_the_shop(principal, order, "accepted_for_shop", reason, minutes=prep_minutes)
         return order
 
-    async def more_time(self, principal: Principal, order_id: str, minutes: int) -> Order:
-        """The shop needs longer than it said. The customer, the rider and the search for one hear of it."""
+    async def more_time(
+        self, principal: Principal, order_id: str, minutes: int, seen: datetime | None = None
+    ) -> Order:
+        """The shop needs longer than it said. The customer, the rider and the search for one hear of it. `seen`: until when
+        the order was to be ready on the screen where somebody asked for more. If that has changed since, the button was
+        pressed twice, or a colleague was faster: nothing more is added."""
         if not 1 <= minutes <= 60:
             raise ValidationFailed("Add between 1 and 60 minutes", details={"field": "minutes"})
         order = await self.get(order_id)
@@ -1382,10 +1383,12 @@ class OrderService:
         most = (await self.limits.get()).shops.more_time_max_minutes
         now = utcnow()
 
-        def change(o: Order) -> dict[str, Any]:
+        def change(o: Order) -> dict[str, Any] | None:
             due = ready_by(o)
             if due is None or o.accepted_at is None or not shop_actions(o)["more_time"]:
                 raise InvalidTransition("This order is not being prepared any more")
+            if seen is not None and abs(due - seen) > timedelta(seconds=1):
+                return None
             # Past its time already: it needs these minutes from now.
             until = max(due, now) + timedelta(minutes=minutes)
             needed = math.ceil((until - o.accepted_at).total_seconds() / 60)
@@ -1397,9 +1400,11 @@ class OrderService:
                 )
             return {"prep_minutes": needed, "updated_at": now}
 
-        order, _ = await self.record(
+        order, changed = await self.record(
             order_id, change, note="more_time", actor_type=actor, actor_id=actor_id, minutes=minutes
         )
+        if not changed:
+            return order
         await self.arrivals.renew(order, tell=True)
         due = ready_by(order)
         if order.rider_id and due is not None:
@@ -1634,7 +1639,13 @@ class OrderService:
                 order, news = saved, first
         if news and not order.is_leg:
             if where == "door":
-                await self._tell(order, rider_outside(order), once="outside")
+                await self._tell(
+                    order,
+                    rider_outside(order),
+                    once="outside",
+                    until=now + timedelta(minutes=10),
+                    also=(Way.SMS,),
+                )
             elif order.is_parcel:
                 await self._tell(order, rider_at_sender(order), once="at-sender")
             else:
@@ -1643,7 +1654,15 @@ class OrderService:
                 )
         return order
 
-    async def _tell(self, order: Order, news: tuple[str, str], *, once: str) -> None:
+    async def _tell(
+        self,
+        order: Order,
+        news: tuple[str, str],
+        *,
+        once: str,
+        until: datetime | None = None,
+        also: Collection[Way] = (),
+    ) -> None:
         """News for the customer between two steps, a single time per order."""
         await self.notifier.notify_user(
             order.customer_id,
@@ -1651,6 +1670,8 @@ class OrderService:
             {"order_id": order.id, "status": order.status.value},
             kind=Notice.ORDER,
             once=f"{order.id}:{once}",
+            until=until,
+            also=also,
         )
 
     async def rider_pickup(
@@ -2085,6 +2106,13 @@ def _event_payload(order: Order, previous: OrderStatus | None, event: OrderEvent
         "actor_type": event.actor_type.value,
         "actor_id": event.actor_id,
     }
+
+
+def _worth_more(order: Order) -> tuple[Way, ...]:
+    """Somebody who waits for food that is not coming has to know; who has it gets the way to the receipt."""
+    if order.status == S.REFUND_PENDING and called_off(order) and cancelled_by(order) != "customer":
+        return Way.SMS, Way.EMAIL
+    return (Way.EMAIL,) if order.status == S.DELIVERED else ()
 
 
 def _frees_voucher(order: Order, to: OrderStatus) -> bool:

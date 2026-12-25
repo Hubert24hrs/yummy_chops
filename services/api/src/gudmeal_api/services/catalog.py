@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -26,6 +26,7 @@ from ..domain.models import (
     Voucher,
 )
 from ..domain.pricing import PricingConfig, delivery_fee, estimate_minutes
+from ..domain.search import WORDS_VERSION, query_tokens, search_keywords, shop_matches, words_of
 from ..errors import NotFound, PermissionDenied, ValidationFailed
 from ..maps.models import CITY_RADIUS_KM as CITY_WIDE_KM
 from ..maps.models import shop_delivers_to
@@ -34,33 +35,12 @@ from ..security.rbac import Principal, require_restaurant
 from .limits import OperationsLimits
 from .switches import PHARMACIES, Switches
 
-_TOKEN = re.compile(r"[a-z0-9]+")
-STOPWORDS = {"and", "with", "the", "of", "in", "a", "an", "&", "for"}
+Sort = Literal["recommended", "distance", "rating", "delivery_fee", "eta"]
 
 
 def slugify(text: str) -> str:
-    slug = "-".join(_TOKEN.findall(text.lower()))
+    slug = "-".join(w for w in words_of(text) if w.isascii())
     return slug[:60] or "restaurant"
-
-
-def search_keywords(*texts: str) -> list[str]:
-    tokens: set[str] = set()
-    for text in texts:
-        for tok in _TOKEN.findall((text or "").lower()):
-            if tok in STOPWORDS or len(tok) < 2:
-                continue
-            tokens.add(tok)
-            for n in range(3, min(len(tok), 8)):
-                tokens.add(tok[:n])  # prefixes for type-ahead
-    return sorted(tokens)[:60]
-
-
-def query_tokens(query: str) -> list[str]:
-    """What to look up for a search: every word as typed, then its beginnings down to half its length, so a word that
-    is half typed or misspelt still finds something ("jolof") but "paracetamol" does not find "party"."""
-    words = [w for w in dict.fromkeys(_TOKEN.findall(query.lower())) if w not in STOPWORDS and len(w) >= 2]
-    starts = [w[:n] for w in words for n in range(min(len(w) - 1, 7), max(3, (len(w) + 1) // 2) - 1, -1)]
-    return list(dict.fromkeys([*words, *starts]))[:30]  # the most Firestore compares in one query
 
 
 #: The merchant services in the order the apps show them: id, name, one-line description.
@@ -277,14 +257,20 @@ class CatalogService:
         cuisine: str | None = None,
         query: str | None = None,
         open_now: bool = False,
-        sort: Literal["recommended", "distance", "rating", "delivery_fee"] = "recommended",
+        sort: Sort = "recommended",
         limit: int = 50,
         vertical: str | None = Vertical.FOOD.value,
         city: str | None = None,
         category: str | None = None,
         pickup_only: bool = False,
+        min_rating: float | None = None,
+        price_levels: Collection[int] = (),
+        max_km: float | None = None,
+        max_minutes: int | None = None,
+        ids: Collection[str] | None = None,
     ) -> list[RestaurantCard]:
-        """List merchants. `vertical=None` lists every service; `category` is a browse-category id."""
+        """List merchants. `vertical=None` lists every service; `category` is a browse-category id. `ids`: only these
+        (somebody's favourites). How far and how long are only known, and only asked for, with a location."""
         now = datetime.now(UTC)
         if vertical is not None and vertical not in {v.value for v in Vertical}:
             raise ValidationFailed("Unknown service", details={"vertical": vertical})
@@ -302,9 +288,15 @@ class CatalogService:
         branch_of: dict[str, tuple[str, bool]] = {}  # card id -> (business, is the main branch)
         q = (query or "").lower().strip()
         for r in restaurants:
+            if ids is not None and r.id not in ids:
+                continue
             if vertical is not None and r.vertical.value != vertical:
                 continue
             if city is not None and r.city != city:
+                continue
+            if price_levels and r.price_level not in price_levels:
+                continue
+            if min_rating is not None and (not r.rating_count or r.rating < min_rating):
                 continue
             if browse is not None:
                 if browse.id == PROMOTIONS:
@@ -316,15 +308,18 @@ class CatalogService:
                 continue
             if cuisine and cuisine.lower() not in {c.lower() for c in r.cuisines}:
                 continue
-            if q and q not in r.name.lower() and not any(q in c.lower() for c in r.cuisines + r.tags):
+            if q and q not in r.name.lower() and not shop_matches(q, r.name, r.area, *r.cuisines, *r.tags):
                 continue
             card = await self._card(r, location, now, promotions, cfg)
             if open_now and not card.is_open:
                 continue
-            if location is not None and card.distance_km is not None and card.distance_km > CITY_WIDE_KM:
-                continue
+            if location is not None and card.distance_km is not None:
+                if card.distance_km > min(max_km or CITY_WIDE_KM, CITY_WIDE_KM):
+                    continue
+                if max_minutes is not None and (card.eta_minutes or 0) > max_minutes:
+                    continue
             cards.append(card)
-            if r.business_id:
+            if r.business_id and ids is None:  # a favourite branch is that branch
                 branch_of[r.id] = (r.business_id, r.menu_restaurant_id is None)
         cards = one_branch_each(cards, branch_of)
         unreliable = await self._unreliable() if sort == "recommended" else frozenset()
@@ -347,6 +342,7 @@ class CatalogService:
             "distance": lambda c: (c.distance_km is None, c.distance_km or 0),
             "rating": lambda c: (-c.rating, -c.rating_count),
             "delivery_fee": lambda c: (c.delivery_fee_kobo is None, c.delivery_fee_kobo or 0),
+            "eta": lambda c: (not (c.is_open and c.is_accepting_orders), c.eta_minutes or 0),
         }
         cards.sort(key=keys[sort])
         return cards[: max(1, min(limit, 100))]
@@ -417,8 +413,13 @@ class CatalogService:
         # (the lists' choice, `one_branch_each`), which need not be the main branch.
         sellers: dict[str, list[Restaurant]] = {}
         for r in await self.open_to_customers():
-            if (vertical is None or r.vertical.value == vertical) and (city is None or r.city == city):
-                sellers.setdefault(r.menu_id, []).append(r)
+            if (vertical is not None and r.vertical.value != vertical) or (
+                city is not None and r.city != city
+            ):
+                continue
+            if location is not None and haversine_km(r.location, location) > CITY_WIDE_KM:
+                continue  # another city's shops, as in the lists
+            sellers.setdefault(r.menu_id, []).append(r)
 
         def shop_for(menu_id: str) -> Restaurant:
             return min(
@@ -432,9 +433,9 @@ class CatalogService:
             )
 
         items = await self.repos.items.find(
-            where=[("search_keywords", "array_contains_any", tokens)], limit=200
+            where=[("search_keywords", "array_contains_any", tokens)], limit=400
         )
-        q_tokens = set(_TOKEN.findall(query.lower()))
+        q_tokens = set(words_of(query))
         scored: list[tuple[float, MenuItem]] = []
         for item in items:
             if item.restaurant_id not in sellers or not item.is_active or item.requires_prescription:
@@ -473,6 +474,22 @@ class CatalogService:
             ],
             "restaurants": restaurants,
         }
+
+    async def renew_search_words(self) -> int:
+        """After a change to how items are found (`WORDS_VERSION`): works out the words of every item again, once."""
+        done = await self.repos.store.get(WORDS_DONE) or {}
+        if done.get("version") == WORDS_VERSION:
+            return 0
+        shops = {r.id: r for r in await self.repos.restaurants.find()}
+        changed = 0
+        for item in await self.repos.items.find():
+            shop = shops.get(item.restaurant_id)
+            words = item_words(item, shop.cuisines if shop else [])
+            if words != item.search_keywords:
+                await self.repos.items.update(item.id, {"search_keywords": words})
+                changed += 1
+        await self.repos.store.set(WORDS_DONE, {"version": WORDS_VERSION})
+        return changed
 
     async def browse_categories(self, vertical: str, *, city: str | None = None) -> list[dict[str, Any]]:
         """Categories for a service page, with how many merchants each one has (empty ones are hidden)."""
@@ -632,10 +649,8 @@ class CatalogService:
             restaurant_id=r.menu_id,
             business_id=r.business_id,  # every item a business lists carries its unique ID
             **data.model_dump(),
-            search_keywords=search_keywords(
-                data.name, data.description, " ".join(data.tags), " ".join(r.cuisines)
-            ),
         )
+        item.search_keywords = item_words(item, r.cuisines)
         await self.repos.items.create(item)
         return item
 
@@ -661,14 +676,7 @@ class CatalogService:
         if current.stock_left == 0 and changes.get("stock_left", 0) != 0:
             changes |= availability(True)  # there is more of it now
         item = current.model_copy(update=changes)
-        item = item.model_copy(
-            update={
-                "search_keywords": search_keywords(
-                    item.name, item.description, " ".join(item.tags), " ".join(r.cuisines)
-                )
-            }
-        )
-        item = MenuItem.model_validate(item.model_dump())
+        item = MenuItem.model_validate({**item.model_dump(), "search_keywords": item_words(item, r.cuisines)})
         await self.repos.items.save(item)
         return item
 
@@ -758,6 +766,11 @@ class CatalogService:
 
 
 FEW = 10
+WORDS_DONE = "platform_configuration/search_words"
+
+
+def item_words(item: MenuItem, cuisines: list[str]) -> list[str]:
+    return search_keywords(item.name, item.description, " ".join(item.tags), " ".join(cuisines))
 
 
 def _for_customers(item: MenuItem) -> MenuItem:

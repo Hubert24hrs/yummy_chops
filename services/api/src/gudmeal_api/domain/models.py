@@ -14,7 +14,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from .geo import GeoPoint
 from .hours import OpeningHours
-from .notices import PhoneApp
+from .notices import PhoneApp, Way
 from .order_state import ActorType, OrderStatus
 
 
@@ -304,6 +304,10 @@ class DeliveryAddress(Model):
     city: str = Field(default="Lagos", max_length=60)
     state: str = Field(default="Lagos", max_length=60)
     location: GeoPoint
+    # What a rider looks for when the pin is reached. All optional: older apps put everything into the instructions.
+    estate: str | None = Field(default=None, max_length=80)  # estate, close or compound
+    building: str | None = Field(default=None, max_length=80)  # house or block, floor, flat or office
+    gate: str | None = Field(default=None, max_length=120)  # gate code, or what to tell the gate
     instructions: str | None = Field(default=None, max_length=300)
     contact_phone: str | None = Field(default=None, max_length=20)
     # Google place ID when the address came from search (IDs may be stored indefinitely; the pin is the user's).
@@ -616,6 +620,7 @@ class Order(Model):
     rider_id: str | None = None
     rider_name: str | None = None
     rider_phone: str | None = None  # as it was when they took the order; shown while they are on it
+    call_number: str | None = None  # what customer and rider call instead of each other's own number
     rider_vehicle: str | None = None
     rider_assigned_at: datetime | None = None
     assignment_id: str | None = None
@@ -862,6 +867,15 @@ class DeliveryAssignment(Model):
 # ----------------------------------------------------------------------------------------------
 
 
+class NoticeChoices(Model):
+    """What somebody wants to hear, and how. News about their orders, money and questions always reaches the app."""
+
+    rewards: bool = True  # points, vouchers, friends, Plus
+    email: bool = True
+    sms: bool = True
+    whatsapp: bool = False  # Meta asks for a clear yes first
+
+
 class CustomerProfile(Model):
     uid: str
     display_name: str | None = Field(default=None, max_length=80)
@@ -873,6 +887,7 @@ class CustomerProfile(Model):
     favourite_restaurant_ids: list[str] = Field(default_factory=list, max_length=100)
     personalisation_consent: bool = True
     marketing_consent: bool = False
+    notices: NoticeChoices = Field(default_factory=NoticeChoices)
     loyalty_points: int = 0
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -1058,7 +1073,9 @@ class Notification(Model):
     tag: str | None = None  # on a phone, a newer notice with the same tag takes this one's place
     created_at: datetime
     push_until: datetime | None = None  # no longer sent to phones after this
-    queued_at: datetime | None = None  # a notice told once: when it was handed over for sending
+    ways: list[Way] | None = None  # how it goes out; None on notes from before ADR-0044: to the app
+    queued_at: datetime | None = None  # when it was handed over for sending
+    sent: dict[Way, datetime] = Field(default_factory=dict)  # when a provider took it
     read_at: datetime | None = None
 
 

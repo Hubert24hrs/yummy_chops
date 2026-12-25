@@ -10,13 +10,15 @@ from datetime import timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ...domain.money import format_naira
 from ...domain.whatsapp import signature
-from ...errors import DomainError, NotFound
+from ...errors import DomainError, NotFound, Unauthenticated
+from ...security.compare import same_secret
+from ...services.calls import NOBODY_TO_CALL
 from ...services.infra import decode_pubsub_push
 from ...services.whatsapp import SandboxSender
 from ..deps import Ctr, InternalCaller, client_ip
@@ -42,6 +44,25 @@ async def whatsapp_verify(
 async def whatsapp_webhook(request: Request, c: Ctr) -> dict[str, int]:
     raw = await request.body()
     return {"queued": await c.whatsapp.receive(raw, request.headers.get("x-hub-signature-256"))}
+
+
+class CallInput(BaseModel):
+    caller: str = Field(max_length=30)
+
+
+@webhooks.post("/calls")
+async def connect_call(
+    data: CallInput, c: Ctr, x_call_token: Annotated[str | None, Header()] = None
+) -> dict[str, str | None]:
+    """Somebody rings the number that customers and riders see instead of each other's (ADR-0044): whom to put them
+    through to, or what to say to them."""
+    secret = c.settings.call_masking_secret
+    if not c.calls.number or secret is None:
+        raise NotFound("Masked calls are not set up")
+    if not x_call_token or not same_secret(secret.get_secret_value(), x_call_token):
+        raise Unauthenticated("Invalid call token")
+    whom = await c.calls.connect(data.caller)
+    return {"connect_to": whom, "say": None if whom else NOBODY_TO_CALL}
 
 
 @webhooks.post("/{provider}")
@@ -119,11 +140,13 @@ async def demo_shops(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 @internal.post("/jobs/daily-check")
 async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041), works out how shops
-    and riders did lately, and deletes old photos of deliveries (ADR-0043). Safe to repeat."""
+    and riders did lately, and deletes old photos of deliveries (ADR-0043). After a change to the search it works out the
+    words of every item again. Safe to repeat."""
     kept = {
         **await c.records.refresh_all(),
         **await c.rider_records.refresh_all(),
         **await c.proofs.remove_old(),
+        "search_words": await c.catalog.renew_search_words(),
     }  # before the check that can fail because a provider does not answer
     return {**kept, **await c.money_checks.daily()}
 

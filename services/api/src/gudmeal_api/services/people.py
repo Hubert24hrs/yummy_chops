@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 
 from ..domain.models import BlockedCustomer, CustomerProfile, Order, PlainText
 from ..domain.order_state import OrderStatus
-from ..domain.people import name_matches, order_code, phone_forms, waybill_code, words_of
+from ..domain.people import name_matches, order_code, phone_forms, waybill_code
+from ..domain.search import words_of
 from ..domain.support import IN_WORDS
 from ..errors import NotFound, ValidationFailed
 from ..ledger.audit import AuditLog

@@ -2,7 +2,10 @@
 
 `Notifier.notify_user` writes the note and leaves the sending to a task, so Google being slow or down never holds up
 the order (or whatever the notice is about). The task sends it to the phones of that account, tries again only the ones
-that could not be reached for a passing reason, and forgets a phone only when Google says it is gone."""
+that could not be reached for a passing reason, and forgets a phone only when Google says it is gone.
+
+Some news also goes out by text message, e-mail or WhatsApp, where those are set up (ADR-0044): each by a task of its own,
+and never twice."""
 
 from __future__ import annotations
 
@@ -12,18 +15,21 @@ import logging
 import re
 import uuid
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, NamedTuple, Protocol
 
-from ..domain.models import AssignmentStatus, Notification, PushDevice
-from ..domain.notices import RULES, Notice, PhoneApp, tag_for
+from ..domain.models import AssignmentStatus, CustomerProfile, NoticeChoices, Notification, PushDevice
+from ..domain.notices import CAN_BE_QUIET, RULES, Notice, PhoneApp, Way, page_for, sms_text, tag_for
+from ..domain.order_rules import MOVING
+from ..domain.people import international
 from ..errors import Conflict
 from ..logging_setup import log_event
-from ..repositories import Repositories
-from .infra import TaskQueue
+from ..repositories import Repositories, to_doc
+from .channels import Channels, NotSent
+from .infra import IdentityAdmin, TaskQueue
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +45,14 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-TOLD = {"id", "title", "body", "created_at", "queued_at", "read_at"}  # what the team sees of a notice
+TOLD = {"id", "title", "body", "created_at", "queued_at", "sent", "read_at"}  # what the team sees of a notice
+INBOX = {"id", "kind", "title", "body", "data", "created_at", "read_at"}  # what the person themselves sees
+#: Unread news is counted up to here ("99+").
+MANY = 100
+
+
+def _belongs(note: Notification, app: PhoneApp | None) -> bool:
+    return app is None or note.kind is None or app in RULES[Notice(note.kind)].apps
 
 
 def phone_key(installation_id: str) -> str:
@@ -183,14 +196,24 @@ class FcmSender:
 
 
 class Notifier:
-    """Without a `sender` (local and test servers) notices only go to the inbox."""
+    """Without a `sender` and `channels` (local and test servers) notices only go to the inbox."""
 
     def __init__(
-        self, repos: Repositories, *, tasks: TaskQueue | None = None, sender: PushSender | None = None
+        self,
+        repos: Repositories,
+        *,
+        tasks: TaskQueue | None = None,
+        sender: PushSender | None = None,
+        channels: Channels | None = None,
+        identity: IdentityAdmin | None = None,
+        web_url: str = "",
     ) -> None:
         self.repos = repos
         self.tasks = tasks
         self.sender = sender
+        self.channels = channels or Channels()
+        self.identity = identity
+        self.web_url = web_url.rstrip("/")
         self.sent: deque[Notification] = deque(maxlen=500)  # the latest, for tests
 
     async def notify_user(
@@ -203,12 +226,14 @@ class Notifier:
         kind: Notice,
         until: datetime | None = None,
         once: str | None = None,
+        also: Collection[Way] = (),
     ) -> None:
         """`until`: when the news is out of date (a delivery offer); otherwise as long as its kind is worth sending.
         `once`: what the notice is about, for a sender that may run twice (events arrive at least once): a person is
-        told of it a single time, also when the first run stopped half-way."""
+        told of it a single time, also when the first run stopped half-way. `also`: worth a text message or an e-mail
+        too, for those who have not got the app or not looked."""
         now = utcnow()
-        for_phones = self.sender is not None and self.tasks is not None and bool(RULES[kind].apps)
+        ways = self._ways(kind, also)
         note = Notification(
             id=hashlib.sha256(f"{uid}:{once}".encode()).hexdigest()[:32] if once else uuid.uuid4().hex,
             recipient_uid=uid,
@@ -219,27 +244,37 @@ class Notifier:
             tag=tag_for(kind, data or {}),
             created_at=now,
             push_until=until or now + RULES[kind].lifetime,
-            queued_at=None if for_phones else now,  # it is in the inbox: nothing is left to do
+            ways=ways,
+            queued_at=None if ways else now,  # it is in the inbox: nothing is left to do
         )
         try:
             if not await self._save(note, once):
                 return  # told already
             self.sent.append(note)
-            if for_phones:
-                await self._hand_over(note.id)
+            if ways:
+                await self._hand_over(note)
         except Exception:
             logger.exception("notification failed", extra={"extra_fields": {"uid": uid}})
         log_event(logger, "notification", uid=uid, title=title)
 
-    async def _hand_over(self, note_id: str) -> None:
+    def _ways(self, kind: Notice, also: Collection[Way]) -> list[Way]:
+        if self.tasks is None:
+            return []
+        rule = RULES[kind]
+        ways = {Way.APP} if self.sender is not None and rule.apps else set()
+        return sorted(ways | ((rule.also | set(also)) & self.channels.ways))
+
+    async def _hand_over(self, note: Notification) -> None:
         assert self.tasks is not None
-        await self.tasks.enqueue(TASK_SEND_NOTICE, {"note_id": note_id})
-        await self.repos.notifications.update(note_id, {"queued_at": utcnow()})
+        for way in [Way.APP] if note.ways is None else note.ways:
+            task = {"note_id": note.id} if way == Way.APP else {"note_id": note.id, "way": way.value}
+            await self.tasks.enqueue(TASK_SEND_NOTICE, task)
+        await self.repos.notifications.update(note.id, {"queued_at": utcnow()})
 
     async def send_forgotten(self) -> int:
         """Repair (sweep job): notices that were written down but never handed over for sending, because the server
         stopped in between or the queue could not be reached. Old news is not sent any more (`push_until`)."""
-        if self.sender is None or self.tasks is None:
+        if self.tasks is None or (self.sender is None and not self.channels.ways):
             return 0
         now = utcnow()
         left = await self.repos.notifications.find(
@@ -253,7 +288,7 @@ class Notifier:
         sent = 0
         for note in left:
             if note.push_until is not None and note.push_until > now:
-                await self._hand_over(note.id)
+                await self._hand_over(note)
                 sent += 1
         return sent
 
@@ -304,6 +339,38 @@ class Notifier:
                 "shop's people not found", extra={"extra_fields": {"restaurant_id": restaurant_id}}
             )
         return list(dict.fromkeys(people))
+
+    # --- the list in their account ----------------------------------------------------------------
+    async def inbox(self, uid: str, app: PhoneApp | None = None) -> list[dict[str, Any]]:
+        """What this person was told, the newest first; with `app` only what belongs there (a rider orders food too)."""
+        found = await self.repos.notifications.find(
+            where=[("recipient_uid", "==", uid)],
+            order_by=[("created_at", "desc")],
+            limit=50 if app is None else 200,
+        )
+        return [n.model_dump(mode="json", include=INBOX) for n in found if _belongs(n, app)][:50]
+
+    async def unread(self, uid: str, app: PhoneApp | None = None) -> int:
+        return sum(_belongs(n, app) for n in await self._unread(uid))
+
+    async def _unread(self, uid: str) -> list[Notification]:
+        return await self.repos.notifications.find(
+            where=[("recipient_uid", "==", uid), ("read_at", "==", None)], limit=MANY
+        )
+
+    async def mark_read(
+        self, uid: str, ids: Collection[str] | None = None, app: PhoneApp | None = None
+    ) -> int:
+        """These notices, or all of them, have been seen. Answers how many are left."""
+        now, left = utcnow(), 0
+        for note in await self._unread(uid):
+            if not _belongs(note, app):
+                continue
+            if ids is None or note.id in ids:
+                await self.repos.notifications.update(note.id, {"read_at": now})
+            else:
+                left += 1
+        return left
 
     async def about_order(self, uid: str, order_id: str) -> list[dict[str, Any]]:
         """For the team: what this person was told about an order. The newest first."""
@@ -400,13 +467,25 @@ class Notifier:
 
     # --- sending ------------------------------------------------------------------------------
     async def deliver(self, payload: dict[str, Any]) -> None:
-        """The task behind a notice: {"note_id"} the first time; {"phones", "attempt"} too for the ones left."""
+        """The task behind a notice: {"note_id"} the first time; {"phones", "attempt"} too for the ones left. With a
+        "way" it goes out by that one instead."""
         note = await self.repos.notifications.get(str(payload["note_id"]))
-        if self.sender is None or note is None or note.kind is None or note.push_until is None:
-            return  # nothing to send with, or the account was deleted meanwhile
+        way = Way(payload.get("way") or Way.APP)
+        if note is None or note.kind is None or note.push_until is None:
+            return  # the account was deleted meanwhile
         kind, now = Notice(note.kind), utcnow()
-        if note.push_until <= now or await self._overtaken(note, kind):
+        # On a phone the newest news takes the place of the older. A text message or an e-mail stands by itself: that no
+        # food is coming must reach people also when "Refund approved" is a second behind it.
+        newest_only = way in (Way.APP, Way.WHATSAPP)
+        if note.push_until <= now or (newest_only and await self._overtaken(note, kind)):
             log_event(logger, "notice skipped", note_id=note.id, kind=kind.value)
+            return
+        if way != Way.APP:
+            await self._send_otherwise(note, way, int(payload.get("attempt") or 0))
+            return
+        if self.sender is None:
+            return
+        if kind in CAN_BE_QUIET and not (await self._choices(note.recipient_uid)).rewards:
             return
         rule = RULES[kind]
         phones = await self.phones(note.recipient_uid, rule.apps)
@@ -446,6 +525,8 @@ class Notifier:
             elif result.outcome == PushOutcome.BUSY:
                 again.append(phone.id)
         failed = sorted({r.reason for r in results if r.outcome != PushOutcome.SENT})
+        if any(r.outcome == PushOutcome.SENT for r in results):
+            await self._claim(note.id, Way.APP)
         log_event(
             logger,
             "notice sent",
@@ -456,15 +537,103 @@ class Notifier:
             reached=sum(r.outcome == PushOutcome.SENT for r in results),
             failed=failed,
         )
-        if not again or self.tasks is None or note.push_until is None or attempt >= len(RETRY_AFTER):
+        if again:
+            await self._try_later(note, {"phones": again}, attempt)
+
+    async def _try_later(self, note: Notification, task: dict[str, Any], attempt: int) -> None:
+        if self.tasks is None or note.push_until is None or attempt >= len(RETRY_AFTER):
             return
         delay = RETRY_AFTER[attempt]
         if utcnow() + timedelta(seconds=delay) < note.push_until:
             await self.tasks.enqueue(
                 TASK_SEND_NOTICE,
-                {"note_id": note.id, "phones": again, "attempt": attempt + 1},
+                {"note_id": note.id, **task, "attempt": attempt + 1},
                 delay_seconds=delay,
             )
+
+    # --- by text message, e-mail or WhatsApp --------------------------------------------------------
+    async def _choices(self, uid: str) -> NoticeChoices:
+        profile = await self.repos.customers.get(uid)
+        return profile.notices if profile else NoticeChoices()
+
+    async def _send_otherwise(self, note: Notification, way: Way, attempt: int) -> None:
+        profile = await self.repos.customers.get(note.recipient_uid)
+        wanted = (profile.notices if profile else NoticeChoices()).model_dump()[way.value]
+        to = await self._address(note, way, profile) if wanted else None
+        # A queue may run a task twice: whoever writes it down first sends it.
+        if to is None or not await self._claim(note.id, way):
+            return
+        try:
+            await self._send_to(to, way, note)
+        except NotSent as error:
+            await self._claim(note.id, way, undo=True)
+            log_event(
+                logger,
+                "notice not sent",
+                logging.WARNING,
+                note_id=note.id,
+                kind=note.kind,
+                way=way.value,
+                reason=error.reason,
+            )
+            if error.again:
+                await self._try_later(note, {"way": way.value}, attempt)
+            return
+        log_event(logger, "notice sent", note_id=note.id, kind=note.kind, way=way.value)
+
+    async def _send_to(self, to: str, way: Way, note: Notification) -> None:
+        by = self.channels
+        if way == Way.SMS and by.sms is not None:
+            await by.sms.send(to, sms_text(note.title, note.body))
+        elif way == Way.EMAIL and by.email is not None:
+            await by.email.send(to, note.title, note.body, f"{self.web_url}{page_for(note.data)}")
+        elif way == Way.WHATSAPP and by.whatsapp is not None:
+            await by.whatsapp.send(to, note.title, note.body)
+        else:
+            raise NotSent("switched off", again=False)
+
+    async def _address(self, note: Notification, way: Way, profile: CustomerProfile | None) -> str | None:
+        """Where this person gets it, or None: they have the app, gave no number, or never confirmed their address."""
+        uid = note.recipient_uid
+        if way == Way.SMS:
+            if self.sender is not None and await self.phones(uid, RULES[Notice(note.kind or "")].apps):
+                return None
+            return international(await self._number(note, profile))
+        if way == Way.EMAIL:
+            account = await self.identity.person(uid) if self.identity is not None else None
+            return account["email"] if account and account["email_verified"] else None
+        connected = await self.repos.store.get(f"whatsapp_accounts/{uid}")
+        return str(connected["wa_id"]) if connected else None
+
+    async def _number(self, note: Notification, profile: CustomerProfile | None) -> str | None:
+        own = profile.phone if profile else None
+        order = await self.repos.orders.get(note.data["order_id"]) if "order_id" in note.data else None
+        if order is None or order.customer_id != note.recipient_uid:
+            return own
+        at_the_door = order.delivery_address.contact_phone if order.delivery_address else None
+        own = own or order.customer_phone
+        # While the rider is on the way: whoever receives it. They may have ordered for somebody else.
+        return (at_the_door or own) if order.status in MOVING else (own or at_the_door)
+
+    async def _claim(self, note_id: str, way: Way, *, undo: bool = False) -> bool:
+        """Writes down that a notice went out this way. False when that was written down already."""
+        path = self.repos.notifications.path(note_id)
+
+        async def fn(tx: Any) -> bool:
+            doc = await tx.get(path)
+            if doc is None:
+                return False
+            sent = dict(doc.get("sent") or {})
+            if undo:
+                sent.pop(way.value, None)
+            elif way.value in sent:
+                return False
+            else:
+                sent[way.value] = utcnow()
+            tx.update(path, to_doc({"sent": sent}))
+            return True
+
+        return bool(await self.repos.store.run_transaction(fn))
 
     async def _overtaken(self, note: Notification, kind: Notice) -> bool:
         """Old news: the offer was answered, or something newer about the same order went out. (Tasks may run late

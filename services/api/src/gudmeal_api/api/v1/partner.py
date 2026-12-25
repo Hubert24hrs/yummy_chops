@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from ...domain.hours import SoldOutFor
 from ...domain.order_state import OrderStatus
@@ -68,6 +68,9 @@ class RejectInput(BaseModel):
 
 class MoreTimeInput(BaseModel):
     minutes: int = Field(ge=1, le=60)
+    ready_by: AwareDatetime | None = (
+        None  # the order's `ready_by` on the screen, so that two presses count once
+    )
 
 
 class ReadyInput(BaseModel):
@@ -289,7 +292,7 @@ async def more_time(
 ) -> Any:
     """The order takes longer than the shop said: its customer and its rider hear of the new time."""
     await _restaurant_order(c, principal, restaurant_id, order_id)
-    return await _answer(c, await c.orders.more_time(principal, order_id, data.minutes))
+    return await _answer(c, await c.orders.more_time(principal, order_id, data.minutes, data.ready_by))
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/reject")

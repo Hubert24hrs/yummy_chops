@@ -11,6 +11,7 @@ from ..domain.geo import haversine_km
 from ..domain.growth import PlusConfig, membership_active
 from ..domain.hours import is_open, scheduled_start
 from ..domain.models import (
+    CartLine,
     Fulfillment,
     OptionGroup,
     Order,
@@ -174,6 +175,30 @@ class QuoteService:
                 f"{shop.name} has only {left} left now. Please order again with fewer.",
                 details={"items": [item.name for item in few]},
             )
+
+    async def again(self, order: Order) -> tuple[list[CartLine], list[str]]:
+        """What an old order had and the shop still sells, as it was chosen then, and the names of the rest."""
+        shop = await self.repos.restaurants.get(order.restaurant_id)
+        items = await self.repos.items.get_many([line.item_id for line in order.lines])
+        wanted_groups = sorted({g for item in items.values() for g in item.option_group_ids})
+        groups = await self.repos.option_groups.get_many(wanted_groups) if wanted_groups else {}
+        lines: list[CartLine] = []
+        missing: list[str] = []
+        for old in order.lines:
+            line = CartLine(
+                item_id=old.item_id, quantity=old.quantity, selections=old.selections, notes=old.notes
+            )
+            item = items.get(old.item_id)
+            sold = shop is not None and item is not None and item.restaurant_id == shop.menu_id
+            try:
+                if item is None or not sold or item.requires_prescription:
+                    raise ItemUnavailable(old.name)
+                price_line(line, item, groups)  # a choice may be gone, or a new one asked for
+            except (ItemUnavailable, ValidationFailed):
+                missing.append(old.name)
+            else:
+                lines.append(line)
+        return lines, missing
 
     async def price_request(
         self,

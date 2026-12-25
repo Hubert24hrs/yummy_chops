@@ -40,13 +40,14 @@ def _area_only(place: dict[str, Any]) -> dict[str, Any]:
         "line1": place.get("area") or place.get("city") or "",
         "location": {"lat": round(point["lat"], 2), "lng": round(point["lng"], 2)},
         **({"label": ""} if "label" in place else {}),  # a package's is the recipient's name
-        **{k: None for k in ("instructions", "place_id") if k in place},
+        **{k: None for k in ("estate", "building", "gate", "instructions", "place_id") if k in place},
     }
 
 
 #: How the server runs an order: not for the people it is for. The words made from it are (`cancellation`, `waiting`).
 INTERNAL = (
     "assignment_id",
+    "call_number",
     "cancel_offered_at",
     "cancel_until",
     "cancellation_reason",
@@ -66,6 +67,7 @@ INTERNAL = (
     "travel_minutes",
     "wait_told_at",
 )
+CALLED_OFF = (OrderStatus.CANCELLED, OrderStatus.REFUND_PENDING, OrderStatus.REFUNDED)
 #: A delay that is worth showing next to the time that was promised.
 LATE = timedelta(minutes=5)
 ALLERGIES = "Allergies:"  # how the apps and Yummy start the note of a line when the customer has any
@@ -88,6 +90,8 @@ def order_view(order: Order, principal: Principal) -> dict[str, Any]:
 def customer_view(order: Order) -> dict[str, Any]:
     now = datetime.now(UTC)
     data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "checked_lines"})
+    if order.delivered_at is not None or order.status in CALLED_OFF:
+        data["estimated_delivery_at"] = None  # nothing is on its way any more
     return {
         **data,
         "photo_at": _photo_at(order),
@@ -108,7 +112,7 @@ def rider_of(order: Order) -> dict[str, Any] | None:
         return None
     return {
         "name": order.rider_name,
-        "phone": order.rider_phone if order.status in MOVING else None,
+        "phone": (order.call_number or order.rider_phone) if order.status in MOVING else None,
         "vehicle": order.rider_vehicle,
     }
 
@@ -241,12 +245,17 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
     if address is not None:
         # The number given at checkout, else the account's own.
         address = (
-            {**address, "contact_phone": address.get("contact_phone") or order.customer_phone}
+            {
+                **address,
+                "contact_phone": order.call_number or address.get("contact_phone") or order.customer_phone,
+            }
             if on_the_job
             else _area_only(address) | {"contact_phone": None}
         )
     collect_at = {k: data[k] for k in ("restaurant_name", "restaurant_address", "restaurant_location")}
     ends = {} if parcel is None else {end: data["parcel"][end] for end in ("pickup", "dropoff")}
+    if order.call_number is not None:
+        ends = {end: stop | {"phone": order.call_number} for end, stop in ends.items()}
     if parcel is not None and not on_the_job:
         ends = {end: _area_only(stop) | {"name": "", "phone": ""} for end, stop in ends.items()}
         start = ends["pickup"]  # a package is collected from a person, not from a shop

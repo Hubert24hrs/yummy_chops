@@ -22,7 +22,7 @@ from ..domain.geo import haversine_km
 from ..domain.hours import LAGOS
 from ..domain.models import AssignmentStatus, Order, RiderProfile, SupportTicket
 from ..domain.money import format_naira
-from ..domain.notices import Notice
+from ..domain.notices import Notice, Way
 from ..domain.operations import OperationsConfig
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.reliability import shops_fault, was_late
@@ -245,7 +245,13 @@ class OrderWatch:
         )
         if news:
             await self.notifier.notify_user(
-                order.customer_id, *you_may_cancel(order), data, kind=Notice.ORDER, once=f"{job}:choice"
+                order.customer_id,
+                *you_may_cancel(order),
+                data,
+                kind=Notice.ORDER,
+                once=f"{job}:choice",
+                until=utcnow() + timedelta(minutes=15),
+                also=(Way.SMS,),
             )
 
     async def _not_at_shop(

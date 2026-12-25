@@ -5,20 +5,23 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
+from pydantic import Field
 from sqlalchemy import text
 
 from ...domain import places
 from ...domain.cities import CITIES
 from ...domain.geo import GeoPoint
+from ...domain.notices import Way
 from ...domain.pricing import fees_in_words
 from ...errors import NotFound, ServiceUnavailable, ValidationFailed
-from ...services.catalog import RestaurantCard, RestaurantDetail
+from ...services.catalog import RestaurantCard, RestaurantDetail, Sort
 from ..deps import Ctr
 
 router = APIRouter(prefix="/v1", tags=["public"])
 
 #: Services sold by merchants (Package Delivery is a courier job, not a shop).
 MerchantVertical = Literal["food", "beauty", "grocery", "pharmacy", "market"]
+PriceLevel = Annotated[int, Field(ge=1, le=4)]
 
 
 def _location(lat: float | None, lng: float | None) -> GeoPoint | None:
@@ -64,15 +67,21 @@ async def list_restaurants(
     cuisine: Annotated[str | None, Query(max_length=40)] = None,
     q: Annotated[str | None, Query(max_length=60)] = None,
     open_now: bool = False,
-    sort: Literal["recommended", "distance", "rating", "delivery_fee"] = "recommended",
+    sort: Sort = "recommended",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     vertical: Literal["food", "beauty", "grocery", "pharmacy", "market", "all"] = "food",
     city: Annotated[str | None, Query(max_length=30)] = None,
     category: Annotated[str | None, Query(max_length=30)] = None,
     pickup: bool = False,
+    min_rating: Annotated[float | None, Query(ge=1, le=5)] = None,
+    price_level: Annotated[list[PriceLevel] | None, Query(max_length=4)] = None,
+    max_km: Annotated[float | None, Query(gt=0, le=60)] = None,
+    max_minutes: Annotated[int | None, Query(ge=5, le=240)] = None,
+    ids: Annotated[str | None, Query(max_length=6000)] = None,
 ) -> list[RestaurantCard]:
     """Merchants for a service: restaurants (`vertical=food`, default), beauty shops, supermarkets
-    (`grocery`), pharmacies or market shoppers (`market`)."""
+    (`grocery`), pharmacies or market shoppers (`market`). `price_level` can be given several times; `max_km` and
+    `max_minutes` count with a location; `ids` (with commas between them) are somebody's favourites."""
     return await c.catalog.list_restaurants(
         location=_location(lat, lng),
         cuisine=cuisine,
@@ -84,6 +93,11 @@ async def list_restaurants(
         city=city,
         category=category,
         pickup_only=pickup,
+        min_rating=min_rating,
+        price_levels=price_level or (),
+        max_km=max_km,
+        max_minutes=max_minutes,
+        ids=None if ids is None else {i for i in ids.split(",")[:100] if i},
     )
 
 
@@ -197,6 +211,8 @@ async def public_config(c: Ctr) -> dict[str, Any]:
             "points_multiplier": cfg.plus.points_multiplier,
         },
         "cities": [{"id": x.id, "name": x.name} for x in CITIES.values()],
+        # The other ways to get news (the profile's `notices`): only the ones that are set up can be chosen.
+        "notices": {way.value: way in c.notifier.channels.ways for way in (Way.EMAIL, Way.SMS, Way.WHATSAPP)},
         # An empty contact is not set up yet: the apps show it as "coming soon". `placeholders` is true while any
         # contact is missing; app builds from before 2026-11-21 read only that flag and grey out all three.
         "support": {

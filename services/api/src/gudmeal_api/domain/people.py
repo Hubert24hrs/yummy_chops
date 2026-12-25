@@ -3,20 +3,13 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 
 from .logistics import TRACKING_PATTERN
+from .search import words_of
 
 WORDS = 6
 SHORTEST, LONGEST = 2, 12  # beginnings of a word that can be searched for
 ORDER_CODE = re.compile(r"[2-9A-HJKMNP-Z]{6}")
-
-
-def words_of(name: str | None) -> list[str]:
-    """The words of a name, without accents and capitals: "Adébáyọ̀ O'Neil" is adebayo and oneil."""
-    plain = unicodedata.normalize("NFKD", name or "").replace("'", "").replace("’", "")
-    letters = "".join(ch for ch in plain if not unicodedata.combining(ch)).casefold()
-    return re.findall(r"[^\W_]+", letters)
 
 
 def search_names(name: str | None) -> list[str]:
@@ -45,6 +38,13 @@ def phone_forms(text: str) -> list[str]:
     if len(own) == 10 and digits in (own, f"0{own}", f"234{own}", f"2340{own}"):
         forms += [f"+234{own}", f"234{own}", f"0{own}", own]
     return list(dict.fromkeys(forms))
+
+
+def international(phone: str | None) -> str | None:
+    """A number as phone companies want it: digits with the country's code. 0803 123 4567 is 2348031234567."""
+    forms = phone_forms(phone or "")
+    ours = next((f for f in forms if re.fullmatch(r"234\d{10}", f)), None)
+    return ours or (forms[1] if forms and (phone or "").strip().startswith("+") else None)
 
 
 def order_code(text: str) -> str | None:

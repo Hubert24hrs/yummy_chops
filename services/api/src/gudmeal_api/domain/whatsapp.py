@@ -27,6 +27,19 @@ YES = re.compile(
     re.I,
 )
 NO = re.compile(r"^\s*(?:no|n|nope|cancel|not now|stop it|mba|rara|a'a)" + _POLITE + r"\s*[.!]*\s*$", re.I)
+CANCEL = re.compile(r"^\s*cancel\b", re.I)
+
+
+def yes_or_no(text: str, question: str) -> bool | None:
+    """The answer to a question of Yummy's, or None when it is something else. "Cancel" says no to an order, but after
+    "Cancel order K7M2QX?" it could mean either: then the question is asked again."""
+    if YES.match(text):
+        return True
+    if NO.match(text) and not (CANCEL.match(text) and CANCEL.match(question)):
+        return False
+    return None
+
+
 LINK_COMMAND = re.compile(r"^\s*link\s*[:#-]?\s*(\d{8})\s*$", re.I)
 STOP_COMMAND = re.compile(r"^\s*(stop|unlink|disconnect)\s*$", re.I)
 HELP_COMMAND = re.compile(r"^\s*(help|menu|\?)\s*$", re.I)
@@ -177,6 +190,19 @@ def digits(number: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------- outbound
+def template_message(name: str, language: str, gaps: list[str]) -> dict[str, Any]:
+    """A message from a template that Meta approved, with these texts in its gaps."""
+    filled = [{"type": "text", "text": " ".join(gap.split())[:900]} for gap in gaps]
+    return {
+        "type": "template",
+        "template": {
+            "name": name,
+            "language": {"code": language},
+            "components": [{"type": "body", "parameters": filled}],
+        },
+    }
+
+
 def text_message(body: str) -> dict[str, Any]:
     if len(body) > MAX_TEXT:
         body = body[: MAX_TEXT - 1] + "…"

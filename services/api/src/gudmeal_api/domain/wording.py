@@ -446,6 +446,8 @@ def cancel_note(order: Order, now: datetime) -> str | None:
         )
     if order.status in (S.PAID, S.SUBMITTED_TO_RESTAURANT):
         return f"Free until the {word} accepts."
+    if order.status in (S.PICKED_UP, S.IN_TRANSIT):
+        return "Your rider already has it. Write to us if something is wrong."
     if order.status not in AT_THE_SHOP:
         return None
     if order.cancel_offered_at is not None and order.rider_id is None:

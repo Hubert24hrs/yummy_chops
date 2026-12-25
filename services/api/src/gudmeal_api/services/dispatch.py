@@ -130,6 +130,7 @@ class DispatchService:
         reoffer_after_seconds: int | None = None,
         config: DispatchConfig | None = None,
         maps: MapsService | None = None,
+        call_number: str = "",
     ) -> None:
         self.repos = repos
         self.orders = orders
@@ -145,6 +146,7 @@ class DispatchService:
         )
         self.cfg = config or DispatchConfig()
         self.maps = maps or MapsService(None)
+        self.call_number = call_number or None  # customer and rider call this one (services/calls.py)
 
     # ============================================================================ rider self-service
     async def rider_profile(self, principal: Principal) -> RiderProfile:
@@ -682,6 +684,7 @@ class DispatchService:
                         "rider_id": rider.uid,
                         "rider_name": rider.name,
                         "rider_phone": rider.phone,
+                        "call_number": self.call_number,
                         "rider_vehicle": rider.vehicle.value,
                         "rider_assigned_at": now,
                         "assignment_id": job_id,
@@ -763,6 +766,7 @@ class DispatchService:
                 "rider_id": None,
                 "rider_name": None,
                 "rider_phone": None,
+                "call_number": None,
                 "rider_vehicle": None,
                 "rider_assigned_at": None,
                 "assignment_id": None,
@@ -1235,8 +1239,13 @@ class DispatchService:
                     if address
                     else None,
                     "location": to_doc(dropoff),
-                    "phone": (address.contact_phone if address else None) or first.customer_phone,
+                    "phone": first.call_number
+                    or (address.contact_phone if address else None)
+                    or first.customer_phone,
                     "instructions": address.instructions if address else None,
+                    "estate": address.estate if address else None,
+                    "building": address.building if address else None,
+                    "gate": address.gate if address else None,
                     "arrived": any(o.arrived_at_door_at is not None for o in orders),
                     "done": False,
                 }

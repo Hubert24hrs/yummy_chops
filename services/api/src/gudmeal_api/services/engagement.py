@@ -56,6 +56,13 @@ def utcnow() -> datetime:
 # ================================================================================================
 
 
+class NoticeChoicesUpdate(BaseModel):
+    rewards: bool | None = None
+    email: bool | None = None
+    sms: bool | None = None
+    whatsapp: bool | None = None
+
+
 class ProfileUpdate(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     dietary: list[str] | None = Field(default=None, max_length=10)
@@ -63,6 +70,7 @@ class ProfileUpdate(BaseModel):
     favourite_cuisines: list[str] | None = Field(default=None, max_length=15)
     personalisation_consent: bool | None = None
     marketing_consent: bool | None = None
+    notices: NoticeChoicesUpdate | None = None  # only the ones that change
 
 
 DELETED_NAME = "Deleted customer"
@@ -96,6 +104,9 @@ def _scrub_address(address: Any) -> Any:
         "label": None,
         "line1": REMOVED,
         "area": None,
+        "estate": None,
+        "building": None,
+        "gate": None,
         "instructions": None,
         "contact_phone": None,
         "place_id": None,
@@ -170,8 +181,11 @@ class ProfileService:
             for k, v in data.model_dump(exclude_unset=True).items()
             if v is not None or k == "display_name"  # only the name can be cleared
         }
-        updated = profile.model_copy(update={**changes, "updated_at": utcnow()})
-        await self._save(CustomerProfile.model_validate(updated.model_dump()))
+        if data.notices is not None:
+            chosen = data.notices.model_dump(exclude_none=True)
+            changes["notices"] = profile.notices.model_dump() | chosen
+        updated = CustomerProfile.model_validate({**profile.model_dump(), **changes, "updated_at": utcnow()})
+        await self._save(updated)
         return updated
 
     async def toggle_favourite(
@@ -180,6 +194,8 @@ class ProfileService:
         profile = await self.get(principal)
         favs = [r for r in profile.favourite_restaurant_ids if r != restaurant_id]
         if favourite:
+            if await self.repos.restaurants.get(restaurant_id) is None:
+                raise NotFound("We don't know this shop")
             favs.insert(0, restaurant_id)
         await self.repos.customers.update(principal.uid, {"favourite_restaurant_ids": favs[:100]})
         return profile.model_copy(update={"favourite_restaurant_ids": favs[:100]})
