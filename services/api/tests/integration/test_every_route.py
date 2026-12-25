@@ -9,6 +9,10 @@ import httpx
 import pytest
 from test_group_orders import three_friends
 from test_order_changes import cooking, reported
+from test_rider_records import as_upload, collected
+from test_services_and_parcels import parcel_quote
+from test_support_tickets import data_url
+from test_waybills import quote as waybill_quote
 
 from conftest import PRINCIPALS, auth, idem
 from gudmeal_api.api.v1 import system
@@ -223,7 +227,7 @@ class Server:
         method, url = route.split(" ")
         for name in [part[1:-1] for part in url.split("/") if part.startswith("{")]:
             url = url.replace(
-                "{" + name + "}", (self.ids | ids).get(name, "1" if name == "number" else "none")
+                "{" + name + "}", (self.ids | ids).get(name, "0" if name == "number" else "none")
             )
         form = (self.routes[route].get("requestBody") or {}).get("content", {}).get("application/json")
         body = {} if form is None else {"json": BODIES.get(route) or smallest(form["schema"], self.defs)}
@@ -255,6 +259,7 @@ async def busy(server, flow, client, container) -> Server:
     options = next(g for g in menu["option_groups"] if g["choices"])
     business = await client.post("/v1/partner/business", json={"restaurant_id": SHOP}, headers=auth("owner"))
     server.rider = rider
+    server.called_off = left["id"]
     server.friends = (await three_friends(client))["id"]
     server.ids = {
         "order_id": order_id,
@@ -335,8 +340,25 @@ async def test_a_delivery_belongs_to_one_rider(busy, container):
     assert await container.repos.orders.get(busy.ids["order_id"]) == before, "nobody else changed anything"
 
 
-async def test_what_belongs_to_one_customer_is_nobody_elses(busy, container):
+async def test_what_belongs_to_one_customer_is_nobody_elses(busy, flow, client, container):
     """Everything under the customers' own routes that names an order, a refund, a ticket, a payment, a quote or a group."""
+    photographed, rider = await collected(flow)
+    url = f"/v1/rider/deliveries/{photographed['id']}/photo"
+    assert (await client.post(url, json=as_upload(), headers=auth(rider))).status_code == 201
+    url = f"/v1/support/tickets/{busy.ids['ticket_id']}/photos"
+    assert (await client.post(url, json=data_url(), headers=auth("customer"))).status_code == 201
+    # What the order in the middle of things does not have.
+    special = {
+        "/orders/{order_id}/photo": {"order_id": photographed["id"]},
+        "/refunds/{refund_id}": {"order_id": busy.called_off},
+        "/parcels/quotes/{quote_id}": {"quote_id": (await parcel_quote(client))["id"]},
+        "/waybills/quotes/{quote_id}": {"quote_id": (await waybill_quote(client))["id"]},
+        "/group-orders/": {"group_id": busy.friends},
+    }
+
+    def ids(route: str) -> dict[str, str]:
+        return next((ids for part, ids in special.items() if part in route), {})
+
     before = await container.repos.orders.get(busy.ids["order_id"])
     names = ("{order_id}", "{ticket_id}", "{refund_id}", "{quote_id}", "{group_id}", "{change_id}")
     theirs = [
@@ -352,11 +374,14 @@ async def test_what_belongs_to_one_customer_is_nobody_elses(busy, container):
         next(r for r in ("rider1", "rider2", "rider3") if r != busy.rider),
     )
     for route in theirs:
-        group = "group-orders" in route
-        for who in ("other_owner", strangers[2]) if group else strangers:
-            r = await busy.ask(route, who, **({"group_id": busy.friends} if group else {}))
+        for who in ("other_owner", strangers[2]) if "group-orders" in route else strangers:
+            r = await busy.ask(route, who, **ids(route))
             assert r.status_code in (403, 404), (route, who, r.text)
     assert await container.repos.orders.get(busy.ids["order_id"]) == before, "nobody else changed anything"
+    # The one whose things they are is let in: otherwise the refusals above would prove nothing.
+    for route in theirs:
+        r = await busy.ask(route, "customer", **ids(route))
+        assert r.status_code not in (401, 403, 404), (route, r.text)
 
 
 async def test_ones_own_shop_is_no_way_into_another(busy, container):
