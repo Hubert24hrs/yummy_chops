@@ -62,11 +62,14 @@ def progress(order: Order) -> tuple[int, str]:
     step, label = progress_label(order.status, order.vertical.value)
     if order.status == S.PAID and order.release_at is not None:
         return step, "Scheduled"  # a paid shop order that waits for its time
+    there = order.status == S.RIDER_ASSIGNED and order.arrived_at_shop_at is not None
     if order.status == S.RIDER_ASSIGNED and needs_ready(order) and order.ready_at is None:
         doing = {Vertical.FOOD: "Preparing your food", Vertical.MARKET: "Buying your items"}.get(
             order.vertical, "Packing your order"
         )
-        return 2, f"{doing}, rider on the way"
+        return 2, f"{doing}, rider {'waiting' if there else 'on the way'}"
+    if there:
+        return step, "Rider is at the pickup" if order.is_parcel else "Rider is collecting your order"
     if needs_ready(order) and is_waiting_for_rider(order):
         return (3 if order.ready_at is not None else 2), "Finding a rider"
     return step, label

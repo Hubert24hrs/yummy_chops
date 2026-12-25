@@ -294,6 +294,12 @@ def test_the_step_says_what_is_really_going_on():
     )
     assert wording.progress(order(S.PREPARING, wait_told_at=ago(1))) == (2, "Finding a rider")
     assert wording.progress(parcel(S.RIDER_ASSIGNED, rider_id="x")) == (2, "Rider heading to pickup")
+    # The rider is there: waiting for the food, or taking it.
+    here = {"rider_id": "x", "arrived_at_shop_at": ago(1)}
+    assert wording.progress(order(S.RIDER_ASSIGNED, **here)) == (2, "Preparing your food, rider waiting")
+    taking = order(S.RIDER_ASSIGNED, ready_at=ago(1), **here)
+    assert wording.progress(taking) == (3, "Rider is collecting your order")
+    assert wording.progress(parcel(S.RIDER_ASSIGNED, **here)) == (2, "Rider is at the pickup")
 
 
 def test_a_customer_reads_why_their_order_was_called_off():

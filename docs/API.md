@@ -85,7 +85,7 @@ do not repeat the rules.
 |---|---|---|
 | `GET /v1/orders/{id}` | customer | Also `actions` (`pay`, `cancel`, `edit_instructions`, `reorder`, `review`, `report_problem`, `not_received`), `cancel_note`, `cancellation` (`by`, `text`), `rider` (`name`, `phone` while they have the order, `vehicle`), `waiting` (still looking for a rider), `late`, `estimated_delivery_at` (kept up to date) and `promised_delivery_at` |
 | `GET /v1/orders/{id}/events` | customer, shop, rider, team | The history: `kind` (`step` or `note`) and `text`, ready to show |
-| `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `arrives_at`, `rider` |
+| `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `rider`, `estimated_delivery_at`; `eta_minutes` counts down between two positions |
 | `PATCH /v1/orders/{id}/instructions` `{"instructions"?, "contact_phone"?}` | customer | Until it is delivered; the rider is told |
 | `POST /v1/partner/restaurants/{id}/orders/{order}/more-time` `{"minutes"}` | shop | Moves the time it is ready and the arrival, tells the customer and the rider; `shops.more_time_max_minutes` at most in all |
 | `POST …/orders/{order}/ready` `{"checked_lines"?}` | shop | Ready to collect; which lines were ticked while packing |
