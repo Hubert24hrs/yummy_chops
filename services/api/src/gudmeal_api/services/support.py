@@ -507,7 +507,7 @@ class SupportService:
         if location is None and rider is not None and rider.last_location is not None:
             location, located_at = rider.last_location, rider.last_location_at
         ticket = _new(
-            principal,
+            principal.uid,
             now,
             role="rider",
             name=rider.name if rider else principal.name,
