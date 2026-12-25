@@ -714,10 +714,14 @@ class OrderWatch:
         needed = Permission.PAYMENTS_READ if rule in MONEY_RULES else Permission.SUPPORT_MANAGE
         return principal.can(needed)
 
+    def _has_alerts(self, principal: Principal) -> None:
+        """The help desk has them, and finance those about money."""
+        if not principal.can(Permission.PAYMENTS_READ):
+            require(principal, Permission.SUPPORT_MANAGE)
+
     async def alerts(self, principal: Principal) -> dict[str, Any]:
         """What needs somebody now, the most urgent first."""
-        if not (principal.can(Permission.SUPPORT_MANAGE) or principal.can(Permission.PAYMENTS_READ)):
-            require(principal, Permission.SUPPORT_MANAGE)
+        self._has_alerts(principal)
         mine = [a for a in await self._open_alerts() if self._may(principal, a.rule)]
         mine.sort(key=lambda a: (RANK[a.priority], a.created_at))
         counts = Counter(a.priority for a in mine)
@@ -767,6 +771,7 @@ class OrderWatch:
 
     async def update(self, principal: Principal, alert_id: str, data: AlertUpdate) -> dict[str, Any]:
         """Somebody of the team is on it, has solved it, or writes something down."""
+        self._has_alerts(principal)
         alert = await self.repos.tickets.get(alert_id)
         if alert is None or alert.category != "operations":
             raise NotFound("Alert not found")

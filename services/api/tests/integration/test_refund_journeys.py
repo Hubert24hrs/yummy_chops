@@ -637,6 +637,15 @@ async def test_the_money_report_adds_up(flow, client, container):
     assert report["result_kobo"] == sum(income.values()) - costs
     owed = report["owed_change"]
     assert total == report["result_kobo"] + report["vat_kobo"] + owed["restaurant"] + owed["rider"]
+    assert owed["customer"] == 0  # nobody waits for an order they have paid for
+    await flow.paid_order()
+    report = (await client.get("/v1/admin/reports/money", params=period, headers=auth("finance"))).json()
+    assert report["owed_change"]["customer"] == total
+    came, went = (
+        report["received_kobo"],
+        report["refunded_kobo"] + report["provider_fees_kobo"] + report["paid_out_kobo"],
+    )
+    assert came - went == report["result_kobo"] + report["vat_kobo"] + sum(report["owed_change"].values())
     assert (
         await client.get("/v1/admin/reports/money", params=period, headers=auth("ops"))
     ).status_code == 403

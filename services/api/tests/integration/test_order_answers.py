@@ -143,6 +143,9 @@ async def test_wrong_input_says_what_is_wrong(flow, client):
     assert (await said({"minutes": 0})).startswith("Please check minutes: it should be greater than")
     assert await said({"minutes": "soon"}) == "Please check minutes: it should be a whole number"
     assert await said({}) == "Please fill in: minutes"
+    maybe = f"/v1/orders/{order['id']}/changes/none"
+    r = await client.post(maybe, json={"answer": "maybe"}, headers=auth("customer"))
+    assert r.json()["error"]["message"] == "Please choose from the list: answer"
 
 
 async def test_the_history_is_in_plain_words(flow, client):

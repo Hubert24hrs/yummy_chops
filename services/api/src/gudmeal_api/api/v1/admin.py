@@ -218,6 +218,7 @@ async def restaurant_record(
 @router.get("/orders/{order_id}/photo")
 async def delivery_photo(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Response:
     """What the rider photographed at the door, if they did."""
+    require(principal, Permission.ORDERS_READ_ALL)
     data, content_type = await c.proofs.read(principal, order_id)
     return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
 

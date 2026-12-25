@@ -66,6 +66,32 @@ async def test_each_role_can_open_every_page_its_menu_shows(client: httpx.AsyncC
             assert (r.status_code == 200) == (needs in mine), f"{who} on {path}: {r.status_code}"
 
 
+@pytest.mark.parametrize(
+    ("who", "somebody_else", "method", "path", "body"),
+    [
+        ("customer", "customer2", "POST", "/v1/orders/none/cancel", {}),
+        ("customer", "customer2", "POST", "/v1/orders/none/dispute", {"reason": "It never came"}),
+        ("customer", "customer2", "PATCH", "/v1/orders/none/instructions", {"gate": "Second gate"}),
+        ("customer", "customer2", "POST", "/v1/orders/none/changes/none", {"answer": "remove"}),
+        ("customer", "customer2", "POST", "/v1/orders/none/review", {"food_rating": 5}),
+        ("rider1", "rider2", "POST", "/v1/rider/deliveries/none/unassign", {"reason_code": "bike_problem"}),
+    ],
+)
+async def test_too_many_tries_have_to_wait(
+    client: httpx.AsyncClient, who, somebody_else, method, path, body
+) -> None:
+    async def ask(uid: str) -> httpx.Response:
+        return await client.request(method, path, json=body, headers=auth(uid))
+
+    first = await ask(who)
+    assert first.status_code == 404, first.text
+    answers = [await ask(who) for _ in range(24)]
+    assert answers[-1].status_code == 429
+    error = answers[-1].json()["error"]
+    assert error["code"] == "rate_limited" and error["details"]["retry_after_seconds"] >= 1
+    assert (await ask(somebody_else)).status_code == 404, "nobody else is held up by it"
+
+
 async def test_a_marketer_picks_a_shop_by_name_and_sees_nothing_else_of_it(client: httpx.AsyncClient) -> None:
     shops = (await client.get("/v1/admin/vouchers/shops", headers=auth("marketing"))).json()
     assert {"id": "r-jollof-junction", "name": "Jollof Junction", "area": "Lekki Phase 1"} in shops

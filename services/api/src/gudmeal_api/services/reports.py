@@ -114,8 +114,10 @@ class ReportService:
             "costs": costs,
             "result_kobo": sum(x["amount_kobo"] for x in income) - sum(x["amount_kobo"] for x in costs),
             "vat_kobo": net.get("liability:vat", 0),
-            # How much more, or less, we owe each of them than at the start of the period.
-            "owed_change": {kind: owed.get(kind, 0) for kind in ("restaurant", "rider", "carrier")},
+            # How much more, or less, we owe each of them than at the start of the period; `customer`: paid for orders that
+            # are not finished yet. What came in less what went out is always these four, the VAT and the result.
+            "owed_change": {"customer": net.get("liability:customer_funds", 0)}
+            | {kind: owed.get(kind, 0) for kind in ("restaurant", "rider", "carrier")},
             "orders_completed": counts.get("order_settlement", 0),
             "refunds": counts.get("refund", 0),
         }

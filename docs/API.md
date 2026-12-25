@@ -17,7 +17,7 @@
 | Service calls | Yummy Chops' agents service sends `X-Service-Authorization: Bearer <Google OIDC token>` (shared `X-Internal-Token` locally) and is then exempt from App Check; the user's own token is still required |
 | Money | integer kobo, fields end in `_kobo` |
 | Idempotency | `Idempotency-Key` header (8–200 chars) required on `POST /v1/orders`, `POST /v1/orders/{id}/checkout`, `POST /v1/rider/payouts`; replays return the stored response with `Idempotent-Replayed: true` |
-| Errors | `{"error": {"code", "message", "details", "request_id"}}` with stable codes (`price_changed`, `quote_expired`, `invalid_transition`, `voucher_invalid`, `out_of_delivery_area`, `rate_limited`, …) |
+| Errors | `{"error": {"code", "message", "details", "request_id"}}` with stable codes (`price_changed`, `quote_expired`, `invalid_transition`, `voucher_invalid`, `out_of_delivery_area`, `rate_limited`, …). `message` is written for the person who reads it, also when a form was filled in wrongly (422 `validation_failed`, the fields in `details.errors`) |
 | Webhooks | `POST /v1/webhooks/paystack` (`x-paystack-signature`), `POST /v1/webhooks/flutterwave` (`verif-hash`), `POST /v1/webhooks/whatsapp` (`X-Hub-Signature-256`) |
 | Internal | `/internal/*` accepts only Google OIDC tokens from allowed service accounts (shared secret locally) |
 
@@ -86,6 +86,8 @@ do not repeat the rules.
 |---|---|---|
 | `GET /v1/orders/{id}` | customer | Also `actions` (`pay`, `cancel`, `edit_instructions`, `reorder`, `review`, `report_problem`, `not_received`), `cancel_note`, `cancellation` (`by`, `text`), `rider` (`name`, `phone` while they have the order, `vehicle`), `waiting` (still looking for a rider), `late`, `estimated_delivery_at` (kept up to date) and `promised_delivery_at` |
 | `GET /v1/orders/{id}/events` | customer, shop, rider, team | The history: `kind` (`step` or `note`) and `text`, ready to show |
+| `GET /v1/admin/orders/{id}` | `orders:read_all` | Also `moves` (the steps that are possible, with `needs_confirmation`), `rider_actions` (`choose`, `take_off`) for those with `dispatch:manual`, and `events` with the same `kind` and `text` |
+| `GET /v1/rider/deliveries?…` | rider | Past ones carry `delivered_at` |
 | `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `rider`, `estimated_delivery_at`; `eta_minutes` counts down between two positions |
 | `PATCH /v1/orders/{id}/instructions` `{"instructions"?, "contact_phone"?}` | customer | Until it is delivered; the rider is told |
 | `POST /v1/partner/restaurants/{id}/orders/{order}/more-time` `{"minutes"}` | shop | Moves the time it is ready and the arrival, tells the customer and the rider; `shops.more_time_max_minutes` at most in all |
@@ -134,7 +136,7 @@ order is now. `ready` and `pickup` get 409 while a question is open; the rider s
 | `POST /v1/admin/refunds/{id}/bank-details` | finance | As the customer's form, for a customer who told us |
 | `POST /v1/admin/payments/{id}/resolve` `{"action": "accept"\|"refund", "note"}` | finance | A `flagged` payment: take it (only when it is exactly right) or give back what arrived (`received_kobo`) |
 | `GET /v1/admin/checks` · `POST /v1/admin/checks` `{"day"}` | `ledger:read` · finance | The daily comparison with the payment provider: what was checked, put right and found; check a day of the last 60 again |
-| `GET /v1/admin/reports/money?from=&to=` · `/v1/admin/reports/transactions.csv?from=&to=` | `ledger:read` | Income, costs, VAT, refunds and what is owed for a period; every line of the books as a file (366 days at most) |
+| `GET /v1/admin/reports/money?from=&to=` · `/v1/admin/reports/transactions.csv?from=&to=` | `ledger:read` | Income, costs, VAT, refunds and what is owed for a period (`owed_change`, with `customer` for paid orders that are still under way): what came in less what went out is the result, the VAT and what is owed. Every line of the books as a file (366 days at most) |
 | `POST /internal/jobs/daily-check` | Cloud Scheduler | Every night, yesterday against the provider's lists (`{"days", "checked", "changed", "errors", "differences"}`), the records of shops and riders, and old photos of deliveries |
 
 - The refund rules are `refunds.rules` in `GET` and `PUT /v1/admin/config/pricing`: percent of food, delivery and fees per reason,
@@ -208,7 +210,7 @@ Waybill fields in other responses:
 | `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
 | `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`) |
 | `POST /v1/group-orders/join` `{"code"}` | customer (rate-limited) | Join with the 6-character code |
-| `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices), shares, my share, what is still unpaid, pay-by time |
+| `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices), shares, my share, what is still unpaid, pay-by time; once it is an order, `order.progress` (`step`, `total_steps`, `label`) and `order.estimated_delivery_at` |
 | `PUT /v1/group-orders/{id}/lines` · `…/ready` · `…/settings` | members (settings: host) | Replace my items · I'm done · who pays |
 | `POST /v1/group-orders/{id}/lock` · `…/unlock` · `…/cancel` · `DELETE …/members/{uid}` | host (leave: the member) | Manage the cart; cancelling after ordering refunds every paid share |
 | `POST /v1/group-orders/{id}/checkout` (Idempotency-Key) | host | One quote and one order for everyone (host's address, voucher, Plus); shares from `split_bill` |

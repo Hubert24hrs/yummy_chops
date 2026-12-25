@@ -22,6 +22,8 @@ def what_is_wrong(errors: Sequence[Mapping[str, Any]]) -> str:
     field = names[-1].removesuffix("_kobo").replace("_", " ")
     if first.get("type") == "missing":
         return f"Please fill in: {field}"
+    if first.get("type") in ("literal_error", "enum"):
+        return f"Please choose from the list: {field}"
     rule = text.partition(" should ")[2].partition(", ")[0]
     for theirs, ours in _PLAIN.items():
         rule = rule.replace(theirs, ours)
