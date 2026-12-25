@@ -39,6 +39,9 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+TOLD = {"id", "title", "body", "created_at", "queued_at", "read_at"}  # what the team sees of a notice
+
+
 def phone_key(installation_id: str) -> str:
     """The id of a phone's record. The installation ID itself is any text Google likes, so it cannot name a document."""
     return hashlib.sha256(installation_id.encode()).hexdigest()[:40]
@@ -307,11 +310,14 @@ class Notifier:
         latest = await self.repos.notifications.find(
             where=[("recipient_uid", "==", uid)], order_by=[("created_at", "desc")], limit=200
         )
-        told = [n for n in latest if n.data.get("order_id") == order_id]
-        return [
-            n.model_dump(mode="json", include={"id", "title", "body", "created_at", "queued_at", "read_at"})
-            for n in told
-        ]
+        return [n.model_dump(mode="json", include=TOLD) for n in latest if n.data.get("order_id") == order_id]
+
+    async def latest(self, uid: str, limit: int) -> list[dict[str, Any]]:
+        """For the team: the last things this person was told."""
+        found = await self.repos.notifications.find(
+            where=[("recipient_uid", "==", uid)], order_by=[("created_at", "desc")], limit=limit
+        )
+        return [n.model_dump(mode="json", include=TOLD) for n in found]
 
     # --- phones -------------------------------------------------------------------------------
     async def phones(self, uid: str, apps: Iterable[PhoneApp]) -> list[PushDevice]:

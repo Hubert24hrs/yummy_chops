@@ -89,7 +89,8 @@ bounds, the Cloud SQL connector, Secret Manager bindings and the five Cloud Run 
 Run the follow-up commands printed by the bootstrap script: Cloud Run invoker for `gudmeal-tasks`, the
 Pub/Sub push subscription to `/internal/events` (with dead-letter topic) and Cloud Scheduler jobs for
 `relay-outbox`, `reconcile-payments`, `sweep`, `renew-plus` (daily: reminds Plus members before their membership
-ends) and `daily-check` (every night: compares yesterday with the payment provider, ADR-0041). Then set the Paystack webhook URL to
+ends) and `daily-check` (every night: compares yesterday with the payment provider, works out the records of shops and
+riders, and deletes old photos of deliveries; ADR-0041, ADR-0043). Then set the Paystack webhook URL to
 `https://<api-url>/v1/webhooks/paystack` and (optionally) restrict by Paystack's source IPs via
 `PAYSTACK_WEBHOOK_IP_ALLOWLIST`.
 
@@ -224,6 +225,7 @@ The owner chose Vercel for the three websites on 2026-11-20. The API and Yummy s
   | `NEXT_PUBLIC_AGENTS_URL` | ✓ | | ✓ | `https://gudmeal-agents-347413934838.europe-west1.run.app`; later `https://assistant.yummy247.com` |
   | `NEXT_PUBLIC_SITE_URL` | ✓ | | | `https://yummy247.com` |
   | `NEXT_PUBLIC_FIREBASE_API_KEY`, `_AUTH_DOMAIN`, `_PROJECT_ID`, `_APP_ID` | ✓ | ✓ | ✓ | the `yummy-chops-dev` web app "Yummy Chops websites" (25 Nov); the four domains are authorized for sign-in |
+  | `NEXT_PUBLIC_FIREBASE_VAPID_KEY` | | ✓ | | **not set**. New orders as notices in the shop's browser (ADR-0043): Firebase console → Project settings → Cloud Messaging → Web Push certificates → Generate key pair; the public key goes here. Without it the site rings only while it is open |
   | `NEXT_PUBLIC_APP_CHECK_SITE_KEY` | ✓ | ✓ | ✓ | **not set**: no reCAPTCHA Enterprise key yet |
   | `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` | optional | optional | optional | **not set** (schematic maps until then) |
   | `NEXT_PUBLIC_USE_FIREBASE_EMULATORS` | | | | **never set on Vercel** |

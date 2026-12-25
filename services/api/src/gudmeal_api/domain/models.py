@@ -143,6 +143,26 @@ class ShopRecord(Model):
     at: datetime
 
 
+class RiderRecord(Model):
+    """How a rider did lately (domain/rider_record.py), worked out every night for the team's list."""
+
+    id: str  # the rider's
+    days: int = 30
+    offers: int = 0
+    accepted: int = 0
+    declined: int = 0
+    missed: int = 0
+    handed_back: int = 0
+    taken_away: int = 0
+    delivered: int = 0
+    acceptance_rate: float | None = None
+    on_time_rate: float | None = None
+    to_shop_minutes: float | None = None
+    wait_at_shop_minutes: float | None = None
+    complaints: int = 0
+    at: datetime
+
+
 class Business(Model):
     """A business on Yummy Chops: one owner, one or more branches (each a `Restaurant`), one menu, one bank account.
 
@@ -246,6 +266,13 @@ class MenuItem(SoldOut):
     requires_prescription: bool = False
     search_keywords: list[str] = Field(default_factory=list)
     position: int = 0
+    stock_left: int | None = Field(default=None, ge=0, le=100_000)  # None: the shop does not count them
+
+    @model_validator(mode="after")
+    def _none_left(self) -> Self:
+        if self.stock_left == 0:
+            self.is_available = False
+        return self
 
 
 # ----------------------------------------------------------------------------------------------
@@ -546,6 +573,13 @@ class PaymentSummary(Model):
     split_to_business_kobo: int = 0
 
 
+class ProofPhoto(Model):
+    """What the rider handed over at the door (services/proofs.py)."""
+
+    path: str
+    at: datetime
+
+
 class NotCounted(Model):
     """Our team looked into it: what happened to this order was not the shop's doing."""
 
@@ -595,6 +629,9 @@ class Order(Model):
     prep_promised_minutes: int | None = None  # the first time the shop gave, before it asked for more
     travel_minutes: int | None = None  # the ride, as quoted
     checked_lines: list[int] = Field(default_factory=list)  # the items the shop ticked off before "Ready"
+    stock_taken: dict[str, int] | None = (
+        None  # what it took of the things the shop counts (services/stock.py)
+    )
     # When it should arrive (ADR-0040): as we know it now, as it was first promised, and as the customer was last told.
     estimated_delivery_at: datetime | None = None
     promised_delivery_at: datetime | None = None
@@ -606,6 +643,7 @@ class Order(Model):
     near_told_at: datetime | None = None  # the customer heard that the rider is almost there
     arrived_at_door_at: datetime | None = None
     delivered_at: datetime | None = None
+    proof_photo: ProofPhoto | None = None
     completed_at: datetime | None = None
     cancelled_at: datetime | None = None
     cancelled_by: Literal["customer", "restaurant", "rider", "system", "staff"] | None = None
@@ -838,6 +876,16 @@ class CustomerProfile(Model):
     loyalty_points: int = 0
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+class BlockedCustomer(Model):
+    """Somebody who can't place orders any more. Kept apart from their profile, which they can read and change."""
+
+    uid: str
+    reason: str  # for our team only
+    by: str
+    by_name: str | None = None
+    at: datetime
 
 
 class SavedAddress(DeliveryAddress):

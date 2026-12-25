@@ -13,8 +13,9 @@ All money fields are integers in **kobo** and end with `_kobo`.
 
 | Collection | Key | Written by | Readable by | Notes |
 |---|---|---|---|---|
-| `users/{uid}` | uid | API | owner, staff | roles mirror of custom claims, display info |
-| `customer_profiles/{uid}` | uid | API | owner | dietary prefs, allergies, personalisation consent |
+| `users/{uid}` | uid | API | owner, staff | roles mirror of custom claims, display info; `staff` and `seen_at` for the team's list |
+| `customer_profiles/{uid}` | uid | API | owner | dietary prefs, allergies, personalisation consent; `search_names` for finding them by name |
+| `blocked_customers/{uid}` | uid | API | API only | who can place no new orders, why and who decided ([ADR-0042](../adr/0042-support-requests.md)) |
 | `customer_profiles/{uid}/addresses/{id}` | auto | API | owner | saved delivery addresses |
 | `restaurant_profiles/{rid}` | rid | API | public (if `status == active`) | name, cuisine, rating, hours, geo, zone |
 | `restaurant_locations/{rid}` | rid | API | public | geohash + lat/lng for proximity queries |
@@ -34,7 +35,8 @@ All money fields are integers in **kobo** and end with `_kobo`.
 | `reviews/{id}` | auto | API | public | one per order |
 | `promotions/{id}`, `vouchers/{code}` | — | API | staff (vouchers resolved via API) | |
 | `loyalty_accounts/{uid}` | uid | API | owner | points balance mirror |
-| `support_tickets/{id}` | auto | API | owner, support staff | |
+| `support_tickets/{id}` | auto | API | owner, support staff | requests with their messages, photos and notes ([ADR-0042](../adr/0042-support-requests.md)); alerts of the order watch are category `operations` ([ADR-0040](../adr/0040-reliable-orders.md)) |
+| `shop_records/{rid}`, `rider_records/{uid}` | rid · uid | API | API only | how shops and riders did lately, worked out every night ([ADR-0043](../adr/0043-shop-and-rider-records.md)) |
 | `notifications/{id}` | auto | API | recipient | what people were told: kind, text, and until when it is worth sending to their phones |
 | `push_devices/{fingerprint}` | hash of the Firebase installation ID | API | API only | one app on one phone, and who is signed in there ([ADR-0037](../adr/0037-phone-notices.md)) |
 | `agent_conversations/{threadId}` | thread | agents service | owner | titles & summaries only |

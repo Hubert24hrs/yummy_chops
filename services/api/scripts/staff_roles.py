@@ -1,7 +1,7 @@
 """Staff roles on a real Firebase project: the first administrator of production, and everyone else on the team.
 
-The Command Centre lets in only people with a staff role, and there is no page for giving roles yet. So the owner's own
-account becomes the first administrator with this script, and other team members get their role the same way.
+The Command Centre lets in only people with a staff role. So the owner's own account becomes the first administrator with
+this script. Everyone else gets their role from that administrator, on the Command Centre's Team page, or with this script too.
 
 The person first makes an account at https://yummy247.com with "Continue with Google", or with an email and password
 followed by "Forgot password?" once: both prove that the address is theirs, and this script refuses one that is not

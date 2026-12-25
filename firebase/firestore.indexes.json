@@ -24,6 +24,8 @@
       { "fieldPath": "rider_id", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
     { "collectionGroup": "delivery_assignments", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "order_id", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
+    { "collectionGroup": "delivery_assignments", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "rider_id", "order": "ASCENDING" }, { "fieldPath": "offered_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "rider_profiles", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "is_online", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
     { "collectionGroup": "reviews", "queryScope": "COLLECTION", "fields": [

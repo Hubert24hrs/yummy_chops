@@ -30,6 +30,7 @@ from ..domain.pricing import (
     price_line,
     ride_minutes,
     still_sold,
+    too_few,
 )
 from ..domain.wording import at_time
 from ..errors import (
@@ -167,6 +168,12 @@ class QuoteService:
                 f"{'it' if len(gone) == 1 else 'them'}.",
                 details={"items": gone},
             )
+        if few := too_few(order.lines, items):
+            left = ", ".join(f"{item.stock_left} of {item.name}" for item in few)
+            raise NoLongerAvailable(
+                f"{shop.name} has only {left} left now. Please order again with fewer.",
+                details={"items": [item.name for item in few]},
+            )
 
     async def price_request(
         self,
@@ -208,6 +215,11 @@ class QuoteService:
         group_ids = sorted({g for i in items.values() for g in i.option_group_ids})
         groups: dict[str, OptionGroup] = await self.repos.option_groups.get_many(group_ids)
         priced = [price_line(line, items[line.item_id], groups) for line in req.lines]
+        for item in too_few(req.lines, items):
+            raise ItemUnavailable(
+                f"Only {item.stock_left} left of {item.name}",
+                details={"item_id": item.id, "left": item.stock_left},
+            )
 
         distance: float | None = None
         surge = 10_000

@@ -55,6 +55,7 @@ from ..payments.base import (
 )
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
+from .blocks import ensure_may_order
 
 logger = logging.getLogger(__name__)
 REUSE_WINDOW = timedelta(minutes=25)
@@ -422,6 +423,7 @@ class PaymentService:
         """Start a gateway checkout, failing over to the next gateway when one cannot start it. A `split` is used only
         by gateways that can split (the backup gateway takes the whole payment; the business is paid out later).
         A `guard` runs in the transaction that records the checkout and may refuse it."""
+        await ensure_may_order(self.repos, customer_id)
         email = self.payer_email(principal)
         last_error: PaymentProviderError | None = None
         for attempt, name in enumerate(names):
@@ -1931,6 +1933,18 @@ class PaymentService:
                 .order_by(RefundRecord.created_at)
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
+
+    async def refunds_to(self, payer: str, limit: int) -> list[dict[str, Any]]:
+        """The latest refunds to somebody, for the team's page of them."""
+        async with self.db.session() as s:
+            rows = await s.scalars(
+                select(RefundRecord)
+                .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+                .where(PaymentRecord.customer_id == payer)
+                .order_by(RefundRecord.created_at.desc())
+                .limit(limit)
+            )
+            return [refund_view(rec) for rec in rows]
 
     async def refunds_of_tickets(self, ticket_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
         """The refunds that support tickets led to, with who had paid and how."""

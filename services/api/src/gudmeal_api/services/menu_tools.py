@@ -63,6 +63,11 @@ COLUMNS: dict[str, str] = {
     "available": "available",
     "in_stock": "available",
     "stock": "available",
+    "left": "left",
+    "number_left": "left",
+    "units_left": "left",
+    "quantity": "left",
+    "stock_count": "left",
     "tags": "tags",
     "keywords": "tags",
     "type": "kind",
@@ -102,10 +107,10 @@ NO = {"no", "n", "false", "0", "out of stock", "sold out", "unavailable", "outof
 
 #: The template a shop downloads: the headings and two example rows.
 TEMPLATE = (
-    "category,name,price,size,brand,description,available,tags,type,serves,allergens,suitable for\n"
-    "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water,drink,,,\n"
-    "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice,,,,\n"
-    'Rice dishes,Party jollof tray,18000,,,Smoky jollof with fried fish,yes,jollof,main,4,fish,"halal, gluten free"\n'
+    "category,name,price,size,brand,description,available,tags,type,serves,allergens,suitable for,number left\n"
+    "Drinks,Table water,2300,75 cl x 12,Eva,A pack of 12 bottles,yes,water,drink,,,,40\n"
+    "Rice and pasta,Long grain rice,18500,5 kg,Mama Gold,,yes,rice,,,,,\n"
+    'Rice dishes,Party jollof tray,18000,,,Smoky jollof with fried fish,yes,jollof,main,4,fish,"halal, gluten free",\n'
 )
 
 
@@ -197,6 +202,15 @@ def _serves(raw: str) -> int | None:
         return None
     if not text.isdigit() or not 1 <= int(text) <= 20:
         raise ValueError(f'"{raw}" in serves: write how many people it feeds, from 1 to 20')
+    return int(text)
+
+
+def _left(raw: str) -> int | None:
+    text = raw.strip().replace(",", "")
+    if not text:
+        return None
+    if not text.isdigit() or int(text) > 100_000:
+        raise ValueError(f'"{raw}" in number left: write a whole number, or leave it empty')
     return int(text)
 
 
@@ -332,6 +346,7 @@ class MenuToolsService:
                 allergens = _words(row.get("allergens", ""))[:15]
                 dietary = [d.replace(" ", "_").replace("-", "_") for d in _words(row.get("dietary", ""))][:10]
                 available = _yes_no(row.get("available", ""), "available")
+                left = _left(row.get("left", ""))
                 prescription = _yes_no(row.get("prescription", ""), "prescription")
                 if prescription and restaurant.vertical != "pharmacy":
                     raise ValueError("Only pharmacies can list prescription products")
@@ -361,6 +376,8 @@ class MenuToolsService:
                     fields_given["dietary"] = dietary
                 if available is not None:
                     fields_given["is_available"] = available
+                if left is not None:
+                    fields_given["stock_left"] = left
                 if prescription is not None:
                     fields_given["requires_prescription"] = prescription
                 current = existing.get(key)
@@ -392,6 +409,11 @@ class MenuToolsService:
                                 "in stock",
                                 current.is_available,
                                 fields_given.get("is_available", current.is_available),
+                            ),
+                            (
+                                "number left",
+                                current.stock_left,
+                                fields_given.get("stock_left", current.stock_left),
                             ),
                             (
                                 "prescription",

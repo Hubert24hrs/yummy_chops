@@ -65,7 +65,7 @@ def acceptance_rate(orders: Iterable[Order]) -> float | None:
     own = [o for o in orders if reached_the_shop(o) and o.not_counted is None]
     accepted = sum(o.accepted_at is not None for o in own)
     refused = sum(o.accepted_at is None and shops_fault(o) for o in own)
-    return _share(accepted, accepted + refused)
+    return share(accepted, accepted + refused)
 
 
 def figures(orders: Iterable[Order], rules: ReliabilityRules, wrong: Collection[str] = ()) -> dict[str, Any]:
@@ -99,11 +99,11 @@ def figures(orders: Iterable[Order], rules: ReliabilityRules, wrong: Collection[
             "not_counted": len(every) - len(own),
         },
         "acceptance_rate": acceptance_rate(own),
-        "accept_minutes": _minutes((o.submitted_at, o.accepted_at) for o in accepted),
-        "prep_minutes": _minutes((o.accepted_at, o.ready_at) for o in timed),
-        "keeping_rate": _share(len(accepted) - number("called_off"), len(accepted)),
-        "late_rate": _share(number("late"), len(timed)),
-        "correct_rate": _share(len(completed) - number("wrong"), len(completed)),
+        "accept_minutes": median_minutes((o.submitted_at, o.accepted_at) for o in accepted),
+        "prep_minutes": median_minutes((o.accepted_at, o.ready_at) for o in timed),
+        "keeping_rate": share(len(accepted) - number("called_off"), len(accepted)),
+        "late_rate": share(number("late"), len(timed)),
+        "correct_rate": share(len(completed) - number("wrong"), len(completed)),
         "reasons": [{"text": text, "count": n} for text, n in reasons.most_common(5)],
     }
 
@@ -132,11 +132,11 @@ def score(
     }
 
 
-def _share(part: int, whole: int) -> float | None:
+def share(part: int, whole: int) -> float | None:
     return round(part / whole, 3) if whole else None
 
 
-def _minutes(spans: Iterable[tuple[datetime | None, datetime | None]]) -> float | None:
+def median_minutes(spans: Iterable[tuple[datetime | None, datetime | None]]) -> float | None:
     """The middle one: a single order that was forgotten all night does not spoil the figure."""
     known: Sequence[float] = sorted(
         (b - a).total_seconds() / 60 for a, b in spans if a is not None and b is not None and b >= a

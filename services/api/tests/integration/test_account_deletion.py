@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+
+import pytest
 from sqlalchemy import func, select
 
-from conftest import ADDRESS, auth, idem
+from conftest import ADDRESS, auth, idem, who_is
+from gudmeal_api.errors import NotFound
 from gudmeal_api.ledger.tables import AuditEvent, FinancialTransaction, LedgerEntry
 
 
@@ -69,6 +73,29 @@ async def test_deleting_an_account_erases_personal_data_and_keeps_the_books(flow
             .all()
         )
     assert [(a.actor_id, a.resource_id) for a in audit] == [("cust-1", "cust-1")]
+
+
+async def test_a_photo_at_the_door_and_a_block_go_with_the_account(flow, client, container):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    rider = who_is((await flow.doc(order["id"])).rider_id)
+    photo = {"data": base64.b64encode(b"\xff\xd8\xff" + b"0" * 200).decode()}
+    r = await client.post(f"/v1/rider/deliveries/{order['id']}/photo", json=photo, headers=auth(rider))
+    assert r.status_code == 201, r.text
+    path = (await flow.doc(order["id"])).proof_photo.path
+    assert await container.proofs.files.get(path)
+    r = await client.put(
+        "/v1/admin/customers/cust-1/blocked",
+        json={"blocked": True, "reason": "Asked for the same refund five times"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+
+    assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+    assert (await flow.doc(order["id"])).proof_photo is None
+    with pytest.raises(NotFound):
+        await container.proofs.files.get(path)
+    assert await container.repos.blocked_customers.get("cust-1") is None
 
 
 async def test_an_unfinished_order_blocks_deletion(flow, client, container):

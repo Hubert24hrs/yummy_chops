@@ -7,7 +7,8 @@ sees is exactly the number charged and settled.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, Literal
@@ -215,6 +216,25 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
         selection_labels=labels,
         notes=line.notes,
     )
+
+
+def wanted(lines: Iterable[CartLine | PricedLine]) -> Counter[str]:
+    """How many of each item, over all lines: the same dish can be in there with different sides."""
+    counts: Counter[str] = Counter()
+    for line in lines:
+        counts[line.item_id] += line.quantity
+    return counts
+
+
+def too_few(lines: Iterable[CartLine | PricedLine], items: Mapping[str, MenuItem]) -> list[MenuItem]:
+    """The items the shop counts and has fewer of than somebody wants."""
+    return [
+        item
+        for item_id, number in wanted(lines).items()
+        if (item := items.get(item_id)) is not None
+        and item.stock_left is not None
+        and item.stock_left < number
+    ]
 
 
 def still_sold(line: PricedLine, item: MenuItem | None, groups: Mapping[str, OptionGroup]) -> bool:

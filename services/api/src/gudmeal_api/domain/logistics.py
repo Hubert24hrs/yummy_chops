@@ -23,6 +23,7 @@ from .geo import GeoPoint, haversine_km
 from .models import ParcelSize, WaybillDetails, WaybillStage
 
 LAGOS_TZ = ZoneInfo("Africa/Lagos")
+TRACKING_PATTERN = r"^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$"
 PICKUP_TO_HUB = timedelta(hours=3)  # typical time for a first-mile rider to bring a package to the hub
 
 

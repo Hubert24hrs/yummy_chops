@@ -45,7 +45,8 @@ The six services and their names are in [ADR-0025](adr/0025-six-services.md). Sh
 
 - A pharmacy, supermarket (Shop & Groceries) or market shopper (Buy Foodstuff) is a merchant with `vertical`
   `pharmacy`, `grocery` or `market`. `GET /v1/restaurants/{id}` returns its aisles as `sections`.
-- Products carry `unit_label` (size or market measure), `brand`, `emoji` and `is_available` (stock).
+- Products carry `unit_label` (size or market measure), `brand`, `emoji` and `is_available` (stock). `stock_left` is a number when the
+  shop counts them and few are left (10 or fewer), else null.
 - Pharmacies are over-the-counter only. A product with `requires_prescription` is never returned to customers,
   and a quote that names it gets `409 item_unavailable` with `details.reason = "prescription_required"`.
 - Partner item endpoints accept `unit_label`, `brand`, `emoji` and `requires_prescription`.
@@ -119,7 +120,7 @@ A rider who repeats a step gets the order as it is now. One who sends a step for
 | `POST /v1/admin/payments/{id}/resolve` `{"action": "accept"\|"refund", "note"}` | finance | A `flagged` payment: take it (only when it is exactly right) or give back what arrived (`received_kobo`) |
 | `GET /v1/admin/checks` · `POST /v1/admin/checks` `{"day"}` | `ledger:read` · finance | The daily comparison with the payment provider: what was checked, put right and found; check a day of the last 60 again |
 | `GET /v1/admin/reports/money?from=&to=` · `/v1/admin/reports/transactions.csv?from=&to=` | `ledger:read` | Income, costs, VAT, refunds and what is owed for a period; every line of the books as a file (366 days at most) |
-| `POST /internal/jobs/daily-check` | Cloud Scheduler | Every night, yesterday against the provider's lists (`{"days", "checked", "changed", "errors", "differences"}`) |
+| `POST /internal/jobs/daily-check` | Cloud Scheduler | Every night, yesterday against the provider's lists (`{"days", "checked", "changed", "errors", "differences"}`), the records of shops and riders, and old photos of deliveries |
 
 - The refund rules are `refunds.rules` in `GET` and `PUT /v1/admin/config/pricing`: percent of food, delivery and fees per reason,
   `liability`, `auto`, `pay_shop`, `pay_rider`. An order that never arrives always gives everything back (422 otherwise).
@@ -228,10 +229,22 @@ Related fields in other responses:
 - `POST /v1/admin/refunds/{id}/outcome` `{"made", "note"}` (finance): how a refund the provider never settled turned out,
   as its dashboard shows it. A failed refund can be sent again from the Refunds page.
 
-**Support**
+**Support** ([ADR-0042](adr/0042-support-requests.md))
 
-- `GET /v1/support/tickets` gives a person their own tickets with the answer (`resolution`), and nothing else staff see. Answering, or changing an answer, notifies them.
-- `GET /v1/admin/support/tickets?status=active` lists every ticket still open, whatever its stage.
+| Method & path | Who | Purpose |
+|---|---|---|
+| `POST /v1/support/tickets` `{"category", "description", "order_id"?, "lines"?, "payment_reference"?, "role"?, "restaurant_id"?}` | customer, rider, shop | A request. `role` says as what they ask (`customer`, `rider`, `shop`); `lines` are the things of the order it is about (`[{"line", "quantity"}]`) |
+| `GET /v1/support/tickets?role=` · `GET /v1/support/tickets/{id}` | whoever asked | `reference`, `messages`, `status_label`, `refund` (its step in words), `answer_text` (when we answer) and `can` (`reply`, `photo`, `escalate`, `reopen`, `rate`) |
+| `POST …/{id}/reply` `{"text"}` · `…/photos` `{"data"}` · `…/escalate` `{"reason"}` · `…/reopen` `{"text"}` · `…/rating` `{"stars", "comment"?}` | whoever asked | Only what `can` allows now. Photos: JPEG, PNG or WebP as base64, 5 MB each, four at most; read with `GET …/{id}/photos/{number}` |
+| `GET /v1/partner/restaurants/{id}/complaints` · `POST …/complaints/{ticket}/reply` `{"text"}` | shop | Complaints about its orders, without who the customer is; the reply goes to our team |
+| `GET /v1/admin/support/tickets?status=&category=&restaurant_id=&assigned_to=&overdue=&q=&before=` | `support:manage` | The most urgent first. `status=active` is everything still open; alerts only with `category=operations` |
+| `GET` · `PATCH /v1/admin/support/tickets/{id}` | `support:manage` | `status`, `resolution` (an answer), `note` (for the team), `assigned_to` (`me`, somebody from `GET /v1/admin/support/people`, or nobody), `priority`, and the refund fields |
+| `GET /v1/admin/support/stats?days=` | `support:manage` | How soon requests were answered and solved, how many in time, the ratings, by kind and by person |
+| `POST /v1/admin/customers/search` `{"q"}` | `users:read` | By phone number, email address, order code or the beginning of a name |
+| `GET /v1/admin/customers/{uid}` | `users:read` | Their last orders, requests, refunds and notices, and whether they are blocked |
+| `PUT /v1/admin/customers/{uid}/blocked` `{"blocked", "reason"}` | `orders:intervene` | No new orders: placing or paying one gets 403 `account_blocked` |
+| `GET /v1/admin/team` · `POST /v1/admin/team/find` `{"email"}` · `PUT /v1/admin/team/{uid}` `{"roles"}` | `users:manage_roles` | Who is on our team; find an account and set its roles on the team |
+
 - `POST /v1/support/answer-reports` `{"reason": "offensive" | "wrong" | "other", "answer", "question", "channel"}`: a
   customer reports something Yummy wrote, from the chat itself. It becomes a ticket of the kind `ai_answer` with the
   answer and the question, first in line when it is offensive.
@@ -243,10 +256,26 @@ Related fields in other responses:
 | `GET /v1/me/deletion-check` | customer | 204 when the account can be deleted now, else the 409 `DELETE /v1/me` would give. Asked before the chats with Yummy are erased |
 | `POST /v1/me/closure-request` | riders, shops, team | Asks customer care to close an account `DELETE /v1/me` refuses ([ADR-0035](adr/0035-account-deletion-and-privacy-policy.md)). Asking twice makes one ticket |
 
+**Shops** ([ADR-0043](adr/0043-shop-and-rider-records.md))
+
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /v1/partner/restaurants/{id}/analytics?days=` | shop | Also `orders` (taken, turned down, not answered, called off, late, wrong), `acceptance_rate`, `keeping_rate`, `late_rate`, `correct_rate`, `accept_minutes`, `prep_minutes`, `reasons`, `complaints`, `reviews` |
+| `PUT /v1/partner/restaurants/{id}/accepting` `{"accepting", "minutes"?}` | shop | Not taking orders for 15, 30, 60 or 120 minutes; `paused_until` says until when, also to customers |
+| `PATCH …/items/{id}/availability` · `PATCH …/option-groups/{group}/choices/{choice}` `{"available", "until"?}` | shop, also kitchen staff | Sold out: `changed` (until somebody changes it) or `today` (back by itself at 5 in the morning) |
+| `PUT …/items/{id}/stock` `{"left"}` | shop, also kitchen staff | How many there are: orders take from it, 0 is sold out, `null` means the shop does not count them. More than there is gets 409 with `details.left` |
+| `GET /v1/admin/restaurants/{id}/record?days=` | `restaurants:manage` | The score with its parts, and every order that counted with the reason |
+| `PUT /v1/admin/orders/{id}/score-exclusion` `{"excluded", "reason"}` | `restaurants:manage` | Leaves an order out of the shop's figures |
+| `POST /v1/me/devices` `{"installation_id", "app": "shop", "platform": "web"}` | somebody of a shop | This browser gets the shop's notices |
+
 **Riders**
 
 | Method & path | Who | Purpose |
 |---|---|---|
+| `GET /v1/rider/record?days=` | rider | How they did: offers, taken, declined, missed, given back, delivered, on time, waiting at shops, complaints, stars |
+| `GET /v1/admin/riders/{uid}/record?days=` | `riders:manage` | The same, with the jobs behind it. `GET /v1/admin/riders` carries last night's as `record` |
+| `POST /v1/rider/deliveries/{id}/photo` `{"data"}` | rider | A photo of what was handed over, if they want one: while they have the order and up to an hour after. The code is needed all the same |
+| `GET /v1/orders/{id}/photo` · `GET /v1/admin/orders/{id}/photo` | customer and rider of the order · team | That photo (`photo_at` in the order says there is one) |
 | `POST /v1/rider/emergency` `{"description", "lat", "lng", "location_age_seconds"}` | rider | The alert goes out at once, with the last known position; its age is counted by the phone |
 | `PUT /v1/rider/emergency/{ticket_id}/location` | the same rider | Where they are now, sent when the phone has it |
 | `GET /v1/admin/emergencies` | support, operations | Alerts still open: every Command Centre page shows them and sounds an alarm |

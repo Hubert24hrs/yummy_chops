@@ -23,6 +23,7 @@ SHOP_WORD: dict[Vertical, str] = {
     Vertical.PHARMACY: "pharmacy",
     Vertical.MARKET: "shopper",
 }
+CARE_EMAIL = "customercare@yummy247.com"
 MONEY_BACK = "You get all your money back."
 BANK_TIME = "Your bank can take up to 10 working days to show it."
 

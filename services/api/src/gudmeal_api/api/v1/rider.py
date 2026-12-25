@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -17,6 +17,7 @@ from ...domain.rider_reasons import DeclineCode, HandBackCode, ReportKind, in_wo
 from ...errors import IncorrectCode
 from ...security.rbac import require_rider
 from ...services.business import BankInput
+from ...services.menu_tools import PhotoInput
 from ...services.rider_kyc import KycInput, KycUploadInput
 from ..deps import Ctr, CurrentPrincipal, limit, run_idempotent
 from ..serializers import offer_view, rider_view
@@ -199,6 +200,14 @@ async def deliver(order_id: str, data: DeliverInput, c: Ctr, principal: CurrentP
     return await _answer(c, order)
 
 
+@router.post("/deliveries/{order_id}/photo", status_code=201, dependencies=[Depends(limit("delivery_photo"))])
+async def add_photo(order_id: str, data: PhotoInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """A photo of what was handed over, if the rider wants to take one: JPEG, PNG or WebP, at most 5 MB. The customer's
+    code is needed all the same."""
+    require_rider(principal)
+    return await c.proofs.add(principal, order_id, data.data)
+
+
 @router.post("/deliveries/{order_id}/report", dependencies=[Depends(limit("rider_report"))])
 async def report_problem(order_id: str, data: ReportInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     """Something is in the way of this delivery. The team sees it at once; `text` says what to do next."""
@@ -240,6 +249,12 @@ async def kyc_document(kind: str, c: Ctr, principal: CurrentPrincipal) -> Respon
 @router.post("/kyc/submit")
 async def submit_kyc(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.kyc.submit(principal)
+
+
+@router.get("/record")
+async def record(c: Ctr, principal: CurrentPrincipal, days: Annotated[int, Query(ge=1, le=90)] = 30) -> Any:
+    """How the signed-in rider did in the last days (ADR-0043)."""
+    return await c.rider_records.mine(principal, days)
 
 
 @router.get("/earnings")

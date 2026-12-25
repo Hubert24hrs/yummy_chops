@@ -1,0 +1,57 @@
+# ADR-0042: Support requests that somebody answers, and the people behind them
+
+- **Status:** Accepted
+- **Date:** 2026-12-25
+- **Context owner:** the owner's upgrade brief of 2026-12-25: a complaint gets a number, an answer in time, and the right person;
+  nobody has to tell the same story twice
+- **Relates to:** ADR-0008 (Yummy), ADR-0035 (account deletion), ADR-0040 (alerts for the team), ADR-0041 (refunds by rule)
+
+## Context
+
+A support ticket was one text and one answer. A second message meant a second ticket. A customer could not say which of the things was
+missing or send a photo, nobody knew how long tickets waited, and an answer was lost when somebody changed the status after it. Shops
+never heard what customers said about them. Riders and shops had no way to ask in their own apps. Our team could not look a
+customer up, and staff roles needed a script.
+
+## Decision
+
+**1. One request, one conversation** (`domain/support.py`, `services/support.py`). A request has a reference people can read out
+(`HELP-7K2M9Q`), what it is about, the things of the order it is about, up to four photos, and messages both ways. Whoever asked can
+write more, add a photo, pass it on, open it again (three times, within `support.reopen_days`) and rate how it went. The answer says what
+is possible now (`can`), so clients do not repeat the rules. The same words about the same order within ten minutes are one request: the
+phone sent them twice.
+
+**2. Customers, riders and shops ask in the same way.** `role` says as what. A list shows the requests of one role only: somebody who
+rides and also orders does not see both mixed. A rider whose account is suspended can still ask.
+
+**3. In time means something.** The owner's settings say how soon each priority is answered and solved (`support` in the operations
+document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log. The
+person who asked is told honestly when it takes longer. `GET /v1/admin/support/stats` shows how the desk is doing.
+
+**4. Who sees what.** Whoever asked sees their messages and our answers, not our notes or how urgent we find it. The shop sees complaints
+about its orders without who the customer is (phone numbers and email addresses in the text are hidden) and can say what happened; that
+goes to our team, not to the customer. Our team sees everything.
+
+**5. Money back from a request follows ADR-0041.** The refund belongs to the request, and the customer reads its steps there. When
+finance does not agree, the request opens again with a note, so nobody was promised something that never comes.
+
+**6. Finding a customer** (`services/people.py`). By phone number (however it is written), email address, order code or the beginning of a
+name. Their page has the last orders, requests, refunds and what they were told. What they eat and can't eat is not on it. What is
+searched for is sent as a body, because request addresses are logged. Who opened which page is in the server's log.
+
+**7. Blocking.** A blocked customer places no new orders and pays for none (403 `account_blocked`, with how to reach us). What is paid
+goes on, and they can write to us. The reason stays with the team, and the audit log has who did it. The block is kept apart from the
+profile, which its owner can read and change.
+
+**8. The team's own page.** An administrator finds somebody by the address of their account and gives or takes roles on our team; what the
+person is as a rider or at a shop stays. An address nobody has confirmed gets no role. A role that is taken away signs the person out.
+The first administrator still comes from `scripts/staff_roles.py`, and is on the list once they have opened the Command Centre.
+
+## Consequences
+
+- Deleting an account also deletes the photos of its requests and hides names, numbers and addresses in the texts (ADR-0035).
+- Old requests get their reference from their id; their one answer is shown as a message.
+- New Firestore indexes for `support_tickets` have to be there before the server that uses them.
+- Names are searched by the beginnings of their words, which are kept next to the name. A profile from before is found by name once its
+  owner has opened the app again; by number, address and order code it is found at once.
+- Tickets are answered in the app. By email or WhatsApp it is a person who writes: there is no automatic mail yet.

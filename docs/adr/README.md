@@ -43,3 +43,5 @@
 | [0039](0039-riders-one-id-card.md) | A rider is verified with one photo of one valid ID card, still checked by hand by the team | Accepted |
 | [0040](0040-reliable-orders.md) | Reliable orders: an arrival time that is kept up to date, riders called in time, one rider per job, the order watch with alerts for the team, limits as settings | Accepted |
 | [0041](0041-refund-rules-and-daily-check.md) | Refunds by rule (which part, who bears it, who agrees), told step by step and done only when the provider says so; bank details only when needed; the books checked against the provider every night; a money report | Accepted |
+| [0042](0042-support-requests.md) | Support requests as conversations with a reference, photos and targets for answering; shops and riders ask too; finding and blocking a customer; the team's own page | Accepted |
+| [0043](0043-shop-and-rider-records.md) | How shops and riders are doing: figures from what was theirs only, one score for shops that our team sees, pauses that end by themselves, counting what is left, notices in shops' browsers, an optional photo at the door | Accepted |

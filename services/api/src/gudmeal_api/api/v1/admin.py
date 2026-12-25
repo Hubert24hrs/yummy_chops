@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import AwareDatetime, BaseModel, Field
 
@@ -18,12 +18,13 @@ from ...domain.refunds import Liability, ReasonCode, RefundLine
 from ...security.rbac import Permission, require
 from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.orders import Confirmation
+from ...services.people import BlockInput, EmailInput, SearchInput, StaffRolesInput
 from ...services.refunds import RefundAccount
 from ...services.rider_kyc import KycDecisionInput
 from ...services.shop_records import LeaveOut
 from ...services.support import TicketUpdate
 from ...services.watch import AlertUpdate, IncidentInput
-from ..deps import Ctr, CurrentPrincipal
+from ..deps import Ctr, CurrentPrincipal, limit
 from ..serializers import staff_view
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -211,6 +212,13 @@ async def restaurant_record(
     return await c.records.record(principal, restaurant_id, days)
 
 
+@router.get("/orders/{order_id}/photo")
+async def delivery_photo(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Response:
+    """What the rider photographed at the door, if they did."""
+    data, content_type = await c.proofs.read(principal, order_id)
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
+
+
 @router.put("/orders/{order_id}/score-exclusion")
 async def leave_out_of_score(order_id: str, data: LeaveOut, c: Ctr, principal: CurrentPrincipal) -> Any:
     """An order that was not the shop's fault no longer counts for its figures, or counts again."""
@@ -236,9 +244,53 @@ async def riders(c: Ctr, principal: CurrentPrincipal) -> Any:
     return await c.admin.list_riders(principal)
 
 
+@router.get("/riders/{uid}/record")
+async def rider_record(
+    uid: str, c: Ctr, principal: CurrentPrincipal, days: Annotated[int, Query(ge=1, le=90)] = 30
+) -> Any:
+    """How a rider did in the last days, and the jobs behind the figures (ADR-0043)."""
+    return await c.rider_records.record(principal, uid, days)
+
+
 @router.put("/riders/{uid}/status", status_code=204)
 async def rider_status(uid: str, data: RiderStatusInput, c: Ctr, principal: CurrentPrincipal) -> None:
     await c.admin.set_rider_status(principal, uid, data.status, data.reason)
+
+
+# ---- customers and our own team (services/people.py). What is searched for comes as a body: addresses are logged.
+@router.post("/customers/search", dependencies=[Depends(limit("people_search"))])
+async def search_customers(data: SearchInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """By phone number, email address, the code of an order or the beginning of a name."""
+    return await c.people.search(principal, data)
+
+
+@router.get("/customers/{uid}")
+async def customer(uid: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Their last orders, tickets, refunds and notices."""
+    return await c.people.customer(principal, uid)
+
+
+@router.put("/customers/{uid}/blocked")
+async def block_customer(uid: str, data: BlockInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """A blocked customer places no new orders; what they ordered already goes on."""
+    return await c.people.set_blocked(principal, uid, data)
+
+
+@router.get("/team")
+async def team(c: Ctr, principal: CurrentPrincipal) -> Any:
+    return await c.people.team(principal)
+
+
+@router.post("/team/find", dependencies=[Depends(limit("people_search"))])
+async def find_person(data: EmailInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Somebody who is to join the team, by the email address of their account."""
+    return await c.people.find(principal, data)
+
+
+@router.put("/team/{uid}")
+async def set_staff_roles(uid: str, data: StaffRolesInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Somebody's roles on our team; what they are as a rider or at a shop stays. A role taken away signs them out."""
+    return await c.people.set_staff_roles(principal, uid, data)
 
 
 @router.put("/users/{uid}/roles")
@@ -497,6 +549,12 @@ async def support_stats(
 ) -> Any:
     """How fast tickets are answered and solved, and what they are about."""
     return await c.support.stats(principal, days)
+
+
+@router.get("/support/people")
+async def support_people(c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Who a ticket can be given to (`assigned_to`)."""
+    return await c.people.colleagues(principal)
 
 
 @router.get("/support/tickets/{ticket_id}")

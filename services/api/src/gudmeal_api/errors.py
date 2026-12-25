@@ -28,6 +28,12 @@ class PermissionDenied(DomainError):
     status_code = 403
 
 
+class AccountBlocked(PermissionDenied):
+    """Our team has blocked this customer: they place no new orders."""
+
+    code = "account_blocked"
+
+
 class NotFound(DomainError):
     code = "not_found"
     status_code = 404

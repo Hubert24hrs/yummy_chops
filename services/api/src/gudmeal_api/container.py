@@ -66,13 +66,17 @@ from .services.notices import TASK_SEND_NOTICE, FcmSender, Notifier
 from .services.orders import OrderService
 from .services.parcels import ParcelService
 from .services.payments import PaymentService
+from .services.people import People
+from .services.proofs import Proofs
 from .services.quotes import QuoteService
 from .services.receipts import ReceiptService
 from .services.refunds import RefundService
 from .services.reports import ReportService
 from .services.rewards import RewardsService
 from .services.rider_kyc import RiderKycService
+from .services.rider_records import RiderRecords
 from .services.shop_records import ShopRecords
+from .services.stock import Stock
 from .services.support import SupportService
 from .services.switches import Switches
 from .services.watch import OrderWatch
@@ -139,6 +143,10 @@ class Container:
     meal_plans: MealPlanService
     analytics: AnalyticsService
     records: ShopRecords
+    rider_records: RiderRecords
+    proofs: Proofs
+    stock: Stock
+    people: People
     admin: AdminService
     maps: MapsService
     sandbox: LocalSandboxProvider | None = None
@@ -353,6 +361,7 @@ async def build_container(
     )
     watch = OrderWatch(repos, db, limits, orders, dispatch, arrivals, notifier, audit)
     records = ShopRecords(repos, payments, limits, audit)
+    rider_records = RiderRecords(repos, limits)
     analytics = AnalyticsService(repos, records)
     rate_limiter = RateLimiter()
     wa_sender: CloudApiSender | SandboxSender = SandboxSender()
@@ -368,12 +377,29 @@ async def build_container(
             version=settings.whatsapp_graph_version,
         )
     file_store = files or _file_store(settings)
+    proofs = Proofs(repos, file_store)
     kyc = RiderKycService(repos, file_store, identity, audit, notifier)
     businesses = BusinessService(
         repos, identity, audit, paystack=providers.get("paystack"), notifier=notifier
     )
     support = SupportService(
         repos, orders, payments, audit, notifier, limits=limits, files=file_store, identity=identity
+    )
+    admin = AdminService(
+        repos=repos,
+        db=db,
+        ledger=ledger,
+        audit=audit,
+        identity=identity,
+        analytics=analytics,
+        records=records,
+        rider_records=rider_records,
+        businesses=businesses,
+        notifier=notifier,
+        switches=switches,
+        dispatch=dispatch,
+        watch=watch,
+        support=support,
     )
     container = Container(
         settings=settings,
@@ -438,7 +464,9 @@ async def build_container(
         orders=orders,
         dispatch=dispatch,
         watch=watch,
-        profiles=ProfileService(repos, identity=identity, audit=audit, notifier=notifier, support=support),
+        profiles=ProfileService(
+            repos, identity=identity, audit=audit, notifier=notifier, support=support, proofs=proofs
+        ),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
         kyc=kyc,
@@ -448,21 +476,11 @@ async def build_container(
         meal_plans=MealPlanService(repos),
         analytics=analytics,
         records=records,
-        admin=AdminService(
-            repos=repos,
-            db=db,
-            ledger=ledger,
-            audit=audit,
-            identity=identity,
-            analytics=analytics,
-            records=records,
-            businesses=businesses,
-            notifier=notifier,
-            switches=switches,
-            dispatch=dispatch,
-            watch=watch,
-            support=support,
-        ),
+        rider_records=rider_records,
+        proofs=proofs,
+        stock=Stock(repos, notifier),
+        admin=admin,
+        people=People(repos, payments, notifier, identity, audit, admin),
         maps=maps,
         sandbox=sandbox,
     )
@@ -489,6 +507,9 @@ def register_handlers(c: Container) -> None:
     # The friends of a group hear that it is called off before they hear where their money is.
     h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.refund_pending", c.refunds.from_event)
+    h.on("order.submitted_to_restaurant", c.stock.take)
+    h.on("order.refund_pending", c.stock.give_back)
+    h.on("order.cancelled", c.stock.give_back)
     h.on("refund.succeeded", c.orders.on_refund_succeeded)
     for step in ("approved", "needs_details", "failed", "succeeded"):
         h.on(f"refund.{step}", partial(c.refunds.tell, step))

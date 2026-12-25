@@ -1,15 +1,14 @@
-"""Private files (rider KYC documents and photos): kept by the API, never public.
+"""Private files (riders' ID cards, photos of support requests and of deliveries): kept by the API, never public.
 
 Clients send files through the API, which checks what they are (by their first bytes, not the name the client gives)
 and how big they are, then stores them:
 
 * `memory`: tests;
 * `local`: a git-ignored folder on this computer (the local stack and the phone test);
-* `gcs`: the project's Cloud Storage bucket, under `applications/{uid}/...` (the path storage.rules keeps private to
-  the applicant and staff). The API reaches it with its own service account.
+* `gcs`: the project's Cloud Storage bucket, under `applications/{uid}/`, `support/{ticket}/` and `deliveries/{order}/`,
+  which storage.rules closes to everybody. The API reaches it with its own service account.
 
-Files are read back only through API endpoints that check who is asking (the rider for their own files, the
-reviewing team for anyone's).
+Files are read back only through API endpoints that check who is asking.
 """
 
 from __future__ import annotations

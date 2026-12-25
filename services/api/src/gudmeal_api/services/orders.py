@@ -83,6 +83,7 @@ from ..maps import RouteEstimate
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require, require_restaurant
 from .arrivals import Arrivals
+from .blocks import ensure_may_order
 from .infra import Emitter, TaskQueue
 from .limits import OperationsLimits
 from .notices import Notifier
@@ -400,6 +401,7 @@ class OrderService:
         quote = await self.quotes.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)  # creating twice from one quote is idempotent
+        await ensure_may_order(self.repos, principal.uid)
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please review your cart again")
@@ -1149,6 +1151,7 @@ class OrderService:
         quote = await parcels.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)
+        await ensure_may_order(self.repos, principal.uid)
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")
@@ -1436,15 +1439,24 @@ class OrderService:
             actor_type=actor,
             actor_id=actor_id,
             reason=reason,
-            patch=lambda o: _off("restaurant" if actor == A.RESTAURANT else "staff", reason),
+            patch=lambda o: {
+                **_off("restaurant" if actor == A.RESTAURANT else "staff", reason),
+                # What is gone is not given back to the count (services/stock.py).
+                **(
+                    {"stock_taken": {k: n for k, n in o.stock_taken.items() if k not in sold_out}}
+                    if sold_out and o.stock_taken
+                    else {}
+                ),
+            },
             metadata=lambda o: {
                 **all_back(o),
                 **({"sold_out_item_ids": sold_out} if sold_out else {}),
             },
             check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT, *AT_THE_SHOP}),
         )
-        for item_id in (await self.repos.items.get_many(sold_out)) if sold_out else ():
-            await self.repos.items.update(item_id, availability(False))
+        for item in (await self.repos.items.get_many(sold_out)).values() if sold_out else ():
+            none_left = {"stock_left": 0} if item.stock_left is not None else {}
+            await self.repos.items.update(item.id, {**availability(False), **none_left})
         if actor == A.STAFF:
             await self._for_the_shop(principal, order, "rejected_for_shop", reason, sold_out=sold_out)
         return order

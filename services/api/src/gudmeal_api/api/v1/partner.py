@@ -84,6 +84,10 @@ class AvailabilityInput(BaseModel):
     until: SoldOutFor = "changed"  # sold out until somebody changes it, or only for today
 
 
+class StockInput(BaseModel):
+    left: int | None = Field(ge=0, le=100_000)
+
+
 class AcceptingInput(BaseModel):
     accepting: bool
     minutes: Literal[15, 30, 60, 120] | None = None  # with `accepting: false`: a pause that ends by itself
@@ -122,6 +126,14 @@ async def update_item(
     restaurant_id: str, item_id: str, data: ItemInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
     return await c.catalog.update_item(principal, restaurant_id, item_id, data)
+
+
+@router.put("/restaurants/{restaurant_id}/items/{item_id}/stock")
+async def set_stock(
+    restaurant_id: str, item_id: str, data: StockInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """How many there are: orders take from it, and at 0 the item is sold out. `null`: the shop does not count them."""
+    return await c.catalog.set_stock(principal, restaurant_id, item_id, data.left)
 
 
 @router.patch("/restaurants/{restaurant_id}/items/{item_id}/availability")

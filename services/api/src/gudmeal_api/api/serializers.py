@@ -54,11 +54,14 @@ INTERNAL = (
     "dispatch_attempts",
     "dispatch_due_at",
     "near_told_at",
+    "not_counted",
     "paid_by_shares",
+    "proof_photo",
     "rider_changes",
     "rider_phone",
     "rider_vehicle",
     "search_since",
+    "stock_taken",
     "told_delivery_at",
     "travel_minutes",
     "wait_told_at",
@@ -87,6 +90,7 @@ def customer_view(order: Order) -> dict[str, Any]:
     data = order.model_dump(mode="json", exclude={*INTERNAL, "settlement", "checked_lines"})
     return {
         **data,
+        "photo_at": _photo_at(order),
         "progress": _progress(order),
         "actions": customer_actions(order, now),
         "cancel_note": cancel_note(order, now),
@@ -115,6 +119,11 @@ def _is_late(order: Order) -> bool:
         return False
     underway = order.status in UNDERWAY and order.delivered_at is None
     return underway and order.estimated_delivery_at - order.promised_delivery_at >= LATE
+
+
+def _photo_at(order: Order) -> str | None:
+    """When the rider took a photo of the delivery; the photo itself is at GET …/orders/{id}/photo."""
+    return order.proof_photo.at.isoformat() if order.proof_photo else None
 
 
 def _dates(value: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -161,7 +170,8 @@ def allergy_notes(order: Order) -> list[str]:
 def staff_view(order: Order) -> dict[str, Any]:
     due = ready_by(order)
     return {
-        **order.model_dump(mode="json"),
+        **order.model_dump(mode="json", exclude={"proof_photo"}),
+        "photo_at": _photo_at(order),
         "progress": _progress(order),
         "cancellation": cancellation(order, "team"),
         "ready_by": due.isoformat() if due else None,
@@ -253,6 +263,7 @@ def rider_view(order: Order, *, pickup_code: bool = False) -> dict[str, Any]:
         "vertical": order.vertical.value,
         "status": order.status.value,
         "progress": data["progress"],
+        "photo_at": _photo_at(order),
         "fulfillment": order.fulfillment.value,
         **collect_at,
         "trip_id": order.trip_id,  # orders of one mixed cart collected in one trip (ADR-0031)

@@ -42,11 +42,20 @@ from ..ledger.tables import (
     RiderPayout,
 )
 from ..repositories import Repositories, Transaction, to_doc
-from ..security.rbac import Permission, Principal, Role, require, require_restaurant, require_rider
+from ..security.rbac import (
+    STAFF_ROLES,
+    Permission,
+    Principal,
+    Role,
+    require,
+    require_restaurant,
+    require_rider,
+)
 from .business import BankInput, BusinessService, suspend_branches_selling
 from .dispatch import DispatchService
 from .infra import IdentityAdmin
 from .notices import Notifier
+from .rider_records import RiderRecords
 from .shop_records import ShopRecords
 from .support import SupportService
 from .switches import Switches
@@ -207,6 +216,7 @@ class AdminService:
         identity: IdentityAdmin,
         analytics: AnalyticsService,
         records: ShopRecords,
+        rider_records: RiderRecords,
         businesses: BusinessService,
         notifier: Notifier,
         switches: Switches,
@@ -215,6 +225,7 @@ class AdminService:
         support: SupportService,
     ) -> None:
         self.records = records
+        self.rider_records = rider_records
         self.dispatch = dispatch
         self.watch = watch
         self.support = support
@@ -395,9 +406,14 @@ class AdminService:
             },
         )
 
-    async def list_riders(self, principal: Principal) -> list[Any]:
+    async def list_riders(self, principal: Principal) -> list[dict[str, Any]]:
+        """Every rider, with how they did lately (as of last night)."""
         require(principal, Permission.RIDERS_MANAGE)
-        return await self.repos.riders.find(limit=2000)
+        kept = await self.rider_records.kept()
+        return [
+            {**rider.model_dump(mode="json"), "record": kept.get(rider.uid)}
+            for rider in await self.repos.riders.find(limit=2000)
+        ]
 
     async def set_rider_status(
         self, principal: Principal, uid: str, status: RiderStatus, reason: str
@@ -437,8 +453,17 @@ class AdminService:
         ):
             raise ValidationFailed("You cannot remove your own super_admin role")
         roles = sorted({r.value for r in data.roles})
+        user: dict[str, Any] = {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)}
+        if STAFF_ROLES & set(data.roles):
+            person = await self.identity.person(uid)
+            if person is not None and person["email"] and not person["email_verified"]:
+                raise ValidationFailed(
+                    "This address is not confirmed yet: somebody else may have typed it. They sign in at yummy247.com "
+                    'with Google, or choose "Forgot password?" once and use the link they get.'
+                )
+            user["staff"] = True  # on the team's list
         await self.identity.set_claims(uid, roles, dict(data.restaurant_roles))
-        await self.repos.upsert_user(uid, {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)})
+        await self.repos.upsert_user(uid, user)
         await self.businesses.follow_roles(uid, dict(data.restaurant_roles))
         await self.notifier.works_only_at(uid, data.restaurant_roles)
         await self.audit.record(

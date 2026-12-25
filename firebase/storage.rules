@@ -1,7 +1,8 @@
 rules_version = '2';
 
-// Yummy Chops: Cloud Storage rules. Files reach the bucket only through the API: riders' KYC documents under
-// applications/{uid}/, which only the rider and the team's reviewers can open, through the API. The apps and
+// Yummy Chops: Cloud Storage rules. Files reach the bucket only through the API, and are opened only through it by who may
+// see them: riders' KYC documents under applications/{uid}/ (the rider, the team's reviewers), photos of support requests
+// under support/{ticket}/ and of deliveries under deliveries/{order}/ (who they belong to, and the team). The apps and
 // websites never read or write the bucket directly, so nothing is open to them (no free uploads at our cost either).
 service firebase.storage {
   match /b/{bucket}/o {

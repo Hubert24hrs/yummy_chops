@@ -118,10 +118,14 @@ async def demo_shops(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 
 @internal.post("/jobs/daily-check")
 async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041), and works out how
-    reliable each shop was lately (ADR-0043). Safe to repeat."""
-    records = await c.records.refresh_all()  # first: this one can't fail because of a provider
-    return {**records, **await c.money_checks.daily()}
+    """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041), works out how shops
+    and riders did lately, and deletes old photos of deliveries (ADR-0043). Safe to repeat."""
+    kept = {
+        **await c.records.refresh_all(),
+        **await c.rider_records.refresh_all(),
+        **await c.proofs.remove_old(),
+    }  # before the check that can fail because a provider does not answer
+    return {**kept, **await c.money_checks.daily()}
 
 
 @internal.post("/jobs/sweep")

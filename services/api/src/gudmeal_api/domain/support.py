@@ -73,6 +73,11 @@ def is_complaint(ticket: SupportTicket) -> bool:
     return ticket.category in ABOUT_THE_SHOP and ticket.opened_by_role == "customer" and bool(ticket.order_id)
 
 
+def about_the_rider(ticket: SupportTicket) -> bool:
+    """A customer's complaint about whoever brought the order."""
+    return ticket.category == "rider" and ticket.opened_by_role == "customer" and bool(ticket.order_id)
+
+
 def reference_of(ticket: SupportTicket) -> str:
     """Tickets from before they had one of their own get it from their id."""
     return ticket.reference or f"HELP-{ticket.id[:6].upper()}"

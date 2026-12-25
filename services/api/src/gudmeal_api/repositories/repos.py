@@ -13,6 +13,7 @@ from ..domain.growth import GroupOrder, GrowthConfig, Membership, RewardsAccount
 from ..domain.logistics import WaybillNetwork, default_network
 from ..domain.models import (
     Application,
+    BlockedCustomer,
     Business,
     CustomerProfile,
     DeliveryAssignment,
@@ -30,6 +31,7 @@ from ..domain.models import (
     RiderBank,
     RiderKyc,
     RiderProfile,
+    RiderRecord,
     SavedAddress,
     ShopRecord,
     SupportTicket,
@@ -127,10 +129,12 @@ class Repositories:
         self.riders = TypedCollection(store, "rider_profiles", RiderProfile, key="uid")
         self.assignments = TypedCollection(store, "delivery_assignments", DeliveryAssignment)
         self.customers = TypedCollection(store, "customer_profiles", CustomerProfile, key="uid")
+        self.blocked_customers = TypedCollection(store, "blocked_customers", BlockedCustomer, key="uid")
         self.vouchers = TypedCollection(store, "vouchers", Voucher, key="code")
         self.reviews = TypedCollection(store, "reviews", Review)
         self.tickets = TypedCollection(store, "support_tickets", SupportTicket)
         self.shop_records = TypedCollection(store, "shop_records", ShopRecord)
+        self.rider_records = TypedCollection(store, "rider_records", RiderRecord)
         self.applications = TypedCollection(store, "applications", Application)
         self.rider_kyc = TypedCollection(store, "rider_kyc", RiderKyc, key="uid")
         self.rider_banks = TypedCollection(store, "rider_banks", RiderBank, key="uid")

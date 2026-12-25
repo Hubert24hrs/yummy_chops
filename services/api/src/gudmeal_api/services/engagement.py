@@ -29,6 +29,8 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ACTIVE_FULFILMENT, OrderStatus
+from ..domain.people import search_names
+from ..domain.wording import CARE_EMAIL
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
@@ -38,6 +40,7 @@ from .catalog import slugify
 from .infra import IdentityAdmin
 from .notices import Notifier
 from .orders import OrderService
+from .proofs import Proofs
 from .rider_kyc import RiderKycService
 from .support import SupportService
 
@@ -62,7 +65,6 @@ class ProfileUpdate(BaseModel):
     marketing_consent: bool | None = None
 
 
-CARE_EMAIL = "customercare@yummy247.com"
 DELETED_NAME = "Deleted customer"
 REMOVED = "Removed"
 REMOVED_PHONE = "0000000"  # passes the phone pattern of parcel and waybill parties; reaches no one
@@ -124,16 +126,18 @@ class ProfileService:
         audit: AuditLog | None = None,
         notifier: Notifier | None = None,
         support: SupportService,
+        proofs: Proofs,
     ) -> None:
         self.repos = repos
         self.identity = identity
         self.audit = audit
         self.notifier = notifier or Notifier(repos)
         self.support = support
+        self.proofs = proofs
 
     async def get(self, principal: Principal) -> CustomerProfile:
-        profile = await self.repos.customers.get(principal.uid)
-        if profile is None:
+        doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
+        if doc is None:
             profile = CustomerProfile(
                 uid=principal.uid,
                 display_name=principal.name,
@@ -142,8 +146,22 @@ class ProfileService:
                 created_at=utcnow(),
                 updated_at=utcnow(),
             )
-            await self.repos.customers.save(profile)
-        return profile
+            await self._save(profile)
+            return profile
+        profile = self.repos.customers.parse(doc)
+        # Our team finds people by these. The number and the address are the ones they sign in with now.
+        now = {k: v for k, v in (("phone", principal.phone), ("email", principal.email)) if v}
+        news = {k: v for k, v in now.items() if v != getattr(profile, k)}
+        missing = {} if "search_names" in doc else {"search_names": search_names(profile.display_name)}
+        if news or missing:
+            await self.repos.customers.update(principal.uid, {**news, **missing})
+        return profile.model_copy(update=news)
+
+    async def _save(self, profile: CustomerProfile) -> None:
+        await self.repos.store.set(
+            self.repos.customers.path(profile.uid),
+            {**to_doc(profile), "search_names": search_names(profile.display_name)},
+        )
 
     async def update(self, principal: Principal, data: ProfileUpdate) -> CustomerProfile:
         profile = await self.get(principal)
@@ -153,7 +171,7 @@ class ProfileService:
             if v is not None or k == "display_name"  # only the name can be cleared
         }
         updated = profile.model_copy(update={**changes, "updated_at": utcnow()})
-        await self.repos.customers.save(CustomerProfile.model_validate(updated.model_dump()))
+        await self._save(CustomerProfile.model_validate(updated.model_dump()))
         return updated
 
     async def toggle_favourite(
@@ -207,6 +225,7 @@ class ProfileService:
 
         orders = await self.repos.orders.find(where=[("customer_id", "==", uid)])
         for order in orders:
+            await self.proofs.forget(order)
             await self._scrub_order(order.id)
         group_orders = await self._scrub_group_orders(uid)
 
@@ -223,6 +242,7 @@ class ProfileService:
         tickets = await self.support.forget(uid)
         # Profile (name, phone, email, favourites, diet) and the users doc (roles).
         await self.repos.customers.delete(uid)
+        await self.repos.blocked_customers.delete(uid)
         await self.repos.store.delete(f"users/{uid}")
 
         summary = {

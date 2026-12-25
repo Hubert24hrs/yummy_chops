@@ -104,7 +104,8 @@ class ReorderInput(BaseModel):
 
 # ---------------------------------------------------------------- identity & profile ------------
 @router.get("/me")
-async def me(principal: CurrentPrincipal) -> dict[str, Any]:
+async def me(c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
+    await c.people.seen(principal)
     return {
         "uid": principal.uid,
         "email": principal.email,
@@ -393,6 +394,13 @@ async def dispute_order(
     return order_view(
         await c.orders.dispute(principal, order_id, data.reason or "Customer dispute"), principal
     )
+
+
+@router.get("/orders/{order_id}/photo")
+async def delivery_photo(order_id: str, c: Ctr, principal: CurrentPrincipal) -> Response:
+    """What the rider photographed at the door, if they did (`photo_at` in the order says so)."""
+    data, content_type = await c.proofs.read(principal, order_id)
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/orders/{order_id}/review", status_code=201)

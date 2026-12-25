@@ -30,7 +30,7 @@ it sounds, how long it is worth delivering and which older one it replaces.
 | `rider_bank`, `rider_payout` | rider | Your account | 1 day | Earnings |
 | `rider_kyc` | rider | Your account | 1 day | the checks |
 | `business` | both | Your account | 1 day | the text (a shop's bank account was changed) |
-| `shop` | none: the partner website shows new orders, and rings, by itself | – | – | – |
+| `shop` | the partner website, in browsers that were registered for the shop ([ADR-0043](0043-shop-and-rider-records.md)); while it is open it shows new orders, and rings, by itself | – | 2 hours; a new order only until it has to be answered | the shop's orders |
 
 **2. A phone belongs to whoever is signed in on it.** The app tells the server its installation ID at every start and
 sign-in (`POST /v1/me/devices`). The server forgets it when that person signs out or deletes their account, when the app

@@ -149,6 +149,7 @@ class ItemInput(BaseModel):
     option_group_ids: list[str] = Field(default_factory=list, max_length=10)
     prep_minutes: int | None = Field(default=None, ge=1, le=180)
     is_available: bool = True
+    stock_left: int | None = Field(default=None, ge=0, le=100_000)  # for a shop that counts what it has
     position: int = 0
     # Products (shops, pharmacies, markets): the size or measure, the brand, and a picture placeholder.
     unit_label: str | None = Field(default=None, max_length=30)
@@ -375,7 +376,7 @@ class CatalogService:
         r = await self.get_restaurant(restaurant_id)
         categories = await self.repos.get_menu_categories(r.menu_id)  # branches sell the main branch's menu
         items = [
-            i
+            _for_customers(i)
             for i in await self.repos.list_items(r.menu_id)
             # Prescription-only medicines are never shown to customers (the partner's own menu lists them).
             if i.is_active and not i.requires_prescription and (include_unavailable or i.is_available)
@@ -656,7 +657,10 @@ class CatalogService:
         current = await self._owned_item(restaurant_id, item_id)
         await self._validate_item_refs(r.menu_id, data)
         # Only what the request sent changes: an edit that leaves out the photo, prep time or position keeps them.
-        item = current.model_copy(update=data.model_dump(exclude_unset=True))
+        changes = data.model_dump(exclude_unset=True)
+        if current.stock_left == 0 and changes.get("stock_left", 0) != 0:
+            changes |= availability(True)  # there is more of it now
+        item = current.model_copy(update=changes)
         item = item.model_copy(
             update={
                 "search_keywords": search_keywords(
@@ -664,8 +668,19 @@ class CatalogService:
                 )
             }
         )
-        await self.repos.items.save(MenuItem.model_validate(item.model_dump()))
+        item = MenuItem.model_validate(item.model_dump())
+        await self.repos.items.save(item)
         return item
+
+    async def set_stock(
+        self, principal: Principal, restaurant_id: str, item_id: str, left: int | None
+    ) -> MenuItem:
+        """How many the shop has now, or that it does not count them (None)."""
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
+        item = await self._owned_item(restaurant_id, item_id)
+        changes = {"stock_left": left, **availability(left != 0)}
+        await self.repos.items.update(item_id, changes)
+        return item.model_copy(update=changes)
 
     async def set_item_availability(
         self,
@@ -678,6 +693,8 @@ class CatalogService:
         require_restaurant(principal, restaurant_id, "menu", "menu_availability")
         item = await self._owned_item(restaurant_id, item_id)
         changes = availability(available, until)
+        if available and item.stock_left == 0:
+            changes["stock_left"] = None  # there is more of it, and nobody said how many
         await self.repos.items.update(item_id, changes)
         return item.model_copy(update=changes)
 
@@ -738,6 +755,16 @@ class CatalogService:
             "items": [i for i in await self.repos.list_items(r.menu_id) if i.is_active],
             "option_groups": list((await self.repos.list_option_groups(r.menu_id)).values()),
         }
+
+
+FEW = 10
+
+
+def _for_customers(item: MenuItem) -> MenuItem:
+    """Customers read "only 3 left"; how much a shop has in store is its own business."""
+    if item.stock_left is None or item.stock_left <= FEW:
+        return item
+    return item.model_copy(update={"stock_left": None})
 
 
 def one_branch_each(

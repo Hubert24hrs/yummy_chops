@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from ..domain.geo import haversine_km
 from ..domain.logistics import (
+    TRACKING_PATTERN,
     WAYBILL_STEPS,
     Hub,
     WaybillNetwork,
@@ -64,6 +65,7 @@ from ..errors import (
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
+from .blocks import ensure_may_order
 from .infra import TaskQueue
 from .notices import Notifier
 from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
@@ -77,7 +79,6 @@ WAYBILL_MERCHANT_ID = "gm-waybill"  # pseudo-merchant for waybill orders (no par
 QUOTE_TTL = timedelta(minutes=15)
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 # YCW: Yummy Chops waybill. Codes made before 25 December 2026 (test servers only) start with GMW, from the old name.
-TRACKING_PATTERN = r"^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$"
 EARLY_STAGES = {W.AWAITING_DROPOFF, W.PICKUP_SCHEDULED, W.PICKED_UP}
 
 
@@ -412,6 +413,7 @@ class WaybillService:
         quote = await self.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.orders.get(quote.order_id)
+        await ensure_may_order(self.repos, principal.uid)
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")

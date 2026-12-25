@@ -40,8 +40,10 @@ the ledger is append-only, and an order's status only changes through `OrderServ
    - last, the Firebase Auth user is deleted (`IdentityAdmin.delete_user`; already gone counts as done, so a retry
      after a failure part-way finishes the job). The Auth emulator takes the same call; tests use
      `MemoryIdentityAdmin`.
-   Reviews, support tickets, loyalty points and the Plus membership hold no contact details and stay with the bare
-   user id.
+   Reviews, loyalty points and the Plus membership hold no contact details and stay with the bare user id. Support
+   requests stay too, without the photos and with names, numbers and addresses taken out of the texts; the photo a
+   rider took at the door is deleted (since [ADR-0042](0042-support-requests.md) and
+   [ADR-0043](0043-shop-and-rider-records.md)).
 3. **Chats with Yummy** live in the agents service, so the apps first call its new `DELETE /v1/threads` (every
    conversation of the caller, one by one as for deleting one), then `DELETE /v1/me`. A failure there does not
    block the account deletion.
