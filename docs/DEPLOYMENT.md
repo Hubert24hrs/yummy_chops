@@ -308,7 +308,7 @@ forward-only in production; ship a new migration to revert schema changes.
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
 sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov 2026** (the steps below were done
 then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
-`gudmeal-agents-…`). Last redeployed on 23 Dec 2026 at `9668f8d`. Testers' apps: https://yummy-chops-dev.web.app.
+`gudmeal-agents-…`). Last redeployed on 25 Dec 2026 at `5a08959` (the platform audit, with migration 0006). Testers' apps: https://yummy-chops-dev.web.app.
 
 **The order of a release**: open a pull request first (CI runs the database migrations and the PostgreSQL tests only
 for pull requests and `main`); then the migration, the API and Yummy; then merge to `main`, which publishes the

@@ -52,7 +52,7 @@ documents. What changed for people:
   facts and the lawyer's approval are in `apps/web/src/lib/legal.ts`.
 
 Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
-audit".
+audit". Online since 25 December 2026: the test server, the three websites and the tester apps.
 
 ## What has been built
 
