@@ -1,20 +1,24 @@
 #!/usr/bin/env node
-// Builds the Google Play app bundles (.aab) for Google Play: the same apps as
-// build-online-apk.mjs (online test server, Paystack test mode), signed with each app's upload key.
+// Builds the Google Play app bundles (.aab), signed with each app's upload key. Every build names its server:
+//   --server test        the online test server (.env.online: invented shops, Paystack test mode), for Play's internal
+//                        testing only. The files say TEST-SERVER in their name.
+//   --server production  customers (.env.production-apps, the same settings with the production project's values). It
+//                        refuses a server that still has the demo shops or that does not answer (play-server.mjs).
 //
 // The upload keys live OUTSIDE the repository, in C:/Users/HP/yummy-chops-play-keys (or PLAY_KEYS_DIR):
 // <app>-upload.jks and <app>-key.properties (storeFile, storePassword, keyAlias, keyPassword). Never commit them.
 // Google re-signs the apps with its own app-signing key (Play App Signing), so a lost upload key can be reset in
 // Play Console; still, keep a backup of that folder.
 //
-//   node scripts/build-play-bundle.mjs --build-number 2         # both apps; every upload needs a higher number
-//   node scripts/build-play-bundle.mjs customer --build-number 2
+//   node scripts/build-play-bundle.mjs --server production --build-number 2      # both; every upload needs a higher number
+//   node scripts/build-play-bundle.mjs customer --server test --build-number 2
 //
-// Output: mobile/dist/play (git-ignored): yummy-chops-<version>.aab and yummy-chops-rider-<version>.aab.
+// Output: mobile/dist/play (git-ignored): yummy-chops-<version>-<number>.aab and yummy-chops-rider-<version>-<number>.aab.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverProblem, wantedServer } from "./play-server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const isWin = process.platform === "win32";
@@ -27,15 +31,30 @@ if (!buildNumber || !/^\d+$/.test(buildNumber)) {
 }
 const keysDir = process.env.PLAY_KEYS_DIR || "C:/Users/HP/yummy-chops-play-keys";
 
-const envFile = join(root, ".env.online");
+let server;
+try {
+  server = wantedServer(args);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const envFile = join(root, server.envFile);
 if (!existsSync(envFile)) {
-  console.error("Missing .env.online: the online test server is not set up yet (docs/DEPLOYMENT.md §8).");
+  console.error(`Missing ${server.envFile}: the ${server.id} server is not set up yet (docs/DEPLOYMENT.md §${server.id === "test" ? 8 : 6}).`);
   process.exit(1);
 }
 const env = Object.fromEntries(
   readFileSync(envFile, "utf8").split(/\r?\n/).filter((l) => l && !l.startsWith("#") && l.includes("="))
     .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]),
 );
+
+const config = await fetch(`${env.API_URL}/v1/config/public`, { signal: AbortSignal.timeout(60_000) })
+  .then((res) => (res.ok ? res.json() : null)).catch(() => null);
+const problem = serverProblem(server, config);
+if (problem) {
+  console.error(`Not built: ${problem} (${env.API_URL}).`);
+  process.exit(1);
+}
 
 const APPS = [
   { id: "customer", name: "yummy-chops", appId: env.CUSTOMER_FIREBASE_APP_ID },
@@ -70,7 +89,7 @@ for (const app of wanted.length ? wanted : APPS) {
     },
   });
   if (res.status !== 0) process.exit(res.status ?? 1);
-  const out = join(dist, `${app.name}-${version}-${buildNumber}.aab`);
+  const out = join(dist, `${app.name}-${version}-${buildNumber}${server.suffix}.aab`);
   copyFileSync(join(root, "mobile", app.id, "build/app/outputs/bundle/release/app-release.aab"), out);
   rmSync(join(root, "mobile", app.id, "build/app"), { recursive: true, force: true });
   console.log(`Saved ${out}`);

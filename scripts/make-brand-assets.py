@@ -11,6 +11,7 @@ The two masters, in assets/brand:
 Each place uses what reads at its size:
   - the whole logo: the sign-in screens of the apps and the websites, the apps' launch screens, link previews;
   - the emblem beside the name: website headers;
+  - the emblem beside the name also on Google Play's banners, the app icon as Play's store icon (assets/store);
   - the app icon: both apps' launcher icons (the rider app's on chocolate brown instead of red, so the two tell
     apart on one phone), the websites' browser-tab and home-screen icons, the apps' browser builds.
 Everything is cut from the two pictures; nothing is redrawn. The cut-outs keep the logo's own white where it is part
@@ -35,6 +36,8 @@ ICON = BRAND / "yummychops-app-icon.png"
 WHITE = (255, 255, 255, 255)
 #: The rider app's icon ground: the logo's dark brown (docs/adr/0022-brand.md).
 CHOCOLATE = (58, 13, 5, 255)
+#: The soft tone of the logo's orange arc (`accent-soft` in packages/tokens/tokens.json).
+CREAM = (254, 241, 218, 255)
 #: The website apps that get favicons and the logo files.
 WEBSITES = ("web", "partner", "admin")
 
@@ -91,7 +94,9 @@ def white_to_alpha(im: Image.Image) -> Image.Image:
 def wordmark(im: Image.Image) -> Image.Image:
     """The name "Yummy247" (rows 428 to 593 of the logo; the swoosh and the tagline start at 601)."""
     out = white_to_alpha(im.crop((30, 426, 1050, 597)))
-    return out.crop(out.getbbox())
+    out = out.crop(out.getbbox())
+    out.paste((0, 0, 0, 0), (0, 0, out.width, 2))  # the last trace of the ribbon's shadow, a faint line over the name
+    return out
 
 
 def on_dark(art: Image.Image) -> Image.Image:
@@ -184,6 +189,20 @@ def save(img: Image.Image, path: Path, *, opaque: bool = False) -> None:
         img.save(path, optimize=True)
 
 
+def banner(mark: Image.Image, name: Image.Image, ground, stripe) -> Image.Image:
+    """Google Play's "feature graphic", 1024 x 500: `mark` beside the name, well inside the edges (Play may cut
+    them), on a brand colour, with a stripe along the bottom."""
+    out = Image.new("RGBA", (1024, 500), ground)
+    ImageDraw.Draw(out).rectangle((0, 484, 1023, 499), fill=stripe)
+    left = mark.resize((round(mark.width * 330 / mark.height), 330), Image.LANCZOS)
+    right = name.resize((440, round(name.height * 440 / name.width)), Image.LANCZOS)
+    gap = 44
+    x = (1024 - left.width - gap - right.width) // 2
+    out.alpha_composite(left, (x, (484 - left.height) // 2))
+    out.alpha_composite(right, (x + left.width + gap, (484 - right.height) // 2))
+    return out
+
+
 def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
@@ -234,6 +253,14 @@ def main() -> None:
     shown = full.resize((580, 580), Image.LANCZOS)
     preview.alpha_composite(shown, ((1200 - 580) // 2, 25))
     save(preview, ROOT / "apps" / "web" / "src" / "app" / "opengraph-image.png", opaque=True)
+
+    # Google Play's store pages (docs/PLAY_STORE.md): the icon (Play rounds its corners itself) and the banner.
+    store = ROOT / "assets" / "store"
+    save(as_drawn(512, red), store / "yummy-chops-icon-512.png")
+    save(as_drawn(512, CHOCOLATE), store / "yummy-chops-rider-icon-512.png")
+    save(banner(mark, name, CREAM, red), store / "yummy-chops-banner-1024x500.png", opaque=True)
+    # The rider app's shows its own icon: the emblem's cut-out keeps a light edge that shows on dark colours.
+    save(banner(as_drawn(660, CHOCOLATE, "rounded"), name, CREAM, CHOCOLATE), store / "yummy-chops-rider-banner-1024x500.png", opaque=True)
 
     # Phone apps: in-app logo files (customer and rider), launcher icons, launch screens, browser builds.
     densities = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
