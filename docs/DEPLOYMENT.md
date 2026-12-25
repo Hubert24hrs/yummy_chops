@@ -410,7 +410,8 @@ the new version is back. Deploy the Command Centre of the same version together 
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
 sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov 2026** (the steps below were done
 then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
-`gudmeal-agents-…`). Last redeployed on 25 Dec 2026 at `5a08959` (the platform audit, with migration 0006). Testers' apps: https://yummy-chops-dev.web.app.
+`gudmeal-agents-…`). Last redeployed on 25 Dec 2026: the API at `c14c4b7` (notifications), Yummy at `5a08959`, the database at
+migration 0006. Testers' apps: https://yummy-chops-dev.web.app.
 
 **The order of a release**:
 
