@@ -314,6 +314,30 @@ async def test_a_queue_that_is_down_does_not_stop_the_order(flow, client, contai
     assert (await flow.deliver(order["id"]))["status"] in ("delivered", "completed")
 
 
+async def test_the_sweep_sends_what_the_queue_did_not_take(flow, client, container, google, monkeypatch):
+    await register(client, "customer", "ada-phone-1")
+
+    async def down(*args, **kw):
+        raise ConnectionError("the queue is not answering")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(container.tasks, "enqueue", down)
+        for title in ("New", "Old", "Too late"):
+            await container.notifier.notify_user(CUSTOMER, title, "Hello", kind=Notice.ORDER)
+    notes = {n.title: n for n in await container.repos.notifications.find(limit=50)}
+    ago = {"New": timedelta(minutes=3), "Old": timedelta(hours=2), "Too late": timedelta(minutes=3)}
+    for title, note in notes.items():
+        assert note.queued_at is None
+        until = utcnow() - timedelta(minutes=1) if title == "Too late" else note.push_until
+        await container.repos.notifications.update(
+            note.id, {"created_at": utcnow() - ago[title], "push_until": until}
+        )
+    assert (await flow.sweep())["notices_sent"] == 1
+    await send(container)
+    assert google.titles("ada-phone-1") == ["New"]
+    assert (await flow.sweep())["notices_sent"] == 0  # and once
+
+
 async def test_old_news_is_not_sent(client, container, google):
     await register(client, "customer", "ada-phone-1")
     await container.notifier.notify_user(

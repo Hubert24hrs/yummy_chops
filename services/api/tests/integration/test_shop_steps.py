@@ -198,7 +198,7 @@ async def test_allergies_stand_out_for_the_kitchen(flow, client):
     assert card["allergy_notes"] == ["peanuts"]
 
 
-async def test_the_shop_reads_the_rider_a_code_when_the_team_wants_that(flow, client):
+async def test_the_shop_reads_the_rider_a_code_when_the_team_wants_that(flow, client, container):
     await flow.limits(riders={"pickup_code": True})
     order = await flow.paid_order()
     card = await flow.accept(order["id"])
@@ -208,12 +208,14 @@ async def test_the_shop_reads_the_rider_a_code_when_the_team_wants_that(flow, cl
     jobs = (await client.get("/v1/rider/deliveries", headers=auth(rider))).json()
     assert jobs[0]["pickup_code_required"] is True and "pickup_code" not in jobs[0]
     path = f"/v1/rider/deliveries/{order['id']}/pickup"
-    for _ in range(6):  # they have to ask for it; that is not a wrong try
-        r = await client.post(path, headers=auth(rider))
-        assert r.status_code == 422 and "Ask the shop" in r.json()["error"]["message"]
+    codes = container.repos.codes_path(order["id"])
+    r = await client.post(path, headers=auth(rider))  # they have to ask for it; that is not a wrong try
+    assert r.status_code == 422 and "Ask the shop" in r.json()["error"]["message"]
+    assert not (await container.repos.store.get(codes)).get("attempts")
     wrong = f"{(int(card['pickup_code']) + 1) % 10_000:04d}"
     r = await client.post(path, json={"code": wrong}, headers=auth(rider))
     assert r.status_code == 422 and r.json()["error"]["code"] == "incorrect_code"
+    assert (await container.repos.store.get(codes))["attempts"] == 1
     r = await client.post(path, json={"code": card["pickup_code"]}, headers=auth(rider))
     assert r.status_code == 200 and r.json()["status"] == "picked_up"
     cards = (await client.get(SHOP, headers=auth("kitchen"))).json()

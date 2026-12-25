@@ -317,14 +317,14 @@ async def test_assigning_a_rider_by_hand_keeps_a_job_that_arrives_at_the_same_mo
         json={"prep_minutes": 10},
         headers=auth("kitchen"),
     )
-    real = container.orders.transition
+    real = container.dispatch._give
 
-    async def meanwhile(order_id: str, to, **kw):
-        if to.value == "rider_assigned":
-            await container.repos.riders.update("demo-rider-2", {"active_order_ids": ["another-job"]})
-        return await real(order_id, to, **kw)
+    async def meanwhile(rider_uid: str, order_ids, **kw):
+        # After the rider was looked up, and before the order is theirs.
+        await container.repos.riders.update("demo-rider-2", {"active_order_ids": ["another-job"]})
+        return await real(rider_uid, order_ids, **kw)
 
-    monkeypatch.setattr(container.orders, "transition", meanwhile)
+    monkeypatch.setattr(container.dispatch, "_give", meanwhile)
     r = await client.post(
         f"/v1/admin/orders/{order['id']}/assign-rider",
         json={"rider_uid": "demo-rider-2", "reason": "Closest by"},
