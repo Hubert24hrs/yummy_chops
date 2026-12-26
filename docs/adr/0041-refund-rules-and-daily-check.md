@@ -95,9 +95,11 @@ round, not the riders and late orders that the same sweep looks after.
 
 **7b. What somebody does on the provider's own pages gets on our books too.** A refund made there is found (its webhook, or the daily
 check) and an alert says so. Somebody asks for the same refund here, and whoever approves it gives its number at the provider: the
-provider has to confirm it, and nothing is sent. Two refunds of the same amount never share a number. When a page of the provider brings
-money a second time, the team is told; the second payment is no payment of an order and goes back by hand. A payment that did not fit and
-was given back there is closed with "Give it back" on the Payments page: the provider says that it went back, and nothing is sent.
+provider has to confirm it, and nothing is sent. When a part was given back there, the provider refuses a refund of all of it: finance
+names that part's number, it gets on the books, and the rest goes out. Two refunds of the same amount never share a number. When a page
+of the provider brings money a second time, the team is told; the second payment is no payment of an order and goes back by hand. A
+payment that did not fit and was given back there is closed with "Give it back" on the Payments page: the provider says that it went
+back, and nothing is sent.
 
 **8. A report for the accountant** (`/v1/admin/reports/money`): income, costs, VAT, what is owed, for any period, and every line of
 the books as a CSV file.

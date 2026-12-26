@@ -3,6 +3,7 @@ provider say differently is put right or told, whichever way round it is, and an
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -10,12 +11,13 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds
-from test_refund_attempts import PART, Bank, half_paid_back, retry
-from test_refund_journeys import ask, check, decide, yesterday
+from test_refund_attempts import PART, Bank, another, half_paid_back, outcome, refuses, retry
+from test_refund_journeys import ask, books, check, decide, mine, yesterday
 
 from conftest import auth
 from gudmeal_api.domain.hours import LAGOS
 from gudmeal_api.domain.models import utcnow
+from gudmeal_api.domain.money import format_naira
 from gudmeal_api.errors import ValidationFailed
 from gudmeal_api.ledger.tables import CheckRun, PaymentRecord, RefundRecord
 from gudmeal_api.services import money_checks
@@ -153,6 +155,90 @@ async def test_somebody_made_it_on_the_providers_pages(flow, client, container, 
     run = await tonight(container)
     assert found(run) == ["refund_by_hand"]
     assert ("was not agreed to" if refused else "still waits for a decision") in run["details"][0]["text"]
+
+
+class NoMoreThanThereIs(Lists):
+    """It refuses a refund of more than the payment still has."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/refund" and request.method == "POST":
+            asked = json.loads(request.content)
+            [ref] = [r for r in self.amounts if str(self.number(r)) == str(asked["transaction"])]
+            gone = [
+                r["amount"]
+                for r in self.made
+                if r["transaction_reference"] == ref and r["status"] != "failed"
+            ]
+            if sum(gone) + int(asked["amount"]) > self.amounts[ref]:
+                return httpx.Response(
+                    400, json={"status": False, "message": "More than what is left of this payment"}
+                )
+        return super().__call__(request)
+
+
+@pytest.mark.parametrize("theirs", ["processed", "pending"])
+@pytest.mark.parametrize("arrived", [False, True])
+async def test_somebody_gave_a_part_back_on_the_providers_pages(flow, client, container, arrived, theirs):
+    """All of it can't go back any more, but the rest can: finance names the part, and we send what is missing."""
+    fake = NoMoreThanThereIs()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    order_id, total = order["id"], order["breakdown"]["total_kobo"]
+    if arrived:
+        await flow.deliver(order_id)
+    fake.by_hand(ref, PART)
+    fake.made[0]["status"] = theirs
+    if arrived:
+        assert (await ask(client, order_id, refund_amount_kobo=total)).status_code == 200
+        await decide(client, (await refunds(container, order_id))[0].id)
+    else:
+        await client.post(f"/v1/orders/{order_id}/cancel", json={}, headers=auth("customer"))
+    [row] = await refunds(container, order_id)
+    assert (row.status, row.amount_kobo) == ("failed", total)
+    assert (await retry(client, row.id)).json()["status"] == "failed"
+
+    r = await outcome(client, row.id, number="900")
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["amount_kobo"]) == ("processing", total - PART)  # what goes out now
+    assert (await outcome(client, row.id, number="900")).status_code == 422  # a second press
+    assert len(fake.made) == 2
+    now = {x.amount_kobo: x for x in await refunds(container, order_id)}
+    assert {kobo: x.status for kobo, x in now.items()} == {
+        total: "called_off",
+        PART: "succeeded" if theirs == "processed" else "processing",
+        total - PART: "processing",
+    }
+    if whole := now[total].parts:
+        part, rest = now[PART].parts, now[total - PART].parts
+        assert {p: part.get(p, 0) + rest.get(p, 0) for p in whole} == whole and sum(part.values()) == PART
+
+    for made in fake.made:
+        made["status"] = "processed"
+        await paystack_event(client, "refund.processed", refund_event(ref, made["amount"], "processed"))
+    assert sorted((x["status"], x["amount_kobo"]) for x in await mine(client, order_id)) == [
+        ("paid_back", PART),
+        ("paid_back", total - PART),
+    ]
+    assert (await flow.get(order_id))["status"] == "refunded"
+    assert (await books(client))["cash:paystack"] == 0
+    assert found(await tonight(container)) == [] and await about_refunds(flow) is None
+    paid = [n.body for n in container.notifier.sent if n.title == "Refund paid"]
+    assert [body.split(" for ")[0] for body in paid] == [format_naira(PART), format_naira(total - PART)]
+
+
+async def test_what_is_no_part_of_a_refund(flow, client, container):
+    """A number of a refund that failed there, of one that is larger than ours, or of one that we have."""
+    fake = Lists()
+    order, ref, _ = await half_paid_back(flow, client, container, fake)  # its number is 100
+    fake.by_hand(ref, PART - 1)
+    fake.made[-1]["status"] = "failed"
+    fake.by_hand(ref, PART + 1, 901)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(container.payments.provider("paystack"), "refund", refuses)
+        row = await another(container, order["id"], "failed")
+    for number, says in (("900", "this refund failed"), ("901", "is about"), ("100", "another refund")):
+        r = await outcome(client, row.id, number=number)
+        assert r.status_code == 422 and says in r.json()["error"]["message"], r.text
+    assert sorted(r.status for r in await refunds(container, order["id"])) == ["failed", "processing"]
 
 
 async def test_one_of_our_refunds_is_not_two_of_theirs(flow, client, container):

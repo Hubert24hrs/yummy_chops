@@ -75,7 +75,7 @@ async def half_paid_back(flow, client, container, fake: Bank) -> tuple[dict, str
     return order, ref, (await refunds(container, order["id"]))[0]
 
 
-async def another(container, order_id: str) -> RefundRecord:
+async def another(container, order_id: str, status: str = "processing") -> RefundRecord:
     """A second refund of the same amount, as when two things are sold out that cost the same."""
     made = await container.payments.create_refund(
         order_id=order_id,
@@ -88,7 +88,7 @@ async def another(container, order_id: str) -> RefundRecord:
         auto_approve=True,
         reason_code="item_removed",
     )
-    assert made["status"] == "processing", made
+    assert made["status"] == status, made
     return next(r for r in await refunds(container, order_id) if r.id == made["id"])
 
 

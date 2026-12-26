@@ -1651,9 +1651,9 @@ class PaymentService:
         await self._stands(refund_id, made.status)
         return await self._refund_now(refund_id)
 
-    async def _made_elsewhere(self, refund_id: str, number: str) -> RefundResult:
+    async def _made_elsewhere(self, refund_id: str, number: str, *, part: bool = False) -> RefundResult:
         """Somebody made this refund on the provider's own pages. The provider has to say so itself: by its number there, and
-        about the same payment and amount. And it is not one of ours already."""
+        about the same payment and amount (`part`: or less). And it is not one of ours already."""
         async with self.db.session() as s:
             rec = await s.get(RefundRecord, refund_id)
         if rec is None:
@@ -1661,12 +1661,84 @@ class PaymentService:
         field = {"field": "provider_refund_id"}
         if number != rec.provider_refund_id and await self._numbers_on_record([number]):
             raise ValidationFailed("That number belongs to another refund", details=field)
-        made = await self._look_up(rec, number, by_hand=True)
+        made = await self._look_up(rec, number, by_hand=True, part=part)
         if made.status == "failed":
             raise ValidationFailed(
                 "The payment provider says that this refund failed, so no money went back", details=field
             )
         return made
+
+    async def _part_made(
+        self, principal: Principal, refund_id: str, made: RefundResult, note: str
+    ) -> dict[str, Any]:
+        """Somebody gave a part of this refund back on the provider's own pages, so that the provider refused to send all of
+        it. That part gets on our books under its number there, the rest goes out, and this one ends: each is a refund of its
+        own. Returns the one that still has to arrive."""
+        part, number = int(made.amount_kobo or 0), str(made.provider_refund_id)
+        async with self.db.transaction() as s:
+            rec = await locked(s, RefundRecord, refund_id)
+            if rec is None or rec.status != "failed":
+                raise ValidationFailed("Somebody else has just decided about this refund")
+            payment = await locked(s, PaymentRecord, rec.payment_id)
+            assert payment is not None
+            if number in await self._numbers_of_charge(s, payment):
+                raise ValidationFailed(
+                    "That number belongs to another refund", details={"field": "provider_refund_id"}
+                )
+            rec.status = "called_off"
+            rec.provider_note = f"{format_naira(part)} of it had gone back on the payment provider's own pages; the rest is a refund of its own"
+            rec.decision_note = "\n".join(x for x in (rec.decision_note, note) if x)[:1000]
+            await s.flush()
+            first = spread(part, rec.parts, [p for p in PARTS if rec.parts.get(p)]) if rec.parts else {}  # type: ignore[arg-type]
+            left = {p: kobo - first.get(p, 0) for p, kobo in (rec.parts or {}).items()}  # type: ignore[call-overload]
+            wanted = _again(rec)
+            there = await self._add_refund(
+                s,
+                replace(wanted, lines=()),
+                part,
+                f"part:{payment.provider}:{number}",
+                approved=True,
+                payment_id=payment.id,
+                parts=first or None,  # type: ignore[arg-type]
+            )
+            there.status, there.provider_refund_id, there.sent_at = "processing", number, utcnow()
+            rows = [there]
+            if (rest := min(rec.amount_kobo - part, await self._refundable(s, payment))) > 0:
+                parts = {p: kobo for p, kobo in left.items() if kobo} or None
+                rows.append(
+                    await self._add_refund(
+                        s,
+                        wanted,
+                        rest,
+                        f"rest:{rec.id}",
+                        approved=True,
+                        payment_id=payment.id,
+                        parts=parts,
+                    )
+                )
+            for row in rows:
+                row.decided_by, row.decided_by_name = principal.uid, (principal.name or "")[:120] or None
+            AuditLog.add(
+                s,
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="refund.part_made",
+                resource_type="refund",
+                resource_id=rec.id,
+                details={
+                    "order_id": rec.order_id,
+                    "amount_kobo": rec.amount_kobo,
+                    "part_kobo": part,
+                    "note": note[:300],
+                    "provider_refund_id": number,
+                },
+            )
+            await self._news(s, "refund.called_off", rec)
+        await self.relay.relay_pending()
+        await self._stands(there.id, made.status)
+        if len(rows) == 1:
+            return await self._refund_now(there.id)
+        return await self.process_refund(rows[1].id)
 
     async def _fits(self, s: AsyncSession, rec: RefundRecord, payment: PaymentRecord) -> bool:
         """The payment still has what this refund gives back, besides what others that are agreed to take from it. Asked
@@ -1730,17 +1802,7 @@ class PaymentService:
             parts = spread(kobo, left, [p for p in PARTS if parts.get(p)])  # type: ignore[arg-type, assignment]
         await self._add_refund(
             s,
-            Wanted(
-                order_id=rec.order_id,
-                reason=rec.reason,
-                liability=rec.liability,  # type: ignore[arg-type]
-                stage=rec.stage,  # type: ignore[arg-type]
-                requested_by=rec.requested_by,
-                requested_by_name=rec.requested_by_name,
-                reason_code=rec.reason_code,
-                lines=tuple(rec.lines or ()),
-                ticket_id=rec.ticket_id,
-            ),
+            _again(rec),
             kobo,
             f"rest:{rec.id}",
             approved=owed,
@@ -1802,7 +1864,8 @@ class PaymentService:
         """Finance looked a refund up at the payment provider, which never said how it ended (or gave no answer when it
         was sent). Nobody's word is taken for it: the provider is asked first, and what it says counts. Only a refund it
         knows nothing about, an hour after it was sent, may be called not made (and then be tried again). Where we can't
-        read the provider's list, only a number that it has for this payment is an answer."""
+        read the provider's list, only a number that it has for this payment is an answer. Of one that failed, somebody may
+        have given a part back there: the rest goes out then."""
         require(principal, Permission.REFUNDS_APPROVE)
         note = note.strip()
         if len(note) < 5:
@@ -1820,7 +1883,9 @@ class PaymentService:
                     "Give the number that this refund has at the payment provider",
                     details={"field": "provider_refund_id"},
                 )
-            result = await self._made_elsewhere(refund_id, number)
+            result = await self._made_elsewhere(refund_id, number, part=True)
+            if result.amount_kobo is not None and result.amount_kobo < rec.amount_kobo:
+                return await self._part_made(principal, refund_id, result, note)
         elif rec.status in SENT_REFUNDS:
             result = await self._ask_about(rec, given=number)
         else:
@@ -1916,9 +1981,11 @@ class PaymentService:
             return await self._look_up(rec, given, by_hand=True)
         return await self._look_up(rec, number) if number is not None else None
 
-    async def _look_up(self, rec: RefundRecord, number: str, *, by_hand: bool = False) -> RefundResult:
+    async def _look_up(
+        self, rec: RefundRecord, number: str, *, by_hand: bool = False, part: bool = False
+    ) -> RefundResult:
         """What the provider has under this number. It counts for a refund only when it is about the same payment and
-        amount; when somebody typed the number, the provider has to say so."""
+        amount (`part`: or less); when somebody typed the number, the provider has to say so."""
         async with self.db.session() as s:
             payment = await s.get(PaymentRecord, rec.payment_id)
             assert payment is not None
@@ -1932,9 +1999,10 @@ class PaymentService:
                     "The payment provider has no refund with that number", details=field
                 ) from exc
             raise
-        if result.amount_kobo is not None and result.amount_kobo != rec.amount_kobo:
+        there = rec.amount_kobo if result.amount_kobo is None else result.amount_kobo
+        if there != rec.amount_kobo and not (part and 0 < there < rec.amount_kobo):
             raise ValidationFailed(
-                f"Refund {number} at the payment provider is about {format_naira(result.amount_kobo)}, "
+                f"Refund {number} at the payment provider is about {format_naira(there)}, "
                 f"not {format_naira(rec.amount_kobo)}",
                 details=field,
             )
@@ -3204,6 +3272,21 @@ def by_dispute(refunds: Iterable[RefundRecord]) -> list[list[RefundRecord]]:
 
 def _sum_of(refunds: Iterable[RefundRecord]) -> int:
     return sum(r.amount_kobo for r in refunds)
+
+
+def _again(rec: RefundRecord) -> Wanted:
+    """What this refund was for. Who is paid all the same had their money when it was agreed to."""
+    return Wanted(
+        order_id=rec.order_id,
+        reason=rec.reason,
+        liability=rec.liability,  # type: ignore[arg-type]
+        stage=rec.stage,  # type: ignore[arg-type]
+        requested_by=rec.requested_by,
+        requested_by_name=rec.requested_by_name,
+        reason_code=rec.reason_code,
+        lines=tuple(rec.lines or ()),
+        ticket_id=rec.ticket_id,
+    )
 
 
 def _same_charge(payment: PaymentRecord) -> ColumnElement[bool]:
