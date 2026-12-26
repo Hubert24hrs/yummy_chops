@@ -237,6 +237,50 @@ class MembershipService:
         return updated
 
     # ------------------------------------------------------------------------------------------- the end
+    async def on_money_back(self, payload: dict[str, Any]) -> None:
+        """The money for a period is with the member again, from us or because their bank took it: what is left of that
+        period ends, and one that comes after it starts earlier. For a part of the money they keep it."""
+        payment_id = payload.get("payment_id")
+        if payload.get("payment_purpose") != "plus" or not payment_id:
+            return
+        if not await self.payments.went_back(str(payment_id)):
+            return
+        uid, now = str(payload["customer_id"]), utcnow()
+        path = self.repos.memberships.path(uid)
+        period_path = f"{path}/periods/{payment_id}"
+
+        async def fn(tx: Transaction) -> Membership | None:
+            period, doc = await tx.get(period_path), await tx.get(path)
+            if (
+                period is None
+            ):  # the news that it was paid is still on its way, and must not start it any more
+                tx.create(period_path, {"payment_id": payment_id, "ended_at": now, "at": now})
+                return None
+            if period.get("ended_at") is not None or doc is None:
+                return None
+            tx.update(period_path, {"ended_at": now})
+            left = period["ends_at"] - max(period["starts_at"], now)
+            if left <= timedelta(0):
+                return None
+            m = Membership.model_validate(doc)
+            m = m.model_copy(update={"paid_through": m.paid_through - left, "updated_at": now})
+            tx.set(path, to_doc(m))
+            return m
+
+        shorter = await self.repos.store.run_transaction(fn)
+        if shorter is None:
+            return
+        words = (
+            "Yummy Chops Plus has ended",
+            "The money for it went back to you, so its benefits have ended.",
+        )
+        if membership_active(shorter, now):
+            words = (
+                "Your Yummy Chops Plus ends earlier",
+                f"The money for one period went back to you. Your membership now runs until {lagos_day(shorter.paid_through)}.",
+            )
+        await self.notifier.notify_user(uid, *words, kind=Notice.PLUS, once=f"plus:{payment_id}:ended")
+
     async def remind_ending(self, now: datetime | None = None) -> int:
         """Daily job: tell members, once, that their membership ends soon. Returns how many were told."""
         plan = (await self.repos.get_pricing_config()).plus

@@ -1555,6 +1555,7 @@ class PaymentService:
                 "amount_kobo": rec.amount_kobo,
                 "channel": payment.channel,
                 "sent_to": rec.sent_to,
+                "payment_id": payment.id,
                 "payment_reference": payment.reference,
                 "payment_purpose": payment.purpose,
                 "reason_code": rec.reason_code,
@@ -1562,6 +1563,12 @@ class PaymentService:
                 **more,
             },
         )
+
+    async def went_back(self, payment_id: str) -> bool:
+        """All of a payment is with the customer again."""
+        async with self.db.session() as s:
+            payment = await s.get(PaymentRecord, payment_id)
+            return payment is not None and payment.refunded_kobo >= payment.amount_kobo
 
     async def left_of(self, reference: str) -> int | None:
         """What a payment still has: no refund of it was made or is on its way."""
@@ -1723,6 +1730,52 @@ class PaymentService:
             return view
         await self._stands(refund_id, made.status)
         return await self._refund_now(refund_id)
+
+    async def ask_to_give_back(
+        self, principal: Principal, payment_id: str, *, reason: str, amount_kobo: int | None
+    ) -> dict[str, Any]:
+        """Our team asks for the money of a Yummy Chops Plus period to go back, which no order's page can do: all that is left
+        of it, or a part. Somebody who looks after the money agrees to it on the Refunds page, or gives its number at the
+        provider when it was made there. The same asked again is the same request."""
+        require(principal, Permission.REFUNDS_REQUEST)
+        async with self.db.transaction() as s:
+            payment = await locked(s, PaymentRecord, payment_id)
+            if payment is None:
+                raise NotFound("Payment not found")
+            if payment.purpose != "plus":
+                raise ValidationFailed("This was paid for an order. Ask for its refund on the order's page")
+            if payment.status != "succeeded":
+                raise ValidationFailed("Only a payment that arrived, and fits, can be given back here")
+            rec = await s.scalar(
+                select(RefundRecord)
+                .where(
+                    RefundRecord.payment_id == payment.id,
+                    RefundRecord.status == "requested",
+                    RefundRecord.requested_by == principal.uid,
+                    RefundRecord.reason == reason,
+                )
+                .limit(1)
+            )
+            if rec is None or (amount_kobo or rec.amount_kobo) != rec.amount_kobo:
+                left = await self._refundable(s, payment)
+                if left <= 0:
+                    raise ValidationFailed(
+                        "Nothing is left of this payment: it went back, or its refund waits on the Refunds page"
+                    )
+                wanted = Wanted(
+                    order_id=None,
+                    reason=reason,
+                    liability="platform",
+                    stage="before_completion",
+                    requested_by=principal.uid,
+                    requested_by_name=principal.name,
+                    reason_code="other",
+                )
+                key = f"payment:{payment.id}:asked:{new_id()}"
+                rec = await self._add_refund(
+                    s, wanted, amount_kobo or left, key, approved=False, payment_id=payment.id
+                )
+            return refund_view(rec)
 
     async def _made_elsewhere(self, refund_id: str, number: str, *, part: bool = False) -> RefundResult:
         """Somebody made this refund on the provider's own pages. The provider has to say so itself: by its number there, and
@@ -2569,9 +2622,7 @@ class PaymentService:
         async with self.db.transaction() as s:
             if await self._disputed(s, str(reference)):
                 return  # the bank's money goes on the books when the dispute ends, and the nightly check looks as well
-            flagged = select(PaymentRecord.id).where(
-                PaymentRecord.reference == str(reference), PaymentRecord.status == "flagged"
-            )
+            payment = await s.scalar(select(PaymentRecord).where(PaymentRecord.reference == str(reference)))
             add_outbox_event(
                 s,
                 "refund.unmatched",
@@ -2579,7 +2630,8 @@ class PaymentService:
                     "provider": provider,
                     "reference": reference,
                     "amount_kobo": amount,
-                    "flagged": await s.scalar(flagged) is not None,
+                    "flagged": payment is not None and payment.status == "flagged",
+                    "payment_purpose": payment.purpose if payment else None,
                 },
             )
         await self.relay.relay_pending()
@@ -2618,7 +2670,12 @@ class PaymentService:
             payment = await s.scalar(
                 select(PaymentRecord).where(PaymentRecord.reference == str(event.reference))
             )
-            ours: dict[str, Any] = {"payment_id": None, "order_id": None, "customer_id": None}
+            ours: dict[str, Any] = {
+                "payment_id": None,
+                "order_id": None,
+                "customer_id": None,
+                "payment_purpose": None,
+            }
             if payment is None:
                 log_event(
                     logger, "dispute about an unknown payment", logging.ERROR, reference=event.reference
@@ -2629,6 +2686,7 @@ class PaymentService:
                     "payment_id": payment.id,
                     "order_id": payment.order_id or next(iter(_covered(payment.covers)), None),
                     "customer_id": payment.customer_id,
+                    "payment_purpose": payment.purpose,
                 }
                 if given:
                     await self._charge_back(s, payment, amount, str(data.get("id") or event.reference))

@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from ...domain.models import RestaurantStatus, RiderStatus, Voucher
 from ...domain.operations import OperationsConfig
@@ -70,6 +70,12 @@ class RefundOutcomeInput(BaseModel):
 class FlaggedPaymentInput(BaseModel):
     action: Literal["accept", "refund"]
     note: str = Field(max_length=500)
+
+
+class GiveBackInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    reason: str = Field(min_length=5, max_length=500)
+    amount_kobo: int | None = Field(default=None, gt=0)  # none: all that is left of the payment
 
 
 class CheckInput(BaseModel):
@@ -415,6 +421,15 @@ async def resolve_payment(
     """A payment that is not what we asked for (`flagged`; finance): `accept` it when exactly the right amount came after
     all, or `refund` everything that arrived."""
     return await c.payments.resolve_flagged(principal, payment_id, action=data.action, note=data.note)
+
+
+@router.post("/payments/{payment_id}/refund")
+async def give_payment_back(payment_id: str, data: GiveBackInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Ask for the money of a Yummy Chops Plus period to go back, all or a part. It waits on the Refunds page for somebody
+    who looks after the money. (What was paid for an order is refunded on the order.)"""
+    return await c.payments.ask_to_give_back(
+        principal, payment_id, reason=data.reason, amount_kobo=data.amount_kobo
+    )
 
 
 @router.get("/checks")

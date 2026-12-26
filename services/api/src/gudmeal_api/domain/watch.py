@@ -58,13 +58,16 @@ ORDER_RULES: frozenset[str] = frozenset(
 )
 #: Most press more the longer nobody has looked at them, because somebody is waiting. With these it is not about minutes.
 STEADY: dict[str, Priority] = {"not_collected": "normal", "waybill_late": "high"}
-GROWS: frozenset[str] = (ORDER_RULES - STEADY.keys()) | MONEY_RULES | {"rider_report", "rider_suspended"}
+BY_THE_MINUTE: frozenset[str] = (ORDER_RULES - STEADY.keys()) | {"rider_report", "rider_suspended"}
+GROWS: frozenset[str] = BY_THE_MINUTE | MONEY_RULES
 #: A shop that does not answer has some minutes left, and then the order is refunded: this one can't wait to become urgent.
 STARTS_AT: dict[str, Priority] = {"not_accepted": "high"}
 #: One alert for all orders of a mixed cart: they wait for, or are with, the same rider.
 TRIP_RULES: frozenset[str] = frozenset({"no_rider", "rider_silent", "delivery_late"})
 WAITING_FOR_RIDER = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.READY_FOR_PICKUP})
 ON_THE_WAY = frozenset({S.RIDER_ASSIGNED, S.PICKED_UP, S.IN_TRANSIT})
+#: Neither about an order's steps nor about money, and over when somebody has decided.
+UNTIL_DECIDED: frozenset[str] = frozenset({"under_review", "requests_waiting"})
 #: Statuses in which something can go wrong while people wait.
 WATCHED: tuple[OrderStatus, ...] = (
     S.SUBMITTED_TO_RESTAURANT,
@@ -108,6 +111,14 @@ def priority_after(open_for: timedelta) -> Priority:
     if open_for >= URGENT_AFTER:
         return "urgent"
     return "high" if open_for >= HIGH_AFTER else "normal"
+
+
+def again_after(rule: str) -> timedelta:
+    """An alert that somebody took, or said is solved, and whose reason is still there stands out again after this long
+    without another word from our team. Soon where people wait by the minute; later where an answer takes hours, or days."""
+    if rule in BY_THE_MINUTE:
+        return timedelta(minutes=30)
+    return REVIEW_TAKES if rule in UNTIL_DECIDED else timedelta(days=1)
 
 
 def over_because(rule: str, order: Order) -> str:

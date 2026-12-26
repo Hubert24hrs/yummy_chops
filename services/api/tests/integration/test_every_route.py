@@ -96,6 +96,7 @@ TEAM = {
     "POST refunds/{refund_id}/bank-details": "finance",
     "GET payments": "finance",
     "POST payments/{payment_id}/resolve": "finance",
+    "POST payments/{payment_id}/refund": "support ops finance",
     "GET checks": "finance",
     "POST checks": "finance",
     "GET reports/money": "finance",

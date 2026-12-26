@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from test_money_fixes import make_older
+from test_chargebacks import bank_takes
+from test_money_fixes import FakePaystack, make_older, paystack_event, refund_event, use_paystack
+from test_refund_attempts import Bank
 
 from conftest import auth, idem, join_plus
 from gudmeal_api.ledger.tables import PaymentRecord
@@ -122,6 +124,127 @@ async def test_the_membership_is_there_when_they_come_back(client, container, pu
     assert (await plus(client))["member"] is True
     await pubsub.deliver()
     assert (await plus(client))["membership"]["periods"] == 1
+
+
+# ---- the money goes back ----------------------------------------------------------------------------------------------
+
+
+async def payment_of(client, ref: str) -> str:
+    """Its number on our team's Payments page."""
+    rows = (await client.get("/v1/admin/payments", headers=auth("finance"))).json()
+    return next(p["id"] for p in rows if p["reference"] == ref)
+
+
+async def give_back(client, payment_id: str, who: str = "support", **more) -> dict:
+    data = {"reason": "They joined by mistake", **more}
+    r = await client.post(f"/v1/admin/payments/{payment_id}/refund", json=data, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def agree(client, refund_id: str, **more) -> dict:
+    url = f"/v1/admin/refunds/{refund_id}/decision"
+    r = await client.post(url, json={"approve": True, **more}, headers=auth("finance"))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_our_team_gives_the_money_for_plus_back(flow, client, container):
+    """There is no order, and so no order's page to do it on. Two people look at it, as with every refund."""
+    payment_id = await payment_of(client, await join_plus(client))
+    asked = await give_back(client, payment_id)
+    assert (asked["status"], asked["amount_kobo"], asked["order_id"]) == ("requested", PRICE, None)
+    assert (await give_back(client, payment_id))["id"] == asked["id"]  # pressed twice
+    assert (await plus(client))["member"] is True  # until the money is back
+    assert (await agree(client, asked["id"]))["status"] == "succeeded"
+    accounts = await ledger(client)
+    assert [accounts.get(a, 0) for a in ("cash:sandbox", "revenue:plus", "liability:vat")] == [0, 0, 0]
+    now = await plus(client)
+    assert now["member"] is False and now["membership"]["status"] == "expired"
+    assert (await flow.quote())["breakdown"]["plus_savings_kobo"] == 0
+    told = await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-1")], limit=100)
+    said = {n.title: n.body for n in told}
+    assert said["Refund paid"].startswith("₦1,500 for Yummy Chops Plus went back to")
+    assert "Yummy Chops Plus has ended" in said
+
+    again = {"reason": "And once more, please"}
+    r = await client.post(f"/v1/admin/payments/{payment_id}/refund", json=again, headers=auth("support"))
+    assert r.status_code == 422 and "Nothing is left of this payment" in r.json()["error"]["message"]
+    await join_plus(client)  # they changed their mind
+    assert (await plus(client))["member"] is True
+    order = await flow.paid_order()
+    of_order = await payment_of(client, (await flow.doc(order["id"])).payment.reference)
+    r = await client.post(f"/v1/admin/payments/{of_order}/refund", json=again, headers=auth("finance"))
+    assert r.status_code == 422 and "on the order's page" in r.json()["error"]["message"]
+
+
+async def test_a_part_of_the_money_does_not_end_plus(client):
+    payment_id = await payment_of(client, await join_plus(client))
+    part = await give_back(client, payment_id, amount_kobo=50_000)
+    await agree(client, part["id"])
+    assert (await plus(client))["member"] is True
+    rest = await give_back(client, payment_id)
+    assert rest["amount_kobo"] == PRICE - 50_000
+    await agree(client, rest["id"])
+    assert (await plus(client))["member"] is False
+    assert (await ledger(client)).get("revenue:plus", 0) == 0
+
+
+async def test_the_next_period_stays_when_the_first_is_given_back(client, container):
+    first = await payment_of(client, await join_plus(client))
+    now = datetime.now(UTC)
+    # Five days are left of the first one, and they renew it.
+    period = f"memberships/cust-1/periods/{first}"
+    was = {"starts_at": now - timedelta(days=25), "ends_at": now + timedelta(days=5)}
+    await container.repos.store.update(period, was)
+    await container.repos.memberships.update("cust-1", {"paid_through": was["ends_at"]})
+    await join_plus(client)
+    await agree(client, (await give_back(client, first))["id"])
+    left = await plus(client)
+    until = datetime.fromisoformat(left["membership"]["paid_through"])
+    assert left["member"] is True and abs(until - now - timedelta(days=30)) < timedelta(minutes=1)
+    assert "Your Yummy Chops Plus ends earlier" in await notes(container, "cust-1")
+
+
+async def test_plus_given_back_on_the_providers_own_pages(client, container):
+    """The alert says where to put it on the books, and nothing is sent a second time."""
+    use_paystack(container, fake := Bank())
+    container.payments.default_provider = "paystack"
+    ref = (await subscribe(client)).json()["payment"]["reference"]
+    await paystack_event(client, "charge.success", {"id": 4099, "reference": ref})
+    assert (await plus(client))["member"] is True
+    there = {"id": 900, "amount": PRICE, "transaction": fake.number(ref), "transaction_reference": ref}
+    fake.made.append({**there, "status": "processed", "createdAt": datetime.now(UTC).isoformat()})
+    await paystack_event(client, "refund.processed", refund_event(ref, PRICE, "processed"))
+    [alert] = (await client.get("/v1/admin/alerts", headers=auth("finance"))).json()["items"]
+    assert "It paid for Yummy Chops Plus" in alert["text"] and "on the Payments page" in alert["text"]
+    asked = await give_back(client, await payment_of(client, ref), reason="Given back on Paystack's page")
+    sent = await agree(client, asked["id"], provider_refund_id="900")
+    assert (sent["status"], sent["provider_refund_id"]) == ("succeeded", "900")
+    assert len(fake.made) == 1  # nothing was sent
+    assert (await ledger(client))["cash:paystack"] == 0
+    assert (await plus(client))["member"] is False
+
+
+async def test_plus_ends_when_the_bank_takes_the_money_back(client, container):
+    use_paystack(container, FakePaystack())
+    container.payments.default_provider = "paystack"
+    ref = (await subscribe(client)).json()["payment"]["reference"]
+    await paystack_event(client, "charge.success", {"id": 4099, "reference": ref})
+    await bank_takes(client, ref, PRICE)
+    assert (await plus(client))["member"] is False
+    told = await notes(container, "cust-1")
+    assert "Yummy Chops Plus has ended" in told and "Refund paid" not in told
+
+
+async def test_money_that_is_back_already_starts_no_plus(client, container, pubsub):
+    """The news that it was paid comes last."""
+    ref = await paid_page(client)
+    await agree(client, (await give_back(client, await payment_of(client, ref)))["id"])
+    await pubsub.deliver("refund.succeeded")
+    assert await pubsub.deliver("plus.paid") == 1
+    assert (await plus(client))["member"] is False
+    assert "Welcome to Yummy Chops Plus" not in await notes(container, "cust-1")
 
 
 async def test_members_are_told_once_before_it_ends_and_never_charged_by_themselves(client, container):

@@ -108,7 +108,7 @@ class RefundService:
             step,
             payload.get("reason_code"),
             format_naira(int(payload["amount_kobo"])),
-            _what(order),
+            _what(order, payload.get("payment_purpose")),
             back_to(payload.get("channel"), payload.get("sent_to")),
             page=order is not None,
             shared=order is not None and bool(order.group_order_id),
@@ -260,9 +260,9 @@ class RefundService:
         }
 
 
-def _what(order: Order | None) -> str:
+def _what(order: Order | None, purpose: str | None = None) -> str:
     if order is None:
-        return "your payment"
+        return "Yummy Chops Plus" if purpose == "plus" else "your payment"
     if order.is_parcel or order.is_waybill:
         return f"your {'package' if order.is_parcel else 'waybill'} booking {order.short_code}"
     return f"order {order.short_code} from {order.restaurant_name}"

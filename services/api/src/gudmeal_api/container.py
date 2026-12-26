@@ -569,6 +569,7 @@ def register_handlers(c: Container) -> None:
     h.on("refund.unmatched", c.watch.on_unmatched_refund)
     h.on("payment.again", c.watch.on_paid_again)
     h.on("plus.paid", c.membership.on_paid)
+    h.on("refund.succeeded", c.membership.on_money_back)
     h.on("order.completed", c.rewards.on_order_completed)
     h.on("order.refunded", c.rewards.on_order_refunded)
     h.on("order.partially_refunded", c.rewards.on_order_refunded)

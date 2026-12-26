@@ -338,9 +338,17 @@ class Flow:
             ]
         await self.c.repos.orders.update(order_id, moved)
         for alert in await self.c.repos.tickets.find(where=[("order_id", "==", order_id)]):
+            if alert.category != "operations":
+                continue
+            earlier: dict[str, Any] = {
+                "created_at": alert.created_at - back,
+                "updated_at": alert.updated_at - back,
+                "notes": [n | {"at": n["at"] - back} for n in alert.notes],
+            }
             if since := alert.facts.get("since"):
-                facts = alert.facts | {"since": (datetime.fromisoformat(since) - back).isoformat()}
-                await self.c.repos.tickets.update(alert.id, {"facts": facts})
+                since = (datetime.fromisoformat(since) - back).isoformat()
+                earlier["facts"] = alert.facts | {"since": since}
+            await self.c.repos.tickets.update(alert.id, earlier)
 
     async def sweep(self) -> dict[str, int]:
         r = await self.client.post(

@@ -31,7 +31,7 @@ from gudmeal_api.domain.times import (
     not_before_wished,
     ready_by,
 )
-from gudmeal_api.domain.watch import order_findings, priority_after
+from gudmeal_api.domain.watch import Rule, again_after, order_findings, priority_after
 
 S, A = OrderStatus, ActorType
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)  # 1:00 PM in Lagos
@@ -214,6 +214,23 @@ def test_the_team_hears_of_a_delivery_past_its_time():
         )
         == set()
     )
+
+
+def test_what_somebody_took_or_solved_is_not_forgotten():
+    """After how long an alert whose reason is still there stands out again: every kind has a time."""
+    soon = {r for r in get_args(Rule) if again_after(r) == timedelta(minutes=30)}
+    assert soon == {
+        "not_accepted",
+        "prep_late",
+        "no_rider",
+        "rider_not_at_shop",
+        "rider_silent",
+        "delivery_late",
+        "rider_report",
+        "rider_suspended",
+    }
+    assert {again_after(r) for r in ("under_review", "requests_waiting")} == {timedelta(hours=4)}
+    assert max(again_after(r) for r in get_args(Rule)) == timedelta(days=1)
 
 
 def test_an_alert_gets_more_urgent_the_longer_nobody_acts():

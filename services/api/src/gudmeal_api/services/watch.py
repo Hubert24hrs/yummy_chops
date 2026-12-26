@@ -45,9 +45,11 @@ from ..domain.watch import (
     ORDER_RULES,
     REVIEW_TAKES,
     TRIP_RULES,
+    UNTIL_DECIDED,
     WAITING_FOR_RIDER,
     WATCHED,
     Priority,
+    again_after,
     is_watched,
     order_findings,
     over_because,
@@ -91,8 +93,6 @@ RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
 ABOUT_THE_SHOP = ("-shop_not_ready", "-shop_closed")
 #: Alerts whose words follow what they are about while they are open. Others count minutes, and would change all the time.
 WORDS_FOLLOW = ("rider_report", "refund_waiting", "books_differ", "waybill_late", "requests_waiting")
-#: Neither about an order's steps nor about money, and over when somebody has decided.
-UNTIL_DECIDED = ("under_review", "requests_waiting")
 
 
 def utcnow() -> datetime:
@@ -167,7 +167,7 @@ class OrderWatch:
             if alert.id in found or not self._ends_by_itself(alert, still.get(alert.order_id or "")):
                 continue
             ended += await self._end(alert.id, await self._why(alert))
-        await self._more_urgent(open_now.values(), now)
+        await self._time_goes_by(open_now.values(), now)
         return {"alerts_opened": news, "alerts_ended": ended}
 
     async def check(self, payload: dict[str, Any]) -> None:
@@ -789,11 +789,12 @@ class OrderWatch:
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         by = payload.get("answer_by")
         until = f" Answer by {clock(_when(by))} {on_day(_when(by))}." if by else ""
-        how = (
-            "with what the order's page says about the delivery"
-            if known
-            else "and look up there what it was for: this payment is not on our books"
-        )
+        if payload.get("payment_purpose") == "plus":
+            how = "with the day they joined Yummy Chops Plus and the orders they saved money on"
+        elif known:
+            how = "with what the order's page says about the delivery"
+        else:
+            how = "and look up there what it was for: this payment is not on our books"
         await self._raise(
             alert_id,
             "chargeback",
@@ -826,6 +827,13 @@ class OrderWatch:
             "To put it on the books, ask for the same refund on the order's page; whoever approves it gives its number at the "
             "provider, and nothing is sent a second time. Please refund on our own pages only."
         )
+        if payload.get("payment_purpose") == "plus":
+            text = (
+                f"The payment provider refunded {money} of the payment {payload['reference']}, and we know nothing about it. "
+                'It paid for Yummy Chops Plus. To put it on the books, choose "Give it back" at this payment on the Payments '
+                "page, with the same amount; whoever approves it gives its number at the provider, and nothing is sent a "
+                "second time. Please refund on our own pages only."
+            )
         if payload.get("flagged"):  # one that did not fit, and never was on the books
             text = (
                 f"The payment provider refunded {money} of the payment {payload['reference']}, which did not fit. Choose "
@@ -893,9 +901,9 @@ class OrderWatch:
         newest: datetime | None = None,
     ) -> bool:
         """Open the alert, or open it again when it comes back later on. Whether it is news. One that somebody has solved
-        stays solved for as long as its reason is still the same one. `stays`: until somebody closes it, although its
-        order is over. `newest`: of an alert for several people, when the last of them came. One more of them stands out
-        again, also when somebody is on the alert or has solved it."""
+        stays solved while its reason is still the same one, but not for ever (`again_after`). `stays`: until somebody
+        closes it, although its order is over. `newest`: of an alert for several people, when the last of them came. One
+        more of them stands out again, also when somebody is on the alert or has solved it."""
         level = priority or priority_after(now - since)
         facts: dict[str, Any] = {"since": since.isoformat(), **({"stays": True} if stays else {})}
         facts |= {"newest": newest.isoformat()} if newest else {}
@@ -944,9 +952,12 @@ class OrderWatch:
                 elif next_one or (order is not None and alert.rider_id != rider):  # another rider has it now
                     tx.update(path, {**about, "description": text, "updated_at": now})
                 return False
-            if before is not None and (newest or since) <= before and not next_one:
+            unchanged = before is not None and (newest or since) <= before and not next_one
+            closed = _when(alert.notes[-1]["at"]) if alert.notes else alert.updated_at
+            if unchanged and now - closed < again_after(rule):
                 return False
-            again = {"at": now, "by": WATCH, "text": "One more waits" if more else "It came back"}
+            why = "One more waits" if more else "It is still so" if unchanged else "It came back"
+            again = {"at": now, "by": WATCH, "text": why}
             changes = {
                 **about,
                 "status": "open",
@@ -1007,24 +1018,32 @@ class OrderWatch:
         order = await self.repos.orders.get(alert.order_id) if alert.order_id else None
         return over_because(alert.rule or "", order) if order else "the order is gone"
 
-    async def _more_urgent(self, alerts: Iterable[SupportTicket], now: datetime) -> None:
-        """What nobody has looked at yet gets more urgent; an urgent one also writes the log line that an alarm in Cloud
-        Monitoring can listen for."""
+    async def _time_goes_by(self, alerts: Iterable[SupportTicket], now: datetime) -> None:
+        """What nobody looks after gets more urgent, and stands out again when somebody took it and left it."""
         for alert in alerts:
-            since = alert.facts.get("since")
-            if alert.status != "open" or since is None or alert.rule not in GROWS:
-                continue
-            level = priority_after(now - datetime.fromisoformat(since))
-            if RANK[level] >= RANK[alert.priority]:
-                continue
-            current = await self.repos.tickets.get(alert.id)
-            if current is None or current.status != "open":
-                continue
-            await self.repos.tickets.update(alert.id, {"priority": level, "updated_at": now})
-            if level == "urgent":
-                log_event(
-                    logger, "order alert", logging.CRITICAL, alert=alert.id, rule=alert.rule, priority=level
-                )
+            if _by_now(alert, now) is not None:
+                await self._press(alert.id, now)
+
+    async def _press(self, alert_id: str, now: datetime) -> None:
+        """One alert, as it is now. An urgent one also writes the log line that an alarm in Cloud Monitoring can listen
+        for."""
+        path = self.repos.tickets.path(alert_id)
+
+        async def fn(tx: Transaction) -> tuple[SupportTicket, dict[str, Any]] | None:
+            doc = await tx.get(path)
+            alert = self.repos.tickets.parse(doc) if doc else None
+            changes = _by_now(alert, now) if alert else None
+            if alert is None or changes is None:
+                return None
+            tx.update(path, to_doc(changes))
+            return alert, changes
+
+        if done := await self.repos.store.run_transaction(fn):
+            alert, changes = done
+            level = changes["priority"]
+            if level == "urgent" or "status" in changes:
+                severity = logging.CRITICAL if level == "urgent" else logging.WARNING
+                log_event(logger, "order alert", severity, alert=alert_id, rule=alert.rule, priority=level)
 
     # ============================================================================ the team
     def _may(self, principal: Principal, rule: str | None) -> bool:
@@ -1192,6 +1211,26 @@ def _refund_needs(refund: RefundRecord) -> tuple[str, datetime]:
         f"has been with the payment provider for more than {REFUND_TAKES.days} days. Look at it on the provider's own pages",
         sent + REFUND_TAKES,
     )
+
+
+def _by_now(alert: SupportTicket, now: datetime) -> dict[str, Any] | None:
+    """What the time that went by changes about an alert, if anything: what nobody has looked at gets more urgent, and what
+    somebody took and then wrote nothing more about is open again."""
+    if alert.status not in ("open", "in_progress"):
+        return None
+    words = [_when(n["at"]) for n in alert.notes if n["by"] != WATCH]
+    left_alone = now - max([alert.created_at, *words]) >= again_after(alert.rule or "")
+    levels: list[Priority] = ["high"] if left_alone else []
+    since = alert.facts.get("since")
+    if (left_alone or alert.status == "open") and since is not None and alert.rule in GROWS:
+        levels.append(priority_after(now - datetime.fromisoformat(since)))
+    level = min([alert.priority, *levels], key=RANK.__getitem__)  # never less urgent
+    changes: dict[str, Any] = {"priority": level, "updated_at": now}
+    if left_alone and alert.status == "in_progress":
+        text = f"{alert.assigned_name or 'Somebody'} took it, and nobody has written anything since: it waits again"
+        notes = [*alert.notes, {"at": now, "by": WATCH, "text": text}]
+        return changes | {"status": "open", "assigned_to": None, "assigned_name": None, "notes": notes}
+    return changes if level != alert.priority else None
 
 
 def _alert_id(rule: str, order: Order) -> str:

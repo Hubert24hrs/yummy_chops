@@ -197,6 +197,92 @@ async def test_somebody_takes_care_of_an_alert(flow, client):
     assert (await client.post(url, json={"status": "resolved"}, headers=auth("support"))).status_code == 409
 
 
+async def says(client, alert: dict, who: str = "support", **said: str) -> dict:
+    r = await client.post(f"/v1/admin/alerts/{alert['id']}", json=said, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_an_alert_that_somebody_took_and_left_stands_out_again(flow, client, container):
+    """The banner is silent about what somebody is on. When they are called away, the order must not wait for ever."""
+    await nobody_online(container)
+    order_id = (await flow.paid_order())["id"]
+    await flow.accept(order_id)
+    await flow.ready(order_id)
+
+    async def after(minutes: int) -> dict:
+        await flow.later(order_id, minutes=minutes)
+        await flow.sweep()
+        return (await flow.alerts())["no_rider"]
+
+    alert = await after(12)
+    assert (alert["status"], alert["priority"]) == ("open", "normal")
+    taken = await says(client, alert, status="in_progress")
+    assert (taken["status"], taken["assigned_name"]) == ("in_progress", "Our team")
+    assert (await after(20))["status"] == "in_progress"
+    await says(
+        client, alert, note="Two riders said no, asking a third"
+    )  # a word from them: they are still on it
+    assert (await after(20))["status"] == "in_progress"
+    alert = await after(15)
+    assert (alert["status"], alert["priority"], alert["assigned_name"]) == ("open", "urgent", None)
+    left = "Our team took it, and nobody has written anything since: it waits again"
+    assert alert["notes"][-1]["text"] == left
+    assert len((await after(5))["notes"]) == len(alert["notes"])  # once
+    # Somebody takes it once more, a rider comes, and it ends by itself.
+    await says(client, alert, status="in_progress")
+    await online(container, "demo-rider-1")
+    await container.dispatch.sweep()
+    await flow.take(order_id)
+    await flow.sweep()
+    assert "no_rider" not in await flow.alerts()
+
+
+async def test_solved_is_no_solution_while_nothing_changes(flow, client, container):
+    await nobody_online(container)
+    order_id = (await flow.paid_order())["id"]
+    await flow.accept(order_id)
+    await flow.ready(order_id)
+    await flow.later(order_id, minutes=12)
+    await flow.sweep()
+    await says(client, (await flow.alerts())["no_rider"], status="resolved", note="A rider is coming")
+    await flow.later(order_id, minutes=25)
+    await flow.sweep()
+    assert "no_rider" not in await flow.alerts()  # our team knows more than we do, for a while
+    await flow.later(order_id, minutes=10)
+    await flow.sweep()
+    alert = (await flow.alerts())["no_rider"]
+    assert (alert["status"], alert["priority"], alert["resolution"]) == ("open", "urgent", None)
+    assert [n["text"] for n in alert["notes"]] == ["Solved. A rider is coming", "It is still so"]
+
+
+async def test_an_incident_that_nobody_looks_after_stands_out(client, container):
+    """What the watch cannot see ends only when somebody says so. A day without a word, and it is asked for."""
+    data = {"title": "Flood on Admiralty Way", "description": "Riders can't pass", "priority": "normal"}
+    r = await client.post("/v1/admin/incidents", json=data, headers=auth("support"))
+    assert r.status_code in (200, 201), r.text
+    incident = r.json()
+
+    async def after(hours: int) -> dict:
+        alert = await container.repos.tickets.get(incident["id"])
+        back = timedelta(hours=hours)
+        earlier = {
+            "created_at": alert.created_at - back,
+            "notes": [n | {"at": n["at"] - back} for n in alert.notes],
+        }
+        await container.repos.tickets.update(alert.id, earlier)
+        await container.watch.run()
+        items = (await client.get("/v1/admin/alerts", headers=auth("support"))).json()["items"]
+        return next(a for a in items if a["id"] == incident["id"])
+
+    assert (await after(20))["priority"] == "normal"
+    assert (await after(5))["priority"] == "high"
+    await says(client, incident, status="in_progress")
+    assert (await after(20))["status"] == "in_progress"
+    alert = await after(5)
+    assert (alert["status"], alert["priority"], alert["assigned_name"]) == ("open", "high", None)
+
+
 async def test_an_order_under_review_is_not_forgotten(flow, client):
     order = await flow.paid_order()
     await flow.deliver(order["id"])

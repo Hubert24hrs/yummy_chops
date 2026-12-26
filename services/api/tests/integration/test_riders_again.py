@@ -123,8 +123,9 @@ async def test_a_suspension_that_stopped_half_way_is_finished(flow, client, cont
 
 
 async def test_who_waits_for_the_check_of_their_id_card_keeps_no_order(flow, client, container, monkeypatch):
-    """The same twice: also the end of the suspension stopped half-way. This rider is from before the checks: nobody has seen
-    their ID card, so they are not active after it, and the order must not stay with them."""
+    """The same twice: also the end of the suspension stopped half-way. The version before this one suspended the rider and
+    did not write down what they were. Nobody has seen their ID card, so they are not active after it, and the order must
+    not stay with them."""
     order_id = (await flow.paid_order())["id"]
     await flow.accept(order_id)
     rider = await flow.take(order_id)
@@ -137,6 +138,7 @@ async def test_who_waits_for_the_check_of_their_id_card_keeps_no_order(flow, cli
         fails_once(monkeypatch, container.dispatch, "stop_rider")
         with pytest.raises(ConnectionError):
             await set_status(client, uid, status)
+        await container.repos.riders.update(uid, {"suspended_from": None})
     assert (await container.repos.riders.get(uid)).status == "pending"
     assert await has(flow, order_id) == rider
     await flow.sweep()
@@ -300,7 +302,7 @@ async def test_a_solved_alert_does_not_hide_the_second_order_of_a_trip(flow, cli
     alert = (await time_passes(30))["delivery_late"]
     assert (alert["order_id"], alert["rider"]["id"]) == (ids[1], PRINCIPALS[second].uid)
     await solve(client, alert["id"])  # for this one, too
-    assert "delivery_late" not in await time_passes(30)
+    assert "delivery_late" not in await time_passes(25)
 
 
 async def test_an_alert_names_the_rider_who_has_the_order_now(flow, client, container):
@@ -400,7 +402,9 @@ async def test_a_waybill_that_is_stuck_again_is_news_again(flow, client, contain
     promised = (await flow.doc(order_id)).waybill.eta_to
     assert await days_pass((promised - datetime.now(UTC).date()).days + 2) == "open"
     await solve(client, alert_id, "They bring it today")
-    assert await days_pass(1) == "resolved"  # at the same place that is no news
+    assert await days_pass(0) == "resolved"  # at the same place that is no news
+    assert await days_pass(1) == "open"  # they did not
+    await solve(client, alert_id, "They bring it now")
     # It is brought and sent on, and then nobody hears of it any more.
     here = {"hub_id": order["waybill"]["origin_hub_id"]}
     await hub(client, "receive", {**here, "tracking_code": code})
@@ -410,7 +414,8 @@ async def test_a_waybill_that_is_stuck_again_is_news_again(flow, client, contain
     assert await days_pass(2) == "open"
     assert "has not reached" in (await container.repos.tickets.get(alert_id)).description
     await solve(client, alert_id, "The carrier looks for it")
-    assert await days_pass(3) == "resolved"
+    assert await days_pass(0) == "resolved"
+    assert await days_pass(3) == "open"  # nobody has written anything for days, and it is nowhere
 
 
 async def test_a_look_does_not_end_what_was_raised_meanwhile(flow, container, monkeypatch):
