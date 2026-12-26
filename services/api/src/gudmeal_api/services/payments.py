@@ -1240,12 +1240,10 @@ class PaymentService:
 
     async def make_good(self, order_id: str, event_id: str, asked: Mapping[str, Any]) -> None:
         """All of the money for an order that ended early is back with the customer. Their bank can have been first: then the
-        refund that this step `asked` for was never written down, and nobody agreed to it. The shop that cooked the order and
-        the rider who came are paid all the same, unless finance said no."""
+        refund that this step `asked` for was never written down, and nobody agreed to it. The shop that cooked the order,
+        the rider who came and whoever drove a waybill to the other city are paid all the same, unless finance said no."""
         shop_kobo = int(asked.get("refund_shop_kobo") or 0)
         rider_kobo = int(asked.get("refund_rider_kobo") or 0)
-        if not (shop_kobo or rider_kobo):
-            return
         async with self.db.transaction() as s:
             # Locked as for the settlement, which pays them when the order arrives after all.
             await s.execute(

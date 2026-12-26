@@ -263,9 +263,8 @@ class MoneyChecks:
                 **facts,
             )
             return
-        if rec.status == "flagged":
-            return  # there is an alert about it already, until finance has decided
-        if rec.status != "succeeded" or rec.amount_kobo != charge.amount_kobo:
+        # A flagged one has an alert already, until finance has decided; its fee was taken all the same.
+        if rec.status != "flagged" and (rec.status != "succeeded" or rec.amount_kobo != charge.amount_kobo):
             found.differs(
                 "payment_differs",
                 f"{name.capitalize()} received {format_naira(charge.amount_kobo)} ({charge.reference}); our books say "

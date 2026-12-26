@@ -128,6 +128,101 @@ async def test_statements_are_capped_do_not_overlap_and_payout_checks_the_balanc
     assert error["details"] == {"reference": "BANK-1"}
 
 
+async def bears(container, amount_kobo: int, key: str) -> None:
+    """The shop bears a refund for an order it was already credited for."""
+    async with container.db.transaction() as s:
+        await container.ledger.post(
+            s,
+            kind="refund",
+            idempotency_key=key,
+            postings=postings.refund_issued(
+                provider="local_sandbox",
+                amount_kobo=amount_kobo,
+                stage="after_completion",
+                liability="restaurant",
+                restaurant_id=SHOP,
+            ),
+            created_by="test",
+        )
+
+
+async def sold(flow, container) -> int:
+    """One order delivered: what the shop earned with it."""
+    before = await owed(container)
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    return await owed(container) - before
+
+
+async def pay_out(client, row: dict, reference: str) -> None:
+    r = await client.post(
+        f"/v1/admin/settlements/{row['id']}/paid",
+        json={"bank_reference": reference},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+
+
+async def test_what_a_shop_gives_back_before_its_statement_is_made_is_taken_once(flow, client, container):
+    """Last week's statement is made on Tuesday, and on Monday the shop had to bear a refund. It was taken off last week's
+    statement (the shop was owed less by then), and off this week's again: the difference was on no statement, ever."""
+    start = datetime.now(UTC) - timedelta(hours=1)
+    last_week = await sold(flow, container)
+    cut = datetime.now(UTC)
+    await bears(container, 10_000, "test:monday")
+    [first] = await generate(client, start, cut)
+    assert first["net_kobo"] == last_week - 10_000  # never more than it is owed on the day of the statement
+    await pay_out(client, first, "BANK-1")
+    assert await owed(container) == 0
+
+    this_week = await sold(flow, container)
+    [second] = await generate(client, cut, datetime.now(UTC))
+    assert second["net_kobo"] == this_week
+    await pay_out(client, second, "BANK-2")
+    assert await owed(container) == 0
+    for row in await statements(client):
+        assert row["gross_kobo"] - row["commission_kobo"] + row["adjustments_kobo"] == row["net_kobo"]
+
+
+async def test_weeks_out_of_order_and_a_week_that_was_left_out(flow, client, container):
+    """The newer week first, and a week that nobody made a statement for: each one's money is on its own statement, and
+    what the shop gave back in between is taken once."""
+    start = datetime.now(UTC) - timedelta(hours=1)
+    one = await sold(flow, container)
+    first_cut = datetime.now(UTC)
+    two = await sold(flow, container)
+    await bears(container, 10_000, "test:second-week")
+    second_cut = datetime.now(UTC)
+    three = await sold(flow, container)
+    end = datetime.now(UTC)
+    [third] = await generate(client, second_cut, end)
+    assert third["net_kobo"] == three  # the first two weeks have none yet and wait for theirs
+    [first] = await generate(client, start, first_cut)
+    assert first["net_kobo"] == one
+    [second] = await generate(client, first_cut, second_cut)
+    assert second["net_kobo"] == two - 10_000
+    for n, row in enumerate((third, first, second)):
+        await pay_out(client, row, f"BANK-{n}")
+    assert await owed(container) == 0
+
+
+async def test_a_debt_is_taken_from_the_next_earnings_once(flow, client, container):
+    """A week in which the shop only gave back: its statement says so, nothing is paid, and the next one takes it off."""
+    start = datetime.now(UTC) - timedelta(hours=1)
+    await bears(container, 10_000, "test:debt")
+    cut = datetime.now(UTC)
+    [first] = await generate(client, start, cut)
+    assert first["net_kobo"] == -10_000
+    earned = await sold(flow, container)
+    second_cut = datetime.now(UTC)
+    [second] = await generate(client, cut, second_cut)
+    assert second["net_kobo"] == earned - 10_000
+    await pay_out(client, second, "BANK-1")
+    more = await sold(flow, container)
+    [third] = await generate(client, second_cut, datetime.now(UTC))
+    assert third["net_kobo"] == more == await owed(container)
+
+
 async def test_a_period_that_is_not_over_gets_no_statement(flow, client, container):
     """The Command Centre offered today as the last day. What a shop sold after the statement was made fell in a period it
     already had a statement for, so it never came on one."""

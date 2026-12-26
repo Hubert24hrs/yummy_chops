@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.models import (
     VOUCHER_CODE_PATTERN,
@@ -645,7 +646,7 @@ class AdminService:
 
         - a share the shop has had already by split payment counts against its earnings;
         - what its other unpaid statements promise is taken off first, and money it owes back (a refunded split
-          order, a refund it bears) is taken out of what it earns next;
+          order, a refund it bears) is taken out of what it earns next, once;
         - days that are on one of the shop's statements already are not put on another. So the period must be over:
           what a shop earned after the statement was made would never come on one."""
         require(principal, Permission.SETTLEMENTS_MANAGE)
@@ -711,7 +712,11 @@ class AdminService:
                         RestaurantSettlement.net_kobo > 0,
                     )
                 )
-                net = min(t["credit"] - t["debit"], owed - int(promised or 0))
+                # Everything it is owed and was not promised yet, but what it earned on days without a statement (since
+                # this period, as a rule) waits for theirs. When those days only took from it, the money is taken now:
+                # it was counted in `owed`, and is not taken again on their statement, which starts from `owed` too.
+                later = await self._on_no_statement_yet(s, restaurant_id, period_start, period_end)
+                net = owed - int(promised or 0) - max(later, 0)
                 row = RestaurantSettlement(
                     id=str(uuid.uuid4()),
                     restaurant_id=restaurant_id,
@@ -738,6 +743,35 @@ class AdminService:
                 details={"count": len(created)},
             )
         return created
+
+    async def _on_no_statement_yet(
+        self, s: AsyncSession, restaurant_id: str, start: datetime, end: datetime
+    ) -> int:
+        """What a shop earned, less what was taken from it, on the days outside this period that are on none of its
+        statements."""
+        at = FinancialTransaction.created_at
+        has_one = exists().where(
+            RestaurantSettlement.restaurant_id == restaurant_id,
+            RestaurantSettlement.period_start <= at,
+            RestaurantSettlement.period_end > at,
+        )
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        total = await s.scalar(
+            select(func.coalesce(func.sum(signed), 0))
+            .select_from(LedgerEntry)
+            .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(
+                FinancialAccount.owner_type == "restaurant",
+                FinancialAccount.owner_id == restaurant_id,
+                FinancialTransaction.kind.in_(SETTLEMENT_KINDS),
+                or_(at < start, at >= end),
+                ~has_one,
+            )
+        )
+        return int(total or 0)
 
     async def list_settlements(
         self, principal: Principal, restaurant_id: str | None = None

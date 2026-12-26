@@ -7,7 +7,8 @@ import re
 from datetime import UTC, datetime
 
 import pytest
-from test_money_fixes import refunds
+from test_chargebacks import bank_takes
+from test_money_fixes import FakePaystack, paystack_event, refunds, use_paystack
 from test_refund_attempts import refuses, retry
 from test_refund_journeys import decide
 
@@ -65,12 +66,16 @@ async def quote(client, who: str = "customer", expect: int = 201, **body) -> dic
     return r.json()
 
 
-async def book_and_pay(client, q: dict, who: str = "customer") -> dict:
+async def book(client, q: dict, who: str = "customer") -> dict:
     r = await client.post(
         "/v1/waybills", json={"quote_id": q["id"], "channel": "web"}, headers={**auth(who), **idem()}
     )
     assert r.status_code == 201, r.text
-    order = r.json()
+    return r.json()
+
+
+async def book_and_pay(client, q: dict, who: str = "customer") -> dict:
+    order = await book(client, q, who)
     r = await client.post(f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth(who), **idem()})
     assert r.status_code == 200, r.text
     await client.post(f"/v1/dev/sandbox-checkout/{r.json()['reference']}/complete?outcome=success")
@@ -407,9 +412,9 @@ async def test_dropoff_waybill_cannot_be_cancelled_once_at_the_hub(client, conta
 
 
 # ------------------------------------------------------------------------------------ stopped on the way
-async def at_the_last_hub(client) -> tuple[str, str, str]:
+async def at_the_last_hub(client, order: dict | None = None) -> tuple[str, str, str]:
     """A paid waybill that has reached Enugu, where a rider is called. Its id, tracking number and rider job."""
-    order = await book_and_pay(client, await quote(client, first_mile="dropoff"))
+    order = order or await book_and_pay(client, await quote(client, first_mile="dropoff"))
     w = order["waybill"]
     code, origin = w["tracking_code"], w["origin_hub_id"]
     await hub(client, "receive", {"hub_id": origin, "tracking_code": code})
@@ -486,6 +491,32 @@ async def test_the_carrier_is_owed_for_what_it_brought(client, container, travel
         headers={**auth("finance"), **idem()},
     )
     assert paid.status_code == (201 if travelled else 422), paid.text
+
+
+async def test_the_carrier_is_owed_when_the_senders_bank_was_first(client, container):
+    """The bank took all of the money back while the package waited in the other city, and then our team stopped it. Nothing
+    is left for us to give back, and it was driven there all the same."""
+    fake = FakePaystack()
+    use_paystack(container, fake)
+    order = await book(client, await quote(client, first_mile="dropoff"))
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout",
+        json={"provider": "paystack"},
+        headers={**auth("customer"), **idem()},
+    )
+    ref = r.json()["reference"]
+    await paystack_event(client, "charge.success", {"id": fake.number(ref), "reference": ref})
+    order_id, _, _ = await at_the_last_hub(client, order)
+    await bank_takes(client, ref, order["breakdown"]["total_kobo"])
+    await stop(client, order_id)
+    await stop(client, order_id, "refund_pending")
+    now = await container.orders.get(order_id)
+    assert now.status == "refunded" and [r.reason_code for r in await refunds(container, order_id)] == [
+        "chargeback"
+    ]
+    books = await ledger(client)
+    assert books["liability:carrier:sample-east"] == now.settlement.carrier_cost_kobo > 0
+    assert books["liability:customer_funds"] == 0
 
 
 async def test_the_carrier_is_owed_once(client, container):

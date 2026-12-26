@@ -10,11 +10,11 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds
+from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds, use_paystack
 from test_refund_attempts import PART, Bank, another, half_paid_back, outcome, refuses, retry
 from test_refund_journeys import ask, books, check, decide, mine, yesterday
 
-from conftest import auth
+from conftest import auth, idem
 from gudmeal_api.domain.hours import LAGOS
 from gudmeal_api.domain.models import utcnow
 from gudmeal_api.domain.money import format_naira
@@ -274,6 +274,37 @@ async def test_one_odd_refund_does_not_stop_the_day(flow, client, container, mon
     run = await tonight(container)
     assert run["errors"] == 0 and found(run) == ["refund_differs", "unknown_refund"]
     assert "is about ₦1" in run["details"][0]["text"]
+
+
+async def test_the_fee_of_a_payment_that_waits_for_finance(flow, client, container):
+    """Another amount came than was asked for. Paystack took its fee for it, and this day is compared only tonight."""
+    fake = Lists()
+    use_paystack(container, fake)
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout",
+        json={"provider": "paystack"},
+        headers={**auth("customer"), **idem()},
+    )
+    ref = r.json()["reference"]
+    fake.arrived = fake.amounts[ref] = came = order["breakdown"]["total_kobo"] - 5_000
+    await paystack_event(client, "charge.success", {"id": fake.number(ref), "reference": ref})
+
+    async def fees() -> int:
+        books = (await client.get("/v1/admin/ledger", headers=auth("finance"))).json()
+        return {a["account"]: a["balance_kobo"] for a in books["accounts"]}["expense:provider_fees"]
+
+    assert found(await tonight(container)) == [] and await fees() == 1_000
+    [odd] = (await client.get("/v1/admin/payments?status=flagged", headers=auth("finance"))).json()
+    r = await client.post(
+        f"/v1/admin/payments/{odd['id']}/resolve",
+        json={"action": "refund", "note": "They typed it wrong"},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    [back] = await refunds(container, order["id"])
+    assert back.amount_kobo == came
+    assert found(await tonight(container)) == [] and await fees() == 1_000  # once
 
 
 async def test_a_payment_that_went_back_is_still_a_payment(flow, client, container):
