@@ -186,7 +186,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('forgot-password')));
     await tester.pumpAndSettle();
     expect(auth.passwordResets, ['chidi@example.com']);
-    expect(find.textContaining('If chidi@example.com has an account'), findsOneWidget);
+    final note = find.textContaining('If chidi@example.com has an account');
+    expect(note, findsOneWidget);
+    final saidAloud = find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true);
+    expect(find.ancestor(of: note, matching: saidAloud), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -187,6 +187,14 @@ void main() {
     expect(find.textContaining('then the customer'), findsNothing);
   });
 
+  testWidgets('what a trip pays comes from the server: without it nothing is added up here', (tester) async {
+    final orders = [_order('o1', 'rider_assigned'), _order('o2', 'rider_assigned')];
+    await _pumpTrip(tester, _TripApi([_trip().copyWith(payoutKobo: null)], orders));
+    expect(find.text('7.5 km · 26 min left'), findsOneWidget);
+    expect(find.textContaining('You earn'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the trip screen shows the stops in the planned order with each place and its phone', (tester) async {
     final api = _TripApi([_trip()], [_order('o1', 'rider_assigned', vertical: 'pharmacy'), _order('o2', 'rider_assigned')]);
     await _pumpTrip(tester, api);
@@ -266,7 +274,7 @@ void main() {
 
   testWidgets('a wrong code: the reason comes into view under the button, without the rider scrolling', (tester) async {
     final api = _TripApi([_trip(firstDone: true, secondDone: true)], [_order('o1', 'in_transit'), _order('o2', 'in_transit')])
-      ..deliveryError['o1'] = ApiException(422, 'incorrect_code', 'Incorrect code');
+      ..deliveryError['o1'] = ApiException(422, 'incorrect_code', 'That code is not right. Ask the customer to read it again.');
     await _pumpTrip(tester, api);
     tester.view.physicalSize = const Size(375, 640); // a small phone
     await tester.pumpAndSettle();
@@ -278,7 +286,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
-    final reason = _inStop(2, find.text('Incorrect code. Ask the person at the door to read it out again.'));
+    final reason = _inStop(2, find.text('That code is not right. Ask the customer to read it again.'));
     expect(reason, findsOneWidget);
     expect(tester.getRect(reason).bottom, lessThanOrEqualTo(640));
     expect(tester.getRect(reason).top, greaterThan(tester.getRect(find.widgetWithText(FilledButton, 'Delivered')).top));
@@ -360,10 +368,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
-    expect(find.text('Saved. We try again in a moment. Yummy Chops is busy.'), findsOneWidget);
+    expect(find.text('#O2 is not delivered yet. Yummy Chops is busy.'), findsOneWidget);
     expect(find.text('HOME'), findsNothing);
-    expect(api.calls, ['deliver o1', 'deliver o2']);
     await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['deliver o1', 'deliver o2']); // a code is not kept, so nothing is sent by itself
+    expect(find.text('4118'), findsOneWidget); // but the rider need not type it again
+    await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
     expect(api.calls, ['deliver o1', 'deliver o2', 'deliver o2']);
     expect(api.delivered.map((d) => d.$1), ['o1', 'o2']);

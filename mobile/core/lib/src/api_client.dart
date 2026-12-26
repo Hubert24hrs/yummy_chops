@@ -26,11 +26,13 @@ class ApiException implements Exception {
       return ApiException(0, 'network_error', "We couldn't reach Yummy Chops. Check your connection and try again.");
     }
     final data = res.data;
+    final tooMany = res.statusCode == 429 ? 'Too many tries. Please wait a moment.' : null;
     if (data is Map && data['error'] is Map) {
       final err = Map<String, dynamic>.from(data['error'] as Map);
-      return ApiException(res.statusCode ?? 0, '${err['code'] ?? 'error'}', '${err['message'] ?? 'Something went wrong'}',
+      return ApiException(res.statusCode ?? 0, '${err['code'] ?? 'error'}', tooMany ?? '${err['message'] ?? 'Something went wrong'}',
           Map<String, dynamic>.from((err['details'] as Map?) ?? const {}));
     }
+    if (tooMany != null) return ApiException(429, 'rate_limited', tooMany);
     if (data is Map && data['detail'] is String) {
       return ApiException(res.statusCode ?? 0, 'error', data['detail'] as String);
     }
@@ -689,7 +691,9 @@ class GudMealApi {
 
   Future<WaybillTracking> trackWaybill(String code) =>
       _call(() => _dio.get('/v1/track/${Uri.encodeComponent(code)}'), (d) => WaybillTracking.fromJson(_map(d)));
-  Future<Order> cancel(String id) => _call(() => _dio.post('/v1/orders/$id/cancel', data: {'reason': 'Cancelled in app'}), (d) => Order.fromJson(_map(d)));
+  /// [reason]: why, in the customer's words, when they said it (up to 300 letters are kept). Our team reads it.
+  Future<Order> cancel(String id, {String? reason}) =>
+      _call(() => _dio.post('/v1/orders/$id/cancel', data: {'reason': reason ?? 'Cancelled in app'}), (d) => Order.fromJson(_map(d)));
 
   /// Food preferences kept on the customer's profile: allergies, diet, and whether orders may shape
   /// recommendations.
@@ -746,7 +750,11 @@ class GudMealApi {
       _call(() => _dio.post('/v1/applications/rider', data: application), (_) {});
 
   Future<List<DeliveryAddress>> addresses() => _call(() => _dio.get('/v1/me/addresses'), (d) => _list(d).map(DeliveryAddress.fromJson).toList());
-  Future<void> saveAddress(DeliveryAddress a) => _call(() => _dio.post('/v1/me/addresses', data: a.toJson()), (_) {});
+
+  /// Puts an address into the address book. The answer is the address as it is there, with its id.
+  Future<DeliveryAddress> saveAddress(DeliveryAddress a) =>
+      _call(() => _dio.post('/v1/me/addresses', data: a.toJson()), (d) => DeliveryAddress.fromJson(_map(d)));
+
   /// Changes an address already in the address book (for example the phone number the rider calls).
   Future<void> updateAddress(String id, DeliveryAddress a) => _call(() => _dio.put('/v1/me/addresses/$id', data: a.toJson()), (_) {});
   Future<void> deleteAddress(String id) => _call(() => _dio.delete('/v1/me/addresses/$id'), (_) {});

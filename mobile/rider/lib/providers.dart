@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:geolocator/geolocator.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -146,6 +147,41 @@ final earningsProvider = FutureProvider<Earnings>((ref) => ref.watch(apiProvider
 /// The rider's planned trips (shops in the fastest order, then the customer). A server without trips yet (404) has none.
 final riderTripsProvider = FutureProvider<List<RiderTrip>>((ref) => tripsOrNone(ref.watch(apiProvider)));
 
+/// Somebody is signed in who has not signed up as a rider.
+bool isNoRider(AsyncValue<RiderProfile> profile) => switch (profile.error) {
+      ApiException(status: 403 || 404) => !profile.hasValue,
+      _ => false,
+    };
+
+/// The rider's last jobs, the latest first. An older server has what they are doing now in it too.
+final lastJobsProvider =
+    FutureProvider.autoDispose<List<Order>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).pastDeliveries());
+
+/// How the rider did in the last so many days (docs/adr/0043-shop-and-rider-records.md).
+final recordProvider = FutureProvider.autoDispose
+    .family<RiderRecord, int>(retry: failAtOnce, (ref, days) => ref.watch(apiProvider).riderRecord(days: days));
+
+/// What the rider asked our team (docs/adr/0042-support-requests.md), the latest first, and how to reach us otherwise.
+final myRequestsProvider =
+    FutureProvider<List<MyTicket>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).myTickets(role: 'rider'));
+final supportContactsProvider =
+    FutureProvider<SupportContacts>(retry: failAtOnce, (ref) => ref.watch(apiProvider).supportContacts());
+
+/// One request, with everything that was written in it.
+final requestProvider = FutureProvider.autoDispose
+    .family<MyTicket, String>(retry: failAtOnce, (ref, id) => ref.watch(apiProvider).ticket(id));
+
+/// A photo of a request; [number] counts from 0. Only its owner can load it.
+typedef RequestPhoto = ({String requestId, int number});
+final requestPhotoProvider = FutureProvider.autoDispose.family<Uint8List, RequestPhoto>(
+    retry: failAtOnce, (ref, photo) => ref.watch(apiProvider).ticketPhoto(photo.requestId, photo.number));
+
+/// What the rider was told, the latest first, and how much of it they have not read yet. Job offers are not in it.
+final noticesProvider =
+    FutureProvider<List<PersonalNotice>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).notices('rider'));
+final unreadNoticesProvider =
+    FutureProvider<int>(retry: failAtOnce, (ref) => ref.watch(apiProvider).unreadNotices('rider'));
+
 /// The rider's trips; none from a server without trips yet (404).
 Future<List<RiderTrip>> tripsOrNone(GudMealApi api) async {
   try {
@@ -166,9 +202,16 @@ void askAgain<T>(WidgetRef ref, FutureProvider<T> provider) {
   if (!ref.read(provider).isLoading) ref.invalidate(provider);
 }
 
-/// Opens a link outside the app (Google Maps, the dialer, WhatsApp). Replaced in tests.
+/// Opens a link outside the app (Google Maps, the dialer, WhatsApp, the mail); false when nothing on this phone can.
+/// Replaced in tests.
 typedef UrlOpener = Future<bool> Function(Uri uri);
-final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) async {
+      try {
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } on PlatformException {
+        return false; // how Android says it
+      }
+    });
 
 /// Streams the rider's GPS position to the API while online. Poor connectivity: failed pings are dropped
 /// (the next position supersedes them) rather than queued, so the server never receives stale bursts.
@@ -181,7 +224,8 @@ final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, m
 /// The server takes every position it gets as "now", so an old one is not sent again: past [resendFor], or once the
 /// phone says location is off, the rider is [lost] until the phone finds itself.
 class LocationReporter {
-  LocationReporter(this._api, this._source, {this.heartbeat = const Duration(seconds: 60), this.now = DateTime.now});
+  LocationReporter(this._api, this._source,
+      {this.heartbeat = const Duration(seconds: 60), this.now = DateTime.now, this.onStopped});
   final GudMealApi _api;
   final LocationSource _source;
   final Duration heartbeat;
@@ -219,6 +263,9 @@ class LocationReporter {
 
   /// True when the server said this rider is offline and sharing stopped.
   bool stoppedByServer = false;
+
+  /// Called then: whoever shows the rider as online has to look again.
+  final void Function()? onStopped;
 
   Future<bool> ensurePermission() => _source.ensurePermission();
 
@@ -270,6 +317,7 @@ class LocationReporter {
     } on ApiException catch (e) {
       if (e.status == 409) {
         stoppedByServer = true;
+        onStopped?.call();
         await stop();
       }
       // Otherwise offline or rate limited: skip this ping.
@@ -286,12 +334,14 @@ class LocationReporter {
     // Not kept for later: hours from now it would pass for where the rider is (an emergency sends the last position).
     last = lastAt = lastSentAt = null;
     _accuracy = null;
-    await sub?.cancel();
+    sub?.cancel().ignore(); // going offline does not wait for the phone
   }
 }
 
 final locationReporterProvider = Provider<LocationReporter>((ref) {
-  final reporter = LocationReporter(ref.watch(apiProvider), ref.watch(locationSourceProvider));
+  final reporter = LocationReporter(ref.watch(apiProvider), ref.watch(locationSourceProvider), onStopped: () {
+    if (ref.mounted) ref.invalidate(riderProfileProvider);
+  });
   ref.onDispose(reporter.stop);
   return reporter;
 });

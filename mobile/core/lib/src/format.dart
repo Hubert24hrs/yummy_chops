@@ -40,6 +40,14 @@ String formatLocalWhen(DateTime? t, {DateTime? now}) {
   return (_sameDay(at, (now ?? DateTime.now()).toLocal()) ? _time : _dateTime).format(at);
 }
 
+/// The same for something still to come, such as when a shop opens: "8:00 AM" while it is less than a day away, also
+/// tomorrow, "28 Dec, 8:00 AM" when it is later than that.
+String formatLocalSoon(DateTime? t, {DateTime? now}) {
+  if (t == null) return '—';
+  final soon = t.difference(now ?? DateTime.now()) < const Duration(days: 1);
+  return (soon ? _time : _dateTime).format(t.toLocal());
+}
+
 bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
 enum StatusTone { neutral, info, progress, success, warning, danger }
@@ -71,7 +79,13 @@ String? validateSelections(MenuItem item, Map<String, OptionGroup> groups, Map<S
   for (final gid in item.optionGroupIds) {
     final group = groups[gid];
     if (group == null) return 'Some options are unavailable';
-    final n = chosen[gid]?.length ?? 0;
+    final picked = chosen[gid] ?? const <String>[];
+    if (group.choices.where((c) => c.isAvailable).length < group.minSelect) return 'Nothing is left for “${group.name}”';
+    // It can sell out after it was chosen.
+    if (group.choices.where((c) => !c.isAvailable && picked.contains(c.id)).firstOrNull case final gone?) {
+      return '${gone.name} is sold out now. Take it off or choose something else';
+    }
+    final n = picked.length;
     if (n < group.minSelect || n > group.maxSelect) {
       return group.minSelect == group.maxSelect
           ? 'Choose ${group.minSelect} for “${group.name}”'

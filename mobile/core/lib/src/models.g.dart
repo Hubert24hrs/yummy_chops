@@ -1538,6 +1538,9 @@ _GroupOrderRef _$GroupOrderRefFromJson(Map<String, dynamic> json) =>
       shortCode: json['short_code'] as String? ?? '',
       status: json['status'] as String,
       totalKobo: (json['total_kobo'] as num?)?.toInt() ?? 0,
+      breakdown: json['breakdown'] == null
+          ? null
+          : PriceBreakdown.fromJson(json['breakdown'] as Map<String, dynamic>),
       progress: json['progress'] == null
           ? null
           : OrderProgress.fromJson(json['progress'] as Map<String, dynamic>),
@@ -1552,6 +1555,7 @@ Map<String, dynamic> _$GroupOrderRefToJson(_GroupOrderRef instance) =>
       'short_code': instance.shortCode,
       'status': instance.status,
       'total_kobo': instance.totalKobo,
+      'breakdown': ?instance.breakdown?.toJson(),
       'progress': ?instance.progress?.toJson(),
       'estimated_delivery_at': ?instance.estimatedDeliveryAt?.toIso8601String(),
     };
@@ -1735,8 +1739,8 @@ _DeliveryOffer _$DeliveryOfferFromJson(Map<String, dynamic> json) =>
       orderId: json['order_id'] as String,
       restaurantName: json['restaurant_name'] as String,
       job: json['job'] as String? ?? '',
-      distanceToRestaurantKm: (json['distance_to_restaurant_km'] as num)
-          .toDouble(),
+      distanceToRestaurantKm: (json['distance_to_restaurant_km'] as num?)
+          ?.toDouble(),
       payoutKobo: (json['payout_kobo'] as num).toInt(),
       expiresAt: DateTime.parse(json['expires_at'] as String),
       pickup: GeoPoint.fromJson(json['pickup'] as Map<String, dynamic>),
@@ -1763,7 +1767,7 @@ Map<String, dynamic> _$DeliveryOfferToJson(_DeliveryOffer instance) =>
       'order_id': instance.orderId,
       'restaurant_name': instance.restaurantName,
       'job': instance.job,
-      'distance_to_restaurant_km': instance.distanceToRestaurantKm,
+      'distance_to_restaurant_km': ?instance.distanceToRestaurantKm,
       'payout_kobo': instance.payoutKobo,
       'expires_at': instance.expiresAt.toIso8601String(),
       'pickup': instance.pickup.toJson(),
@@ -1832,6 +1836,9 @@ _TripStop _$TripStopFromJson(Map<String, dynamic> json) => _TripStop(
       : DateTime.parse(json['ready_by'] as String),
   arrived: json['arrived'] as bool? ?? false,
   done: json['done'] as bool? ?? false,
+  estate: json['estate'] as String?,
+  building: json['building'] as String?,
+  gate: json['gate'] as String?,
   instructions: json['instructions'] as String?,
   legKm: (json['leg_km'] as num?)?.toDouble(),
   legMinutes: (json['leg_minutes'] as num?)?.toInt(),
@@ -1854,6 +1861,9 @@ Map<String, dynamic> _$TripStopToJson(_TripStop instance) => <String, dynamic>{
   'ready_by': ?instance.readyBy?.toIso8601String(),
   'arrived': instance.arrived,
   'done': instance.done,
+  'estate': ?instance.estate,
+  'building': ?instance.building,
+  'gate': ?instance.gate,
   'instructions': ?instance.instructions,
   'leg_km': ?instance.legKm,
   'leg_minutes': ?instance.legMinutes,

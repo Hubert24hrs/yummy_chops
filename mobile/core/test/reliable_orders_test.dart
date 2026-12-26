@@ -245,10 +245,20 @@ void main() {
         more: {
           'progress': {'step': 2, 'total_steps': 5, 'label': 'Shop accepted'},
           'estimated_delivery_at': '2026-12-25T17:21:34Z',
+          'breakdown': {
+            'subtotal_kobo': 2620000,
+            'delivery_fee_kobo': 80000,
+            'service_fee_kobo': 131000,
+            'small_order_fee_kobo': 30000,
+            'vat_kobo': 17438,
+            'total_kobo': 2878438,
+            'discount_funded_by': null,
+          },
         },
       );
       expect((now.vertical, now.order?.progress?.step, groupStatusLabel(now)), ('beauty', 2, 'Shop accepted'));
       expect(now.order?.estimatedDeliveryAt, DateTime.utc(2026, 12, 25, 17, 21, 34));
+      expect((now.order?.breakdown?.smallOrderFeeKobo, now.order?.breakdown?.totalKobo), (30000, 2878438));
 
       // Not paid yet: who it is waiting for says more than "Awaiting payment".
       const unpaid = {
@@ -262,7 +272,7 @@ void main() {
       }
 
       final old = group('restaurant_accepted'); // an answer without the new fields
-      expect((old.order?.progress, old.order?.estimatedDeliveryAt), (null, null));
+      expect((old.order?.progress, old.order?.estimatedDeliveryAt, old.order?.breakdown), (null, null, null));
       expect((groupIsUnpaid(old), groupStatusLabel(old)), (false, 'restaurant accepted'));
       final open = GroupOrder.fromJson(const {
         'id': 'g1',

@@ -58,6 +58,12 @@ void main() {
     expect(offer.pickups, isEmpty);
   });
 
+  test('an offer without a distance: nobody knows where the rider is', () {
+    expect(DeliveryOffer.fromJson(_offer).distanceToRestaurantKm, 1.2);
+    expect(DeliveryOffer.fromJson({..._offer, 'distance_to_restaurant_km': null}).distanceToRestaurantKm, isNull);
+    expect(DeliveryOffer.fromJson({..._offer}..remove('distance_to_restaurant_km')).distanceToRestaurantKm, isNull);
+  });
+
   test("a rider's order has the shop's phone and its trip", () {
     final order = Order.fromJson({
       'id': 'o1',
@@ -92,6 +98,7 @@ void main() {
             {
               'kind': 'dropoff', 'order_ids': ['o1', 'o2'], 'name': 'Ada Obi', 'address': '5 Bisola, Lekki Phase 1',
               'location': {'lat': 6.45, 'lng': 3.48}, 'phone': '+2348022222222', 'instructions': 'Gate 2',
+              'estate': 'Sunny Estate', 'building': 'Block 4, flat 7', 'gate': null,
               'done': false, 'leg_km': 5.1, 'leg_minutes': 17,
             },
           ],
@@ -121,6 +128,7 @@ void main() {
     expect(dropoff.isPickup, isFalse);
     expect(dropoff.orderIds, ['o1', 'o2']);
     expect(dropoff.instructions, 'Gate 2');
+    expect((dropoff.estate, dropoff.building, dropoff.gate), ('Sunny Estate', 'Block 4, flat 7', null));
   });
 
   test('no active work is an empty list', () async {

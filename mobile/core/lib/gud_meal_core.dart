@@ -14,6 +14,7 @@ export 'src/notices.dart';
 export 'src/places.dart';
 export 'src/rider_reasons.dart';
 export 'src/services.dart';
+export 'src/sign_in_parts.dart';
 export 'src/test_server.dart';
 export 'src/test_server_ui.dart';
 export 'src/tickets.dart';

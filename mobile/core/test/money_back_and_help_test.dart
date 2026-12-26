@@ -226,6 +226,41 @@ void main() {
     });
   });
 
+  test('cancelling says why, when the customer did', () async {
+    final server = _Server(_order);
+    final api = _api(server);
+    await api.cancel('o1', reason: 'It takes too long');
+    expect(server.call, 'POST /v1/orders/o1/cancel');
+    expect(server.last.data, {'reason': 'It takes too long'});
+    await api.cancel('o1');
+    expect(server.last.data, {'reason': 'Cancelled in app'});
+  });
+
+  test('too many tries: plain words, and how long the server asks to wait', () async {
+    final server = _Server({
+      'error': {
+        'code': 'rate_limited',
+        'message': 'Too many requests; please slow down',
+        'details': {'retry_after_seconds': 12.5},
+      },
+    }, status: 429);
+    await expectLater(
+      _api(server).replyToTicket('t1', 'Hello'),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.message, 'message', 'Too many tries. Please wait a moment.')
+            .having((e) => e.code, 'code', 'rate_limited')
+            .having((e) => e.details['retry_after_seconds'], 'seconds', 12.5)
+            .having((e) => e.isFinalAnswer, 'final', isFalse),
+      ),
+    );
+    // One that doesn't come from our own server (a proxy in front of it).
+    await expectLater(
+      _api(_Server('busy', status: 429)).myTickets(),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Too many tries. Please wait a moment.')),
+    );
+  });
+
   group('requests to our team', () {
     test('one request has everything its page shows', () {
       final t = MyTicket.fromJson(_ticket);
@@ -239,6 +274,8 @@ void main() {
       expect(t.refund?.amountKobo, 550000);
       expect((t.can.reply, t.can.escalate, t.can.reopen, t.can.rate), (true, true, false, false));
       expect(t.answerText, isNull);
+      expect(t.paymentReference, isNull);
+      expect(MyTicket.fromJson({..._ticket, 'payment_reference': 'YC-ABC123'}).paymentReference, 'YC-ABC123');
     });
 
     test('one of a server from before still reads, and has no buttons', () {

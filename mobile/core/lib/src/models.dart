@@ -878,6 +878,9 @@ abstract class GroupOrderRef with _$GroupOrderRef {
     required String status,
     @Default(0) int totalKobo,
 
+    /// What the total is made of: the things and every fee.
+    PriceBreakdown? breakdown,
+
     /// Where the order is, in the words for customers, and when it arrives (null when it is over). For everybody in the
     /// group: only the host can open the order itself.
     OrderProgress? progress,
@@ -1003,7 +1006,8 @@ abstract class DeliveryOffer with _$DeliveryOffer {
 
     /// Where the job starts, as the server words it in its notice ("Pickup at Suya Lane"); empty on older servers.
     @Default('') String job,
-    required double distanceToRestaurantKm,
+    /// How far the rider is from it; null when nobody knows where they are.
+    double? distanceToRestaurantKm,
     required int payoutKobo,
     required DateTime expiresAt,
     required GeoPoint pickup,
@@ -1067,6 +1071,10 @@ abstract class TripStop with _$TripStop {
     /// The rider is, or was, there.
     @Default(false) bool arrived,
     @Default(false) bool done,
+    /// At the customer's: the estate, "House, block, floor or flat", and "Gate or entrance".
+    String? estate,
+    String? building,
+    String? gate,
     String? instructions,
     double? legKm,
     int? legMinutes,

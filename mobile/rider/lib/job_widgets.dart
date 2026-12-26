@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,37 +13,71 @@ import 'saved_steps.dart';
 /// What the dashboard, the trip and a single delivery share: the buttons of a job, and what the server or the phone has
 /// to say about it.
 
-/// For a button that matters. Two quick presses can both come before the button is drawn as busy: only the first one
-/// counts. What the server says when it refuses is kept in [problem].
+/// For a button that matters. Two quick presses can both come before the button is drawn as busy, or before what came of
+/// the first one is on the screen: only the first one counts. What the server says when it refuses is kept in [problem].
 mixin OneAtATime<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool busy = false;
   String? problem;
+  bool _drawn = true; // what came of the last press
+
+  /// Whether a press counts now.
+  bool get takesPress => !busy && _drawn;
 
   /// Whether the rider still sees this. They can close a sheet while the request runs.
   bool get onTop => mounted && (ModalRoute.isCurrentOf(context) ?? false);
 
-  /// [tell] is for a sheet: when it has been closed, the rider hears by it why the server refused.
-  Future<void> once(Order order, Future<void> Function(GudMealApi api) action, {ValueChanged<String>? tell}) async {
-    if (busy) return;
+  /// [work] goes on when the rider leaves meanwhile. It answers with the [problem].
+  Future<void> _press(Future<String?> Function() work) async {
+    if (!takesPress) return;
     setState(() {
       busy = true;
       problem = null;
     });
+    String? answer;
+    try {
+      answer = await work();
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          problem = answer;
+        });
+        _drawn = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _drawn = true);
+      }
+    }
+  }
+
+  /// [order]: the job it is about, null where it is about none. [tell] is for a sheet: when it has been closed, the rider
+  /// hears by it why the server refused.
+  Future<void> once(Order? order, Future<void> Function(GudMealApi api) action, {ValueChanged<String>? tell}) {
     // Read now: the job can leave the screen while the request runs, and `ref` with it.
     final api = ref.read(apiProvider);
-    final steps = ref.read(savedStepsProvider.notifier);
-    try {
-      await action(api);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => problem = e.message);
-      if (e.isNotYourDelivery) {
-        steps.lost(order, e); // the page shows it until it is read
-      } else if (!onTop) {
-        tell?.call(e.message);
+    final steps = order == null ? null : ref.read(savedStepsProvider.notifier);
+    return _press(() async {
+      try {
+        await action(api);
+        return null;
+      } on ApiException catch (e) {
+        if (order != null && e.isNotYourDelivery) {
+          steps!.lost(order, e); // the page shows it until it is read
+        } else if (!onTop) {
+          tell?.call(e.message);
+        }
+        return e.message;
       }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+    });
+  }
+}
+
+/// For the pages of a job, where a tap goes through [RiderSteps]: [problem] is what the rider has to do about it when it did
+/// not get there.
+mixin TapsOfAJob<T extends ConsumerStatefulWidget> on OneAtATime<T> {
+  /// [action] goes on when the rider leaves the page meanwhile, so it gets what it needs from [ProviderContainer] instead
+  /// of `ref`. It answers with the [problem].
+  Future<void> tapped(Future<String?> Function(ProviderContainer app) action) {
+    final app = ProviderScope.containerOf(context, listen: false);
+    return _press(() => action(app));
   }
 }
 
@@ -92,6 +129,16 @@ class JobLine extends StatelessWidget {
   );
 }
 
+/// Which door it is: the house or flat, the estate, and the gate to use.
+List<Widget> doorLines({String? estate, String? building, String? gate}) {
+  final door = [building, estate].nonNulls.map((part) => part.trim()).where((part) => part.isNotEmpty).join(', ');
+  final entrance = (gate ?? '').trim();
+  return [
+    if (door.isNotEmpty) JobLine(icon: Icons.apartment_rounded, text: door),
+    if (entrance.isNotEmpty) JobLine(icon: Icons.door_front_door_rounded, text: 'Gate: $entrance'),
+  ];
+}
+
 /// In place of a button: the tap is on the phone and goes out by itself.
 class SavedLine extends StatelessWidget {
   const SavedLine(this.text, {super.key});
@@ -101,19 +148,36 @@ class SavedLine extends StatelessWidget {
   Widget build(BuildContext context) => JobLine(icon: Icons.cloud_upload_rounded, text: text, news: true);
 }
 
-/// In place of the customer's code: nobody has checked it yet.
-class SavedDelivery extends StatelessWidget {
-  const SavedDelivery(this.text, {super.key});
+/// On top of a delivery that was stopped: where the package goes now, in the server's words.
+class CalledBackCard extends StatelessWidget {
+  const CalledBackCard(this.text, {super.key});
   final String text;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SavedLine(text),
-      const JobLine(icon: Icons.hourglass_top_rounded, text: 'Not delivered yet: we check the code when it is sent.'),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      key: const ValueKey('called-back'),
+      color: scheme.errorContainer,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Semantics(
+          liveRegion: true,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.assignment_return_rounded, color: scheme.onErrorContainer),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(text, style: TextStyle(color: scheme.onErrorContainer, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Why the last tap did not work, under the button that was pressed. It brings itself into view: a rider at the
@@ -148,13 +212,6 @@ class _ProblemNoteState extends State<ProblemNote> {
   );
 }
 
-/// The server's words, and for a wrong code whom to ask again. A package goes to somebody else than our customer.
-String refusalText(Refusal refusal) {
-  if (refusal.reason != 'incorrect_code' || refusal.text.endsWith('.')) return refusal.text; // it says what to do
-  final who = refusal.kind == StepKind.pickup ? 'the shop' : 'the person at the door';
-  return '${refusal.text}. Ask $who to read it out again.';
-}
-
 /// What the server said no to when the rider may be looking at something else, until they have read it.
 class RefusalCard extends ConsumerWidget {
   RefusalCard(this.refusal) : super(key: ValueKey('refused-${refusal.orderId}'));
@@ -186,7 +243,7 @@ class RefusalCard extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('#${refusal.orderCode}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                        Text(refusalText(refusal)),
+                        Text(refusal.text),
                       ],
                     ),
                   ),
@@ -207,6 +264,10 @@ class RefusalCard extends ConsumerWidget {
   }
 }
 
+/// What went wrong, in words: the server's, or our own when its answer could not be read.
+String whatWentWrong(Object error) =>
+    error is ApiException ? error.message : 'Something went wrong. Please try again in a moment.';
+
 /// Why something could not be loaded, and "Try again": greyed out until that is done, so a press shows that something
 /// happens, also when it fails again.
 class LoadError extends StatefulWidget {
@@ -226,7 +287,7 @@ class _LoadErrorState extends State<LoadError> {
     setState(() => _busy = true);
     try {
       await widget.onRetry();
-    } on ApiException catch (_) {
+    } catch (_) {
       // Shown here by whoever loads it.
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -241,7 +302,7 @@ class _LoadErrorState extends State<LoadError> {
       children: [
         Icon(Icons.wifi_off_rounded, size: 32, color: Theme.of(context).colorScheme.onSurfaceVariant),
         const SizedBox(height: 8),
-        Text('${widget.error}', textAlign: TextAlign.center),
+        Text(whatWentWrong(widget.error), textAlign: TextAlign.center),
         const SizedBox(height: 8),
         OutlinedButton(onPressed: _busy ? null : _retry, child: Text(_busy ? 'Trying…' : 'Try again')),
       ],
@@ -260,8 +321,8 @@ class StaleNote extends StatelessWidget {
     return JobLine(
       icon: Icons.wifi_off_rounded,
       text: offline
-          ? 'No connection. You can still collect and deliver: we save it on your phone and send it later.'
-          : '$error',
+          ? 'No connection. What you tap is kept and sent later. Only a code needs a connection.'
+          : whatWentWrong(error),
       news: true,
     );
   }
@@ -292,8 +353,93 @@ class NoLongerActive extends ConsumerWidget {
   }
 }
 
-/// When an order can be collected, as far as the shop has said.
-String readyText({required bool ready, DateTime? readyBy, String? vertical}) {
+/// In place of a job that has left the list just as the rider gave the customer's code, and the answer was lost.
+class CheckingDelivery extends StatelessWidget {
+  const CheckingDelivery({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: Padding(
+      padding: EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(height: 16),
+          Text('We are checking whether it is delivered…', textAlign: TextAlign.center),
+        ],
+      ),
+    ),
+  );
+}
+
+/// What the rider collects: by the plan of the trip, which also knows the options, or by the order.
+List<String> whatToCollect(Order? order, [TripStop? stop]) => stop != null && stop.items.isNotEmpty
+    ? [for (final i in stop.items) '${i.quantity}× ${i.name}${i.options.isEmpty ? '' : ' (${i.options.join(', ')})'}']
+    : order == null
+    ? const []
+    : order.items.isNotEmpty
+    ? [for (final i in order.items) '${i.quantity}× ${i.name}']
+    : [for (final l in order.lines) '${l.quantity}× ${l.name}'];
+
+/// The shop or our team changed what is in the order since the rider first saw it here.
+class OrderChanged extends StatelessWidget {
+  const OrderChanged({super.key});
+
+  @override
+  Widget build(BuildContext context) => const JobLine(
+    icon: Icons.published_with_changes_rounded,
+    text: 'This order has changed. Check what you collect.',
+    news: true,
+  );
+}
+
+/// The rider confirms a pickup, with the shop's [code] where it is needed. What is in the order is read once more first
+/// ([look]; null when it is collected already): when that is not what the rider saw ([shown]), they check it and press
+/// again. They do not wait long for it, and without a connection ([stale]) they go on. A job that has left their list goes
+/// to the server too, which says why. Answers with what the rider has to do now; null when that is nothing, or when the
+/// page or [SavedSteps.refused] says it.
+Future<String?> confirmPickup(
+  ProviderContainer app, {
+  required String tripId,
+  required Tap tap,
+  required String? code,
+  required List<String> shown,
+  required Object? stale,
+  required Future<({List<String>? items, bool? canCollect})?> Function() look,
+}) async {
+  final steps = app.read(savedStepsProvider.notifier);
+  var outOfReach = stale is ApiException && stale.status == 0;
+  if (!outOfReach) {
+    try {
+      final now = await look().timeout(const Duration(seconds: 8));
+      if (now == null || now.canCollect == false) return null; // the page has it too
+      if (now.items != null && !listEquals(now.items, shown)) {
+        return 'This order has just changed. Check what you collect, then press the button again.';
+      }
+    } on TimeoutException {
+      outOfReach = true;
+    } on ApiException catch (e) {
+      outOfReach = e.status == 0; // else the server has its say about the pickup itself
+    }
+    if (outOfReach && code != null) return RiderSteps.noConnection;
+  }
+  if (code != null) return steps.giveCode(code, tripId: tripId, taps: [tap]);
+  await steps.take(tripId: tripId, taps: [tap], outOfReach: outOfReach);
+  return null;
+}
+
+/// Whether a code has done its work: the server said no to it. After "not ready" the same one is given again.
+bool codeIsUsedUp(SavedSteps steps, Iterable<String> orderIds) =>
+    steps.unread.any((no) => orderIds.contains(no.orderId) && no.reason != 'not_ready');
+
+/// When an order can be collected, as far as the shop has said. [choosing]: something is sold out, and the customer has
+/// not answered yet.
+String readyText({required bool ready, DateTime? readyBy, String? vertical, bool choosing = false}) {
+  if (choosing) {
+    return 'The customer is choosing something else for something that is sold out. The shop will tell you when it is '
+        'ready.';
+  }
   if (ready) return 'Ready to collect';
   if (readyBy == null) {
     return vertical == 'food' ? 'The kitchen is still preparing this order.' : 'The shop is still packing this order.';
@@ -303,7 +449,8 @@ String readyText({required bool ready, DateTime? readyBy, String? vertical}) {
 }
 
 /// "Picked up", with the shop's code where it is needed. While the shop still has to press Ready ([waits]) it says so.
-/// Whether the rider may collect all the same is the server's decision: our team can switch that rule off.
+/// Whether the rider may collect all the same is the server's decision (`Order.canCollect`): our team can switch that rule
+/// off, and while the customer is choosing something else nobody can.
 class PickupButton extends StatelessWidget {
   const PickupButton({
     super.key,
@@ -394,8 +541,8 @@ class DeliveryCodeForm extends StatelessWidget {
   }
 }
 
-/// "I'm at the shop" and "I'm outside": one tap, and the shop or the customer knows. The server also notices a rider at
-/// the shop by their position ([there]).
+/// "I'm at the shop" and "I'm outside": one tap, and the shop or the customer knows. Without a connection it waits like
+/// every other tap. The server also notices a rider at the shop by their position ([there]).
 class ArrivedButton extends ConsumerStatefulWidget {
   /// It belongs to this order and this place: a trip can lose an order, and the next one then moves up.
   ArrivedButton({required this.order, required this.door, required this.there, required this.onTold})
@@ -412,17 +559,15 @@ class ArrivedButton extends ConsumerStatefulWidget {
 }
 
 class _ArrivedButtonState extends ConsumerState<ArrivedButton> with OneAtATime {
-  bool _told = false;
-
-  void _tell() => once(widget.order, (api) async {
-    await api.arrived(widget.order.id, widget.door ? 'door' : 'shop');
-    if (!mounted) return;
-    setState(() => _told = true); // the list says so in a moment
-    widget.onTold();
+  void _tell() => once(widget.order, (_) async {
+    await ref.read(savedStepsProvider.notifier).arrived(widget.order, door: widget.door);
+    if (mounted) widget.onTold();
   });
 
   @override
   Widget build(BuildContext context) {
+    final steps = ref.watch(savedStepsProvider);
+    final place = placeOf(widget.order, door: widget.door);
     final package = widget.order.parcel != null;
     final (label, told) = switch ((widget.door, package)) {
       (true, false) => ("I'm outside", 'The customer knows you are outside.'),
@@ -430,7 +575,10 @@ class _ArrivedButtonState extends ConsumerState<ArrivedButton> with OneAtATime {
       (false, false) => ("I'm at the shop", 'The shop knows you are here.'),
       (false, true) => ("I'm at the pickup point", 'The sender knows you are here.'),
     };
-    if (widget.there || _told) return JobLine(icon: Icons.where_to_vote_rounded, text: told, news: true);
+    if (widget.there || steps.told.contains(place)) {
+      return JobLine(icon: Icons.where_to_vote_rounded, text: told, news: true);
+    }
+    if (steps.arrival(place) case final waiting?) return SavedLine(steps.line(waiting));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -446,7 +594,7 @@ class _ArrivedButtonState extends ConsumerState<ArrivedButton> with OneAtATime {
 }
 
 /// A sheet with a choice. It scrolls, so it also fits with large letters and with the keyboard open.
-Future<T?> _openSheet<T>(BuildContext context, Widget sheet) => showModalBottomSheet<T>(
+Future<T?> openSheet<T>(BuildContext context, Widget sheet) => showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
@@ -460,7 +608,7 @@ Future<T?> _openSheet<T>(BuildContext context, Widget sheet) => showModalBottomS
 );
 
 /// Says something at the bottom of the page, also when the sheet it is about has been closed.
-ValueChanged<String> _teller(BuildContext context) {
+ValueChanged<String> teller(BuildContext context) {
   final page = ScaffoldMessenger.of(context);
   return (text) {
     if (!page.mounted) return; // signed out
@@ -470,8 +618,9 @@ ValueChanged<String> _teller(BuildContext context) {
   };
 }
 
-class _SheetTitle extends StatelessWidget {
-  const _SheetTitle(this.text);
+/// What a sheet or a part of a page is about.
+class Heading extends StatelessWidget {
+  const Heading(this.text, {super.key});
   final String text;
 
   @override
@@ -483,13 +632,13 @@ class _SheetTitle extends StatelessWidget {
 
 /// Why the rider does not want this job: one of `declineReasons`, '' when they would rather not say, null when they keep
 /// the offer after all.
-Future<String?> askWhyNot(BuildContext context) => _openSheet<String>(
+Future<String?> askWhyNot(BuildContext context) => openSheet<String>(
   context,
   Builder(
     builder: (context) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SheetTitle('Why not this one?'),
+        const Heading('Why not this one?'),
         for (final MapEntry(key: code, value: reason) in declineReasons.entries)
           ListTile(contentPadding: EdgeInsets.zero, title: Text(reason), onTap: () => Navigator.pop(context, code)),
         const SizedBox(height: 8),
@@ -532,7 +681,7 @@ class HandBackButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TextButton.icon(
-    onPressed: () => _openSheet<void>(context, _HandBackSheet(order: order, together: together, onGone: onGone)),
+    onPressed: () => openSheet<void>(context, _HandBackSheet(order: order, together: together, onGone: onGone)),
     icon: const Icon(Icons.undo_rounded),
     label: const Text("I can't do this delivery"),
   );
@@ -554,7 +703,7 @@ class _HandBackSheetState extends ConsumerState<_HandBackSheet> with OneAtATime 
 
   void _giveBack() {
     final app = ProviderScope.containerOf(context, listen: false);
-    final tell = _teller(context);
+    final tell = teller(context);
     once(widget.order, tell: tell, (api) async {
       await api.handBack(widget.order.id, code: _code);
       tell('Given back. We are looking for another rider.');
@@ -576,7 +725,7 @@ class _HandBackSheetState extends ConsumerState<_HandBackSheet> with OneAtATime 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SheetTitle("I can't do this delivery"),
+        const Heading("I can't do this delivery"),
         Text(
           several
               ? '$all that you have not collected yet go to another rider. If this shop is closed, only this order goes '
@@ -619,7 +768,7 @@ class ReportButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TextButton.icon(
-    onPressed: () => _openSheet<void>(context, _ReportSheet(order: order, collected: collected)),
+    onPressed: () => openSheet<void>(context, _ReportSheet(order: order, collected: collected)),
     icon: const Icon(Icons.report_problem_rounded),
     label: const Text('Report a problem'),
   );
@@ -659,7 +808,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
   }
 
   void _send() {
-    final tell = _teller(context);
+    final tell = teller(context);
     once(widget.order, tell: tell, (api) async {
       final note = _note.text.trim();
       final next = await api.reportProblem(widget.order.id, _kind!, note: note.isEmpty ? null : note);
@@ -674,7 +823,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _SheetTitle('Sent to our team'),
+          const Heading('Sent to our team'),
           Semantics(liveRegion: true, child: Text(next)),
           const SizedBox(height: 16),
           FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
@@ -684,7 +833,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SheetTitle('Report a problem'),
+        const Heading('Report a problem'),
         _Reasons(
           reasons: {
             for (final MapEntry(:key, :value) in problemReports.entries)

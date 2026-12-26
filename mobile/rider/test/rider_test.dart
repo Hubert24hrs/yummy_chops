@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -306,11 +307,32 @@ void main() {
 
     await tester.pumpWidget(const SizedBox()); // dispose: stops polling and location sharing
   });
+
+  for (final letters in [1.0, 1.6]) {
+    testWidgets('its figures can be read to the end on a narrow phone, with letters of $letters', (tester) async {
+      tester.view
+        ..physicalSize = const Size(360, 3000)
+        ..devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = letters;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _dashboard(tester, _DashboardApi()..available = 123456750, FakeAuthRepository());
+      for (final text in ['₦1,234,567.50', 'Ready to withdraw']) {
+        final shown = find.text(text);
+        expect(tester.renderObject<RenderParagraph>(shown).didExceedMaxLines, isFalse, reason: text);
+        final tile = tester.getRect(find.ancestor(of: shown, matching: find.byType(Card)).first);
+        expect(tile.contains(tester.getRect(shown).topLeft), isTrue, reason: text);
+        expect(tile.contains(tester.getRect(shown).bottomRight), isTrue, reason: text);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }
 
 class _DashboardApi extends GudMealApi {
   _DashboardApi() : super(baseUrl: 'http://fake', token: () async => 't');
   List<DeliveryOffer> pendingOffers = const [];
+  int available = 900000;
   int pings = 0;
 
   @override
@@ -324,8 +346,8 @@ class _DashboardApi extends GudMealApi {
   Future<List<Order>> activeDeliveries() async => const [];
 
   @override
-  Future<Earnings> earnings() async => const Earnings(
-        balanceKobo: 900000, pendingPayoutsKobo: 0, availableKobo: 900000, deliveriesCompleted: 12, earnedLast7DaysKobo: 1250000);
+  Future<Earnings> earnings() async => Earnings(
+        balanceKobo: available, pendingPayoutsKobo: 0, availableKobo: available, deliveriesCompleted: 12, earnedLast7DaysKobo: 1250000);
 
   @override
   Future<void> sendLocation(GeoPoint p, {double? accuracyM}) async {

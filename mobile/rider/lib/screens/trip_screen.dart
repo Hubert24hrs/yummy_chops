@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../handover_photo.dart';
 import '../job_widgets.dart';
+import '../pages.dart' show openLink;
 import '../providers.dart';
 import '../safety.dart';
 import '../saved_steps.dart';
@@ -27,6 +30,9 @@ class TripView {
 /// Packages and interstate legs keep their own screen (sender, recipient, hub handover).
 bool isParcelJob(Order o) =>
     o.vertical == 'parcel' || o.vertical == 'waybill' || o.parcel != null || o.waybill != null || o.legKind != null;
+
+bool _isPackage(RiderTrip trip, Map<String, Order> orders) =>
+    trip.orderIds.any((id) => orders[id] != null && isParcelJob(orders[id]!));
 
 RiderTrip? findTrip(List<RiderTrip> trips, TripKey key) {
   for (final t in trips) {
@@ -94,11 +100,20 @@ class TripScreen extends ConsumerStatefulWidget {
   ConsumerState<TripScreen> createState() => _TripScreenState();
 }
 
-class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard {
+class _TripScreenState extends ConsumerState<TripScreen> with OneAtATime, TapsOfAJob, LeavesForDashboard {
   final _code = TextEditingController();
   final _shopCodes = <String, TextEditingController>{}; // what each shop reads out, by order
-  bool _busy = false;
   Timer? _refresh;
+
+  /// The stop that [problem] is about: a shop by its order, or the customer's [_door].
+  String? _at;
+  static const _door = '';
+
+  /// What is in each order, as the rider first saw it here.
+  final _first = <String, List<String>>{};
+
+  /// The orders whose customer was told that they are on the way: once for each.
+  final _left = <String>{};
 
   /// The trip this screen shows, once found: it stays on screen when the order it was opened by leaves the trip
   /// (cancelled, or delivered while another order failed).
@@ -114,8 +129,11 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
     super.initState();
     // Keep the trip current while the rider rides (a shop marks an order ready, another order joins the trip...).
     _refresh = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!_busy) askAgain(ref, tripViewProvider(_key));
+      if (!busy) askAgain(ref, tripViewProvider(_key));
       leaveWhenDelivered(_orderIds);
+    });
+    ref.listenManual(tripViewProvider(_key), (_, next) {
+      if (next case AsyncData(:final value, isLoading: false)) _heard(value);
     });
     ref.listenManual(savedStepsProvider, (before, after) {
       if (after.answersSince(before)) ref.invalidate(tripViewProvider(_key));
@@ -133,13 +151,6 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
     super.dispose();
   }
 
-  Future<void> _open(Uri uri) async {
-    final ok = await ref.read(urlOpenerProvider)(uri);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open that on this phone')));
-    }
-  }
-
   /// Without an answer of its own: what the dashboard heard last. A rider can open their job without a connection.
   TripView? _lastHeard({required bool failed}) {
     if (!ref.read(riderTripsProvider.exists) || !ref.read(activeDeliveriesProvider.exists)) return null;
@@ -152,54 +163,84 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
     return TripView(trip, orders, trips);
   }
 
-  /// Two quick presses can both come before the buttons are drawn as busy: only the first one counts. [action] goes on
-  /// when the rider leaves the screen meanwhile, so it gets what it needs from [ProviderContainer] instead of `ref`.
-  Future<void> _tapped(Future<void> Function(ProviderContainer app) action) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await action(ProviderScope.containerOf(context, listen: false));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  /// The trip this screen shows, also when the order it was opened by has left it (cancelled...).
+  RiderTrip? _tripOf(TripView view) =>
+      view.trip ?? (_tripId == null ? null : findTrip(view.trips, (tripId: _tripId, orderId: null)));
+
+  void _heard(TripView view) {
+    unawaited(ref.read(savedStepsProvider.notifier).gone(_orderIds.where((id) => !view.orders.containsKey(id))));
+    final trip = _tripOf(view);
+    if (trip == null || _isPackage(trip, view.orders)) return;
+    unawaited(_setOff(ProviderScope.containerOf(context, listen: false), trip, view.orders));
   }
 
-  /// At a shop: this order is collected. Once the last shop is done the rider is on the way to the customer.
-  Future<void> _pickedUp(RiderTrip trip, TripStop stop, String? code) => _tapped((app) async {
-        final id = stop.orderId!;
-        final service = app.read(savedStepsProvider.notifier);
-        final ok = await service.take(
-          tripId: trip.tripId,
-          taps: [(kind: StepKind.pickup, orderId: id, orderCode: stop.shortCode ?? '', code: code)],
-        );
-        // When the shop only has to press Ready, the same code is sent again.
-        if (mounted && app.read(savedStepsProvider).refused[id]?.reason != 'not_ready') _shopCodes[id]?.clear();
-        if (!ok) return;
-        final steps = app.read(savedStepsProvider);
-        final pickups = trip.stops.where((s) => s.isPickup && s.orderId != null);
-        if (pickups.any((s) => isOpen(s, steps))) return;
-        await service.take(tripId: trip.tripId, taps: [
-          for (final s in pickups)
-            if (_setsOff(steps, s.orderId!, s.status))
-              (kind: StepKind.inTransit, orderId: s.orderId!, orderCode: s.shortCode ?? '', code: null),
-        ]);
-      });
+  /// Once the last shop is done the rider is on the way to the customer. The plan can be the first to know that it is: when
+  /// the answer to a pickup was lost.
+  Future<void> _setOff(ProviderContainer app, RiderTrip trip, Map<String, Order> orders) async {
+    final steps = app.read(savedStepsProvider);
+    final pickups = trip.stops.where((s) => s.isPickup && s.orderId != null);
+    if (pickups.any((s) => isOpen(s, steps))) return;
+    final taps = <Tap>[
+      for (final s in pickups)
+        if (_setsOff(steps, s.orderId!, orders[s.orderId]?.status ?? s.status) && _left.add(s.orderId!))
+          (kind: StepKind.inTransit, orderId: s.orderId!, orderCode: s.shortCode ?? ''),
+    ];
+    if (taps.isNotEmpty) await app.read(savedStepsProvider.notifier).take(tripId: trip.tripId, taps: taps);
+  }
+
+  /// At a shop: this order is collected.
+  Future<void> _pickedUp(
+    RiderTrip trip,
+    TripStop stop,
+    Map<String, Order> orders,
+    String? code, {
+    required Object? stale,
+  }) {
+    final id = stop.orderId!, key = _key;
+    return tapped((app) async {
+      _at = id;
+      final service = app.read(savedStepsProvider.notifier);
+      final problem = await confirmPickup(
+        app,
+        tripId: trip.tripId,
+        tap: (kind: StepKind.pickup, orderId: id, orderCode: stop.shortCode ?? ''),
+        code: code,
+        shown: whatToCollect(orders[id], stop),
+        stale: stale,
+        look: () async {
+          final view = await app.refresh(tripViewProvider(key).future);
+          final plan = findTrip(view.trips, (tripId: trip.tripId, orderId: null));
+          final now = plan?.stops.where((s) => s.isPickup && s.orderId == id).firstOrNull;
+          final order = view.orders[id];
+          if (now == null && order == null) return (items: null, canCollect: null);
+          if (now?.done ?? order!.status != 'rider_assigned') return null;
+          return (items: whatToCollect(order, now), canCollect: now?.canCollect ?? order?.canCollect);
+        },
+      );
+      if (mounted && codeIsUsedUp(ref.read(savedStepsProvider), [id])) _shopCodes[id]?.clear();
+      if (service.hasCollected(id)) await _setOff(app, trip, orders);
+      return problem;
+    });
+  }
 
   /// At the customer: one code delivers every order of the trip.
-  Future<void> _delivered(RiderTrip trip, TripStop dropoff, Map<String, Order> orders, String code) => _tapped((app) async {
+  Future<void> _delivered(RiderTrip trip, TripStop dropoff, Map<String, Order> orders, String code) => tapped((app) async {
+        _at = _door;
         final steps = app.read(savedStepsProvider);
+        final ids = dropoff.orderIds.isNotEmpty ? dropoff.orderIds : trip.orderIds;
         final taps = <Tap>[];
-        for (final id in dropoff.orderIds.isNotEmpty ? dropoff.orderIds : trip.orderIds) {
+        for (final id in ids) {
           final stop = trip.stops.where((s) => s.isPickup && s.orderId == id).firstOrNull;
-          final status = orders[id]?.status ?? stop?.status;
           // Delivered on an earlier try (the trip may not have refreshed yet).
-          if (steps.delivered(id) || const {'delivered', 'completed', 'cancelled'}.contains(status)) continue;
-          final short = orders[id]?.shortCode ?? stop?.shortCode ?? '';
-          if (_setsOff(steps, id, status)) taps.add((kind: StepKind.inTransit, orderId: id, orderCode: short, code: null));
-          taps.add((kind: StepKind.deliver, orderId: id, orderCode: short, code: code));
+          if (steps.delivered(id) ||
+              const {'delivered', 'completed', 'cancelled'}.contains(orders[id]?.status ?? stop?.status)) {
+            continue;
+          }
+          taps.add((kind: StepKind.deliver, orderId: id, orderCode: orders[id]?.shortCode ?? stop?.shortCode ?? ''));
         }
-        await app.read(savedStepsProvider.notifier).take(tripId: trip.tripId, taps: taps);
-        if (mounted) _code.clear();
+        final problem = await app.read(savedStepsProvider.notifier).giveCode(code, tripId: trip.tripId, taps: taps);
+        if (mounted && codeIsUsedUp(ref.read(savedStepsProvider), ids)) _code.clear();
+        return problem;
       });
 
   /// An order, or everything that was not collected yet, went back: to the dashboard when nothing of the trip is left.
@@ -228,10 +269,8 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
         ),
       );
     }
-    // Opened by an order that has since left the trip (cancelled...): keep showing the rest of the trip.
-    final trip = view.trip ?? (_tripId == null ? null : findTrip(view.trips, (tripId: _tripId, orderId: null)));
-    final parcel = trip?.orderIds.any((id) => view.orders[id] != null && isParcelJob(view.orders[id]!)) ?? false;
-    if (trip == null || parcel) {
+    final trip = _tripOf(view);
+    if (trip == null || _isPackage(trip, view.orders)) {
       final orderId = widget.orderId ?? trip?.orderIds.firstOrNull;
       if (orderId != null && (_tripId == null || view.orders.containsKey(orderId))) {
         _orderIds = const []; // that screen leaves by itself
@@ -239,15 +278,21 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
       }
       return Scaffold(
         appBar: AppBar(title: const Text('Trip'), actions: const [EmergencyButton()]),
-        body: NoLongerActive(
-          _orderIds.length == 1 ? 'This delivery is no longer active' : 'This trip is no longer active',
-          about: (no) => no.tripId == (_tripId ?? widget.tripId),
-        ),
+        body: _orderIds.any(steps.unsure.contains)
+            ? const CheckingDelivery()
+            : NoLongerActive(
+                _orderIds.length == 1 ? 'This delivery is no longer active' : 'This trip is no longer active',
+                about: (no) => no.tripId == (_tripId ?? widget.tripId),
+              ),
       );
     }
     _tripId = trip.tripId;
     _orderIds = trip.orderIds;
     final next = nextStopOf(trip, steps);
+    final stale = async.error;
+    for (final stop in trip.stops) {
+      if (stop.isPickup) _first.putIfAbsent(stop.orderId ?? '', () => whatToCollect(view.orders[stop.orderId], stop));
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(trip.orderIds.length > 1 ? 'Trip · ${trip.orderIds.length} orders' : 'Delivery'),
@@ -256,10 +301,10 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          if (async.hasError) StaleNote(async.error!),
+          if (stale != null) StaleNote(stale),
           for (final no in steps.unread)
             if (no.tripId == trip.tripId && !trip.orderIds.contains(no.orderId)) RefusalCard(no),
-          _TripHeader(trip: trip, orders: view.orders, steps: steps, next: next, onNavigate: _open),
+          _TripHeader(trip: trip, steps: steps, next: next, onNavigate: (uri) => openLink(context, ref, uri)),
           const SizedBox(height: 12),
           for (final (i, stop) in trip.stops.indexed)
             _StopCard(
@@ -271,11 +316,14 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
               stop: stop,
               orders: view.orders,
               steps: steps,
-              stale: async.hasError,
-              busy: _busy || steps.waiting.any((s) => !s.saved),
+              stale: stale != null,
+              busy: busy || steps.waiting.any((s) => !s.saved),
+              problem: _at == (stop.isPickup ? stop.orderId : _door) ? problem : null,
+              changed: stop.isPickup &&
+                  !listEquals(_first[stop.orderId ?? ''], whatToCollect(view.orders[stop.orderId], stop)),
               code: stop.isPickup ? _shopCodes.putIfAbsent(stop.orderId ?? '', TextEditingController.new) : _code,
-              open: _open,
-              onPickedUp: (code) => _pickedUp(trip, stop, code),
+              open: (uri) => openLink(context, ref, uri),
+              onPickedUp: (code) => _pickedUp(trip, stop, view.orders, code, stale: stale),
               onDelivered: (code) => _delivered(trip, stop, view.orders, code),
               onChanged: () => ref.invalidate(tripViewProvider(_key)),
               onGaveBack: _gaveBack,
@@ -288,9 +336,8 @@ class _TripScreenState extends ConsumerState<TripScreen> with LeavesForDashboard
 
 /// What is left of the trip and the one button that opens the whole route in Google Maps.
 class _TripHeader extends StatelessWidget {
-  const _TripHeader({required this.trip, required this.orders, required this.steps, required this.next, required this.onNavigate});
+  const _TripHeader({required this.trip, required this.steps, required this.next, required this.onNavigate});
   final RiderTrip trip;
-  final Map<String, Order> orders;
   final SavedSteps steps;
   final TripStop? next;
   final Future<void> Function(Uri) onNavigate;
@@ -299,8 +346,6 @@ class _TripHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final left = _legText(trip.totalKm, trip.totalMinutes);
-    final pay = trip.payoutKobo ??
-        trip.orderIds.map((id) => orders[id]?.riderPayKobo ?? 0).fold<int>(0, (a, b) => a + b);
     // What is left, like the distance above it.
     final pickups = trip.stops.where((s) => s.isPickup && isOpen(s, steps)).length;
     // The whole route when the server gives a usable link, else straight to the next stop. Also when that route still
@@ -321,7 +366,8 @@ class _TripHeader extends StatelessWidget {
             if (trip.routeSource == 'google') 'fastest route by Google Maps',
           ].join(' · ')),
           const SizedBox(height: 4),
-          Text('You earn ${formatNaira(pay)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (trip.payoutKobo case final pay?)
+            Text('You earn ${formatNaira(pay)}', style: const TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
           FilledButton.icon(
             key: const ValueKey('start-navigation'),
@@ -348,6 +394,8 @@ class _StopCard extends StatelessWidget {
     required this.steps,
     required this.stale,
     required this.busy,
+    required this.problem,
+    required this.changed,
     required this.code,
     required this.open,
     required this.onPickedUp,
@@ -366,6 +414,12 @@ class _StopCard extends StatelessWidget {
   /// What is shown could not be loaded again: the shop may have pressed Ready since.
   final bool stale;
   final bool busy;
+
+  /// What the rider has to do after their last tap here.
+  final String? problem;
+
+  /// What is to be collected here is not what the rider first saw.
+  final bool changed;
   final TextEditingController code;
   final Future<void> Function(Uri) open;
   final ValueChanged<String?> onPickedUp;
@@ -459,15 +513,15 @@ class _StopCard extends StatelessWidget {
     final order = orders[stop.orderId];
     final phone = stop.phone ?? order?.restaurantPhone;
     final vertical = stop.vertical ?? order?.vertical;
-    final items = stop.items.isNotEmpty
-        ? stop.items.map((i) => '${i.quantity}× ${i.name}${i.options.isEmpty ? '' : ' (${i.options.join(', ')})'}').toList()
-        : (order?.items ?? const <OrderItem>[]).map((i) => '${i.quantity}× ${i.name}').toList();
+    final items = whatToCollect(order, stop);
     final leg = _legText(stop.legKm, stop.legMinutes);
     final id = stop.orderId ?? '';
     final done = _done;
     final saved = steps.collected(id) ? steps.step(id, StepKind.pickup) : null;
     final ready = stop.ready || order?.ready == true;
-    final refused = _refused([id], const {StepKind.pickup}).where((no) => !no.isOver(ready: ready));
+    final choosing = order?.customerIsChoosing ?? false;
+    final canCollect = stop.canCollect ?? order?.canCollect;
+    final refused = _refused([id], const {StepKind.pickup}).where((no) => !no.isOver(ready: canCollect ?? ready));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _title(context, Icons.storefront_rounded, stop.name.isNotEmpty ? stop.name : (order?.restaurantName ?? 'Shop'),
           stop.shortCode != null ? '#${stop.shortCode}' : null),
@@ -478,12 +532,18 @@ class _StopCard extends StatelessWidget {
         JobLine(icon: Icons.place_rounded, text: stop.address ?? order!.restaurantAddress!),
       if ((phone ?? '').trim().isNotEmpty) JobLine(icon: Icons.phone_rounded, text: phone!.trim()),
       if (items.isNotEmpty) JobLine(icon: Icons.shopping_bag_rounded, text: 'Collect: ${items.join(', ')}'),
+      if (changed && !done && saved == null) const OrderChanged(),
       if (done)
         const JobLine(icon: Icons.check_circle_rounded, text: 'Picked up')
       else if (saved == null)
         JobLine(
           icon: ready ? Icons.inventory_rounded : Icons.hourglass_top_rounded,
-          text: readyText(ready: ready, readyBy: stop.readyBy ?? order?.readyBy, vertical: vertical),
+          text: readyText(
+            ready: ready,
+            readyBy: stop.readyBy ?? order?.readyBy,
+            vertical: vertical,
+            choosing: choosing,
+          ),
         ),
       _contactButtons(phone, stop.name),
       if (!done)
@@ -502,14 +562,18 @@ class _StopCard extends StatelessWidget {
               PickupButton(
                 label: 'Picked up',
                 code: code,
-                needsCode: (order?.pickupCodeRequired ?? false) || refused.any((no) => no.reason == 'incorrect_code'),
-                waits: order?.ready == false && !ready && !stale && refused.isEmpty,
-                // A server that does not say what is ready takes a pickup at the next shop or any whose order is ready.
-                enabled: !busy && stop.orderId != null && (order?.ready != null || ready || isNext),
+                needsCode: (order?.pickupCodeRequired ?? false) || steps.needsShopCode(id),
+                waits: order?.ready == false && !ready && canCollect != true && !choosing && !stale && refused.isEmpty,
+                // Without a connection nobody knows what the shop has done since: the rider goes on. A server that does not
+                // say what is ready takes a pickup at the next shop or any whose order is ready.
+                enabled: !busy &&
+                    stop.orderId != null &&
+                    (canCollect == null ? order?.ready != null || ready || isNext : canCollect || stale),
                 onPickedUp: onPickedUp,
               ),
             ],
-            for (final no in refused) ProblemNote(refusalText(no)),
+            if (problem case final text?) ProblemNote(text),
+            for (final no in refused) ProblemNote(no.text),
             if (order?.ready != null) ReportButton(order: order!, collected: false),
             if (order != null && order.canHandBack && !steps.waitsFor(trip.tripId))
               HandBackButton(
@@ -540,7 +604,6 @@ class _StopCard extends StatelessWidget {
     final phone = stop.phone ?? address?.contactPhone;
     final leg = _legText(stop.legKm, stop.legMinutes);
     final collected = !trip.stops.any((s) => s.isPickup && isOpen(s, steps));
-    final saved = [for (final id in ids) ?steps.step(id, StepKind.deliver)].where((step) => step.saved).firstOrNull;
     // Whom the server is told about here: an order that is not delivered yet.
     final open = known.where((o) => o.ready != null && !steps.delivered(o.id)).firstOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -550,6 +613,11 @@ class _StopCard extends StatelessWidget {
           style: theme.textTheme.bodySmall),
       const SizedBox(height: 8),
       if (where.isNotEmpty) JobLine(icon: Icons.home_rounded, text: where),
+      ...doorLines(
+        estate: stop.estate ?? address?.estate,
+        building: stop.building ?? address?.building,
+        gate: stop.gate ?? address?.gate,
+      ),
       if (note.isNotEmpty) JobLine(icon: Icons.sticky_note_2_rounded, text: 'Note: $note'),
       if ((phone ?? '').trim().isNotEmpty) JobLine(icon: Icons.phone_rounded, text: phone!.trim()),
       _contactButtons(phone, name),
@@ -557,10 +625,8 @@ class _StopCard extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(right: 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (saved != null)
-              SavedDelivery(steps.line(saved))
-            else if (collected) ...[
-              if (open != null && !steps.waitsFor(trip.tripId))
+            if (collected) ...[
+              if (open != null)
                 ArrivedButton(
                   order: open, door: true, there: stop.arrived || open.arrivedAtDoorAt != null, onTold: onChanged,
                 ),
@@ -577,7 +643,9 @@ class _StopCard extends StatelessWidget {
                     : 'Collect the order first. The customer then gives you the delivery code.',
                 style: theme.textTheme.bodySmall,
               ),
-            for (final no in _refused(ids, const {StepKind.inTransit, StepKind.deliver})) ProblemNote(refusalText(no)),
+            if (problem case final text?) ProblemNote(text),
+            for (final no in _refused(ids, const {StepKind.deliver})) ProblemNote(no.text),
+            if (collected && known.isNotEmpty) HandoverPhoto(orders: known),
             if (open != null && collected) ReportButton(order: open, collected: true),
           ]),
         ),

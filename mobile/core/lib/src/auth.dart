@@ -6,8 +6,19 @@ import 'package:flutter/foundation.dart' show ValueNotifier, kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
+/// A way to sign in to an account. Somebody with two of them still gets in when one is lost.
+enum SignInWay { email, phone, google, apple }
+
 class GmUser {
-  const GmUser({required this.uid, this.email, this.name, this.phone, this.isAnonymous = false});
+  const GmUser({
+    required this.uid,
+    this.email,
+    this.name,
+    this.phone,
+    this.isAnonymous = false,
+    this.ways = const {},
+    this.emailConfirmed = false,
+  });
   final String uid;
   final String? email;
   final String? name;
@@ -16,6 +27,12 @@ class GmUser {
   /// A guest: the app signed in quietly (Firebase anonymous sign-in) so the customer can order without an account.
   /// Saving the account (Google or Apple in Profile) links this same user, so the uid and its orders stay.
   final bool isAnonymous;
+
+  /// How they can sign in to this account; none for a guest.
+  final Set<SignInWay> ways;
+
+  /// They opened the link that was sent to [email] (an address that comes from Google or Apple needs none).
+  final bool emailConfirmed;
 }
 
 /// What happened when a guest saved their account with Google, Apple or a phone number.
@@ -26,6 +43,14 @@ enum LinkOutcome {
   /// That account already existed, so the phone signed in to it instead. The cart stays on the phone; orders made as
   /// the guest stay with the guest.
   signedInToExisting,
+}
+
+/// Nobody has an account with this number or Google address yet (see [FirebaseAuthRepository.knownAccountsOnly]).
+class NoSuchAccount implements Exception {
+  const NoSuchAccount();
+
+  /// Read by [signInProblem], like the codes of Firebase's own errors.
+  String get code => 'no-such-account';
 }
 
 /// Authentication port. The Firebase implementation is used in the apps; tests use a fake.
@@ -55,7 +80,9 @@ abstract class AuthRepository {
   /// Emails a link to choose a new password. The screen says the same thing whether or not the address has an account.
   Future<void> sendPasswordReset(String email);
 
-  /// Starts phone sign-in (Nigerian numbers in E.164, e.g. +2348012345678). Returns a verification id.
+  /// Starts phone sign-in (Nigerian numbers in E.164, e.g. +2348012345678). Returns a verification id; an empty one when
+  /// the phone read the message by itself and nobody has to type the code. Asked again for the same number, it sends the
+  /// code again.
   Future<String> startPhoneSignIn(String phoneNumber);
 
   /// Checks the code from the text message. A guest keeps their uid (the number is added to them), so their orders
@@ -78,6 +105,20 @@ abstract class AuthRepository {
 
   /// As [linkWithGoogle], with an Apple ID.
   Future<LinkOutcome> linkWithApple();
+
+  /// Adds another way to sign in to the account of whoever is signed in: they stay who they are. A number, a Google
+  /// account or an address of somebody else's account is an error ([addWayProblem] has the words). For a number
+  /// [startAddingPhone] sends the code (as [startPhoneSignIn] does) and [addPhone] checks it.
+  Future<String> startAddingPhone(String phoneNumber);
+  Future<void> addPhone(String verificationId, String smsCode);
+  Future<void> addGoogle({String? testEmail});
+  Future<void> addEmail(String email, String password);
+
+  /// Emails a link to the account's own address: opening it confirms the address ([GmUser.emailConfirmed]).
+  Future<void> sendEmailConfirmation();
+
+  /// Asks Firebase what the account looks like now, for example after they opened that link.
+  Future<void> reloadAccount();
   Future<void> signOut();
 
   /// Runs first when someone signs out, while the server still knows them (see `PhoneNotices.leaving`).
@@ -102,8 +143,18 @@ Future<void> connectAuthEmulator(fb.FirebaseAuth auth, String host, {int port = 
 }
 
 class FirebaseAuthRepository implements AuthRepository {
-  FirebaseAuthRepository(this._auth, {this.usingEmulator = false, this.googleWebClientId = ''});
+  FirebaseAuthRepository(
+    this._auth, {
+    this.usingEmulator = false,
+    this.googleWebClientId = '',
+    this.knownAccountsOnly = false,
+  });
   final fb.FirebaseAuth _auth;
+
+  /// Signing in with a number or with Google makes no account: it is a [NoSuchAccount] error. For the rider app, where
+  /// people sign up first. Firebase makes an account for every number it does not know, and that empty account would keep
+  /// the number: its owner could never add it to their real one. So it is deleted at once, before the app hears of it.
+  final bool knownAccountsOnly;
 
   /// See `AppConfig.googleWebClientId`: phones then use the native Google account picker.
   final String googleWebClientId;
@@ -146,14 +197,58 @@ class FirebaseAuthRepository implements AuthRepository {
       name: u.displayName ?? fromProviders((i) => i.displayName),
       phone: u.phoneNumber,
       isAnonymous: u.isAnonymous,
+      ways: {for (final info in u.providerData) ?_ways[info.providerId]},
+      emailConfirmed: u.emailVerified,
     );
   }
 
-  @override
-  Stream<GmUser?> authStateChanges() => _auth.idTokenChanges().map(_map);
+  static const _ways = {
+    'password': SignInWay.email,
+    'phone': SignInWay.phone,
+    'google.com': SignInWay.google,
+    'apple.com': SignInWay.apple,
+  };
 
   @override
-  GmUser? get currentUser => _map(_auth.currentUser);
+  Stream<GmUser?> authStateChanges() => knownAccountsOnly
+      ? _auth.idTokenChanges().asyncMap((_) async {
+          await _checking;
+          return currentUser;
+        })
+      : _auth.idTokenChanges().map(_map);
+
+  @override
+  GmUser? get currentUser => _checking == null ? _map(_auth.currentUser) : null;
+
+  /// Runs while [_signIn] finds out whether somebody has this account: until then nobody is signed in.
+  Future<void>? _checking;
+
+  Future<void> _signIn(Future<fb.UserCredential> Function() signIn) async {
+    if (!knownAccountsOnly) {
+      await signIn();
+      return;
+    }
+    while (_checking != null) {
+      await _checking; // the phone read the message just as the code was typed
+    }
+    final checked = Completer<void>();
+    _checking = checked.future;
+    try {
+      final credential = await signIn();
+      if (credential.additionalUserInfo?.isNewUser ?? false) {
+        try {
+          await credential.user?.delete();
+        } catch (_) {
+          // The connection was lost just now: the empty account stays.
+        }
+        await _auth.signOut();
+        throw const NoSuchAccount();
+      }
+    } finally {
+      _checking = null;
+      checked.complete();
+    }
+  }
 
   @override
   Future<String?> idToken() async {
@@ -236,14 +331,25 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<String> startPhoneSignIn(String phoneNumber) {
+  Future<String> startPhoneSignIn(String phoneNumber) => _sendCode(phoneNumber, _linkCredential);
+
+  /// By number, what Android wants to see before it sends a message to the same number again.
+  final _sendAgain = <String, int>{};
+
+  Future<String> _sendCode(String phoneNumber, Future<void> Function(fb.AuthCredential credential) use) {
     final completer = Completer<String>();
+    final before = _auth.currentUser;
+    final guest = before?.isAnonymous ?? false;
     _auth.verifyPhoneNumber(
       phoneNumber: phoneNumber,
+      forceResendingToken: _sendAgain[phoneNumber],
       verificationCompleted: (credential) async {
-        // Android read the message by itself, perhaps while the customer was still typing the code.
+        // Android read the message by itself, perhaps while the customer was still typing the code. Whoever has signed in
+        // another way since stays there.
+        final now = _auth.currentUser;
+        if (now?.uid != before?.uid || (guest && !now!.isAnonymous)) return;
         try {
-          await _linkCredential(credential);
+          await use(credential);
           if (!completer.isCompleted) completer.complete('');
         } catch (e, stack) {
           if (!completer.isCompleted) completer.completeError(e, stack); // otherwise the code can still be typed
@@ -252,7 +358,8 @@ class FirebaseAuthRepository implements AuthRepository {
       verificationFailed: (e) {
         if (!completer.isCompleted) completer.completeError(e);
       },
-      codeSent: (verificationId, _) {
+      codeSent: (verificationId, again) {
+        if (again != null) _sendAgain[phoneNumber] = again;
         if (!completer.isCompleted) completer.complete(verificationId);
       },
       codeAutoRetrievalTimeout: (_) {},
@@ -276,32 +383,29 @@ class FirebaseAuthRepository implements AuthRepository {
     return fb.GoogleAuthProvider.credential(idToken: token);
   }
 
-  Future<void> _signInWithProvider(fb.AuthProvider provider) async {
-    if (kIsWeb) {
-      await _auth.signInWithPopup(provider); // the provider's account chooser
-    } else {
-      await _auth.signInWithProvider(provider);
-    }
-  }
+  Future<fb.UserCredential> _signInWithProvider(fb.AuthProvider provider) => kIsWeb
+      ? _auth.signInWithPopup(provider) // the provider's account chooser
+      : _auth.signInWithProvider(provider);
 
   @override
   Future<void> signInWithGoogle({String? testEmail}) async {
-    if (usingEmulator) {
-      await _auth.signInWithCredential(_testGoogleCredential(testEmail));
-    } else if (_nativeGoogle) {
-      await _auth.signInWithCredential(await _nativeGoogleCredential());
+    if (usingEmulator || _nativeGoogle) {
+      final credential = await _googleCredential(testEmail);
+      await _signIn(() => _auth.signInWithCredential(credential));
     } else {
-      await _signInWithProvider(fb.GoogleAuthProvider());
+      await _signIn(() => _signInWithProvider(fb.GoogleAuthProvider()));
     }
   }
+
+  Future<fb.AuthCredential> _googleCredential(String? testEmail) async =>
+      usingEmulator ? _testGoogleCredential(testEmail) : await _nativeGoogleCredential();
 
   @override
   Future<void> signInAnonymously() => _auth.signInAnonymously();
 
   @override
   Future<LinkOutcome> linkWithGoogle({String? testEmail}) async {
-    if (usingEmulator) return _linkCredential(_testGoogleCredential(testEmail));
-    if (_nativeGoogle) return _linkCredential(await _nativeGoogleCredential());
+    if (usingEmulator || _nativeGoogle) return _linkCredential(await _googleCredential(testEmail));
     return _linkProvider(fb.GoogleAuthProvider());
   }
 
@@ -315,7 +419,7 @@ class FirebaseAuthRepository implements AuthRepository {
   Future<LinkOutcome> _linkCredential(fb.AuthCredential credential) async {
     final guest = _auth.currentUser;
     if (guest == null || !guest.isAnonymous) {
-      await _auth.signInWithCredential(credential);
+      await _signIn(() => _auth.signInWithCredential(credential));
       return LinkOutcome.signedInToExisting;
     }
     try {
@@ -325,7 +429,7 @@ class FirebaseAuthRepository implements AuthRepository {
       await _auth.signInWithCredential(e.credential ?? credential);
       return LinkOutcome.signedInToExisting;
     }
-    await _linked();
+    await reloadAccount();
     return LinkOutcome.linked;
   }
 
@@ -351,15 +455,44 @@ class FirebaseAuthRepository implements AuthRepository {
       }
       return LinkOutcome.signedInToExisting;
     }
-    await _linked();
+    await reloadAccount();
     return LinkOutcome.linked;
   }
 
-  /// A fresh token after linking: the app hears about the new name and email (and the API sees the provider).
-  Future<void> _linked() async {
+  /// With a fresh token: after linking, the app hears about the new name and email (and the API sees the provider).
+  @override
+  Future<void> reloadAccount() async {
     await _auth.currentUser?.reload();
     await _auth.currentUser?.getIdToken(true);
   }
+
+  @override
+  Future<String> startAddingPhone(String phoneNumber) => _sendCode(phoneNumber, _add);
+
+  @override
+  Future<void> addPhone(String verificationId, String smsCode) =>
+      _add(fb.PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode));
+
+  @override
+  Future<void> addGoogle({String? testEmail}) async {
+    if (usingEmulator || _nativeGoogle) return _add(await _googleCredential(testEmail));
+    final user = _auth.currentUser;
+    final provider = fb.GoogleAuthProvider();
+    await (kIsWeb ? user?.linkWithPopup(provider) : user?.linkWithProvider(provider));
+    await reloadAccount();
+  }
+
+  @override
+  Future<void> addEmail(String email, String password) =>
+      _add(fb.EmailAuthProvider.credential(email: email, password: password));
+
+  Future<void> _add(fb.AuthCredential credential) async {
+    await _auth.currentUser?.linkWithCredential(credential);
+    await reloadAccount();
+  }
+
+  @override
+  Future<void> sendEmailConfirmation() async => _auth.currentUser?.sendEmailVerification();
 
   @override
   Future<void> Function()? beforeSignOut;
@@ -446,24 +579,76 @@ class _PerUserScopeState extends State<PerUserScope> {
   Widget build(BuildContext context) => KeyedSubtree(key: ValueKey(_left), child: widget.child);
 }
 
-/// Why signing in or creating an account did not work, in words the person can act on.
-String signInProblem(Object error) {
-  var code = '';
+String _problemCode(Object error) {
   try {
-    code = '${(error as dynamic).code}';
-  } catch (_) {} // not one of Firebase's errors
-  return switch (code) {
-    'email-already-in-use' => 'That email already has an account. Sign in with it instead.',
-    'weak-password' => 'Use a password of at least 6 characters.',
-    'invalid-email' => 'Enter a valid email address.',
-    'invalid-verification-code' => "That code isn't right. Check the text message and try again.",
-    'session-expired' || 'code-expired' => 'That code has expired. Ask for a new one.',
-    'too-many-requests' => 'Too many tries. Wait a few minutes, then try again.',
-    'network-request-failed' => 'No internet connection. Check it and try again.',
-    'user-disabled' => 'This account is switched off. Contact customer care.',
-    _ => 'Sign-in failed. Please check your details and try again.',
-  };
+    final code = (error as dynamic).code;
+    return code is Enum ? code.name : '$code';
+  } catch (_) {
+    return ''; // not one of Firebase's or Google's errors
+  }
 }
+
+/// They closed Google's list of accounts, or the page of the sign-in, themselves: nothing went wrong, so nothing is said.
+bool signInCancelled(Object error) => const {
+      'canceled', 'cancelled', 'web-context-canceled', 'web-context-cancelled', 'popup-closed-by-user', //
+      'cancelled-popup-request', 'user-cancelled', 'sign_in_canceled',
+    }.contains(_problemCode(error));
+
+/// Why signing in or creating an account did not work, in words the person can act on. [way]: what they tried.
+String signInProblem(Object error, {SignInWay way = SignInWay.email}) =>
+    _problem(error, way) ??
+    (way == SignInWay.google
+        ? "Signing in with Google didn't work. Try again, or sign in another way."
+        : 'Sign-in failed. Please check your details and try again.');
+
+/// Why another way to sign in could not be added to their account.
+String addWayProblem(Object error, SignInWay way) => switch (_problemCode(error)) {
+      'credential-already-in-use' || 'email-already-in-use' || 'account-exists-with-different-credential' => switch (way) {
+          SignInWay.phone => 'This phone number already belongs to another Yummy Chops account. Use another number.',
+          SignInWay.google => 'This Google account already belongs to another Yummy Chops account. Choose another one.',
+          SignInWay.apple => 'This Apple ID already belongs to another Yummy Chops account. Choose another one.',
+          SignInWay.email => 'This email already belongs to another Yummy Chops account. Use another one.',
+        },
+      'provider-already-linked' => 'You can already sign in this way.',
+      'requires-recent-login' => 'To keep your account safe: sign out, sign in again and then add it.',
+      _ => _problem(error, way) ?? "We couldn't add it. Please try again.",
+    };
+
+String? _problem(Object error, SignInWay way) => switch (_problemCode(error)) {
+      'email-already-in-use' => 'That email already has an account. Sign in with it instead.',
+      'account-exists-with-different-credential' => 'That email already has an account. Sign in the way you did before.',
+      'weak-password' => 'Use a password of at least 6 characters.',
+      'invalid-email' => 'Enter a valid email address.',
+      'wrong-password' || 'user-not-found' || 'invalid-login-credentials' => _wrongPassword,
+      'invalid-credential' when way == SignInWay.email => _wrongPassword,
+      'invalid-phone-number' || 'missing-phone-number' => 'Enter a valid Nigerian mobile number',
+      'invalid-verification-code' ||
+      'missing-verification-code' =>
+        "That code isn't right. Check the text message and try again.",
+      'session-expired' ||
+      'code-expired' ||
+      'invalid-verification-id' ||
+      'missing-verification-id' =>
+        'That code has expired. Ask for a new one.',
+      'too-many-requests' => 'Too many tries. Wait a few minutes, then try again.',
+      'quota-exceeded' => "We can't send more text messages right now. Try again later, or sign in another way.",
+      'app-not-authorized' ||
+      'captcha-check-failed' ||
+      'invalid-app-credential' ||
+      'missing-client-identifier' =>
+        "We couldn't send a text message to this phone. Please sign in another way.",
+      'operation-not-allowed' => 'This way to sign in is not open yet. Please use another one.',
+      'network-request-failed' => 'No internet connection. Check it and try again.',
+      'user-disabled' => 'This account is switched off. Contact customer care.',
+      'no-such-account' => switch (way) {
+          SignInWay.phone => 'No account has this phone number yet. Sign in the way you did before, then add your number.',
+          SignInWay.google => 'No account has this Google address yet. Sign in the way you did before, then add Google.',
+          _ => 'There is no account like this yet. Sign in the way you did before.',
+        },
+      _ => null,
+    };
+
+const _wrongPassword = "The email or the password isn't right. Check both and try again.";
 
 /// In-memory auth for tests and screenshots.
 class FakeAuthRepository implements AuthRepository {
@@ -530,10 +715,18 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<void> refreshToken() async => tokenRefreshes++;
 
+  /// Signing in, sending a code and adding a way fail with this as long as it is set.
+  Object? signInError;
+  void _mayFail() {
+    final error = signInError;
+    if (error != null) throw error;
+  }
+
   @override
   Future<void> signInWithEmail(String email, String password) async {
+    _mayFail();
     if (password.length < 6) throw Exception('Invalid credentials');
-    _user = GmUser(uid: 'u-$email', email: email);
+    _user = GmUser(uid: 'u-$email', email: email, ways: const {SignInWay.email});
     _controller.add(_user);
   }
 
@@ -541,7 +734,12 @@ class FakeAuthRepository implements AuthRepository {
   Future<void> signUpWithEmail(String name, String email, String password) async {
     if (password.length < 6) throw Exception('Weak password');
     final guest = _user;
-    _user = GmUser(uid: guest != null && guest.isAnonymous ? guest.uid : 'u-$email', email: email, name: name);
+    _user = GmUser(
+      uid: guest != null && guest.isAnonymous ? guest.uid : 'u-$email',
+      email: email,
+      name: name,
+      ways: const {SignInWay.email},
+    );
     _controller.add(_user);
   }
 
@@ -554,12 +752,25 @@ class FakeAuthRepository implements AuthRepository {
   @override
   bool googleAsksForTestEmail = false;
 
+  /// As [FirebaseAuthRepository.knownAccountsOnly]: with a number or Google only [existingAccounts] can sign in.
+  bool knownAccountsOnly = false;
+
   @override
   Future<void> signInWithGoogle({String? testEmail}) async {
+    _mayFail();
     final email = testEmail ?? 'google.user@example.com';
-    _user = GmUser(uid: 'u-$email', email: email, name: email.split('@').first);
+    if (knownAccountsOnly && !existingAccounts.contains(email)) throw const NoSuchAccount();
+    _user = _google('u-$email', email);
     _controller.add(_user);
   }
+
+  static GmUser _google(String uid, String email) => GmUser(
+        uid: uid,
+        email: email,
+        name: email.split('@').first,
+        ways: const {SignInWay.google},
+        emailConfirmed: true,
+      );
 
   /// Set to make [signInAnonymously] fail (no network), as a test needs.
   Object? anonymousSignInError;
@@ -579,14 +790,14 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   Future<LinkOutcome> _link(String email) async {
+    _mayFail();
     final guest = _user;
-    final name = email.split('@').first;
     if (guest != null && guest.isAnonymous && !existingAccounts.contains(email)) {
-      _user = GmUser(uid: guest.uid, email: email, name: name);
+      _user = _google(guest.uid, email);
       _controller.add(_user);
       return LinkOutcome.linked;
     }
-    _user = GmUser(uid: 'u-$email', email: email, name: name);
+    _user = _google('u-$email', email);
     _controller.add(_user);
     return LinkOutcome.signedInToExisting;
   }
@@ -597,17 +808,80 @@ class FakeAuthRepository implements AuthRepository {
   @override
   Future<LinkOutcome> linkWithApple() => _link('apple.user@privaterelay.appleid.com');
 
+  /// The numbers a code was sent to: one entry for each message.
+  final codesSent = <String>[];
+
   @override
-  Future<String> startPhoneSignIn(String phoneNumber) async => 'verification-$phoneNumber';
+  Future<String> startPhoneSignIn(String phoneNumber) async {
+    _mayFail();
+    codesSent.add(phoneNumber);
+    return 'verification-$phoneNumber';
+  }
 
   @override
   Future<LinkOutcome> confirmPhoneCode(String verificationId, String smsCode) async {
+    _mayFail();
     final phone = verificationId.split('-').last;
+    if (knownAccountsOnly && !existingAccounts.contains(phone)) throw const NoSuchAccount();
     final guest = _user;
     final keeps = guest != null && guest.isAnonymous && !existingAccounts.contains(phone);
-    _user = GmUser(uid: keeps ? guest.uid : 'u-$phone', phone: phone);
+    _user = GmUser(uid: keeps ? guest.uid : 'u-$phone', phone: phone, ways: const {SignInWay.phone});
     _controller.add(_user);
     return keeps ? LinkOutcome.linked : LinkOutcome.signedInToExisting;
+  }
+
+  void _add(SignInWay way, String what) {
+    _mayFail();
+    if (existingAccounts.contains(what)) throw fb.FirebaseAuthException(code: 'credential-already-in-use');
+    final user = _user!;
+    _user = GmUser(
+      uid: user.uid,
+      email: way == SignInWay.phone ? user.email : user.email ?? what,
+      name: user.name,
+      phone: way == SignInWay.phone ? what : user.phone,
+      ways: {...user.ways, way},
+      emailConfirmed: user.emailConfirmed || way == SignInWay.google,
+    );
+    _controller.add(_user);
+  }
+
+  @override
+  Future<String> startAddingPhone(String phoneNumber) => startPhoneSignIn(phoneNumber);
+
+  @override
+  Future<void> addPhone(String verificationId, String smsCode) async =>
+      _add(SignInWay.phone, verificationId.split('-').last);
+
+  @override
+  Future<void> addGoogle({String? testEmail}) async => _add(SignInWay.google, testEmail ?? 'google.user@example.com');
+
+  @override
+  Future<void> addEmail(String email, String password) async => _add(SignInWay.email, email);
+
+  int confirmationsSent = 0;
+
+  /// They opened the link of [sendEmailConfirmation]: [reloadAccount] finds the address confirmed.
+  bool linkOpened = false;
+
+  @override
+  Future<void> sendEmailConfirmation() async {
+    _mayFail();
+    confirmationsSent++;
+  }
+
+  @override
+  Future<void> reloadAccount() async {
+    final user = _user;
+    if (user == null || !linkOpened) return;
+    _user = GmUser(
+      uid: user.uid,
+      email: user.email,
+      name: user.name,
+      phone: user.phone,
+      ways: user.ways,
+      emailConfirmed: true,
+    );
+    _controller.add(_user);
   }
 
   @override

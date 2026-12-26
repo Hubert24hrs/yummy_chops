@@ -4,9 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
-import 'package:image_picker/image_picker.dart';
 
-import '../job_widgets.dart' show ProblemNote;
+import '../job_widgets.dart' show LoadError, OneAtATime, ProblemNote;
+import '../pages.dart' show HelpButton, ReadsAgain;
+import '../photos.dart';
 import '../providers.dart';
 
 /// The rider's KYC (docs/adr/0039-riders-one-id-card.md): one valid ID card, which the team checks before the rider may
@@ -32,32 +33,18 @@ class RiderKyc extends AsyncNotifier<Map<String, dynamic>> {
 final _idPhotoProvider = FutureProvider.autoDispose
     .family<Uint8List, String?>((ref, uploadedAt) => ref.watch(apiProvider).idCardPhoto());
 
-enum PhotoFrom { camera, gallery }
+/// Our team has suspended this rider. An older server does not say it here; for one whose sign-up was turned down it is not so.
+bool _isSuspended(Map<String, dynamic> kyc) => kyc['suspended'] == true;
 
-/// Takes or picks a photo for the KYC, already made smaller for the upload. A fake in tests.
-abstract class KycPhotoSource {
-  Future<Uint8List?> pick(PhotoFrom from);
-}
-
-class ImagePickerSource implements KycPhotoSource {
-  final _picker = ImagePicker();
-
-  @override
-  Future<Uint8List?> pick(PhotoFrom from) async {
-    final file = await _picker.pickImage(
-      source: from == PhotoFrom.camera ? ImageSource.camera : ImageSource.gallery,
-      maxWidth: 1600,
-      maxHeight: 1600,
-      imageQuality: 75,
-    );
-    return file?.readAsBytes();
-  }
-}
-
-final kycPhotoSourceProvider = Provider<KycPhotoSource>((ref) => ImagePickerSource());
-
-/// What the KYC's status means for the rider: a title and a line under it.
+/// What the KYC's status means for the rider: a title and a line under it. For one who is suspended nothing here matters but
+/// that, in the words of the notice they got.
 (String, String) kycStatusText(Map<String, dynamic> kyc) {
+  if (_isSuspended(kyc)) {
+    return (
+      'Your rider account is suspended',
+      "You can't take deliveries for now. To know why, or if you think this is a mistake, write to our team under Help.",
+    );
+  }
   final missing = (kyc['missing'] as List?) ?? const [];
   final todo = '${missing.length == 1 ? '1 thing' : '${missing.length} things'} still to do: ${missing.join(', ')}.';
   final note = (kyc['review_note'] as String?)?.trim() ?? '';
@@ -80,12 +67,16 @@ class KycScreen extends ConsumerStatefulWidget {
   ConsumerState<KycScreen> createState() => _KycScreenState();
 }
 
-class _KycScreenState extends ConsumerState<KycScreen> {
-  bool _busy = false;
+class _KycScreenState extends ConsumerState<KycScreen> with ReadsAgain, OneAtATime {
+  @override
+  void readAgain() {
+    if (!ref.read(riderKycProvider).isLoading) ref.invalidate(riderKycProvider);
+  }
+
   String? _choosing; // the kind of ID being saved: shown as chosen at once
+  bool _picking = false; // the camera or the phone's photos are open
   bool _uploading = false;
   Uint8List? _sent; // the photo sent from this screen: shown without loading it from the server
-  String? _problem;
 
   /// One step at a time: the kind of ID, its photo, Submit. A refused step leaves everything as it was saved.
   Future<void> _send(
@@ -93,22 +84,20 @@ class _KycScreenState extends ConsumerState<KycScreen> {
     String? kind,
     Uint8List? photo,
   }) async {
+    if (!takesPress) return;
     setState(() {
-      _busy = true;
       _choosing = kind;
       _uploading = photo != null;
-      _problem = null;
     });
     try {
-      await ref.read(riderKycProvider.notifier).send(step);
-      _sent = photo ?? _sent;
-    } on ApiException catch (e) {
-      _problem = e.message;
+      await once(null, (_) async {
+        await ref.read(riderKycProvider.notifier).send(step);
+        _sent = photo ?? _sent;
+      });
     } finally {
       // The rider may have left the screen while the request ran.
       if (mounted) {
         setState(() {
-          _busy = false;
           _choosing = null;
           _uploading = false;
         });
@@ -117,8 +106,19 @@ class _KycScreenState extends ConsumerState<KycScreen> {
   }
 
   Future<void> _sendPhoto(PhotoFrom from) async {
-    final photo = await ref.read(kycPhotoSourceProvider).pick(from);
-    if (photo == null || !mounted) return;
+    if (_picking) return;
+    _picking = true;
+    final Uint8List? picked;
+    try {
+      picked = await ref.read(photoSourceProvider).pick(from);
+    } catch (e) {
+      if (mounted) setState(() => problem = whyNoPhoto(e, from));
+      return;
+    } finally {
+      _picking = false;
+    }
+    if (picked == null || !mounted) return;
+    final photo = picked;
     await _send((api) => api.uploadIdCard(base64Encode(photo)), photo: photo);
   }
 
@@ -130,12 +130,22 @@ class _KycScreenState extends ConsumerState<KycScreen> {
       body: kyc.when(
         skipError: true, // asking again failed: what we know stays on the screen
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('$e'))),
+        error: (e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: LoadError(e, onRetry: () => ref.refresh(riderKycProvider.future)),
+          ),
+        ),
         data: (k) => SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [KycStatusCard(kyc: k), ...k['editable'] == true ? _form(k) : _idCard(k)],
+            children: [
+              KycStatusCard(kyc: k),
+              ...k['editable'] == true ? _form(k) : _idCard(k),
+              if (k['status'] != 'verified' || _isSuspended(k))
+                const Padding(padding: EdgeInsets.only(top: 24), child: HelpButton()),
+            ],
           ),
         ),
       ),
@@ -166,7 +176,7 @@ class _KycScreenState extends ConsumerState<KycScreen> {
         },
         child: Column(children: [
           for (final (key, label) in _kinds(kyc))
-            RadioListTile(value: key, enabled: !_busy, contentPadding: EdgeInsets.zero, title: Text(label)),
+            RadioListTile(value: key, enabled: !busy, contentPadding: EdgeInsets.zero, title: Text(label)),
         ]),
       ),
       ListTile(
@@ -185,23 +195,23 @@ class _KycScreenState extends ConsumerState<KycScreen> {
       ),
       if (photo != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: photo),
       OutlinedButton.icon(
-        onPressed: _busy ? null : () => _sendPhoto(PhotoFrom.camera),
+        onPressed: busy ? null : () => _sendPhoto(PhotoFrom.camera),
         icon: const Icon(Icons.photo_camera_rounded),
         label: Text(uploaded ? 'Take a new photo' : 'Take a photo'),
       ),
       const SizedBox(height: 8),
       OutlinedButton.icon(
-        onPressed: _busy ? null : () => _sendPhoto(PhotoFrom.gallery),
+        onPressed: busy ? null : () => _sendPhoto(PhotoFrom.gallery),
         icon: const Icon(Icons.photo_library_rounded),
         label: Text(uploaded ? 'Choose another photo' : 'Choose a photo'),
       ),
       const SizedBox(height: 20),
       FilledButton(
         key: const ValueKey('submit-kyc'),
-        onPressed: _busy || missing.isNotEmpty ? null : () => _send((api) => api.submitRiderKyc()),
+        onPressed: busy || missing.isNotEmpty ? null : () => _send((api) => api.submitRiderKyc()),
         child: const Text('Submit for checking'),
       ),
-      if (_problem != null) ProblemNote(_problem!),
+      if (problem case final text?) ProblemNote(text),
     ];
   }
 
@@ -237,6 +247,7 @@ class KycStatusCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (title, body) = kycStatusText(kyc);
     final (icon, color) = switch (kyc['status']) {
+      _ when _isSuspended(kyc) => (Icons.block_rounded, GmLight.warning),
       'verified' => (Icons.verified_rounded, GmLight.success),
       'submitted' => (Icons.hourglass_top_rounded, GmLight.info),
       'needs_changes' || 'rejected' => (Icons.error_rounded, GmLight.warning),

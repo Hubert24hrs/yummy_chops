@@ -8,6 +8,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../account.dart';
 import '../job_widgets.dart';
 import '../notices.dart';
+import '../pages.dart' show HelpButton;
 import '../providers.dart';
 import '../safety.dart';
 import '../saved_steps.dart';
@@ -25,6 +26,7 @@ class RiderHomeScreen extends ConsumerStatefulWidget {
 
 class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   Timer? _poll;
+  late final AppLifecycleListener _app;
   String? _message;
   int? _activeCount;
 
@@ -36,6 +38,12 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       askAgain(ref, offersProvider);
       askAgain(ref, activeDeliveriesProvider);
       askAgain(ref, riderTripsProvider);
+    });
+    // Back in the app: meanwhile our team may have checked their ID card, suspended them, or ended that. The phone showed
+    // the notice about it by itself.
+    _app = AppLifecycleListener(onResume: () {
+      askAgain(ref, riderProfileProvider);
+      if (!ref.read(riderKycProvider).isLoading) ref.invalidate(riderKycProvider);
     });
     // App reopened while still online: resume sharing the position.
     ref.listenManual(riderProfileProvider, (_, next) {
@@ -59,19 +67,20 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
         _activeCount = count;
       }
     }, fireImmediately: true);
-    // A customer's code that waited for a connection was right. The trip says so itself while it is open.
+    // The answer to a customer's code was lost, and it was right. The page of the job says so itself while it is open.
     ref.listenManual(savedStepsProvider, (before, after) {
-      final sent = before?.waiting.where((s) => s.saved && s.kind == StepKind.deliver && after.delivered(s.orderId));
-      if (sent == null || sent.isEmpty || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      final sure = before?.unsure.where((id) => !after.unsure.contains(id) && after.delivered(id));
+      if (sure == null || sure.isEmpty || !(ModalRoute.isCurrentOf(context) ?? true)) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('#${sent.first.orderCode} is delivered. Well done!')));
+        ..showSnackBar(const SnackBar(content: Text('Delivered. Well done!')));
     });
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _app.dispose();
     super.dispose();
   }
 
@@ -133,17 +142,46 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
 
   bool get _delivering => (ref.read(activeDeliveriesProvider).value ?? const <Order>[]).isNotEmpty;
 
+  bool _switching = false; // on the way online or offline
+
   Future<void> _setOnline(bool online) async {
-    if (online) {
-      if (!await _locationAgreed() || !mounted) return;
-      _declined = false;
+    if (_switching) return; // two quick presses: the second can come before this is drawn
+    setState(() => _switching = true);
+    try {
+      await _switchTo(online);
+    } finally {
+      if (mounted) setState(() => _switching = false);
     }
-    final message = await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), online,
-        delivering: _delivering, askForNotices: _askForNotices);
+  }
+
+  Future<void> _switchTo(bool online) async {
+    final rides = ref.read(riderProfileProvider).value?.status == 'active';
+    var message = online && !rides ? await _whyNotOnline() : null;
     if (!mounted) return;
+    if (message == null) {
+      if (online) {
+        if (!await _locationAgreed() || !mounted) return;
+        _declined = false;
+      }
+      message = await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), online,
+          delivering: _delivering, askForNotices: _askForNotices);
+      if (!mounted) return;
+    }
     ref.invalidate(riderProfileProvider);
     ref.invalidate(offersProvider);
-    if (mounted) setState(() => _message = message);
+    setState(() => _message = message);
+  }
+
+  /// For a rider who may not ride, as far as this page knows: what the server says to it, or null when they may by now.
+  /// Asked first, or they would give the phone their location for nothing.
+  Future<String?> _whyNotOnline() async {
+    final api = ref.read(apiProvider);
+    try {
+      if ((await api.riderProfile()).status != 'active') await api.setOnline(true);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
+    }
   }
 
   /// Everything on this page, again.
@@ -154,6 +192,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     ref.invalidate(offersProvider);
     ref.invalidate(activeDeliveriesProvider);
     ref.invalidate(riderTripsProvider);
+    ref.invalidate(unreadNoticesProvider);
     try {
       await ref.read(activeDeliveriesProvider.future).timeout(const Duration(seconds: 5));
     } catch (_) {
@@ -176,7 +215,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     final activeList = active.value ?? const <Order>[];
     final jobs = activeJobs(activeList, ref.watch(riderTripsProvider).value ?? const <RiderTrip>[]);
     final steps = ref.watch(savedStepsProvider);
-    final newcomer = switch (profile.error) { ApiException(status: 403 || 404) => p == null, _ => false };
+    final newcomer = isNoRider(profile);
     // Without a connection it is the same for everything on this page: said once.
     final failed = newcomer ? null : [profile, offers, active].where((answer) => answer.hasError).firstOrNull?.error;
 
@@ -190,13 +229,18 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
           ],
         ]),
         actions: [
+          const NoticeBell(),
           IconButton(tooltip: 'Earnings', onPressed: () => context.push('/earnings'), icon: const Icon(Icons.payments_rounded)),
           PopupMenuButton<Future<void> Function()>(
             tooltip: 'Your account',
             icon: const Icon(Icons.account_circle_rounded),
             onSelected: (act) => act(),
             itemBuilder: (_) => [
-              PopupMenuItem(value: () => openPrivacyPolicy(ref), child: const Text('Privacy policy')),
+              if (p != null) PopupMenuItem(value: () => context.push('/record'), child: const Text('My record')),
+              PopupMenuItem(value: () => context.push('/help'), child: const Text('Help')),
+              PopupMenuItem(value: () => context.push('/ways-to-sign-in'), child: const Text('Ways to sign in')),
+              const PopupMenuDivider(),
+              PopupMenuItem(value: () => openPrivacyPolicy(context, ref), child: const Text('Privacy policy')),
               PopupMenuItem(value: () => closeMyAccount(context, ref), child: const Text('Close my account')),
               const PopupMenuDivider(),
               PopupMenuItem(value: _signOut, child: const Text('Sign out')),
@@ -221,7 +265,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
               child: KycStatusCard(kyc: kyc, onTap: () => context.push('/kyc')),
             ),
           if (p != null)
-            _StatusCard(profile: p, reporter: reporter, sharing: !_declined, onChanged: p.status == 'active' ? _setOnline : null)
+            _StatusCard(profile: p, reporter: reporter, sharing: !_declined, onChanged: _switching ? null : _setOnline)
           else if (newcomer)
             Card(
               key: const ValueKey('not-a-rider'),
@@ -235,21 +279,28 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
             )
           else if (!profile.hasError)
             const LinearProgressIndicator(),
-          if (_message != null)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!, style: TextStyle(color: theme.colorScheme.error))),
+          if (_message case final message? when p == null || message != _standing(p))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(message, style: TextStyle(color: theme.colorScheme.error)),
+              ),
+            ),
           if (p != null) const NoticesOffCard(),
           const SizedBox(height: 12),
           _Stats(earnings: earnings.value, profile: p),
           if (offerList.isNotEmpty) ...[
             const SizedBox(height: 20),
             _SectionTitle('New offers', count: offerList.length),
-            for (final offer in offerList) OfferCard(offer: offer),
+            // By its own key: what became of one offer must not close the next one in its place.
+            for (final offer in offerList) OfferCard(key: ValueKey(offer.id), offer: offer),
           ],
           // Below the offers: "Accept" must not move away under the rider's finger. With something to show already it is
           // only a line: the page looks again by itself.
           if (failed != null)
             p != null && active.hasValue
-                ? JobLine(icon: Icons.wifi_off_rounded, text: '$failed', news: true)
+                ? JobLine(icon: Icons.wifi_off_rounded, text: whatWentWrong(failed), news: true)
                 : LoadError(failed, onRetry: _reload),
           const SizedBox(height: 20),
           _SectionTitle('Active deliveries', count: jobs.length),
@@ -269,16 +320,19 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
                   child: ListTile(
                     leading: const Icon(Icons.delivery_dining_rounded),
                     title: Text('${job.order!.restaurantName} · #${job.order!.shortCode}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('${statusLabel(job.order!.status)} · earn ${formatNaira(job.order!.riderPayKobo)}'),
+                    subtitle: Text([
+                      job.order!.calledBack ? 'Stopped: take the package to the hub' : statusLabel(job.order!.status),
+                      'earn ${formatNaira(job.order!.riderPayKobo)}',
+                    ].join(' · ')),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => context.push('/deliveries/${job.order!.id}'),
                   ),
                 ),
-          if (offerList.isEmpty && p != null) ...[
+          if (offerList.isEmpty && p?.status == 'active') ...[
             const SizedBox(height: 16),
             ValueListenableBuilder(
               valueListenable: ref.watch(phoneNoticesProvider).allowed,
-              builder: (_, rings, _) => _WaitingCard(online: p.isOnline, busy: activeList.isNotEmpty, rings: rings ?? false),
+              builder: (_, rings, _) => _WaitingCard(online: p!.isOnline, busy: activeList.isNotEmpty, rings: rings ?? false),
             ),
           ],
         ]),
@@ -344,6 +398,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
   /// With a reason, in one tap, or without one. The card can leave the dashboard while the rider chooses (the offer ran
   /// out), so what this needs is taken before.
   Future<void> _decline() async {
+    if (_busy) return; // as for "Accept"
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
     final id = widget.offer.id;
@@ -367,6 +422,11 @@ class _OfferCardState extends ConsumerState<OfferCard> {
     final remaining = _remaining;
     final expired = remaining <= 0;
     final multi = o.pickups.length > 1;
+    final km = o.distanceToRestaurantKm; // null while nobody knows where this rider is
+    final where = [
+      if (km != null) '${km.toStringAsFixed(1)} km to ${multi ? 'the first pickup' : 'pickup'}',
+      if (o.dropoffArea != null) '${km == null ? 'Drop-off' : 'drop-off'} in ${o.dropoffArea}',
+    ].join(' · ');
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -395,8 +455,7 @@ class _OfferCardState extends ConsumerState<OfferCard> {
                 ]),
               ),
           if (multi) const SizedBox(height: 4),
-          Text('${o.distanceToRestaurantKm.toStringAsFixed(1)} km to ${multi ? 'the first pickup' : 'pickup'}'
-              '${o.dropoffArea != null ? ' · drop-off in ${o.dropoffArea}' : ''}'),
+          if (where.isNotEmpty) Text(where),
           Text('You earn ${formatNaira(o.payoutKobo)}${multi ? ' for the whole trip' : ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 10),
           Row(children: [
@@ -422,8 +481,9 @@ class _OfferCardState extends ConsumerState<OfferCard> {
                           router.push('/deliveries/${order.id}');
                         } on ApiException catch (e) {
                           messenger.showSnackBar(SnackBar(content: Text(e.message)));
-                        } finally {
-                          if (mounted) setState(() => _busy = false);
+                          // They may not ride any more: the dashboard says so, with the way to our team.
+                          if (e.status == 403) container.invalidate(riderProfileProvider);
+                          if (mounted) setState(() => _busy = false); // else it is theirs: this card goes
                         }
                       },
                 child: const Text('Accept'),
@@ -514,9 +574,11 @@ class _WaitingToBeSent extends StatelessWidget {
           for (final mine in orders.values) ...[
             const SizedBox(height: 6),
             Text('#${mine.first.orderCode} · ${mine.map((step) => switch (step.kind) {
+                  StepKind.atShop => 'At the shop',
                   StepKind.pickup => 'Picked up',
                   StepKind.inTransit => 'On the way',
-                  StepKind.deliver => 'Delivery code',
+                  StepKind.atDoor => 'Outside',
+                  StepKind.deliver => 'Delivered',
                 }).join(', ')}'),
             SavedLine(steps.line(mine.first)),
           ],
@@ -525,6 +587,14 @@ class _WaitingToBeSent extends StatelessWidget {
     );
   }
 }
+
+/// What the rider can do now, or why they can't: for one who is suspended or turned down in the server's words
+/// (`DispatchService`).
+String _standing(RiderProfile rider) => switch (rider.status) {
+      'active' => rider.isOnline ? 'You get delivery offers near you' : 'Go online to get delivery offers',
+      'pending' => 'You can go online once we have checked your ID card',
+      _ => 'Your rider account is not active, so you cannot take deliveries. Please contact support.',
+    };
 
 /// Online switch, account line and whether the position is reaching Yummy Chops (dispatch only offers jobs to riders
 /// it heard from in the last 3 minutes).
@@ -565,17 +635,12 @@ class _StatusCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(online ? "You're online" : "You're offline",
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: foreground)),
-                Text(
-                  switch (profile.status) {
-                    'active' => online ? 'You get delivery offers near you' : 'Go online to get delivery offers',
-                    'pending' => 'You can go online once we have checked your ID card',
-                    _ => 'Your account is ${profile.status}. Contact support.',
-                  },
-                  style: TextStyle(color: foreground),
-                ),
+                Text(_standing(profile), style: TextStyle(color: foreground)),
               ]),
             ),
-            Switch(value: online, onChanged: onChanged),
+            MergeSemantics(
+              child: Semantics(label: 'Online for deliveries', child: Switch(value: online, onChanged: onChanged)),
+            ),
           ]),
           const SizedBox(height: 10),
           // Side by side, or below each other where there is no room for that (large letters).
@@ -590,6 +655,7 @@ class _StatusCard extends StatelessWidget {
               Text('${profile.vehicle} · ★ ${profile.rating.toStringAsFixed(1)}', style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
             ]),
           ),
+          if (profile.status != 'active') const Padding(padding: EdgeInsets.only(top: 12), child: HelpButton()),
         ]),
       ),
     );
@@ -613,18 +679,20 @@ class _Stats extends StatelessWidget {
   Widget build(BuildContext context) {
     final e = earnings;
     Widget tile(IconData icon, String value, String label) => Expanded(child: _StatTile(icon: icon, value: value, label: label));
+    // Both of a row are as high as the one whose words need more lines.
+    Widget row(Widget first, Widget second) => IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [first, const SizedBox(width: 10), second]),
+        );
     return Column(children: [
-      Row(children: [
+      row(
         tile(Icons.payments_rounded, e == null ? '…' : formatNaira(e.earnedLast7DaysKobo), 'Earned in 7 days'),
-        const SizedBox(width: 10),
         tile(Icons.account_balance_rounded, e == null ? '…' : formatNaira(e.availableKobo), 'Ready to withdraw'),
-      ]),
+      ),
       const SizedBox(height: 10),
-      Row(children: [
+      row(
         tile(Icons.check_circle_rounded, '${profile?.completedDeliveries ?? e?.deliveriesCompleted ?? '…'}', 'Deliveries done'),
-        const SizedBox(width: 10),
         tile(Icons.star_rounded, profile == null ? '…' : profile!.rating.toStringAsFixed(2), 'Your rating'),
-      ]),
+      ),
     ]);
   }
 }
@@ -647,8 +715,12 @@ class _StatTile extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+              // Smaller where there is no room for it: an amount without its end would be a wrong one.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(value, maxLines: 1, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+              ),
+              Text(label, style: theme.textTheme.bodySmall),
             ]),
           ),
         ]),

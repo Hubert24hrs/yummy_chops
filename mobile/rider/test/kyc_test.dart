@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_rider/photos.dart';
 import 'package:gud_meal_rider/providers.dart';
 import 'package:gud_meal_rider/screens/kyc_screen.dart';
 import 'package:gud_meal_rider/screens/sign_up_screen.dart';
@@ -31,6 +32,7 @@ class _KycApi extends GudMealApi {
   Uint8List? photo;
   String? note;
   List<Map<String, String>> idTypes;
+  bool suspended = false;
   int _uploads = 0;
 
   final steps = <String>[];
@@ -68,6 +70,7 @@ class _KycApi extends GudMealApi {
         },
         'missing': [if (idType == null) 'the kind of ID', if (photo == null) 'a photo of the ID'],
         'review_note': note,
+        if (suspended) 'suspended': true,
       };
 
   Future<Map<String, dynamic>> _step(String step, void Function() change) async {
@@ -107,8 +110,9 @@ class _KycApi extends GudMealApi {
   Future<void> applyAsRider(Map<String, dynamic> application) async => applications.add(application);
 }
 
-class _FakePhotos implements KycPhotoSource {
+class _FakePhotos implements PhotoSource {
   Uint8List? photo = _newPhoto; // null: the rider came back without one
+  Object? trouble; // the phone does not let the app
   final picks = <PhotoFrom>[];
 
   /// Keeps the camera or the gallery open.
@@ -118,6 +122,7 @@ class _FakePhotos implements KycPhotoSource {
   Future<Uint8List?> pick(PhotoFrom from) async {
     picks.add(from);
     await open?.future;
+    if (trouble != null) throw trouble!;
     return photo;
   }
 }
@@ -150,7 +155,7 @@ Future<_FakePhotos> _open(WidgetTester tester, _KycApi api) async {
     overrides: [
       authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'r9'))),
       apiProvider.overrideWithValue(api),
-      kycPhotoSourceProvider.overrideWithValue(photos),
+      photoSourceProvider.overrideWithValue(photos),
     ],
     child: const MaterialApp(home: _Dashboard()),
   ));
@@ -215,7 +220,9 @@ void main() {
     expect(api.photoLoads, 0); // it is on the phone already: no data spent on loading it back
     expect(find.text('All done: submit it for checking.'), findsOneWidget);
 
-    await _tap(tester, 'Submit for checking');
+    await tester.ensureVisible(find.text('Submit for checking'));
+    await tester.tap(find.text('Submit for checking'));
+    await _tap(tester, 'Submit for checking'); // two quick presses send it once
     await tester.pumpAndSettle();
     expect(api.steps, ['passport', 'photo', 'submit']);
     expect(find.text('With the team for review'), findsOneWidget);
@@ -226,6 +233,19 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('With the team for review'), findsOneWidget); // on the dashboard too
+  });
+
+  testWidgets('a suspended rider can get their ID ready, and the page says at every step that they are', (tester) async {
+    final api = _KycApi()..suspended = true;
+    await _open(tester, api);
+    for (final step in ['International passport', 'Take a photo', 'Submit for checking']) {
+      expect(find.text('Your rider account is suspended'), findsOneWidget, reason: 'before "$step"');
+      await _tap(tester, step);
+      await tester.pumpAndSettle();
+    }
+    expect(api.steps, ['passport', 'photo', 'submit']);
+    expect(find.text('Your rider account is suspended'), findsOneWidget);
+    expect(find.text('Get help'), findsOneWidget);
   });
 
   testWidgets('the kinds of ID are the ones the server lists, in its order', (tester) async {
@@ -326,6 +346,21 @@ void main() {
     expect(find.text('The file could not be read').hitTestable(), findsOneWidget);
     expect(_shownPhoto(tester), _oldPhoto);
     expect(_canSubmit(tester), isTrue);
+  });
+
+  testWidgets('the phone refuses the camera: what to do about it, and a photo from the phone still works', (tester) async {
+    final api = _KycApi(idType: 'passport');
+    final photos = await _open(tester, api);
+    photos.trouble = PlatformException(code: 'camera_access_denied');
+    await _tap(tester, 'Take a photo');
+    await tester.pumpAndSettle();
+    expect(find.textContaining("You can allow it in your phone's settings").hitTestable(), findsOneWidget);
+    photos.trouble = null;
+    await _tap(tester, 'Choose a photo');
+    await tester.pumpAndSettle();
+    expect(find.textContaining("You can allow it in your phone's settings"), findsNothing);
+    expect(photos.picks, [PhotoFrom.camera, PhotoFrom.gallery]);
+    expect(api.steps, ['photo']);
   });
 
   testWidgets("a submission the server refuses shows the server's words", (tester) async {

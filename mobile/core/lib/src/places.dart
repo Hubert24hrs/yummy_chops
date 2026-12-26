@@ -219,6 +219,9 @@ class MapPlace {
     this.vertical = 'food',
     this.rating = 0,
     this.isOpen = false,
+    this.isAcceptingOrders = true,
+    this.pausedUntil,
+    this.nextOpeningAt,
     this.etaMinutes,
     this.distanceKm,
     this.deliveryFeeKobo,
@@ -233,6 +236,11 @@ class MapPlace {
   final String vertical;
   final double rating;
   final bool isOpen;
+
+  /// As on a [RestaurantCard]: open by its hours but not taking orders, and until when; when a closed one opens.
+  final bool isAcceptingOrders;
+  final DateTime? pausedUntil;
+  final DateTime? nextOpeningAt;
   final int? etaMinutes;
   final double? distanceKm;
   final int? deliveryFeeKobo;
@@ -250,6 +258,9 @@ class MapPlace {
       vertical: (j['vertical'] as String?) ?? 'food',
       rating: (j['rating'] as num?)?.toDouble() ?? 0,
       isOpen: j['is_open'] == true,
+      isAcceptingOrders: j['is_accepting_orders'] != false,
+      pausedUntil: _time(j['paused_until']),
+      nextOpeningAt: _time(j['next_opening_at']),
       etaMinutes: (j['eta_minutes'] as num?)?.toInt(),
       distanceKm: (j['distance_km'] as num?)?.toDouble(),
       deliveryFeeKobo: (j['delivery_fee_kobo'] as num?)?.toInt(),

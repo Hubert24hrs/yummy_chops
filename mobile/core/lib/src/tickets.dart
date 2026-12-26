@@ -115,6 +115,7 @@ class MyTicket {
     this.statusWords = '',
     this.lines = const [],
     this.photos = 0,
+    this.paymentReference,
     this.messages = const [],
     this.answerText,
     this.refund,
@@ -141,6 +142,7 @@ class MyTicket {
       statusWords: '${json['status_label'] ?? ''}',
       lines: list('lines', TicketLine.fromJson),
       photos: (json['photos'] as num?)?.toInt() ?? 0,
+      paymentReference: json['payment_reference'] as String?,
       messages: list('messages', TicketMessage.fromJson),
       answerText: json['answer_text'] as String?,
       refund: json['refund'] is Map ? TicketRefund.fromJson(Map<String, dynamic>.from(json['refund'] as Map)) : null,
@@ -174,6 +176,9 @@ class MyTicket {
 
   /// How many photos there are; they are numbered from 0 (`GudMealApi.ticketPhoto`).
   final int photos;
+
+  /// Which payment it is about, when they said so.
+  final String? paymentReference;
 
   /// What was written since; [description] is not repeated in it.
   final List<TicketMessage> messages;

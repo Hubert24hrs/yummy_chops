@@ -34,6 +34,7 @@ Future<void> main() async {
     FirebaseAuth.instance,
     usingEmulator: config.useEmulators,
     googleWebClientId: config.googleWebClientId,
+    knownAccountsOnly: true, // a new rider signs up with everything we need to know, not by a phone number alone
   );
   final notices = PhoneNotices.of(PhoneApp.rider, auth: auth, config: config);
   unawaited(notices.start());
