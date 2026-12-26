@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import httpx
 import pytest
 from sqlalchemy import select, text, update
+from test_settlements import connect_bank, owed
 
 from conftest import PRINCIPALS, auth, idem
 from gudmeal_api.errors import PaymentProviderError
@@ -39,14 +40,7 @@ async def staff_move(client, order_id: str, to: str, who: str = "ops", **extra):
 
 # ------------------------------------------------------------------------------------------- split exposure
 async def test_a_shop_past_its_limit_for_money_paid_ahead_is_not_split(flow, client, container):
-    business = (
-        await client.post("/v1/partner/business", json={"restaurant_id": SHOP}, headers=auth("owner"))
-    ).json()
-    await client.put(
-        f"/v1/partner/business/{business['id']}/bank",
-        json={"bank_code": "058", "account_number": "0123456789"},
-        headers=auth("owner"),
-    )
+    await connect_bank(client)
     first = await flow.paid_order()
     share = (await container.repos.orders.get(first["id"])).settlement.restaurant_earning_kobo
     container.payments.split_exposure_limit = share  # one unfinished split order is all this shop may have
@@ -58,6 +52,34 @@ async def test_a_shop_past_its_limit_for_money_paid_ahead_is_not_split(flow, cli
             if p.status == "succeeded"
         }
     assert rows[first["id"]] == share and rows[second["id"]] == 0
+
+
+async def test_a_shop_that_owes_money_back_is_not_paid_ahead_until_it_is_even(flow, client, container):
+    """Its share of an order that came to nothing is on its bank account. It comes out of what the shop earns next: a shop
+    whose payments are all split has no weekly payout that it could come out of."""
+    await connect_bank(client)
+
+    async def split(order: dict) -> int:
+        async with container.db.session() as s:
+            row = await s.scalar(select(PaymentRecord).where(PaymentRecord.order_id == order["id"]))
+        assert (await flow.doc(order["id"])).payment.split_to_business_kobo == row.split_amount_kobo
+        return row.split_amount_kobo
+
+    under_way, called_off = await flow.paid_order(), await flow.paid_order()
+    share = (await flow.doc(under_way["id"])).settlement.restaurant_earning_kobo
+    # An order that is still under way is no debt.
+    assert (await split(under_way), await split(called_off)) == (share, share)
+    r = await client.post(f"/v1/orders/{called_off['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    third = await flow.paid_order()
+    assert await split(third) == 0
+    assert (await flow.deliver(third["id"]))["status"] == "completed"
+    assert await owed(container) == -share  # even: only the order under way was paid ahead
+    fourth = await flow.paid_order()
+    assert await split(fourth) == share
+    for order in (under_way, fourth):
+        assert (await flow.deliver(order["id"]))["status"] == "completed"
+    assert await owed(container) == 0
 
 
 # ------------------------------------------------------------------------------------------- Paystack refunds

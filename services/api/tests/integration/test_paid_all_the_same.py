@@ -10,6 +10,7 @@ from test_money_fixes import paid_by_paystack, paystack_event, refund_event, ref
 from test_order_watch import nobody_online
 from test_refund_attempts import Bank
 from test_refund_journeys import SHOP_ACCOUNT, ask, books, decide
+from test_settlements import connect_bank
 from test_what_stopped import loses
 
 from conftest import PRINCIPALS, auth, who_is
@@ -200,3 +201,16 @@ async def test_the_bank_took_everything_and_the_news_got_lost(
     after, earned = await books(client), (await flow.doc(order_id)).settlement.restaurant_earning_kobo
     assert after[SHOP_ACCOUNT] == after["expense:compensation"] == earned
     assert (after[FUNDS], after["cash:paystack"]) == (0, 0)
+
+
+async def test_a_shop_that_was_paid_ahead_keeps_it(flow, client, container):
+    """Paystack sent the shop its share when the customer paid: nothing more comes with its weekly payout."""
+    await connect_bank(client)
+    order_id = (await flow.paid_order())["id"]
+    await at_the_shop(flow, client, order_id)
+    [row] = await called_off(client, container, order_id)
+    assert (await decide(client, row.id)).status_code == 200
+    share = (await flow.doc(order_id)).payment.split_to_business_kobo
+    assert share and not (await books(client)).get(SHOP_ACCOUNT)
+    [said] = news_of_pay(flow, "owner")
+    assert format_naira(share) in said and "Paystack sent it" in said and "weekly" not in said

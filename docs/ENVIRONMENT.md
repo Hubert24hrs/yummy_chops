@@ -80,7 +80,7 @@ sign-ins that nobody signed.
 | `PAYMENT_HTTP_TIMEOUT_SECONDS` | How long an answer of the payment provider is waited for | `15` | default |
 | `CUSTOMER_EMAIL_FALLBACK_DOMAIN` | Providers want an e-mail address with every payment. A customer without one gets an address of this domain there | `customers.yummy247.com` | default |
 | `REFUND_AUTO_APPROVE_LIMIT_KOBO` | Refunds up to this amount go out without a person's yes. 0: every refund needs one (refunds that the rules give back at once, for orders called off before the food was made, are not meant) | `0` | default |
-| `SPLIT_EXPOSURE_LIMIT_KOBO` | The most unfinished money of one shop that may already be at its bank ([ADR-0028](adr/0028-business-branches-and-split-payments.md)); above it the shop is paid with the weekly settlement | `20000000` | default |
+| `SPLIT_EXPOSURE_LIMIT_KOBO` | The most unfinished money of one shop that may already be at its bank ([ADR-0028](adr/0028-business-branches-and-split-payments.md)); above it, or while the shop owes money back, it is paid with the weekly settlement | `20000000` | default |
 
 ### Events and timers
 

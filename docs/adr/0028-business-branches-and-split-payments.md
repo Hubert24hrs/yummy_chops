@@ -58,8 +58,10 @@ with Paystack): each payment says how much the main account keeps (`transaction_
    `cash:{provider}` by the share, because that money never reaches Yummy Chops' balance. The shop has been paid
    ahead, so its balance is minus the share until the order completes and `order_completed` credits its earning, which
    brings it back to zero. If the order is refunded before it completes, the customer's refund comes from Yummy Chops
-   and the shop owes its share, which comes out of its next payout. The payment record keeps `split_subaccount` and
-   `split_amount_kobo` (migration 0004).
+   and the shop owes its share, which comes out of its next payout: while a shop owes money back, its next payments are not
+   split, and come with the weekly payout, less what it owes (corrected on 26 December 2026: until then only the limit in
+   `SPLIT_EXPOSURE_LIMIT_KOBO` stopped the split, and a shop without a weekly payout gave nothing back). The payment record
+   keeps `split_subaccount` and `split_amount_kobo` (migration 0004).
 8. **Payment received.** When a paid order reaches the shop, the shop is told **Payment received** ("Your ₦X is on its
    way to your bank account (Paystack)" when the payment was split); a cash order is a **New order**. Online the
    payment is confirmed by Paystack's webhook or the verify call; locally by the verify call, as webhooks cannot reach

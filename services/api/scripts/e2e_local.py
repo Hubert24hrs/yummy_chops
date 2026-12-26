@@ -1609,13 +1609,16 @@ def business_and_split_payments() -> None:
         connected,
     )
     riders_online()
+    accounts = {a["account"]: a["balance_kobo"] for a in call("GET", "/v1/admin/ledger", "finance")["accounts"]}
     order = paid_order()
     board = items_of(call("GET", f"/v1/partner/restaurants/{JJ}/orders", "owner"))
     seen = next(o for o in board if o["id"] == order["id"])
-    share = seen.get("restaurant_earning_kobo") or 0
+    share, split = seen.get("restaurant_earning_kobo") or 0, seen["payment"].get("split_to_business_kobo")
+    # A shop that owes money back (this check ran here before, and an order was called off) is not paid ahead.
+    owes = accounts.get(f"liability:restaurant:{JJ}", 0) < 0
     check(
         "the card payment is split: the shop's share goes to its bank account",
-        share > 0 and seen["payment"].get("split_to_business_kobo") == share,
+        share > 0 and (split == share or (owes and not split)),
         seen["payment"],
     )
     deliver(order["id"])

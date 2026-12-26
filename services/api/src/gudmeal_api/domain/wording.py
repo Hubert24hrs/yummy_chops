@@ -649,9 +649,14 @@ def paid_all_the_same(order: Order, kobo: int, reader: Literal["shop", "rider"])
     """An order came to nothing, and they are paid for what they had done for it (it is on the books by now)."""
     money = format_naira(kobo)
     if reader == "shop":
+        how = (
+            f"{money} for it is yours: Paystack sent it to your bank account when the customer paid."
+            if order.payment.split_to_business_kobo
+            else f"{money} for it comes with your weekly payout."
+        )
         return (
             f"Order {order.short_code}: you are paid for it",
-            f"It was called off after you had prepared it. {money} for it comes with your weekly payout.",
+            f"It was called off after you had prepared it. {how}",
         )
     return (
         f"You are paid for order {order.short_code}",

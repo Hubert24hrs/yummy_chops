@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import StringConstraints
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -55,6 +55,9 @@ from ..ledger.ledger import LedgerService
 from ..ledger.outbox import OutboxRelay, add_outbox_event
 from ..ledger.tables import (
     CommissionRecord,
+    FinancialAccount,
+    FinancialTransaction,
+    LedgerEntry,
     PaymentEvent,
     PaymentRecord,
     RefundRecord,
@@ -76,6 +79,8 @@ from .blocks import Blocks
 
 logger = logging.getLogger(__name__)
 REUSE_WINDOW = timedelta(minutes=25)
+#: No order is under way for longer. A shop that was paid ahead for an older one owes that money back.
+LONGEST_ORDER = timedelta(days=30)
 # A checkout nobody finished, or that the gateway never answers for, stops being asked about after this long.
 GIVE_UP_AFTER = timedelta(days=1)
 # Paystack calls a checkout "abandoned" as long as nobody has paid, and a bank transfer can arrive later.
@@ -375,8 +380,9 @@ class PaymentService:
 
         A split pays the shop before the order is finished, and a refund then comes out of Yummy Chops' own
         balance. So the money a shop has had ahead of its earnings (its ledger balance below zero: splits of
-        unfinished orders, and shares of refunded ones it owes back) is capped: past the limit the payment is not
-        split and the shop is paid in its settlement, which first takes back what it owes."""
+        unfinished orders, and shares of refunded ones it owes back) is capped, and a shop that owes money back is not
+        paid ahead at all: past the limit, or until it is even, the payment is not split and the shop is paid in its
+        settlement, which first takes back what it owes."""
         restaurant = await self.repos.restaurants.get(order.restaurant_id) if order.restaurant_id else None
         if restaurant is None or not restaurant.business_id:
             return None
@@ -387,17 +393,46 @@ class PaymentService:
         if share <= 0 or share >= total:
             return None
         async with self.db.session() as s:
-            balance = await self.ledger.balance(s, f"liability:restaurant:{restaurant.id}")
-        if balance - share < -self.split_exposure_limit:
+            account = f"liability:restaurant:{restaurant.id}"
+            balance = await self.ledger.balance(s, account)
+            owes = await self._owed_back(s, account, balance)
+        if owes or balance - share < -self.split_exposure_limit:
             log_event(
                 logger,
-                "payment not split: the shop is at its limit for money paid ahead",
+                "payment not split: the shop owes money back, or is at its limit for money paid ahead",
                 restaurant_id=restaurant.id,
                 balance_kobo=balance,
+                owes_kobo=owes,
                 share_kobo=share,
             )
             return None
         return SplitInstruction(subaccount=business.paystack_subaccount_code, platform_kobo=total - share)
+
+    @staticmethod
+    async def _owed_back(s: AsyncSession, account: str, balance_kobo: int) -> int:
+        """What a shop has to give back: its share of orders that came to nothing, and refunds that it bears. What it was
+        paid ahead for orders that are still under way makes its balance negative too, but that is its own."""
+        if balance_kobo >= 0:
+            return 0
+        done = aliased(FinancialTransaction)
+        ahead = await s.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0))
+            .select_from(LedgerEntry)
+            .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .join(PaymentRecord, PaymentRecord.reference == FinancialTransaction.reference)
+            .where(
+                FinancialAccount.code == account,
+                LedgerEntry.direction == "debit",
+                LedgerEntry.created_at >= utcnow() - LONGEST_ORDER,
+                FinancialTransaction.kind == "split_settled",
+                PaymentRecord.refunded_kobo < PaymentRecord.amount_kobo,
+                ~exists().where(
+                    done.order_id == FinancialTransaction.order_id, done.kind == "order_settlement"
+                ),
+            )
+        )
+        return max(0, -balance_kobo - int(ahead or 0))
 
     async def start_plus_checkout(
         self, principal: Principal, amount_kobo: int, provider_name: str | None, idempotency_key: str
