@@ -1471,7 +1471,7 @@ class OrderService:
             return A.RESTAURANT, principal.uid
         if principal.can(Permission.ORDERS_INTERVENE):
             return A.STAFF, principal.uid
-        raise PermissionDenied("You do not have access to this restaurant's orders")
+        raise PermissionDenied("You do not have access to this shop's orders")
 
     async def for_the_shop(
         self, principal: Principal, order: Order, action: str, reason: str | None, **facts: Any

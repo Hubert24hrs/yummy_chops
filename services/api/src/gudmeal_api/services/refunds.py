@@ -25,7 +25,7 @@ from ..domain.refunds import (
     paid_parts,
     propose,
 )
-from ..domain.wording import REFUND_STEP, back_to, refund_news, refund_text
+from ..domain.wording import REFUND_STEP, back_to, paid_all_the_same, refund_news, refund_text
 from ..errors import NotFound, ValidationFailed
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
@@ -126,6 +126,27 @@ class RefundService:
             once=f"refund:{payload['refund_id']}:{step}{again}",
             also=(Way.SMS, Way.EMAIL) if step == "needs_details" else (Way.EMAIL,),
         )
+
+    async def tell_who_is_paid(self, payload: dict[str, Any]) -> None:
+        """The shop that prepared an order which came to nothing, and the rider who came for it, hear that they are paid."""
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None:
+            return
+        once = f"{order.id}:paid:{payload['with_before']}"
+        if shop_kobo := int(payload["shop_kobo"]):
+            await self.notifier.notify_restaurant(
+                order.restaurant_id,
+                *paid_all_the_same(order, shop_kobo, "shop"),
+                {"order_id": order.id},
+                once=once,
+            )
+        if (rider_kobo := int(payload["rider_kobo"])) and payload.get("rider_id"):
+            await self.notifier.notify_user(
+                str(payload["rider_id"]),
+                *paid_all_the_same(order, rider_kobo, "rider"),
+                kind=Notice.RIDER_PAYOUT,
+                once=once,
+            )
 
     # ============================================================================ the customer
     async def of_payer(self, principal: Principal, order_id: str) -> list[dict[str, Any]]:

@@ -211,7 +211,7 @@ class BusinessService:
         """An owner's existing restaurant gets a business ID (and can then add branches and a bank account)."""
         restaurant = await self._owned_restaurant(principal, restaurant_id)
         if restaurant.business_id:
-            raise Conflict("This restaurant already belongs to a business")
+            raise Conflict("This shop already belongs to a business")
         business = await self.create(owner_uid=principal.uid, main=restaurant)
         await self._audit(principal, "business.created", business.id, {"restaurant_id": restaurant_id})
         return await self.view(business)
@@ -398,9 +398,9 @@ class BusinessService:
     async def _owned_restaurant(self, principal: Principal, restaurant_id: str) -> Restaurant:
         restaurant = await self.repos.restaurants.get(restaurant_id)
         if restaurant is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         if not await self._still_owns(principal, restaurant_id):
-            raise PermissionDenied("Only the restaurant's owner can do this")
+            raise PermissionDenied("Only the shop's owner can do this")
         return restaurant
 
     async def _audit(

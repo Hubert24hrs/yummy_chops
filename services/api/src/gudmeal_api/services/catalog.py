@@ -357,13 +357,13 @@ class CatalogService:
     async def get_restaurant(self, restaurant_id: str, *, include_inactive: bool = False) -> Restaurant:
         r = await self.repos.restaurants.get(restaurant_id)
         if r is None or (r.status != RestaurantStatus.ACTIVE and not include_inactive):
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         if (
             r.vertical == Vertical.PHARMACY
             and not include_inactive
             and not await self.switches.on(PHARMACIES)
         ):
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         return r
 
     async def get_restaurant_detail(

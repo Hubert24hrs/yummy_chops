@@ -12,7 +12,8 @@ from test_refund_attempts import Bank
 from test_refund_journeys import SHOP_ACCOUNT, ask, books, decide
 from test_what_stopped import loses
 
-from conftest import auth
+from conftest import PRINCIPALS, auth
+from gudmeal_api.domain.money import format_naira
 
 WHY = "cancelled_after_preparation"
 
@@ -42,7 +43,16 @@ async def paid_once(flow, client, order_id: str, rider: str) -> dict[str, int]:
     assert after[rider_account(rider)] == terms.rider_pay_kobo
     earned = (await client.get("/v1/rider/earnings", headers=auth(rider))).json()
     assert earned["earned_last_7_days_kobo"] == earned["balance_kobo"] == terms.rider_pay_kobo
+    if (await flow.doc(order_id)).settled_at is None:
+        for who, kobo in (("owner", terms.restaurant_earning_kobo), (rider, terms.rider_pay_kobo)):
+            [said] = news_of_pay(flow, who)
+            assert format_naira(kobo) in said
     return after
+
+
+def news_of_pay(flow, who: str) -> list[str]:
+    uid = PRINCIPALS[who].uid
+    return [n.body for n in flow.c.notifier.sent if n.recipient_uid == uid and "ou are paid" in n.title]
 
 
 async def held_up(flow, client, container) -> tuple[str, str, str, int]:
@@ -137,6 +147,7 @@ async def test_the_bank_was_faster_than_finance(flow, client, container, agreed)
         await paid_once(flow, client, order["id"], rider)
     else:
         assert not (await books(client)).get("expense:compensation")
+        assert not news_of_pay(flow, "owner") and not news_of_pay(flow, rider)
 
 
 @pytest.mark.parametrize("lost", [True, False])

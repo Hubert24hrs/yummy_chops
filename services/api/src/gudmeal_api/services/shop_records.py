@@ -86,7 +86,7 @@ class ShopRecords:
         require(principal, Permission.RESTAURANTS_MANAGE)
         shop = await self.repos.restaurants.get(restaurant_id)
         if shop is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         rules = (await self.limits.get()).reliability
         if days is not None:
             rules = rules.model_copy(update={"days": max(1, min(days, 90))})

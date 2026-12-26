@@ -123,7 +123,7 @@ class QuoteService:
         now: datetime,
     ) -> datetime:
         if restaurant.status != RestaurantStatus.ACTIVE:
-            raise RestaurantUnavailable("This restaurant is not available")
+            raise RestaurantUnavailable("This shop is not available")
         if not restaurant.is_accepting_orders:
             back = restaurant.paused_until
             raise RestaurantUnavailable(
@@ -157,7 +157,7 @@ class QuoteService:
             later, at = None, max(now, later)
         try:
             if shop is None:
-                raise RestaurantUnavailable("This restaurant is not available")
+                raise RestaurantUnavailable("This shop is not available")
             self._check_availability(shop, order.fulfillment, later, at)
         except RestaurantUnavailable as exc:
             raise NoLongerAvailable(exc.message, details={"items": []}) from exc
@@ -221,7 +221,7 @@ class QuoteService:
         now = now or datetime.now(UTC)
         restaurant = await self.repos.restaurants.get(req.restaurant_id)
         if restaurant is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         if restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
             raise RestaurantUnavailable("Pharmacies are not open on Yummy Chops yet")
         target = self._check_availability(restaurant, req.fulfillment, req.scheduled_for, now)

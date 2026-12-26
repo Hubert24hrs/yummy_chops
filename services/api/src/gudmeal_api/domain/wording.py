@@ -645,6 +645,20 @@ def news_for_shop(order: Order, previous: OrderStatus) -> Words | None:
     return f"Order {order.short_code} was cancelled", f"{why['text']}{stop}"
 
 
+def paid_all_the_same(order: Order, kobo: int, reader: Literal["shop", "rider"]) -> Words:
+    """An order came to nothing, and they are paid for what they had done for it (it is on the books by now)."""
+    money = format_naira(kobo)
+    if reader == "shop":
+        return (
+            f"Order {order.short_code}: you are paid for it",
+            f"It was called off after you had prepared it. {money} for it comes with your weekly payout.",
+        )
+    return (
+        f"You are paid for order {order.short_code}",
+        f"It was called off after you had come for it. {money} is in your earnings.",
+    )
+
+
 # ---- notes under the cancel button ----------------------------------------------------------------------------
 
 

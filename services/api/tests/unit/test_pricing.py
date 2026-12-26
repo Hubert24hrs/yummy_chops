@@ -236,7 +236,7 @@ class TestComputePrice:
             (Voucher(code="FULL", kind="fixed", value=100, usage_limit=5, used_count=5), "fully redeemed"),
             (
                 Voucher(code="OTHER", kind="fixed", value=100, restaurant_id="r2"),
-                "not valid for this restaurant",
+                "not valid at this shop",
             ),
             (Voucher(code="MIN", kind="fixed", value=100, min_subtotal_kobo=naira(50_000)), "minimum"),
         ],

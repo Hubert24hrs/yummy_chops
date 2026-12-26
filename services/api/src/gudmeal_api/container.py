@@ -560,6 +560,7 @@ def register_handlers(c: Container) -> None:
     for step in ("approved", "needs_details", "failed", "succeeded", "rejected"):
         h.on(f"refund.{step}", partial(c.refunds.tell, step))
     h.on("refund.rejected", c.support.on_refund_rejected)
+    h.on("order.paid_all_the_same", c.refunds.tell_who_is_paid)
     h.on("payment.disputed", c.watch.on_disputed)
     h.on("refund.doubled", c.watch.on_doubled_refund)
     h.on("refund.unmatched", c.watch.on_unmatched_refund)

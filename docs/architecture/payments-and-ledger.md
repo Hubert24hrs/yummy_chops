@@ -159,8 +159,9 @@ So a shop gives back what it earned on the food, not our commission on top. Refu
 0008) are one amount: Dr `liability:restaurant:{id}` or `expense:refunds`.
 
 **Paid all the same** (an order that ended early, not through the shop's or the rider's fault): Dr `expense:compensation` / Cr
-`liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to, once for an order. When the order arrives after all, the
-same entries go back, and the completion pays the shop and the rider in full.
+`liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to, once for an order. With this entry, and never before it,
+the shop and the rider hear how much they are paid. When the order arrives after all, the same entries go back, and the completion pays the
+shop and the rider in full.
 
 **Chargeback before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`, like any refund. When the order arrives all the same, its
 completion takes the whole price from `liability:customer_funds`, so what the bank had taken of it is put back there by us, part by part as in

@@ -171,9 +171,7 @@ def require_restaurant(principal: Principal, restaurant_id: str, *abilities: str
         return
     if principal.can(Permission.RESTAURANTS_MANAGE) or principal.can(Permission.ORDERS_INTERVENE):
         return
-    raise PermissionDenied(
-        "You do not have access to this restaurant", details={"restaurant_id": restaurant_id}
-    )
+    raise PermissionDenied("You do not have access to this shop", details={"restaurant_id": restaurant_id})
 
 
 def require_rider(principal: Principal) -> None:

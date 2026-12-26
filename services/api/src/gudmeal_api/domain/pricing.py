@@ -358,7 +358,7 @@ def voucher_discount(
     if voucher.usage_limit is not None and voucher.used_count >= voucher.usage_limit:
         raise VoucherInvalid("This voucher has been fully redeemed")
     if voucher.restaurant_id and voucher.restaurant_id != restaurant_id:
-        raise VoucherInvalid("This voucher is not valid for this restaurant")
+        raise VoucherInvalid("This voucher is not valid at this shop")
     if subtotal_kobo < voucher.min_subtotal_kobo:
         raise VoucherInvalid(
             "Order does not meet the voucher minimum",
@@ -419,7 +419,7 @@ def compute_price(
         raise ValidationFailed("Order is empty")
     if subtotal < restaurant.min_order_kobo:
         raise ValidationFailed(
-            "Order is below the restaurant minimum", details={"min_order_kobo": restaurant.min_order_kobo}
+            "This order is below the shop's minimum", details={"min_order_kobo": restaurant.min_order_kobo}
         )
 
     is_delivery = fulfillment == Fulfillment.DELIVERY
@@ -468,7 +468,7 @@ def compute_price(
     platform_funded = discount if funded_by == "platform" else 0
     restaurant_earning = subtotal - commission - restaurant_funded
     if restaurant_earning < 0:
-        raise ValidationFailed("Restaurant-funded discount exceeds restaurant earnings")
+        raise ValidationFailed("The shop's own discount is more than it earns")
 
     breakdown = PriceBreakdown(
         subtotal_kobo=subtotal,

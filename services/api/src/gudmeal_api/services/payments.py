@@ -1460,6 +1460,17 @@ class PaymentService:
             description=f"Order {order.short_code} ended early: paid all the same",
             metadata=facts,
         )
+        add_outbox_event(
+            s,
+            "order.paid_all_the_same",
+            {
+                "order_id": order.id,
+                "shop_kobo": shop_kobo,
+                "rider_id": order.rider_id,
+                "rider_kobo": rider_kobo,
+                "with_before": shop_has + rider_has + shop_kobo + rider_kobo,
+            },
+        )
 
     async def _news(self, s: AsyncSession, topic: str, rec: RefundRecord, **more: Any) -> None:
         """Tells the platform, and through it whoever paid, how a refund is getting on."""

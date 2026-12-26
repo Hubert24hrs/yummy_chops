@@ -378,7 +378,7 @@ class AdminService:
         require(principal, Permission.RESTAURANTS_MANAGE)
         shop = await self.repos.restaurants.get(restaurant_id)
         if shop is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         await self.repos.restaurants.update(restaurant_id, {"status": status.value})
         stopped = (
             await suspend_branches_selling(self.repos, restaurant_id)
@@ -406,7 +406,7 @@ class AdminService:
         require(principal, Permission.CONFIG_WRITE)
         shop = await self.repos.restaurants.get(restaurant_id)
         if shop is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         shops = [shop]
         if shop.business_id:
             shops = await self.repos.restaurants.find(

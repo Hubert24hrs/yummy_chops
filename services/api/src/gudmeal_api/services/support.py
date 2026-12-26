@@ -1157,7 +1157,7 @@ def _role(principal: Principal, order: Order | None, data: TicketInput) -> Reque
         if shop is None:
             raise ValidationFailed("Choose the shop", details={"field": "restaurant_id"})
         if principal.restaurant_role(shop) is None or (order is not None and order.restaurant_id != shop):
-            raise PermissionDenied("You do not have access to this restaurant")
+            raise PermissionDenied("You do not have access to this shop")
         data.restaurant_id = shop
         return "shop"
     if order is None or order.customer_id == uid:
