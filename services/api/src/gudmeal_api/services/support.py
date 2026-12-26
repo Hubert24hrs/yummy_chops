@@ -33,6 +33,7 @@ from ..domain.models import (
 from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.operations import Priority, SupportTargets
+from ..domain.order_rules import no_refund_now
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
 from ..domain.support import (
@@ -1013,6 +1014,8 @@ class SupportService:
                     details={"field": "refund_amount_kobo", "refund_amount_kobo": amount},
                 )
             return step.id
+        if why := no_refund_now(order):
+            raise InvalidTransition(why)
         if not order.completed_at:
             # Refunding now stops the order (the kitchen and the rider are told to stop), and in full.
             require(principal, Permission.ORDERS_INTERVENE)

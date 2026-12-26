@@ -138,6 +138,27 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], TransitionRule] = {
 
 TERMINAL: frozenset[OrderStatus] = frozenset({S.CANCELLED, S.REFUNDED})
 
+#: How far an order is, to go on from "the order is …": for whoever asks for a step that no longer fits.
+SO_FAR: dict[OrderStatus, str] = {
+    S.DRAFT: "not paid yet",
+    S.PENDING_PAYMENT: "not paid yet",
+    S.PAID: "paid",
+    S.SUBMITTED_TO_RESTAURANT: "waiting for the shop's answer",
+    S.RESTAURANT_ACCEPTED: "accepted by the shop",
+    S.PREPARING: "being prepared",
+    S.READY_FOR_PICKUP: "ready",
+    S.RIDER_ASSIGNED: "given to a rider",
+    S.PICKED_UP: "with the rider",
+    S.IN_TRANSIT: "on the way",
+    S.DELIVERED: "delivered",
+    S.COMPLETED: "completed",
+    S.CANCELLED: "cancelled",
+    S.REFUND_PENDING: "being refunded",
+    S.PARTIALLY_REFUNDED: "partly refunded",
+    S.REFUNDED: "refunded",
+    S.DISPUTED: "being looked into by our team",
+}
+
 # Orders in these states hold customer money that has not been earned yet.
 ACTIVE_FULFILMENT: frozenset[OrderStatus] = frozenset(
     {
@@ -245,18 +266,14 @@ def allowed_targets(src: OrderStatus, actor: ActorType) -> set[OrderStatus]:
 
 def assert_transition(src: OrderStatus, dst: OrderStatus, actor: ActorType, reason: str | None) -> None:
     """Raise if `actor` may not move an order from `src` to `dst`."""
-    if src in TERMINAL:
-        raise InvalidTransition(f"Order is {src.value}; no further changes are allowed")
+    details = {"from": src.value, "to": dst.value}
     rule = TRANSITIONS.get((src, dst))
     if rule is None:
-        raise InvalidTransition(
-            f"Cannot move order from {src.value} to {dst.value}",
-            details={"from": src.value, "to": dst.value},
-        )
+        when = "any more" if src in TERMINAL else "now"
+        raise InvalidTransition(f"This is not possible {when}: the order is {SO_FAR[src]}", details=details)
     if actor not in rule.actors:
         raise PermissionDenied(
-            f"{actor.value} may not move an order from {src.value} to {dst.value}",
-            details={"from": src.value, "to": dst.value, "actor": actor.value},
+            f"You can't do this while the order is {SO_FAR[src]}", details={**details, "actor": actor.value}
         )
     if actor in rule.reason_required_for and not (reason and reason.strip()):
         raise InvalidTransition("A reason is required for this action", details={"to": dst.value})

@@ -796,6 +796,12 @@ class AdminService:
             if row is None:
                 raise NotFound("Settlement not found")
             if row.status == "paid":
+                if bank_reference != row.payout_reference:  # somebody else was faster, or did it days ago
+                    raise Conflict(
+                        f"This statement is already paid, with the reference {row.payout_reference}. "
+                        "Don't send the money again",
+                        details={"reference": row.payout_reference},
+                    )
                 return {"id": row.id, "status": row.status}
             if row.net_kobo > 0:
                 # The statement was right when it was made; a refund the shop bears, or a share it has had by
@@ -998,7 +1004,8 @@ class AdminService:
             if row is None:
                 raise NotFound("Payout not found")
             if row.status != "requested":
-                raise ValidationFailed(f"Payout already {row.status}")
+                done = f"paid, with the reference {row.reference}" if row.status == "paid" else "turned down"
+                raise ValidationFailed(f"This withdrawal is already {done}")
             row.decided_by = principal.uid
             row.decided_at = utcnow()
             if approve:

@@ -225,6 +225,59 @@ async def test_the_rules_propose_a_refund_for_single_things(flow, client, contai
     assert late.liability == "platform" and late.amount_kobo == sum(late.parts.values())
 
 
+async def test_money_is_only_offered_when_it_can_go_back(flow, client, container):
+    """For an order that was never paid, or is over, the form promised the whole price, and its last step refused."""
+    unpaid, ended = await flow.order("customer"), await flow.order("customer2")
+    gone, with_rider, eaten = [await flow.paid_order() for _ in range(3)]
+    r = await client.post(f"/v1/orders/{ended['id']}/cancel", json={}, headers=auth("customer2"))
+    assert r.status_code == 200, r.text
+    await client.post(f"/v1/orders/{gone['id']}/cancel", json={}, headers=auth("customer"))
+    await flow.accept(with_rider["id"])
+    rider = await flow.take(with_rider["id"])
+    await flow.ready(with_rider["id"])
+    await flow.collect(with_rider["id"], rider)
+    await flow.deliver(eaten["id"])
+    assert (await ask(client, eaten["id"], reason_code="late_delivery")).status_code == 200
+    for order, why in (
+        (unpaid, "not paid yet"),
+        (ended, "before it was paid for"),
+        (gone, "Everything was given back already"),
+        (with_rider, "Choose “Stop it and look into it” on its page first"),
+        (eaten, "not finished yet"),
+    ):
+        now = (await proposal(client, order["id"])).json()
+        assert why in now["why_not"]
+        assert (now["in_full"], now["left_kobo"], now["plan"]["amount_kobo"]) == (False, 0, 0), why
+        assert {line["left"] for line in now["lines"]} == {0} and set(now["left"].values()) == {0}
+        r = await ask(client, order["id"], reason="They wrote to us", refund_amount_kobo=100)
+        assert r.status_code == 409 and why in r.json()["error"]["message"], r.text
+
+    # The same words for whoever answers the customer's request about such an order.
+    ticket = {"order_id": gone["id"], "category": "payment", "description": "Where is my money?"}
+    ticket = (await client.post("/v1/support/tickets", json=ticket, headers=auth("customer"))).json()
+    r = await client.patch(
+        f"/v1/admin/support/tickets/{ticket['id']}",
+        json={"status": "resolved", "resolution": "Sorry", "refund_amount_kobo": 100},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 409 and "Everything was given back" in r.json()["error"]["message"], r.text
+
+    # Once that refund is made, the rest can be asked for; and an order that is stopped can be paid back.
+    [late] = await refunds(container, eaten["id"])
+    assert (await decide(client, late.id)).status_code == 200
+    now = (await proposal(client, eaten["id"])).json()
+    total = eaten["breakdown"]["total_kobo"]
+    assert now["why_not"] is None and not now["in_full"] and now["left_kobo"] == total - late.amount_kobo
+    r = await client.post(
+        f"/v1/admin/orders/{with_rider['id']}/transition",
+        json={"to": "disputed", "reason": "The rider had an accident"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    now = (await proposal(client, with_rider["id"])).json()
+    assert now["why_not"] is None and now["in_full"] and now["left_kobo"] == total
+
+
 async def test_an_amount_by_hand_is_never_more_than_what_is_left(flow, client, container):
     order = await flow.paid_order()
     await flow.deliver(order["id"])
@@ -741,8 +794,9 @@ async def test_a_refund_on_record_holds_its_amount_until_it_is_decided(flow, cli
         rec = await s.get(RefundRecord, row.id)
         payment = await s.get(PaymentRecord, rec.payment_id)
         assert await container.payments._refundable(s, payment) == 1_000
-    left = (await proposal(client, order["id"])).json()
-    assert left["left_kobo"] == 1_000
+    assert "not finished yet" in (await proposal(client, order["id"])).json()["why_not"]
+    assert (await decide(client, row.id)).status_code == 200
+    assert (await proposal(client, order["id"])).json()["left_kobo"] == 1_000
 
 
 async def test_a_refund_nobody_decides_about_comes_up_again(flow, client, container):

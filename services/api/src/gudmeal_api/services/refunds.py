@@ -11,7 +11,7 @@ from pydantic import Field
 from ..domain.models import Order
 from ..domain.money import format_naira
 from ..domain.notices import Notice, Way
-from ..domain.order_rules import NOT_PAID
+from ..domain.order_rules import NOT_PAID, no_refund_now
 from ..domain.refunds import (
     ABOUT_ITEMS,
     AFTERWARDS,
@@ -20,6 +20,7 @@ from ..domain.refunds import (
     WHILE_OPEN,
     ReasonCode,
     RefundLine,
+    Taken,
     left_of,
     line_values,
     paid_parts,
@@ -220,19 +221,29 @@ class RefundService:
         require(principal, Permission.REFUNDS_REQUEST)
         order = await self.orders.get(order_id)
         rules = (await self.repos.get_pricing_config()).refunds
-        taken = await self.payments.taken(order)
+        why_not = no_refund_now(order)
+        if why_not is None:
+            taken = await self.payments.taken(order)
+        else:
+            things = {at: line.quantity for at, line in enumerate(order.lines)}
+            taken = Taken(parts=paid_parts(order), lines=things)
         reasons = WHILE_OPEN if order.completed_at is None else AFTERWARDS
         code = reason_code or why_it_ends(order)
         if code not in reasons:
             raise ValidationFailed("This reason does not fit the order now", details={"field": "reason_code"})
         left, values = left_of(order, taken), line_values(order)
+        plan = propose(order, code, rules, taken=taken, lines=() if why_not else lines)
+        if why_not:
+            plan = plan.model_copy(update={"shop_kobo": 0, "rider_kobo": 0})
         return {
+            "why_not": why_not,  # then nothing is left, and the form has nothing to send
             "reason_code": code,
-            "plan": propose(order, code, rules, taken=taken, lines=lines).model_dump(),
+            "plan": plan.model_dump(),
             "paid": paid_parts(order),
             "left": left,
             "left_kobo": sum(left[part] for part in PARTS),
-            "in_full": order.completed_at is None,  # it stops the order, and everything goes back
+            # It stops the order, and everything goes back.
+            "in_full": why_not is None and order.completed_at is None,
             "reasons": [{"code": r, "label": IN_WORDS[r], "about_items": r in ABOUT_ITEMS} for r in reasons],
             "lines": [
                 {

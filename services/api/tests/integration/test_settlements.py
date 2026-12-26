@@ -115,6 +115,18 @@ async def test_statements_are_capped_do_not_overlap_and_payout_checks_the_balanc
     )
     assert r.status_code == 200  # the shop has now earned the difference
 
+    # Pressed again it is the same answer. Somebody with another transfer in hand is told of the first one.
+    for reference, status in (("BANK-1", 200), ("BANK-2", 409)):
+        r = await client.post(
+            f"/v1/admin/settlements/{first[0]['id']}/paid",
+            json={"bank_reference": reference},
+            headers=auth("finance"),
+        )
+        assert r.status_code == status, r.text
+    error = r.json()["error"]
+    assert "already paid, with the reference BANK-1" in error["message"]
+    assert error["details"] == {"reference": "BANK-1"}
+
 
 async def test_a_period_that_is_not_over_gets_no_statement(flow, client, container):
     """The Command Centre offered today as the last day. What a shop sold after the statement was made fell in a period it

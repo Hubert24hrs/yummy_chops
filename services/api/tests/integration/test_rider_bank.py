@@ -103,6 +103,14 @@ async def test_the_rider_hears_what_became_of_a_withdrawal(client, container):
             f"/v1/admin/payouts/{payout['id']}/decision", json=body, headers=auth("finance")
         )
         assert r.status_code == 200, r.text
+    # Two people had the same list open: the second one is told what the first one did, and with which transfer.
+    for payout, done in ((paid, "paid, with the reference TRF-0001"), (refused, "turned down")):
+        r = await client.post(
+            f"/v1/admin/payouts/{payout['id']}/decision",
+            json={"approve": True, "bank_reference": "TRF-0002"},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 422 and f"already {done}" in r.json()["error"]["message"], r.text
     said = [f"{n.title}: {n.body}" for n in container.notifier.sent if n.recipient_uid == RIDER]
     assert any("₦2,000" in x and "6789" in x and "sent" in x for x in said), said
     assert any("₦3,000" in x and "not" in x for x in said), said

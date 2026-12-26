@@ -40,12 +40,13 @@ from ..domain.order_rules import (
     dispute_deadline,
     may_edit_instructions,
     needs_ready,
+    no_refund_now,
     open_changes,
     shop_actions,
     staff_moves,
     waited_too_long,
 )
-from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus, assert_transition
+from ..domain.order_state import ACTIVE_FULFILMENT, SO_FAR, ActorType, OrderStatus, assert_transition
 from ..domain.people import first_profile
 from ..domain.refunds import (
     AFTERWARDS,
@@ -587,7 +588,7 @@ class OrderService:
             if group is not None and group.split_mode == "each":
                 raise InvalidTransition("Everyone pays their own share from the group order")
         if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
-            raise InvalidTransition(f"Order is already {order.status.value}")
+            raise InvalidTransition(f"This order is already {SO_FAR[order.status]}")
         if not (order.is_parcel or order.is_waybill):
             await self.quotes.check_still_there(order)
         if order.status == S.DRAFT:
@@ -629,7 +630,7 @@ class OrderService:
                 if order.is_leg or order.is_waybill or order.is_parcel or order.group_order_id:
                     raise InvalidTransition(f"Order {order.short_code} is paid on its own")
                 if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
-                    raise InvalidTransition(f"Order {order.short_code} is already {order.status.value}")
+                    raise InvalidTransition(f"Order {order.short_code} is already {SO_FAR[order.status]}")
         if len(ids) == 1:
             placed = await self.checkout(
                 principal, ids[0], provider=provider, idempotency_key=f"{idempotency_key}:{ids[0]}"
@@ -1738,7 +1739,7 @@ class OrderService:
             S.REFUND_PENDING,
             actor_type=A.SYSTEM,
             actor_id="scheduler",
-            reason="Restaurant did not respond in time",
+            reason="The shop did not answer in time",
             patch=lambda o: off("system", "restaurant_timeout"),
             metadata=await self.all_back(order, lambda _: "shop_timeout"),
         )
@@ -2067,10 +2068,8 @@ class OrderService:
         if move is None:
             if await self._did_so(principal, order, to, reason):
                 return order
-            raise InvalidTransition(
-                f"This order is {order.status.value.replace('_', ' ')} and cannot be moved to "
-                f"{to.value.replace('_', ' ')} by hand"
-            )
+            why = no_refund_now(order) if to == S.REFUND_PENDING else None
+            raise InvalidTransition(why or f"This is not possible now: the order is {SO_FAR[order.status]}")
         if to == S.RESTAURANT_ACCEPTED:
             shop = await self.repos.restaurants.get(order.restaurant_id)
             return await self.accept(
@@ -2421,7 +2420,7 @@ def _known_ready(order: Order) -> bool:
 
 def _expect(order: Order, allowed: set[OrderStatus]) -> None:
     if order.status not in allowed:
-        raise InvalidTransition(f"Order is {order.status.value}")
+        raise InvalidTransition(f"This is not possible now: the order is {SO_FAR[order.status]}")
 
 
 def _step_to(status: OrderStatus, events: Sequence[OrderEvent]) -> OrderEvent | None:

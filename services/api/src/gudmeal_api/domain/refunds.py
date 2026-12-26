@@ -62,6 +62,17 @@ IN_WORDS: dict[ReasonCode, str] = {
     "item_removed": "Something was sold out",
     "other": "Something else",
 }
+#: How far a refund is, to go on from "this refund is already …", for our team.
+SO_FAR: dict[str, str] = {
+    "requested": "waiting for a decision",
+    "approved": "approved",
+    "processing": "with the payment provider",
+    "needs_attention": "waiting for the customer's bank details",
+    "failed": "approved, but it could not be made",
+    "succeeded": "paid back",
+    "rejected": "turned down",
+    "called_off": "called off",
+}
 #: The order ends without ever being completed, or a payment has no order: the customer gets everything back.
 ALL_BACK: frozenset[ReasonCode] = frozenset(
     {

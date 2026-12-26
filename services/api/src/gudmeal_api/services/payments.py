@@ -27,6 +27,7 @@ from ..domain.refunds import (
     OTHER_PAYMENT,
     PARTS,
     SMALLER_ORDER,
+    SO_FAR,
     Liability,
     Stage,
     Taken,
@@ -1617,7 +1618,7 @@ class PaymentService:
             if rec is None:
                 raise NotFound("Refund not found")
             if rec.status != "requested":
-                raise ValidationFailed(f"Refund is already {rec.status}")
+                raise ValidationFailed(f"This refund is already {SO_FAR[rec.status]}")
             payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
             rec.status = "approved" if approve else "rejected"
@@ -1836,7 +1837,9 @@ class PaymentService:
         if rec is None:
             raise NotFound("Refund not found")
         if rec.status != "failed":
-            raise ValidationFailed(f"Only a failed refund can be tried again; this one is {rec.status}")
+            raise ValidationFailed(
+                f"Only a refund that could not be made can be tried again; this one is {SO_FAR[rec.status]}"
+            )
         before = await self._attempts_say(rec)
         if before is not None and before.status != "failed":
             await self._stands(refund_id, before.status, number=before.provider_refund_id)
@@ -1904,7 +1907,7 @@ class PaymentService:
         elif rec.status in SENT_REFUNDS:
             result = await self._ask_about(rec, given=number)
         else:
-            raise ValidationFailed(f"This refund is not waiting for the provider; it is {rec.status}")
+            raise ValidationFailed(f"This refund is not waiting for the provider: it is {SO_FAR[rec.status]}")
         if result is None:
             async with self.db.session() as s:
                 payment = await s.get(PaymentRecord, rec.payment_id)
@@ -2740,7 +2743,7 @@ class PaymentService:
         if rec is None:
             raise NotFound("Payment not found")
         if rec.status != "flagged":
-            raise ValidationFailed(f"This payment needs no decision; it is {rec.status}")
+            raise ValidationFailed("This payment does not wait for a decision any more")
         result = await self.provider(rec.provider).verify(rec.reference)
         arrived = result.amount_kobo
         gone = result.status == "reversed"  # somebody gave it back on the provider's own pages

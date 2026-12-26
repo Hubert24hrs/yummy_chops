@@ -719,7 +719,8 @@ class ApplicationService:
                 raise NotFound("Application not found")
             app = Application.model_validate(doc)
             if app.status not in ("submitted", "in_review"):
-                raise InvalidTransition(f"Application already {app.status}")
+                done = "approved" if app.status == "approved" else "turned down"
+                raise InvalidTransition(f"This application is already {done}")
             if app.deciding_since is not None and now - app.deciding_since < DECIDING:
                 raise Conflict(
                     "Somebody is deciding about this application right now. Look again in a moment."

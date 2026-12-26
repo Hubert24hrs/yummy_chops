@@ -37,7 +37,7 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_rules import may_choose_rider, may_collect, may_take_rider_off, needs_ready
-from ..domain.order_state import ActorType, OrderStatus
+from ..domain.order_state import SO_FAR, ActorType, OrderStatus
 from ..domain.times import call_rider_at, can_be_collected, ready_by
 from ..domain.trips import navigation_url, quickest_order
 from ..domain.watch import TASK_WATCH_ORDER
@@ -744,7 +744,7 @@ class DispatchService:
             if first.rider_id and not by_team:
                 raise InvalidTransition("This order already has a rider")
             if first.status not in free:
-                raise InvalidTransition(f"Order is {first.status.value}")
+                raise InvalidTransition(f"This order can't get a rider now: it is {SO_FAR[first.status]}")
             others = [i for i in rider.active_order_ids if i not in order_ids]
             if not by_team and offer is not None and len(others) >= self.cfg.max_active_deliveries:
                 raise InvalidTransition("You have reached the maximum number of active deliveries")

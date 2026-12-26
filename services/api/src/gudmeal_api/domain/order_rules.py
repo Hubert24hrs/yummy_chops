@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .models import Fulfillment, Order, OrderChange, WaybillStage
-from .order_state import OrderStatus
+from .order_state import SO_FAR, ActorType, OrderStatus, can_transition
 from .times import COOKING
 
 S = OrderStatus
@@ -179,6 +179,23 @@ REFUND = Move(S.REFUND_PENDING, "Refund the customer", needs_refund_amount=True)
 def _never_arrived(order: Order) -> bool:
     """It was stopped on the way: completing it says that it did arrive."""
     return order.delivered_at is None and order.completed_at is None
+
+
+def no_refund_now(order: Order) -> str | None:
+    """Why nobody can ask for money back for this order now, in words for our team; None when somebody can."""
+    if order.is_leg:
+        return "This is a rider's job for a waybill. Its money is on the waybill itself."
+    if can_transition(order.status, S.REFUND_PENDING, ActorType.STAFF):
+        return None
+    if order.status in NOT_PAID:
+        return "This order is not paid yet."
+    if order.status == S.CANCELLED:
+        return "This order ended before it was paid for. Money that comes in late goes back by itself."
+    if order.status == S.REFUND_PENDING:
+        return "A refund for this order is not finished yet. Another one can be asked for after it."
+    if order.status == S.REFUNDED:
+        return "Everything was given back already."
+    return f"The order is {SO_FAR[order.status]}. Choose “{REVIEW.label}” on its page first."
 
 
 def staff_moves(order: Order) -> list[Move]:
