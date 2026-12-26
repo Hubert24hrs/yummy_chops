@@ -8,7 +8,8 @@ import math
 import secrets
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -81,6 +82,7 @@ from ..errors import (
     NotFound,
     NotReady,
     NotYourDelivery,
+    OrderStopped,
     PermissionDenied,
     PriceChanged,
     QuoteExpired,
@@ -118,10 +120,13 @@ REPAIR_WINDOW = timedelta(days=3)  # how far back the sweep looks for money paid
 ASK_ABOUT_PAYMENT_FOR = timedelta(days=1)
 #: Seconds for one round of the sweep through them: the company may not answer, and other steps wait for theirs.
 UNPAID_ROUND = 45.0
-#: A rider's tap that could not be sent at once counts from when it was made, but not from longer ago than this.
 ASK_CUSTOMER = "Ask the customer to read it out again"  # after a wrong code
 ASK_RECIPIENT = "Ask the person who receives it to read it out again"
+TO_THE_HUB = "This delivery was stopped. Please bring the package to the hub"
+#: A rider's tap that could not be sent at once counts from when it was made, but not from longer ago than this.
 TAPS_COUNT_FOR = timedelta(minutes=30)
+#: What a rider says they did with an order.
+Claim = Literal["collected", "delivered"]
 
 
 def utcnow() -> datetime:
@@ -278,18 +283,29 @@ class OrderService:
     async def _tell_about(
         self, order: Order, previous: OrderStatus, event: OrderEvent, *, tell_customer: bool
     ) -> None:
+        """Everybody hears of a step a single time, also when this runs twice."""
         if order.is_leg:
             return  # internal rider job of a waybill: the waybill sends the customer its own updates
         if stop := news_for_shop(order, previous):
-            await self.notifier.notify_restaurant(order.restaurant_id, *stop, {"order_id": order.id})
+            await self.notifier.notify_restaurant(
+                order.restaurant_id, *stop, {"order_id": order.id}, once=f"{event.id}:shop"
+            )
         if tell_customer and (news := news_for_customer(order, event)):
             await self.notifier.notify_user(
                 order.customer_id,
                 *news,
                 {"order_id": order.id, "status": order.status.value},
                 kind=Notice.ORDER,
+                once=event.id,
                 also=_worth_more(order),
             )
+
+    async def on_called_off(self, payload: dict[str, Any]) -> None:
+        """An order is called off, or its money goes back. The server may have stopped before anybody was told of it."""
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        event = await self.repos.order_events.get(str(payload.get("event_id")))
+        if order is not None and event is not None and order.status == event.to_status:
+            await self._tell_about(order, event.from_status or order.status, event, tell_customer=True)
 
     async def record(
         self,
@@ -1254,8 +1270,9 @@ class OrderService:
         quote = await parcels.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.get(quote.order_id)
-        phone = principal.phone or quote.details.pickup.phone
-        await self.blocks.ensure_may_order(principal.uid, phones=[phone], emails=[principal.email])
+        await self.blocks.ensure_may_order(
+            principal.uid, phones=[principal.phone, quote.details.pickup.phone], emails=[principal.email]
+        )
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")
@@ -1541,12 +1558,13 @@ class OrderService:
         `sold_out_item_ids`: what it has no more of; it is switched off on the menu."""
         order = await self.get(order_id)
         actor, actor_id = self.shop_actor(principal, order)
-        if called_off(order) and await self._did_so(principal, order, S.REFUND_PENDING, reason):
-            return order
         ordered = {line.item_id for line in order.lines}
         sold_out = [i for i in dict.fromkeys(sold_out_item_ids) if i in ordered]
         if sold_out:
             require_restaurant(principal, order.restaurant_id, "menu", "menu_availability")
+        if called_off(order) and await self._did_so(principal, order, S.REFUND_PENDING, reason):
+            await self.off_the_menu(sold_out)  # the first time may have ended before this
+            return order
         all_back = await self.all_back(
             order, lambda o: "shop_rejected" if o.accepted_at is None else "shop_cannot_fulfil"
         )
@@ -1571,27 +1589,41 @@ class OrderService:
             },
             check=lambda o: _expect(o, {S.SUBMITTED_TO_RESTAURANT, *AT_THE_SHOP}),
         )
-        for item in (await self.repos.items.get_many(sold_out)).values() if sold_out else ():
-            none_left = {"stock_left": 0} if item.stock_left is not None else {}
-            await self.repos.items.update(item.id, {**availability(False), **none_left})
+        await self.off_the_menu(sold_out)
         if actor == A.STAFF:
             await self.for_the_shop(principal, order, "rejected_for_shop", reason, sold_out=sold_out)
         return order
+
+    async def off_the_menu(self, item_ids: Sequence[str]) -> None:
+        """A shop has no more of these."""
+        for item in (await self.repos.items.get_many(item_ids)).values() if item_ids else ():
+            if item.is_available or item.stock_left:
+                none_left = {"stock_left": 0} if item.stock_left is not None else {}
+                await self.repos.items.update(item.id, {**availability(False), **none_left})
 
     async def mark_preparing(
         self, principal: Principal, order_id: str, *, reason: str | None = None
     ) -> Order:
         order = await self.get(order_id)
         actor, actor_id = self.shop_actor(principal, order)
-        if order.status == S.PREPARING:
-            return order  # pressed twice
-        return await self.transition(
-            order_id,
-            S.PREPARING,
-            actor_type=actor,
-            actor_id=actor_id,
-            reason=None if actor == A.RESTAURANT else reason or "Updated by staff",
-        )
+        # Pressed twice, or it is further already: from there "preparing" would mean that the rider is gone.
+        further = AT_THE_SHOP - {S.RESTAURANT_ACCEPTED}
+        if order.status in further:
+            return order
+        try:
+            return await self.transition(
+                order_id,
+                S.PREPARING,
+                actor_type=actor,
+                actor_id=actor_id,
+                reason=None if actor == A.RESTAURANT else reason or "Updated by staff",
+                check=lambda o: _expect(o, {S.RESTAURANT_ACCEPTED}),
+            )
+        except InvalidTransition:
+            order = await self.get(order_id)
+            if order.status in further:  # a rider took it at the same moment
+                return order
+            raise
 
     async def mark_ready(
         self,
@@ -1634,19 +1666,19 @@ class OrderService:
             return Order.model_validate({**order.model_dump(), **updates}), order.status, event
 
         order, previous, event = await self.repos.store.run_transaction(fn)
-        if event is None:
-            return order
-        if order.status == S.READY_FOR_PICKUP:
+        if event is not None and order.status == S.READY_FOR_PICKUP:
             await self.after_transition(order, previous, event)
-        elif order.rider_id:
-            await self.notifier.notify_user(
+        elif order.status == S.RIDER_ASSIGNED and order.rider_id and not _known_ready(order):
+            await self.notifier.notify_user(  # also when it is pressed again: the first time may have ended here
                 order.rider_id,
                 "Order ready",
                 f"Order {order.short_code} is ready",
                 {"order_id": order_id},
                 kind=Notice.JOB,
+                once=f"{order_id}:ready",
             )
-        await self.arrivals.renew(order)
+        if event is not None:
+            await self.arrivals.renew(order)
         return order
 
     async def complete_pickup(self, principal: Principal, order_id: str, code: str) -> Order:
@@ -1687,7 +1719,7 @@ class OrderService:
         return {"completed_at": now, "dispute_until": now + timedelta(hours=hours)}
 
     # ============================================================================ rider flows
-    async def rider_order(self, principal: Principal, order_id: str, *, claims: str | None = None) -> Order:
+    async def rider_order(self, principal: Principal, order_id: str, *, claims: Claim | None = None) -> Order:
         """The rider's own delivery. One they had before is somebody else's now: they are told, and when they say that
         they `claims` ("collected", "delivered") it, our team is told too."""
         order = await self.get(order_id)
@@ -1699,16 +1731,30 @@ class OrderService:
         if not any(a.accepted_at or a.status == AssignmentStatus.ACCEPTED for a in had):
             raise NotFound("Order not found")  # they were asked at most
         if claims:
-            await self.emitter.emit(
-                "rider.claims_order",
-                {"order_id": order_id, "rider_id": principal.uid, "claims": claims},
-            )
+            await self._rider_says(order_id, principal.uid, claims)
         raise NotYourDelivery(
             "This delivery is no longer yours. If you have the order with you, stay where you are: our team "
             "will call you."
             if claims
             else "This delivery is no longer yours."
         )
+
+    async def _rider_says(self, order_id: str, rider_uid: str, claims: Claim) -> None:
+        """Our team has to know who has an order that should not go on."""
+        await self.emitter.emit(
+            "rider.claims_order", {"order_id": order_id, "rider_id": rider_uid, "claims": claims}
+        )
+
+    @asynccontextmanager
+    async def _unless_stopped(
+        self, principal: Principal, order_id: str, claims: Claim
+    ) -> AsyncIterator[None]:
+        """A rider's step with an order that was stopped before we heard of it is refused, and our team is told."""
+        try:
+            yield
+        except OrderStopped:
+            await self._rider_says(order_id, principal.uid, claims)
+            raise
 
     async def rider_arrived(
         self,
@@ -1815,20 +1861,21 @@ class OrderService:
             if cfg.pickup_needs_ready and needs_ready(o) and o.ready_at is None:
                 raise NotReady("The shop has not marked this order ready yet. Ask them to press Ready.")
 
-        may(order)
-        if cfg.pickup_code and needs_ready(order):
-            if not code:  # not a wrong one: it does not use up a try
-                raise CodeNeeded("Ask the shop for the pickup code of this order.")
-            await self.verify_code(order_id, "pickup_code", code, ask="Ask the shop to read it out again")
-        now = utcnow()
-        return await self._collected(
-            order,
-            _when(tapped_at, _latest(order.ready_at, order.rider_assigned_at), now),
-            now,
-            actor_type=A.RIDER,
-            actor_id=principal.uid,
-            check=may,
-        )
+        async with self._unless_stopped(principal, order_id, "collected"):
+            may(order)
+            if cfg.pickup_code and needs_ready(order):
+                if not code:  # not a wrong one: it does not use up a try
+                    raise CodeNeeded("Ask the shop for the pickup code of this order.")
+                await self.verify_code(order_id, "pickup_code", code, ask="Ask the shop to read it out again")
+            now = utcnow()
+            return await self._collected(
+                order,
+                _when(tapped_at, _latest(order.ready_at, order.rider_assigned_at), now),
+                now,
+                actor_type=A.RIDER,
+                actor_id=principal.uid,
+                check=may,
+            )
 
     async def _collected(self, order: Order, at: datetime, now: datetime, **step: Any) -> Order:
         """The rider has it. The customer hears when it arrives, so that is worked out first."""
@@ -1854,9 +1901,10 @@ class OrderService:
             _rider_check(o, principal.uid)
             _not_over(o)
 
-        return await self.transition(
-            order_id, S.IN_TRANSIT, actor_type=A.RIDER, actor_id=principal.uid, check=may
-        )
+        async with self._unless_stopped(principal, order_id, "collected"):
+            return await self.transition(
+                order_id, S.IN_TRANSIT, actor_type=A.RIDER, actor_id=principal.uid, check=may
+            )
 
     async def rider_deliver(
         self, principal: Principal, order_id: str, code: str, *, tapped_at: datetime | None = None
@@ -1866,30 +1914,48 @@ class OrderService:
             raise InvalidTransition("Hand the package to the hub staff; they confirm it in the hub console")
         if order.delivered_at is not None:
             return order  # the answer to their first tap was lost
-        _not_over(order)
-        _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
-        if order.recalled_at is not None:
-            # Handed over before it was stopped, by a phone without a connection: the code will show that it is true.
-            if _when(tapped_at, order.picked_up_at, utcnow()) >= order.recalled_at:
-                raise InvalidTransition("This delivery was stopped. Please bring the package to the hub")
+        now = utcnow()
+
+        def called_back(o: Order) -> bool:
+            """Its waybill was stopped before the rider came to the door. (A phone without a connection says so later.)"""
+            return o.recalled_at is not None and _when(tapped_at, o.picked_up_at, now) >= o.recalled_at
+
+        def may(o: Order) -> None:
+            _rider_check(o, principal.uid)
+            _not_over(o, "delivered")
+            if called_back(o):
+                raise OrderStopped(f"{TO_THE_HUB}. If they have it already, our team will call you")
+
+        if stopped(order) is None:
+            _expect(order, {S.PICKED_UP, S.IN_TRANSIT})
         # A trip's orders share one delivery code: wrong guesses count against all of them, or each extra order
         # of the cart would give the rider more tries at the same code.
         linked = [o.id for o in await self.trip_orders(order) if o.id != order.id]
         ask = ASK_RECIPIENT if order.parcel is not None else ASK_CUSTOMER
-        await self.verify_code(order_id, "delivery_code", code, linked=linked, ask=ask)
+        try:  # with the right code they were at the door, also when the order was stopped meanwhile
+            await self.verify_code(order_id, "delivery_code", code, linked=linked, ask=ask)
+        except IncorrectCode:
+            if called_back(order):
+                raise InvalidTransition(TO_THE_HUB) from None
+            raise
 
         def brought(o: Order) -> dict[str, Any]:
             at = _when(tapped_at, o.picked_up_at, utcnow())
             return {"delivered_at": at, **_there_by("arrived_at_door_at", o, at)}
 
-        return await self.transition(
-            order_id,
-            S.DELIVERED,
-            actor_type=A.RIDER,
-            actor_id=principal.uid,
-            patch=brought,
-            check=lambda o: _rider_check(o, principal.uid),
-        )
+        async with self._unless_stopped(principal, order_id, "delivered"):
+            may(order)
+            done = await self.transition(
+                order_id,
+                S.DELIVERED,
+                actor_type=A.RIDER,
+                actor_id=principal.uid,
+                patch=brought,
+                check=may,
+            )
+        if done.recalled_at is not None:  # they had it before the waybill was stopped
+            await self._rider_says(order_id, principal.uid, "delivered")
+        return done
 
     async def verify_code(
         self,
@@ -2126,11 +2192,20 @@ class OrderService:
         return [o for o in orders if o.completed_at and o.completed_at < cutoff]
 
     async def settle_overdue(self, older_than: timedelta = timedelta(minutes=5)) -> int:
-        """The sweep: shops and riders get their money for completed orders that were left out."""
+        """The sweep: shops and riders get their money for completed orders that were left out, and everybody else who
+        waits for that news gets it too."""
         settled = 0
         for order in await self.unsettled_completed(older_than):
             try:
-                settled += await self.payments.settle_completed_order(order)
+                if not await self.payments.settle_completed_order(order):
+                    continue
+                settled += 1
+                event = await self.last_step(order.id, S.COMPLETED)
+                if event is not None:
+                    await self.emitter.emit(
+                        "order.completed",
+                        _event_payload(order, event.from_status, event) | {"to": S.COMPLETED.value},
+                    )
             except Exception:
                 logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
         return settled
@@ -2141,6 +2216,7 @@ class OrderService:
 
         - an order waiting for a refund that is not on record, or only in part, gets its refund event again;
         - one whose refund is over, but which was not told so, goes on;
+        - a group whose order is cancelled, and that does not know it, hears of it and gets its shares back;
         - money paid for an order that is cancelled, with no refund on record, is refunded like any payment
           that arrives after a cancellation;
         - so is the second payment of an order that was paid twice."""
@@ -2167,6 +2243,19 @@ class OrderService:
             limit=500,
         )
         orders = {o.id: o for o in cancelled if o.updated_at < cutoff}
+        groups = await self.repos.group_orders.get_many(
+            sorted({o.group_order_id for o in orders.values() if o.group_order_id})
+        )
+        for group in groups.values():
+            order = orders.get(group.order_id or "")
+            if order is None or group.status == "cancelled":
+                continue
+            event = await self.last_step(order.id, S.CANCELLED)
+            if event is not None:
+                del orders[
+                    order.id
+                ]  # its shares go back with this news; the next sweep sees whether they did
+                await self.emitter.emit("order.cancelled", _event_payload(order, event.from_status, event))
         held = await self.payments.unrefunded_payments(list(orders))
         twice = await self.repos.orders.get_many(
             await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
@@ -2267,14 +2356,35 @@ def _there_by(
     return {field: at} if came is not None and came > at else {}
 
 
-def _not_over(order: Order) -> None:
-    """A rider goes on with an order that was stopped a moment ago."""
+def stopped(order: Order) -> str | None:
+    """How an order stands that nobody should go on with; None for the others."""
     if order.status == S.DISPUTED:
-        raise InvalidTransition(
-            "Our team stopped this order and is looking into it. Please wait for their call"
+        return "is under review"
+    off_now = called_off(order) or order.status in (S.CANCELLED, S.REFUND_PENDING, S.REFUNDED)
+    return "was called off" if off_now else None
+
+
+def _not_over(order: Order, claims: Claim = "collected") -> None:
+    """A rider goes on with an order that was stopped before we heard of it. What they have with them they keep: the team
+    calls them (`OrderStopped`)."""
+    if stopped(order) is None:
+        return
+    why = (
+        "Our team stopped this order and is looking into it"
+        if order.status == S.DISPUTED
+        else "This order was called off"
+    )
+    if claims == "delivered":  # the code is right: the customer has it, or is about to get it
+        raise OrderStopped(
+            f"{why}. Your code is right, and our team will call you. If you still have the order with you, keep it"
         )
-    if called_off(order) or order.status in (S.CANCELLED, S.REFUND_PENDING, S.REFUNDED):
-        raise InvalidTransition("This order was called off. You don't have to do anything more")
+    raise OrderStopped(f"{why}. If you have it with you, keep it: our team will call you")
+
+
+def _known_ready(order: Order) -> bool:
+    """It was ready before this rider took it: the offer said so."""
+    ready, taken = order.ready_at, order.rider_assigned_at
+    return ready is not None and taken is not None and ready < taken
 
 
 def _expect(order: Order, allowed: set[OrderStatus]) -> None:

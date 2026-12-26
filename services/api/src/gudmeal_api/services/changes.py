@@ -4,6 +4,7 @@ something else, the customer decides, and what they don't get is paid back at on
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -128,7 +129,11 @@ class OrderChanges:
             require_restaurant(principal, order.restaurant_id, "menu", "menu_availability")
         if data.id and (known := find(order, data.id)) is not None:
             if data.sold_out:  # the first time may have ended before this
-                await self._off_the_menu(known.item_id)
+                await self.orders.off_the_menu([known.item_id])
+            if known.state == "waiting":
+                await self._ask_customer(order, known)
+            else:
+                await self._tell(order, known)
             return order
         line = _missing(order, data)
         offer, allergies = None, list[str]()
@@ -168,11 +173,11 @@ class OrderChanges:
                 except _NothingLeft:
                     order = await self._call_off(order, change, by="rule", check=still, **by)
             else:
-                order = await self._ask(order, change, minutes, check=still, **by)
+                order = await self._ask(order, change, check=still, **by)
         except _SeenBefore:
             return await self.orders.get(order_id)
         if data.sold_out:
-            await self._off_the_menu(line.item_id)
+            await self.orders.off_the_menu([line.item_id])
         if actor == A.STAFF:
             await self.orders.for_the_shop(
                 principal, order, "sold_out_for_shop", data.note, gone=gone(change), change_id=change.id
@@ -266,12 +271,6 @@ class OrderChanges:
         warned = self.orders.quotes.allergies(eater, [item], order.vertical)
         return offer.model_copy(update={"member_uid": line.member_uid}), warned.get(item.id, [])
 
-    async def _off_the_menu(self, item_id: str) -> None:
-        item = await self.repos.items.get(item_id)
-        if item is not None and (item.is_available or item.stock_left):
-            none_left = {"stock_left": 0} if item.stock_left is not None else {}
-            await self.repos.items.update(item_id, {**availability(False), **none_left})
-
     # ============================================================================ the customer
     async def answer(self, principal: Principal, order_id: str, change_id: str, answer: Answer) -> Order:
         """What the customer wants: what is offered, or nothing instead, or not the order any more."""
@@ -311,7 +310,6 @@ class OrderChanges:
         self,
         order: Order,
         change: OrderChange,
-        minutes: int,
         *,
         check: Callable[[Order], None],
         actor_type: ActorType,
@@ -333,8 +331,15 @@ class OrderChanges:
             instead=some(offer.quantity, offer.name) if offer else None,
             change_id=change.id,
         )
+        await self._ask_customer(order, change)
+        return order
+
+    async def _ask_customer(self, order: Order, change: OrderChange) -> None:
+        """Also when the shop reports it again: the first time may have ended before this. Nobody is asked twice."""
+        assert change.answer_by is not None
+        left = max(0, math.ceil((change.answer_by - utcnow()).total_seconds()))
         await self.tasks.enqueue(
-            TASK_CHANGE_ANSWER, {"order_id": order.id, "change_id": change.id}, delay_seconds=minutes * 60
+            TASK_CHANGE_ANSWER, {"order_id": order.id, "change_id": change.id}, delay_seconds=left
         )
         await self.notifier.notify_user(
             order.customer_id,
@@ -354,7 +359,6 @@ class OrderChanges:
                 until=change.answer_by,
                 once=f"{order.id}:sold-out:{change.id}:check",
             )
-        return order
 
     async def _decide(
         self,

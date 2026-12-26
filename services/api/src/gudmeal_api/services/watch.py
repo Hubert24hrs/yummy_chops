@@ -57,7 +57,7 @@ from .arrivals import Arrivals
 from .dispatch import DispatchService
 from .limits import OperationsLimits
 from .notices import Notifier
-from .orders import OrderService
+from .orders import OrderService, stopped
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -449,24 +449,44 @@ class OrderWatch:
         return {"ticket_id": alert_id, "text": words.next_step}
 
     async def on_claim(self, payload: dict[str, Any]) -> None:
-        """A rider says they collected or delivered an order that is not theirs any more."""
+        """A rider says they collected or delivered an order that is not theirs any more, or that was stopped before we
+        heard of it."""
         order = await self.repos.orders.get(str(payload["order_id"]))
-        claims = await self.repos.riders.get(str(payload["rider_id"]))
-        if order is None or claims is None or order.rider_id == claims.uid:
+        rider = await self.repos.riders.get(str(payload["rider_id"]))
+        if order is None or rider is None:
             return
-        has = f"now belongs to {order.rider_name}" if order.rider_id else "has no rider now"
+        did = str(payload.get("claims") or "collected")
+        waybill = await self.repos.orders.get(order.leg_of) if order.leg_of else None
+        what, over = f"order {order.short_code}", stopped(order)
+        if waybill is not None and waybill.waybill is not None and (state := stopped(waybill)):
+            what, over = f"waybill {waybill.waybill.tracking_code}", state
+        if over is not None:
+            title = "A rider has an order that was stopped"
+            text = f"{rider.name} says they {did} {what}, which {over}. Call them and decide what happens with it."
+            if did == "delivered" and order.rider_id == rider.uid:  # else nobody has looked at the code
+                title = "A rider gave the right code for an order that was stopped"
+                text = (
+                    f"{rider.name} gave the delivery code of {what}, which {over}. Call them: the customer may have it "
+                    "already."
+                )
+        elif order.rider_id == rider.uid:
+            return
+        else:
+            title = "A rider has an order that is not theirs"
+            has = f"now belongs to {order.rider_name}" if order.rider_id else "has no rider now"
+            text = f"{rider.name} says they {did} {what}, which {has}. Call them."
         now = utcnow()
         await self._raise(
-            f"watch-rider_report-{order.id}-claim-{claims.uid}",
+            f"watch-rider_report-{order.id}-claim-{rider.uid}",
             "rider_report",
-            "A rider has an order that is not theirs",
-            f"{claims.name} says they {payload.get('claims') or 'collected'} order {order.short_code}, which {has}. "
-            "Call them.",
+            title,
+            text,
             since=now,
             now=now,
             order=order,
-            rider_id=claims.uid,
-            priority="urgent" if payload.get("claims") == "delivered" else "high",
+            rider_id=rider.uid,
+            priority="urgent" if did == "delivered" else "high",
+            stays=over is not None,
         )
 
     async def rider_stopped(self, rider: RiderProfile, orders: Sequence[Order]) -> None:
@@ -733,10 +753,13 @@ class OrderWatch:
         restaurant_id: str | None = None,
         rider_id: str | None = None,
         priority: Priority | None = None,
+        stays: bool = False,
     ) -> bool:
         """Open the alert, or open it again when it comes back later on. Whether it is news. One that somebody has solved
-        stays solved for as long as its reason is still the same one."""
+        stays solved for as long as its reason is still the same one. `stays`: until somebody closes it, although its
+        order is over."""
         level = priority or priority_after(now - since)
+        facts: dict[str, Any] = {"since": since.isoformat(), **({"stays": True} if stays else {})}
         path = self.repos.tickets.path(alert_id)
         shop = restaurant_id or (order.restaurant_id if order and not order.is_parcel else None)
 
@@ -754,7 +777,7 @@ class OrderWatch:
                     rule=rule,
                     restaurant_id=shop,
                     rider_id=rider_id or (order.rider_id if order else None),
-                    facts={"since": since.isoformat()},
+                    facts=facts,
                     created_at=now,
                     updated_at=now,
                 )
@@ -763,8 +786,9 @@ class OrderWatch:
             alert = self.repos.tickets.parse(doc)
             if alert.status in ACTIVE:
                 if rule in WORDS_FOLLOW and (alert.title, alert.description) != (title, text):
-                    facts = {**alert.facts, "since": since.isoformat()}
-                    tx.update(path, {"title": title, "description": text, "facts": facts, "updated_at": now})
+                    says = {"title": title, "description": text, "facts": {**alert.facts, **facts}}
+                    more = {"priority": min(alert.priority, level, key=RANK.__getitem__)}  # never less urgent
+                    tx.update(path, {**says, **more, "updated_at": now})
                 elif order is not None and alert.order_id != order.id:
                     # The order of a trip that it was about is over, and the same is true of the next one.
                     about = {"order_id": order.id, "restaurant_id": shop, "rider_id": order.rider_id}
@@ -780,7 +804,7 @@ class OrderWatch:
                 "description": text,
                 "priority": level,
                 "rider_id": rider_id or (order.rider_id if order else None),
-                "facts": {**alert.facts, "since": since.isoformat()},
+                "facts": {**alert.facts, **facts},
                 "notes": [*alert.notes, again],
                 "resolution": None,
                 "assigned_to": None,
@@ -815,8 +839,10 @@ class OrderWatch:
 
     def _ends_by_itself(self, alert: SupportTicket, on_the_way: set[str]) -> bool:
         """Alerts about an order or about money end with their reason; what a rider said, when the order is over. The
-        others are for the team to close."""
+        others are for the team to close, and so is an order that is over and still with a rider."""
         rule = alert.rule or ""
+        if alert.facts.get("stays"):
+            return False
         if rule in ORDER_RULES or rule in MONEY_ENDS or rule == "under_review":
             return True
         return rule in ("rider_report", "rider_suspended") and alert.order_id not in on_the_way

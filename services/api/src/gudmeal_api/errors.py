@@ -91,6 +91,11 @@ class NotYourDelivery(InvalidTransition):
     code = "not_your_delivery"
 
 
+class OrderStopped(InvalidTransition):
+    """A rider goes on with an order that was called off, or that our team looks into: the team has to hear where it is.
+    The same answer for the apps."""
+
+
 class RiderNotSuitable(Conflict):
     """The team chose a rider who should not get this order; `details.problems` says why. They may insist."""
 

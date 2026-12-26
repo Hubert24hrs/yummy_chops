@@ -541,6 +541,8 @@ def register_handlers(c: Container) -> None:
     h = c.handlers
     h.on("payment.succeeded", c.orders.on_payment_succeeded)
     h.on("payment.orphaned", c.refunds.from_event)
+    h.on("order.refund_pending", c.orders.on_called_off)
+    h.on("order.cancelled", c.orders.on_called_off)
     # The friends of a group hear that it is called off before they hear where their money is.
     h.on("order.refund_pending", c.groups.on_refund_pending)
     h.on("order.refund_pending", c.refunds.from_event)
@@ -578,6 +580,7 @@ def register_handlers(c: Container) -> None:
     h.on("order.disputed", c.waybills.on_stopped)
     h.on("order.refund_pending", c.waybills.on_called_off)
     h.on("order.cancelled", c.waybills.on_called_off)
+    h.on("order.completed", c.waybills.on_completed)
     h.on("order.restaurant_accepted", dispatch_start)
     h.on("order.preparing", dispatch_start)
     h.on("order.ready_for_pickup", dispatch_start)
