@@ -7,7 +7,7 @@ name: Deploy to Cloud Run
 # Website settings (public values compiled into the browser code; see docs/DEPLOYMENT.md):
 #   vars.FIREBASE_API_KEY, vars.FIREBASE_APP_ID (Firebase web app), optional vars.FIREBASE_AUTH_DOMAIN
 #   vars.APP_CHECK_SITE_KEY (reCAPTCHA Enterprise; required for production, where the API enforces App Check)
-#   optional vars.MAPS_BROWSER_KEY, and custom domains vars.API_URL / AGENTS_URL / WEB_URL / PARTNER_URL / ADMIN_URL
+#   optional vars.MAPS_BROWSER_KEY and vars.FIREBASE_VAPID_KEY, and custom domains vars.API_URL / AGENTS_URL / WEB_URL / PARTNER_URL / ADMIN_URL
 #   vars.SUPPORT_PHONE, vars.SUPPORT_WHATSAPP and vars.SUPPORT_HOURS: how customers reach the team ("coming soon" while empty)
 # Paid services, off while their variables are empty (docs/DEPLOYMENT.md 4a and 4b; the passwords and keys are in Secret Manager):
 #   vars.WHATSAPP_ENABLED, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_NUMBER, WHATSAPP_NOTICE_TEMPLATE, WHATSAPP_NOTICE_LANGUAGE
@@ -53,6 +53,7 @@ jobs:
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
           APP_CHECK_SITE_KEY: ${{ vars.APP_CHECK_SITE_KEY }}
           MAPS_BROWSER_KEY: ${{ vars.MAPS_BROWSER_KEY }}
+          FIREBASE_VAPID_KEY: ${{ vars.FIREBASE_VAPID_KEY }}
           TARGET: ${{ inputs.environment }}
         run: |
           source infra/scripts/urls.sh
@@ -63,7 +64,7 @@ jobs:
             echo "Set APP_CHECK_SITE_KEY: the production API refuses signed-in calls without App Check" >&2; exit 1
           fi
           gcloud builds submit --project "$PROJECT" --config infra/cloudbuild/cloudbuild.yaml \
-            --substitutions "_REGION=$REGION,_REPO=$REPO,_TAG=$TAG,_API_URL=$API_URL,_AGENTS_URL=$AGENTS_URL,_WEB_URL=$WEB_URL,_PARTNER_URL=$PARTNER_URL,_ADMIN_URL=$ADMIN_URL,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-$PROJECT.firebaseapp.com},_FIREBASE_PROJECT_ID=$PROJECT,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_CHECK_SITE_KEY=$APP_CHECK_SITE_KEY,_MAPS_BROWSER_KEY=$MAPS_BROWSER_KEY" .
+            --substitutions "_REGION=$REGION,_REPO=$REPO,_TAG=$TAG,_API_URL=$API_URL,_AGENTS_URL=$AGENTS_URL,_WEB_URL=$WEB_URL,_PARTNER_URL=$PARTNER_URL,_ADMIN_URL=$ADMIN_URL,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-$PROJECT.firebaseapp.com},_FIREBASE_PROJECT_ID=$PROJECT,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_CHECK_SITE_KEY=$APP_CHECK_SITE_KEY,_MAPS_BROWSER_KEY=$MAPS_BROWSER_KEY,_FIREBASE_VAPID_KEY=$FIREBASE_VAPID_KEY" .
       - name: Firestore indexes (Firestore refuses a question whose index is not there yet)
         run: infra/scripts/firestore-indexes.sh "$PROJECT"
       - name: Run database migrations (Cloud Run job)

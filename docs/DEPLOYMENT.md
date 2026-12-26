@@ -83,6 +83,7 @@ GitHub Environment settings (per environment):
 | Variable | `FIREBASE_AUTH_DOMAIN` | optional; defaults to `<project>.firebaseapp.com` |
 | Variable | `APP_CHECK_SITE_KEY` | reCAPTCHA Enterprise site key for the websites; **required for production** |
 | Variable | `MAPS_BROWSER_KEY` | optional Maps JavaScript key, restricted to the website domains |
+| Variable | `FIREBASE_VAPID_KEY` | optional: the public key for notices about new orders in the shop's browser (Firebase console → Cloud Messaging → Web Push certificates) |
 | Variable | `API_URL`, `AGENTS_URL`, `WEB_URL`, `PARTNER_URL`, `ADMIN_URL` | optional custom domains (default: the run.app URLs) |
 | Variable | `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_HOURS` | how customers reach the team; an empty number shows as "coming soon" |
 | Variable | the settings of §4a and §4b (`WHATSAPP_…`, `TERMII_BASE_URL`, `SMS_SENDER_ID`, `SMTP_…`, `EMAIL_FROM`, `CALL_MASKING_NUMBER`) | optional paid services; each is off while its variables are empty |

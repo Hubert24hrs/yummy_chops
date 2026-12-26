@@ -170,7 +170,7 @@ jobs:
             --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-gudmeal \
             --build-arg NEXT_PUBLIC_FIREBASE_APP_ID=1:000000000000:web:demo \
             .
-      - name: Smoke-test the image (page and a static asset; the API is not running)
+      - name: Smoke-test the image (page, a static asset and the logo; the API is not running)
         run: |
           docker run -d --name site -p 8080:8080 -e API_URL=http://localhost:8000 "gudmeal-${{ matrix.app }}:ci"
           code=000
@@ -184,5 +184,6 @@ jobs:
           asset=$(grep -o '/_next/static/[^"]*\.js' page.html | head -1)
           echo "GET $asset"
           curl -sf -o /dev/null "localhost:8080$asset"
+          curl -sf -o /dev/null localhost:8080/brand/yummychops-logo.webp
           docker exec site id -un
           docker logs site | tail -5
