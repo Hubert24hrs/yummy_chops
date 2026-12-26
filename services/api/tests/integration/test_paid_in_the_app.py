@@ -233,7 +233,7 @@ async def test_a_payment_from_before_never_stops_the_check_of_the_others(flow, c
     ref = (await checkout(client, order["id"])).json()["reference"]
     container.sandbox.complete(ref, success=True)  # paid, and the message about it was lost
     result = await container.payments.reconcile_stale(older_than=timedelta(seconds=-60))
-    assert result == {"checked": 1, "errors": 1, "abandoned": 0}
+    assert result == {"checked": 1, "errors": 1, "unanswered": 0, "abandoned": 0}
     assert (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
 
 

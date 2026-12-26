@@ -289,7 +289,12 @@ class RiderKycService:
         require(principal, Permission.APPLICATIONS_REVIEW)
         kyc = await self._get(uid)
         if kyc.status != "submitted":
-            raise InvalidTransition("The rider has not sent anything to check yet")
+            decided = kyc.status != "draft"
+            raise InvalidTransition(
+                "Somebody has decided about it already"
+                if decided
+                else "The rider has not sent anything to check yet"
+            )
         note = (data.note or "").strip() or None
         if data.approve:
             await self.verify(uid, reviewer_uid=principal.uid, note=note)

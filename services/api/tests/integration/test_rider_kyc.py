@@ -148,7 +148,7 @@ async def test_the_team_can_ask_for_another_photo(client, container):
     r = await client.post(decide, json={"approve": True, "note": "Checked"}, headers=auth("admin"))
     assert r.status_code == 200 and r.json()["status"] == "verified"
     r = await client.post(decide, json={"approve": True}, headers=auth("admin"))
-    assert r.status_code == 409  # answered already
+    assert r.status_code == 409 and r.json()["error"]["message"] == "Somebody has decided about it already"
 
 
 async def test_uploads_are_checked_and_private(client, container):
