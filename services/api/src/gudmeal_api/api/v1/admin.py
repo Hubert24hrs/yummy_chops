@@ -553,8 +553,8 @@ async def tickets(
     before: AwareDatetime | None = None,
 ) -> Any:
     """`status=active`: all that still need somebody, the most urgent first. `q`: the number of a ticket, an order's code or a
-    payment reference. `rider_id`: what a rider asked and what others say about them. `before` turns the page. Alerts of the
-    order watch only with `category=operations`."""
+    payment reference. `rider_id`: what a rider asked, and every request about an order that they carried (about the rider:
+    `category=rider`). `before` turns the page. Alerts of the order watch only with `category=operations`."""
     return await c.support.list(
         principal,
         status,

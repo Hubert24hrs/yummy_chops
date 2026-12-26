@@ -248,6 +248,26 @@ async def test_only_the_id_card_lets_a_new_rider_go_online(client, container):
         assert (await client.get("/v1/rider/kyc", headers=auth(who))).json()["suspended"] is False
         titles = [n.title for n in container.notifier.sent if n.recipient_uid == uid]
         assert titles[-2:] == ["Your rider account is suspended", "You can take deliveries again"]
+        assert (await container.repos.riders.get(uid)).status == "active"
+
+
+async def test_a_suspended_rider_reads_so_in_every_answer(client, container):
+    """Suspended before their ID card was accepted: they can still send it, and the app goes on saying what comes first."""
+    await sign_up(client, container)
+    assert (await set_status(client, "cust-2", "suspended")).status_code == 204
+    who = {"headers": auth("new_rider")}
+    for r in (
+        await client.put("/v1/rider/kyc", json={"id_type": "passport"}, **who),
+        await client.post(PHOTO, json={"data": b64(JPEG)}, **who),
+        await client.post("/v1/rider/kyc/submit", **who),
+    ):
+        assert r.status_code == 200 and r.json()["suspended"] is True, r.text
+    # The end of the suspension is no check of the card, also when the suspension was said twice.
+    assert (await set_status(client, "cust-2", "suspended")).status_code == 204
+    assert (await set_status(client, "cust-2", "active")).status_code == 204
+    rider = await container.repos.riders.get("cust-2")
+    assert rider.status == "pending" and rider.suspended_from is None
+    assert container.notifier.sent[-1].title == "Your suspension is over"
 
 
 async def test_a_sign_up_that_stops_half_way_can_simply_be_sent_again(client, container, monkeypatch):

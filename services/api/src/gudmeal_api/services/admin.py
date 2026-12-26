@@ -455,9 +455,15 @@ class AdminService:
                 raise Conflict(
                     "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online."
                 )
-            if rider.status == RiderStatus.SUSPENDED and kyc is not None and kyc.status != "verified":
-                status = RiderStatus.PENDING  # the end of a suspension is no check of their ID card
-        changes: dict[str, Any] = {"status": status.value}
+            # The end of a suspension is no check of their ID card. (Some rode before there were checks: they go on.)
+            checked = kyc is None or kyc.status == "verified" or rider.suspended_from == RiderStatus.ACTIVE
+            if rider.status == RiderStatus.SUSPENDED and not checked:
+                status = RiderStatus.PENDING
+        was = rider.suspended_from if rider.status == RiderStatus.SUSPENDED else rider.status
+        changes: dict[str, Any] = {
+            "status": status.value,
+            "suspended_from": was.value if was and status == RiderStatus.SUSPENDED else None,
+        }
         if status != RiderStatus.ACTIVE:
             changes["is_online"] = False
         await self.repos.riders.update(uid, changes)

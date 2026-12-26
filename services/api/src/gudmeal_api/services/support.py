@@ -924,7 +924,7 @@ class SupportService:
         if status == "active":
             return await self._active()
         where: list[Any] = []
-        if rider_id:  # what they asked, and what others say about them
+        if rider_id:  # what they asked, and what was asked about the orders that they carried
             time = [("created_at", "<", before)] if before is not None else []
             found: dict[str, SupportTicket] = {}
             for field in ("opened_by", "rider_id"):

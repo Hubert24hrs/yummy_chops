@@ -826,6 +826,7 @@ class RiderProfile(Model):
     created_at: datetime | None = None
     # Set when the team has checked the rider's ID card: the Verified badge.
     verified_at: datetime | None = None
+    suspended_from: RiderStatus | None = None  # what they were when our team suspended them
 
 
 # ---- rider KYC: one valid ID card (docs/adr/0039-riders-one-id-card.md) ------------------------------------------

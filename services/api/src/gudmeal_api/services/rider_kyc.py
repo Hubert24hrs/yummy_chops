@@ -163,7 +163,7 @@ class RiderKycService:
             raise ValidationFailed(OLD_APP)
         kyc = self._editable(await self._get(principal.uid, create=True))
         await self.repos.rider_kyc.update(kyc.uid, {"id_type": data.id_type, "updated_at": utcnow()})
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     async def upload(self, principal: Principal, kind: str, data: str) -> dict[str, Any]:
         require_rider(principal)
@@ -203,7 +203,7 @@ class RiderKycService:
                 await self.files.delete(replaced)
             except Exception:
                 logger.exception("could not delete a replaced KYC document")
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     async def document(self, principal: Principal, uid: str, kind: str) -> tuple[bytes, str]:
         """A file, for the rider who uploaded it or the reviewing team."""
@@ -234,7 +234,7 @@ class RiderKycService:
             resource_id=kyc.uid,
             details={"id_type": kyc.id_type},
         )
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     # ------------------------------------------------------------------------------------------------ the team
     async def list(self, principal: Principal, status: str | None = None) -> list[dict[str, Any]]:

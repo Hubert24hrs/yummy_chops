@@ -69,8 +69,8 @@ longer reach a customer.
 **8. The team acts with a reason and leaves a trace.** Only steps that make sense are offered (`moves`). "Delivered" needs the
 customer's code, or how the team knows it. A rider who does not fit can be assigned only with a second yes, one who is not
 verified or is suspended never. Everything is in the audit log. Suspending a rider gives back what they have not collected; the watch
-finishes that when it stopped half-way. Only the team ends a suspension, and that is no check of the ID card: whose card was never
-checked waits for that again.
+finishes that when it stopped half-way. Only the team ends a suspension, and that is no check of the ID card: whoever
+waited for the check before waits for it again (`suspended_from` says what they were).
 
 **9. The limits are settings,** not code: `GET`/`PUT /v1/admin/config/operations` (minutes, percentages, switches), versioned and
 audited like prices.
