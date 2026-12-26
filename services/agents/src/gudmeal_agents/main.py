@@ -82,7 +82,7 @@ class ChatLocation(BaseModel):
 
 
 class ChatAddress(BaseModel):
-    """Same shape and limits as gudmeal-api's DeliveryAddress (it is kept with the conversation)."""
+    """Same shape and limits as gudmeal-api's DeliveryAddress (it is kept with the conversation, and goes with an order)."""
 
     label: str | None = Field(default=None, max_length=40)
     line1: str = Field(min_length=3, max_length=200)
@@ -90,8 +90,12 @@ class ChatAddress(BaseModel):
     city: str = Field(default="Lagos", max_length=60)
     state: str = Field(default="Lagos", max_length=60)
     location: ChatLocation
+    estate: str | None = Field(default=None, max_length=80)
+    building: str | None = Field(default=None, max_length=80)
+    gate: str | None = Field(default=None, max_length=120)
     instructions: str | None = Field(default=None, max_length=300)
     contact_phone: str | None = Field(default=None, max_length=20)
+    place_id: str | None = Field(default=None, max_length=300)
 
 
 class ChatInput(BaseModel):

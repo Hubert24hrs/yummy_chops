@@ -212,7 +212,7 @@ class ToolRegistry:
                     logger.exception("could not record the audit entry for tool %s", spec.name)
 
 
-_PRIVATE_KEYS = ("phone", "code", "note", "address", "instruction", "name")
+_PRIVATE_KEYS = ("phone", "code", "note", "address", "instruction", "name", "estate", "building", "gate")
 
 
 def _redact(value: Any) -> Any:

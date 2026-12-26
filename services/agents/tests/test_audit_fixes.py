@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -10,7 +11,8 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from conftest import LEKKI_ADDRESS, bearer, last_tool_data, tool_call
-from gudmeal_agents.agents import RouteDecision
+from gudmeal_agents import offline
+from gudmeal_agents.agents import BASE_RULES, RouteDecision
 from gudmeal_agents.api_client import ApiError
 from gudmeal_agents.guardrails import check_input
 from gudmeal_agents.offline import food_needs, render
@@ -331,7 +333,8 @@ async def test_the_refund_request_says_where_the_money_goes(stack):
     body = await say(stack, "I want a refund, my rice was missing", thread=None)
     assert body["status"] == "approval_required", body
     assert body["approval"]["preview"]["message"] == (
-        "Our team will review it. If it is approved, the money goes back the way you paid."
+        "Our team will review it. If it is approved, the money goes back the way you paid. "
+        "They read: “The rice was missing”."
     )
 
 
@@ -386,6 +389,50 @@ async def test_yummy_knows_what_is_switched_off(stack):
     assert pharmacy["available"] is False and pharmacy["coming_soon"] == ["pharmacy"]
     said = render("list_services", services["data"], "en")
     assert "• Pharmacy" not in said and "Coming soon: pharmacies." in said
+
+    # Whatever a model asks for them, it hears the same, and nobody gets a button to them.
+    asked = (
+        ("search_food_items", {"query": "paracetamol", "service": "pharmacy"}),
+        ("search_restaurants", {"service": "pharmacy"}),
+        ("find_nearby_restaurants", {"service": "pharmacy"}),
+        ("open_screen", {"screen": "pharmacy"}),
+    )
+    for tool, args in asked:
+        [answer] = await use(stack, (tool, args))
+        told = dict(answer["data"])
+        assert told.pop("coming_soon").startswith("Pharmacies are coming soon"), tool
+        assert not any(told.values()), tool  # nothing to buy, no shop, no button
+    [nothing] = await use(stack, ("search_food_items", {"query": "paracetamol"}))
+    assert nothing["data"]["items"] == [] and "coming soon" in nothing["data"]["if_it_is_a_medicine"]
+    [food] = await use(stack, ("search_food_items", {"query": "jollof"}))
+    assert food["data"]["items"] and "if_it_is_a_medicine" not in food["data"]
+
+
+async def test_who_needs_a_medicine_before_the_pharmacies_are_open(offline_stack):
+    assert "Paracetamol" in (await say(offline_stack, "I need paracetamol"))["reply"]
+    await offline_stack["container"].switches.set("pharmacies", False, "test")
+    asked = (
+        "I need paracetamol",
+        "do you sell medicine?",
+        "take me to the pharmacy",
+        "Which pharmacies are open?",
+        "I have a headache",
+    )
+    for message in asked:
+        said = await say(offline_stack, message)
+        assert said["reply"].endswith(offline.say("pharmacy_soon", "en")), message
+        assert said["cards"] == [] and "₦" not in said["reply"], message
+    said = await say(offline_stack, "Abeg I need paracetamol")
+    assert said["reply"].endswith(offline.say("pharmacy_soon", "pcm"))
+    [shown] = (await say(offline_stack, "What services do you offer?"))["cards"]
+    assert "pharmacy" not in [s["id"] for s in shown["services"]] and len(shown["services"]) == 5
+
+
+def test_no_fixed_text_offers_a_pharmacy():
+    """The greeting, "I didn't quite get that" and all others are the same on the day before they open."""
+    texts = {key: " ".join(text.values()).lower() for key, text in offline.T.items()}
+    assert [key for key, words in texts.items() if re.search("pharmac|medicine", words)] == ["pharmacy_soon"]
+    assert "list_services says which services are open" in " ".join(BASE_RULES.split())
 
 
 async def test_the_help_article_on_fees_says_what_the_settings_charge(stack):

@@ -18,11 +18,12 @@ from gudmeal_agents.agents import AGENTS, RouteDecision, keyword_route
 from gudmeal_agents.api_client import ApiError
 from gudmeal_agents.identity import Caller
 from gudmeal_agents.main import build_registry
-from gudmeal_agents.offline import OfflineModels, render
+from gudmeal_agents.offline import OfflineModels, named_order, render
 from gudmeal_agents.store import ToolInvocation
 from gudmeal_agents.tools.customer import (
     CancelArgs,
     lagos_time,
+    naira,
     order_news,
     order_summary,
     preview_cancel,
@@ -213,6 +214,54 @@ async def test_the_name_of_the_rider_but_never_their_number(stack):
         body, [told] = await ask(stack, tool, {"order_id": order["id"]})
         assert told["data"]["rider"] == "Chidi Okafor"
         assert RIDER["rider_phone"] not in json.dumps([told, body])
+
+
+async def test_an_unpaid_order_says_where_it_is_paid_and_promises_no_time(stack):
+    """What the price check worked out counts from the payment, and nobody knows when that comes."""
+    order = await placed(stack, pay=False)
+    assert order["estimated_delivery_at"]
+    this = {"order_id": order["id"]}
+    for tool in ("get_order_status", "get_delivery_tracking"):
+        _, [said] = await ask(stack, tool, this)
+        told = said["data"]
+        assert told["estimated_arrival"] is None and told["pay_on_screen"] == "order"
+        assert render(tool, told, "en").endswith(" You can pay on the page of your order.")
+        assert render(tool, told, "pcm").endswith(" You fit pay for the page of your order.")
+    # Where they decide about it, they see what it would be.
+    body, _ = await ask(stack, "confirm_order", this)
+    assert preview(body)["order"]["estimated_arrival"] == lagos_time(order["estimated_delivery_at"])
+    # Friends who split the bill pay on the page of their group.
+    shared = order | {"group_order_id": "g1", "actions": order["actions"] | {"pay": False}}
+    assert order_news(shared)["pay_on_screen"] == "group"
+    paid = await placed(stack)
+    assert "pay_on_screen" not in order_news(paid)
+
+
+async def test_the_rider_is_outside(stack):
+    order = await placed(stack)
+    there = RIDER | {"status": "in_transit", "arrived_at_door_at": datetime.now(UTC)}
+    await stack["container"].repos.orders.update(order["id"], there)
+    for tool in ("get_order_status", "get_delivery_tracking"):
+        _, [said] = await ask(stack, tool, {"order_id": order["id"]})
+        told = said["data"]
+        assert told["rider_is_there"] == "The rider is outside." and told["estimated_arrival"] is None
+        assert "The rider is outside. Give them your delivery code when you have your order." in render(
+            tool, told, "en"
+        )
+    # Not any more once they have it.
+    await stack["container"].repos.orders.update(order["id"], {"status": "delivered"})
+    assert "rider_is_there" not in order_news(await get(stack, order["id"]))
+
+
+async def test_an_order_to_collect_that_is_ready(stack):
+    order = await placed(stack, fulfillment="pickup")
+    await stack["container"].repos.orders.update(order["id"], {"status": "preparing"})
+    _, [said] = await ask(stack, "get_order_status", {"order_id": order["id"]})
+    assert said["data"]["estimated_arrival"]
+    await stack["container"].repos.orders.update(order["id"], {"status": "ready_for_pickup"})
+    for tool in ("get_order_status", "get_delivery_tracking"):
+        _, [said] = await ask(stack, tool, {"order_id": order["id"]})
+        assert said["data"]["estimated_arrival"] is None  # it is there, and the time was before
 
 
 OLD_ANSWER = {
@@ -616,6 +665,68 @@ def test_the_note_about_allergies_comes_first_and_fits():
     assert with_allergies(lines, []) is lines and with_allergies([], ["peanuts"]) == []
 
 
+# ------------------------------------------------------------------------------------------ an order by its code
+async def named_and_newer(stack) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Two orders on their way. The code of the older one is always the same, so that it looks like a code."""
+    older, newer = await placed(stack), await placed(stack)
+    await stack["container"].repos.orders.update(older["id"], {"short_code": "55ZPQV"})
+    return older, newer
+
+
+async def test_the_tools_find_an_order_by_its_code(stack):
+    """It is what people read on their screens. The agent that says where an order is can't look it up in a list."""
+    older, _ = await named_and_newer(stack)
+    for tool, agent in (("get_order_status", "support"), ("get_delivery_tracking", "delivery")):
+        for named in ("55ZPQV", "55zpqv", older["id"]):
+            _, [said] = await ask(stack, tool, {"order_id": named}, agent=agent)
+            assert said["data"]["order_id"] == older["id"] and "others_going_on" not in said["data"]
+    asked = {"order_id": "55ZPQV"}
+    # Somebody else's order is not there for them, whatever its code.
+    for who, way_on in (
+        ("customer2", "Please check the code: it is on the page of the order"),
+        ("owner", "The orders of your shop are in the partner dashboard"),
+        ("support", "Our team finds any order by its code on the Customers page of the Command Centre"),
+    ):
+        message = why_not(*await ask(stack, "get_order_status", asked, who=who, agent="support"))
+        assert message == f"I can't find order 55ZPQV among your orders. {way_on}"
+
+
+async def test_an_order_that_is_named_by_its_code_without_a_model(offline_stack):
+    """The newest one is not always the one they mean, above all when they cancel it."""
+    stack = offline_stack
+    older, newer = await named_and_newer(stack)
+    for message in ("where is order 55ZPQV?", "55zpqv", "is my order 55ZPQV ready?", "what about 55ZPQV"):
+        said = (await chat(stack, message))["reply"]
+        assert "55ZPQV" in said and newer["short_code"] not in said, message
+    body = await chat(stack, "please cancel order 55ZPQV")
+    assert body["approval"]["tool"] == "cancel_order" and "55ZPQV" in preview(body)["title"]
+    assert preview(body)["order"]["order_id"] == older["id"]
+    said = (await chat(stack, "cancel order 55ZPQX"))["reply"]
+    assert "I can't find order 55ZPQX among your orders." in said
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("cancel order 55ZPQV", "55ZPQV"),
+        ("abeg where is 55zpqv?", "55ZPQV"),
+        ("55ZPQV", "55ZPQV"),
+        ("Where is order KMNPQR", "KMNPQR"),
+        ("what about #kmnpqr", "KMNPQR"),
+        ("any news of package no. 7K2M9Q?", "7K2M9Q"),
+        ("what is my order status", None),
+        ("WHERE IS MY ORDER? THE ORDER NUMBER PLEASE", None),
+        ("cancel my order of 2packs garri", None),
+        ("my name is SUNDAY, where is my order?", None),
+        ("I used FRESH5, where is my order?", None),
+        ("where is my order? call me on 0803 555 6677", None),
+        ("what about my request HELP-7K2M9Q", None),
+    ],
+)
+def test_which_words_are_the_code_of_an_order(message, code):
+    assert named_order(message) == code
+
+
 # -------------------------------------------------------------------------------------------------- our team
 async def test_open_alerts_are_read_without_phone_numbers(stack):
     order = await placed(stack)
@@ -679,11 +790,15 @@ async def test_a_rider_who_does_not_suit_is_explained():
     async def refuse(path: str, body: dict) -> dict:
         assert "override" not in body
         problems = {"problems": ["They are offline", "They carry two orders already"]}
-        raise ApiError(409, code, "Chidi Okafor may not be right for this delivery", problems)
+        raise ApiError(409, code, text, problems)
 
     ctx = SimpleNamespace(api=SimpleNamespace(post=refuse))
     args = AssignArgs(order_id="o1", rider_uid="demo-rider-1", reason="nearest")
-    code = "rider_not_suitable"
+    code, text = "rider_not_suitable", "Chidi Okafor may not be right for this delivery"
+    with pytest.raises(ToolError) as e:
+        await request_rider_assignment(args, ctx)
+    assert "this delivery. They are offline. They carry two orders already. Choose" in e.value.message
+    text += ". They are offline. They carry two orders already."  # as the server says it now
     with pytest.raises(ToolError) as e:
         await request_rider_assignment(args, ctx)
     assert "this delivery. They are offline. They carry two orders already. Choose" in e.value.message
@@ -756,7 +871,11 @@ async def test_the_rule_based_mode_cancels_after_approval(offline_stack):
     assert body["approval"]["tool"] == "cancel_order"
     assert preview(body)["message"] == "Free until the restaurant accepts."
     done = await approve(offline_stack, body)
-    assert done["reply"].endswith("You cancelled this order.")
+    [refund] = (
+        await offline_stack["api"].get(f"/v1/orders/{order['id']}/refunds", headers=bearer("customer"))
+    ).json()
+    assert f"You cancelled this order. Refund of {naira(refund['amount_kobo'])}: " in done["reply"]
+    assert done["reply"].endswith(refund["text"])
     assert (await get(offline_stack, order["id"]))["cancellation"]["by"] == "customer"
 
 

@@ -21,7 +21,7 @@ from langgraph.types import Command
 from .api_client import GudMealApi, ServiceAuth, current_api
 from .config import Settings
 from .graph import current_caller
-from .guardrails import BLOCKED_REPLIES, CARD_WARNING, GuardResult, check_input
+from .guardrails import BLOCKED_REPLIES, GuardResult, check_input, with_warnings
 from .identity import Caller
 from .llm import offline_turn, text_of
 from .offline import OfflineModels
@@ -48,12 +48,6 @@ class ChatResult:
     cards: list[dict[str, Any]] = field(default_factory=list)
     approval: dict[str, Any] | None = None
     warnings: list[str] = field(default_factory=list)
-
-
-def _with_card_warning(reply: str, warnings: list[str] | None) -> str:
-    if "card_number_removed" in (warnings or []) or "secret_removed" in (warnings or []):
-        return f"{CARD_WARNING}\n\n{reply}".strip()
-    return reply
 
 
 class AgentService:
@@ -188,7 +182,7 @@ class AgentService:
         return ChatResult(
             thread_id=thread_id,
             status="blocked",
-            reply=_with_card_warning(reply, guard.warnings),
+            reply=with_warnings(reply, guard.warnings),
             warnings=guard.warnings,
         )
 
@@ -242,7 +236,7 @@ class AgentService:
             last_ai = next(
                 (m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)), None
             )
-            reply = _with_card_warning(text_of(last_ai) if last_ai else "", warnings)
+            reply = with_warnings(text_of(last_ai) if last_ai else "", warnings)
             status = "blocked" if result.get("blocked") else "completed"
             out = ChatResult(
                 thread_id=thread_id,

@@ -29,8 +29,8 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ Firebase ID token verification (revocation check), RBAC with 10 roles, restaurant/rider data isolation
 - ✅ Deny-by-default Firestore & Storage rules (emulator tests pass in CI)
 - ✅ Rate limits, input validation, audit log, security headers, CORS allow-list, internal OIDC auth
-- ✅ AI safety: tool allow-lists per agent and role, approval interrupts, prompt-injection guard, card redaction,
-  tokens never checkpointed, thread isolation (tested)
+- ✅ AI safety: tool allow-lists per agent and role, approval interrupts, prompt-injection guard, redaction of card and
+  bank account numbers and delivery codes, tokens never checkpointed, thread isolation (tested)
 - ✅ WhatsApp channel: signed webhooks, number linking by one-time code, customer-only channel tokens, an
   App Check exemption limited to the agents service account (which cannot call `/internal/*`)
 - 👤 Enable App Check enforcement in production (`APP_CHECK_ENFORCED=true`) after registering apps
@@ -43,7 +43,7 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ⬜ Distributed rate limiting (current limiter is per instance)
 
 ## AI
-- ✅ LangGraph orchestrator, 8 agents, 46 tools, approvals, Postgres/SQLite checkpointers, cost tracking
+- ✅ LangGraph orchestrator, 8 agents, 50 tools, approvals, Postgres/SQLite checkpointers, cost tracking
 - ✅ Tool schemas convert to Gemini function declarations (offline test)
 - 👤 Provide `GOOGLE_API_KEY`; pin a stable Gemini Flash model id; run the live test (`pytest -m live_gemini`)
 - 👤 Yummy on WhatsApp: Meta account, number, keys and templates, and approval of Meta's messaging charges

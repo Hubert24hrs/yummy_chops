@@ -6,7 +6,7 @@ import pytest
 from pydantic import create_model
 
 from gudmeal_agents.agents import AGENTS, HOW_TO_PAY, allowed_agents, keyword_route
-from gudmeal_agents.guardrails import check_input
+from gudmeal_agents.guardrails import CODE_REMOVED, check_input
 from gudmeal_agents.identity import Caller
 from gudmeal_agents.main import build_registry
 from gudmeal_agents.offline import T
@@ -63,6 +63,7 @@ def test_sensitive_tools_require_approval():
     for name in (
         "confirm_order",
         "cancel_order",
+        "answer_sold_out_question",  # only the customer decides what happens to their order
         "change_delivery_instructions",
         "request_refund_review",
         "accept_order",
@@ -193,6 +194,55 @@ def test_an_over_long_message_is_redacted_before_it_is_cut():
     assert long.blocked and long.reason == "too_long" and len(long.text) == 2000
     assert "4111" not in long.text and "123" not in long.text  # the kept start holds no card or CVV
     assert long.warnings == ["card_number_removed", "secret_removed"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my delivery code is 4821",
+        "Delivery code: 4 8 2 1 please",
+        "4821 na my delivery code",
+        "My delivery pin 4821",
+        "the pickup code is 4821, can my brother collect it?",
+        "my code na 4821 abeg, I dey for gate",
+        "the code for my order is 4821",
+        "the rider’s code is 4821",
+        "I gave him 4821 as the delivery code",
+        "You want my delivery code? 4821",
+        "code 4821, can I give it to the rider?",
+        "delivery code 4821, gate code 4411",
+    ],
+)
+def test_the_code_of_an_order_never_reaches_the_model_or_the_store(text):
+    result = check_input(text, max_chars=500)
+    assert CODE_REMOVED in result.text and "4821" not in result.text.replace(" ", "")
+    assert result.warnings == ["order_code_removed"] and not result.blocked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "where is my order 55ZPQV",
+        "my order code is 55ZPQV",
+        "delivery code 55ZPQV",
+        "code K7M2QX",
+        "order 482193",
+        "HELP-7K2M9Q",
+        # The rider needs this one.
+        "Second gate, code 4411",
+        "the code at the estate gate is 4411",
+        "promo code 2025",
+        "my referral code is 4821",
+        "what is the delivery code?",
+        "the rider wants my delivery code and 2000 naira",
+        "the delivery code. 2000 naira is too much",
+        "I paid 4500 for delivery",
+        "delivery code 08035550101",
+    ],
+)
+def test_other_codes_and_numbers_stay(text):
+    result = check_input(text, max_chars=500)
+    assert result.text == text and result.warnings == []
 
 
 def test_deadline_parsing():

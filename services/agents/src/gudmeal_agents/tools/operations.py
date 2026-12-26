@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -9,19 +10,27 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..api_client import ApiError
-from .customer import EVERYONE, chat_channel, lagos_time, naira, order_line, order_summary
+from .customer import (
+    EVERYONE,
+    chat_channel,
+    kind_of,
+    lagos_time,
+    money_back,
+    naira,
+    name_of,
+    order_line,
+    order_news,
+    order_summary,
+)
 from .registry import ToolArgs, ToolContext, ToolError, ToolId, ToolOutput, ToolRegistry, ToolSpec
+from .services import SCREEN_LABELS, group_row
 
 RESTAURANT_ROLES = frozenset({"restaurant_owner", "restaurant_manager", "restaurant_staff"})
 RESTAURANT_MANAGERS = frozenset({"restaurant_owner", "restaurant_manager"})
 SUPPORT = frozenset({"support_agent", "operations_manager", "super_admin"})
 OPS = frozenset({"operations_manager", "super_admin"})
-FINANCE = frozenset({"finance_manager", "super_admin", "support_agent"})
-ALERTS = SUPPORT | FINANCE  # the API shows each of them the alerts that are theirs
+TEAM = SUPPORT | {"finance_manager"}  # who sees all orders, their refunds and their alerts on the API
 MARKETING = frozenset({"marketing_manager", "super_admin"})
-STAFF = frozenset(
-    {"support_agent", "operations_manager", "finance_manager", "marketing_manager", "super_admin"}
-)
 ANALYTICS = frozenset({"operations_manager", "finance_manager", "marketing_manager", "super_admin"})
 
 SHOWN = 20  # orders or alerts in one answer, since what a model is given has a limit; the count says how many there are
@@ -37,9 +46,11 @@ HELP_ARTICLES: list[dict[str, str]] = [
     {
         "id": "refunds",
         "title": "Refunds and missing items",
-        "body": "If a restaurant rejects or doesn't respond to a paid order, you're refunded in full automatically. "
-        "For missing or wrong items, report the issue within 48 hours; our team reviews it. Approved refunds go back "
-        "the way you paid. How fast depends on your bank: it can take up to 10 working days.",
+        "body": "If a restaurant or shop turns a paid order down or doesn't confirm it in time, everything you paid goes "
+        "back to you automatically. For missing or wrong items, report the issue within 48 hours; our team reviews it. "
+        "Approved refunds go back the way you paid. How fast depends on your bank: it can take up to 10 working days. If "
+        "the bank can't tell which account you paid from, you add your bank details on the page of the order. We never ask "
+        "for them in chat.",
     },
     {
         "id": "payment",
@@ -50,8 +61,9 @@ HELP_ARTICLES: list[dict[str, str]] = [
     {
         "id": "delivery-code",
         "title": "Delivery confirmation code",
-        "body": "Each order has a 4-digit delivery code in your app. Only share it with the rider when you have "
-        "received your food. Never share it before delivery.",
+        "body": "Each order has a 4-digit delivery code on its page. Only share it with the rider when you have your "
+        "order. Never share it before delivery. If you collect the order yourself, show the shop your pickup code. For a "
+        "package, send the delivery code to the person who receives it: they give it to the rider.",
     },
     {
         "id": "cancel",
@@ -64,9 +76,9 @@ HELP_ARTICLES: list[dict[str, str]] = [
     {
         "id": "schedule",
         "title": "Scheduled and pickup orders",
-        "body": "You can schedule orders from 30 minutes to 7 days ahead, for a time the shop is open. They arrive around "
-        "the time you choose. You can also choose pickup and collect with your pickup code at the counter (no "
-        "delivery fee).",
+        "body": "Choose 'Schedule' at checkout to order from 30 minutes to 7 days ahead, for a time the shop is open. The "
+        "order arrives around the time you choose. You can also choose pickup and collect with your pickup code at the "
+        "counter (no delivery fee).",
     },
 ]
 
@@ -80,19 +92,82 @@ def _rid(ctx: ToolContext, restaurant_id: str | None) -> str:
     raise ToolError("invalid_arguments", "Which restaurant? Provide restaurant_id")
 
 
+# What a request to our team can be about, as in the apps (ADR-0042).
+Category = Literal[
+    "missing_item",
+    "wrong_order",
+    "damaged",
+    "quality",
+    "substitution",
+    "late_delivery",
+    "not_received",
+    "payment",
+    "rider",
+    "shop",
+    "account",
+    "other",
+]
+CATEGORY_HELP = (
+    "missing_item (something is missing), wrong_order (they got the wrong thing), damaged (damaged or spilled), quality (bad "
+    "or spoiled), substitution (something was replaced), late_delivery (it came late), not_received (it never came), payment "
+    "(a payment or refund), rider, shop, account or other"
+)
+
+
+class ThingArg(ToolArgs):
+    name: str = Field(min_length=2, max_length=200, description="Its name, as in the items of the order")
+    quantity: int = Field(default=1, ge=1, le=100, description="How many of them")
+
+
+THINGS_HELP = (
+    "Which things of the order it is about, when the customer says so: only for missing_item, wrong_order, damaged, quality "
+    "and substitution"
+)
+
+
 class TicketArgs(ToolArgs):
-    category: Literal[
-        "missing_item", "wrong_order", "late_delivery", "payment", "quality", "rider", "account", "other"
-    ]
-    description: str = Field(min_length=5, max_length=1500)
-    order_id: ToolId | None = None
-    missing_item_ids: list[ToolId] = Field(default_factory=list, max_length=20)
+    category: Category = Field(description=CATEGORY_HELP)
+    description: str = Field(
+        min_length=5, max_length=1500, description="What happened, in the customer's own words"
+    )
+    order_id: ToolId | None = Field(
+        default=None,
+        description="The order it is about; needed for everything about food, things or a delivery",
+    )
+    things: list[ThingArg] = Field(default_factory=list, max_length=20, description=THINGS_HELP)
 
 
 class RefundReviewArgs(ToolArgs):
     order_id: ToolId
-    reason: str = Field(min_length=5, max_length=1000)
-    missing_item_ids: list[ToolId] = Field(default_factory=list, max_length=20)
+    reason: str = Field(
+        min_length=5, max_length=1000, description="Why they want it, in the customer's own words"
+    )
+    category: Category = Field(default="payment", description=f"What went wrong: {CATEGORY_HELP}")
+    things: list[ThingArg] = Field(default_factory=list, max_length=20, description=THINGS_HELP)
+
+
+class MyRequestsArgs(ToolArgs):
+    reference: str | None = Field(
+        default=None,
+        pattern=r"^([Hh][Ee][Ll][Pp]-)?[A-Za-z0-9]{6}$",
+        description="The number of one request, such as HELP-7K2M9Q. Omit for the latest ones",
+    )
+
+
+class TeamRequestsArgs(ToolArgs):
+    number: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9-]{4,20}$",
+        description="Only the request with this number (HELP-7K2M9Q), or those about the order with this code; solved ones "
+        "too. Omit for all that still need somebody",
+    )
+
+
+class CustomerFiguresArgs(ToolArgs):
+    order_code: str = Field(
+        pattern=r"^#?[A-Za-z0-9]{6}$",
+        description="The code of one of their orders, such as K7M2QX: never a name, a phone number or an e-mail address",
+    )
 
 
 class HelpArgs(ToolArgs):
@@ -173,6 +248,13 @@ class AnalyticsArgs(ToolArgs):
     restaurant_id: ToolId | None = None
 
 
+class ShopRecordArgs(ToolArgs):
+    shop: str = Field(
+        min_length=2, max_length=80, description="The shop's name, with its area when there are several"
+    )
+    days: int = Field(default=30, ge=1, le=90)
+
+
 class AssignArgs(ToolArgs):
     order_id: ToolId
     rider_uid: ToolId
@@ -184,47 +266,137 @@ class NoArgs(ToolArgs):
 
 
 # ---------------------------------------------------------------- support & payment -------------
-async def create_support_ticket(args: TicketArgs, ctx: ToolContext) -> ToolOutput:
-    t = await ctx.api.post("/v1/support/tickets", {**args.model_dump(), "channel": chat_channel(ctx)})
-    return ToolOutput(
+SOLVED = ("resolved", "closed")
+NEVER_CAME = (
+    "The customer says that on the page of the order, with the button 'I did not receive this order' (a package: 'My package "
+    "did not arrive'): it puts the order under review at once. Open it for them with open_screen('order')."
+)
+
+
+def _request(ticket: dict[str, Any]) -> dict[str, Any]:
+    """A request to our team as its owner hears of it: the number they can give, how it stands, our team's latest answer and
+    when the next one comes, all in the API's words."""
+    refund = ticket.get("refund")
+    row = {
+        "reference": ticket["reference"],
+        "about": ticket["category_label"],
+        "things": [f"{x['quantity']} × {x['name']}" for x in ticket.get("lines") or []],
+        "order_code": ticket.get("order_code"),
+        "sent": lagos_time(ticket["created_at"]),
+        "status_label": ticket["status_label"],
+        "our_last_answer": ticket.get("resolution"),
+        "refund": {"amount": naira(refund["amount_kobo"]), "text": refund["text"]} if refund else None,
+        "when_we_answer": ticket.get("answer_text"),
+    }
+    return {k: v for k, v in row.items() if v}
+
+
+def _sent(ticket: dict[str, Any], **more: Any) -> ToolOutput:
+    card = {"type": "support_ticket", "ticket_id": ticket["id"], "reference": ticket["reference"]}
+    return ToolOutput({**_request(ticket), **more}, card=card)
+
+
+def _called(name: str) -> str:
+    return " ".join(name.casefold().split())
+
+
+def _lines_of(order: dict[str, Any], things: list[ThingArg]) -> list[dict[str, int]]:
+    """The places in the order of the things that the customer names. What is not in it, or could be several, is asked about:
+    nothing is guessed."""
+    in_it = [order_line(ln) for ln in order.get("lines") or []]
+    full = [_called(text.split(" × ", 1)[1]) for text in in_it]  # with the chosen options
+    names = [_called(ln["name"]) for ln in order.get("lines") or []]
+    places = []
+    for thing in things:
+        wanted = _called(thing.name)
+        found = (
+            [i for i, name in enumerate(full) if name == wanted]
+            or [i for i, name in enumerate(names) if name == wanted]
+            or [i for i, name in enumerate(names) if wanted in name or name in wanted]
+        )
+        if len(found) != 1:
+            why = "is more than one thing in" if found else "is not in"
+            raise ToolError(
+                "invalid_arguments", f"“{thing.name}” {why} order {order['short_code']}: {'; '.join(in_it)}"
+            )
+        places.append({"line": found[0], "quantity": thing.quantity})
+    return places
+
+
+def _not_as_a_request(order: dict[str, Any], category: str) -> None:
+    """What never came is reported on the order's own page, for as long as the API offers that there."""
+    if category == "not_received" and (order.get("actions") or {}).get("not_received"):
+        raise ToolError("on_the_order_page", NEVER_CAME)
+
+
+async def _ask_our_team(
+    ctx: ToolContext, order_id: str | None, category: str, text: str, things: list[ThingArg]
+) -> dict[str, Any]:
+    order = None
+    if order_id and (things or category == "not_received"):
+        order = await ctx.api.get(f"/v1/orders/{order_id}")
+        _not_as_a_request(order, category)
+    if things and order is None:
+        raise ToolError("invalid_arguments", "Which order are these things from? Give its order_id")
+    return await ctx.api.post(
+        "/v1/support/tickets",
         {
-            "ticket_id": t["id"],
-            "status": t["status"],
-            "priority": t["priority"],
-            "message": "A Yummy Chops support specialist will review this.",
+            "category": category,
+            "description": text,
+            "order_id": order_id,
+            "lines": _lines_of(order, things) if order else [],
+            "channel": chat_channel(ctx),
         },
-        card={"type": "support_ticket", "ticket_id": t["id"]},
     )
+
+
+async def create_support_ticket(args: TicketArgs, ctx: ToolContext) -> ToolOutput:
+    return _sent(await _ask_our_team(ctx, args.order_id, args.category, args.description, args.things))
 
 
 async def preview_refund(args: RefundReviewArgs, ctx: ToolContext) -> dict[str, Any]:
     order = await ctx.api.get(f"/v1/orders/{args.order_id}")
+    # Before they agree to it: nobody approves what can't be sent.
+    _not_as_a_request(order, args.category)
+    _lines_of(order, args.things)
+    about = ", ".join(f"{t.quantity} × {t.name}" for t in args.things)
     return {
-        "title": f"Send a refund request for order {order['short_code']}?",
-        "message": "Our team will review it. If it is approved, the money goes back the way you paid.",
+        "title": f"Send a refund request for {kind_of(order)} {order['short_code']}?",
+        "message": (f"It is about {about}. " if about else "")
+        + "Our team will review it. If it is approved, the money goes back the way you paid. "
+        + f"They read: “{args.reason}”.",
         "order": order_summary(order),
         "reason": args.reason,
     }
 
 
 async def request_refund_review(args: RefundReviewArgs, ctx: ToolContext) -> ToolOutput:
-    category = "missing_item" if args.missing_item_ids else "payment"
-    t = await ctx.api.post(
-        "/v1/support/tickets",
-        {
-            "order_id": args.order_id,
-            "category": category,
-            "description": f"Refund request: {args.reason}",
-            "missing_item_ids": args.missing_item_ids,
-            "channel": chat_channel(ctx),
-        },
-    )
+    text = f"Refund request: {args.reason}"
+    ticket = await _ask_our_team(ctx, args.order_id, args.category, text, args.things)
+    return _sent(ticket, message="Refunds are decided by the Yummy Chops team, not the assistant.")
+
+
+#: Somebody who also works in a shop or rides asks our team there; here they are a customer.
+SENT_FROM = {"shop": "the partner dashboard", "rider": "the rider app"}
+
+
+async def get_my_requests(args: MyRequestsArgs, ctx: ToolContext) -> ToolOutput:
+    asked = await ctx.api.get("/v1/support/tickets", role="customer")  # the newest first
+    if args.reference:
+        number = f"HELP-{args.reference.upper().removeprefix('HELP-')}"
+        asked = [t for t in asked if t["reference"] == number]
+        if not asked:
+            for role, place in SENT_FROM.items():
+                theirs = await ctx.api.get("/v1/support/tickets", role=role)
+                if any(t["reference"] == number for t in theirs):
+                    raise ToolError(
+                        "sent_elsewhere", f"You sent {number} from {place}. The answer is there, under Help."
+                    )
+            raise ToolError("not_found", f"There is no request {number} on this account.")
+    asked.sort(key=lambda t: t["status"] in SOLVED)  # those that are not solved come first
+    support = {"type": "navigate", "screen": "support", "params": {}, "label": SCREEN_LABELS["support"]}
     return ToolOutput(
-        {
-            "ticket_id": t["id"],
-            "status": "submitted_for_review",
-            "message": "Refunds are decided by the Yummy Chops team, not the assistant.",
-        }
+        {"count": len(asked), "requests": [_request(t) for t in asked[:5]]}, card=support if asked else None
     )
 
 
@@ -247,57 +419,218 @@ async def _with_the_rates(article: dict[str, str], ctx: ToolContext) -> dict[str
     return {**article, "body": text} if text else article
 
 
+#: So many of an order's payment pages are asked about, the newest first: the customer may have paid on an earlier one.
+PAGES_ASKED = 3
+
+
+def _arrived(payments: Sequence[dict[str, Any]], of_the_order: str | None) -> dict[str, Any] | None:
+    """The payment that came in, before one that came but does not match the order. Of two that came, the one that paid
+    the order: the other goes back."""
+    came = [p for p in payments if p["status"] in ("succeeded", "flagged")]
+    return min(came, key=lambda p: (p["status"] == "flagged", p["reference"] != of_the_order), default=None)
+
+
 async def get_payment_status(args: OrderArg, ctx: ToolContext) -> ToolOutput:
-    payments = await ctx.api.get(f"/v1/orders/{args.order_id}/payments")
-    if not payments:
+    path = f"/v1/orders/{args.order_id}"
+    order = await ctx.api.get(path)
+    if order.get("audience", "customer") != "customer":
+        raise ToolError(
+            "not_yours",
+            "I can only look up the payments of your own orders. Our team finds all others on the Payments page of the "
+            "Command Centre.",
+        )
+    payments = await ctx.api.get(f"{path}/payments")
+    group = order.get("group_order_id")
+    if group and (
+        any(p.get("purpose") == "group_share" for p in payments)
+        or order_news(order).get("pay_on_screen") == "group"
+    ):
+        # Everybody pays a share of their own, and the newest payment can be a friend's: the group's page knows who paid.
+        shares = group_row(await ctx.api.get(f"/v1/group-orders/{group}"))
+        back = await money_back(ctx, order)
+        return ToolOutput(
+            {"order_id": args.order_id, "status": "paid_in_shares", "group_order": shares, **back}
+        )
+    # A cart from several shops is paid at once, with a payment that belongs to none of its orders before it came in: only
+    # the order says which one it is.
+    newest = (order.get("payment") or {}).get("reference")
+    pages = [page for page in dict.fromkeys([newest, *(p["reference"] for p in reversed(payments))]) if page]
+    payment = _arrived(payments, newest)
+    if payment is None and not pages:
         return ToolOutput({"status": "no_payment", "message": "No payment has been started for this order"})
-    latest = payments[-1]
-    if latest["status"] in ("initialized", "pending"):
-        latest = await ctx.api.post(
-            "/v1/payments/verify", {"reference": latest["reference"]}
-        )  # server-side check
+    if payment is None:
+        asked = []
+        for page in pages[:PAGES_ASKED]:
+            asked.append(await ctx.api.post("/v1/payments/verify", {"reference": page}))  # server-side check
+            if _arrived(asked, newest):
+                break
+        payment = _arrived(asked, newest) or asked[0]
+        if payment.get("purpose") == "basket" and payment["status"] == "succeeded":
+            # This order's part of it has a payment of its own now.
+            own = await ctx.api.get(f"{path}/payments")
+            payment = _arrived(own, newest) or payment
+    whole_cart = payment.get("purpose") == "basket"
     return ToolOutput(
         {
-            "status": latest["status"],
-            "amount": naira(latest["amount_kobo"]),
-            "refunded": naira(latest.get("refunded_kobo", 0)),
-            "reference": latest["reference"],
+            "order_id": args.order_id,
+            "status": payment["status"],
+            **(
+                {
+                    "paid_together": "One payment for all shops of the cart, so this is not the amount of this order."
+                }
+                if whole_cart
+                else {"amount": naira(payment["amount_kobo"])}
+            ),
+            "refunded": naira(payment.get("refunded_kobo", 0)),
+            "reference": payment["reference"],
+            **await money_back(ctx, order),
         }
     )
+
+
+_CONTACTS = re.compile(r"\+?\d[\d\s().-]{6,}\d|[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def without_contacts(text: str | None, most: int = 200) -> str | None:
+    """What somebody wrote, for our team's assistant: phone numbers and e-mail addresses stay in the Command Centre."""
+    return _CONTACTS.sub("…", text)[:most] if text else None
+
+
+# How a refund stands, in the words of the Command Centre. Those that need somebody of our team come first.
+REFUND_STANDS = {
+    "requested": "waits for a decision",
+    "needs_attention": "needs the customer's bank details",
+    "failed": "did not go through",
+    "approved": "is approved",
+    "processing": "is on its way",
+    "succeeded": "was paid back",
+    "rejected": "was not approved",
+    "called_off": "was called off",
+}
+NEEDS_US = ("requested", "needs_attention", "failed")
+ON_ITS_WAY = ("approved", "processing")
+
+
+def _how_many(rows: Sequence[Any], most: int) -> int | str:
+    """The API gives no more than `most` of them."""
+    return len(rows) if len(rows) < most else f"{most} or more"
+
+
+def _team_refund(refund: dict[str, Any], order_code: str | None) -> dict[str, Any]:
+    """Whose it is and which account it goes to are on the Refunds page."""
+    stands = refund["status"]
+    row = {
+        "amount": naira(refund["amount_kobo"]),
+        "stands": REFUND_STANDS.get(stands, stands),
+        "why": refund.get("reason_label") or without_contacts(refund["reason"]),
+        "asked_for": lagos_time(refund["created_at"]),
+        "asked_for_by": refund.get("requested_by_name"),
+        "order_code": order_code,
+        "order_id": refund["order_id"],
+        "what_went_wrong": without_contacts(refund.get("provider_note")) if stands == "failed" else None,
+    }
+    return {k: v for k, v in row.items() if v}
+
+
+async def _order_codes(ctx: ToolContext, refunds: list[dict[str, Any]]) -> dict[str, str]:
+    """What our team calls these orders. The list of refunds has only their ids."""
+    ids = list(dict.fromkeys(r["order_id"] for r in refunds if r["order_id"]))
+    orders = await asyncio.gather(*(ctx.api.get(f"/v1/orders/{i}") for i in ids), return_exceptions=True)
+    return {i: o["short_code"] for i, o in zip(ids, orders, strict=True) if isinstance(o, dict)}
 
 
 async def list_pending_refunds(args: NoArgs, ctx: ToolContext) -> ToolOutput:
-    refunds = await ctx.api.get("/v1/admin/refunds", status="requested")
+    states = (*NEEDS_US, *ON_ITS_WAY)
+    answers = await asyncio.gather(*(ctx.api.get("/v1/admin/refunds", status=s) for s in states))
+    found = dict(zip(states, answers, strict=True))
+    waiting = sorted((r for s in NEEDS_US for r in found[s]), key=lambda r: r["created_at"])[:SHOWN]
+    codes = await _order_codes(ctx, waiting)
     return ToolOutput(
         {
-            "pending": [
-                {
-                    "refund_id": r["id"],
-                    "order_id": r["order_id"],
-                    "amount": naira(r["amount_kobo"]),
-                    "reason": r["reason"][:200],
-                }
-                for r in refunds[:20]
-            ],
-            "count": len(refunds),
+            "to_decide": _how_many(found["requested"], 100),
+            "need_bank_details": _how_many(found["needs_attention"], 100),
+            "did_not_go_through": _how_many(found["failed"], 100),
+            "on_their_way": _how_many([r for s in ON_ITS_WAY for r in found[s]], 100),
+            "refunds": [_team_refund(r, codes.get(r["order_id"])) for r in waiting],
         }
     )
 
 
-async def list_open_tickets(args: NoArgs, ctx: ToolContext) -> ToolOutput:
-    tickets = await ctx.api.get("/v1/admin/support/tickets", status="open")
+async def get_customer_figures(args: CustomerFiguresArgs, ctx: ToolContext) -> ToolOutput:
+    """Found by the code of an order, and without their name, number or address: those stay on the Customers page."""
+    code = args.order_code.removeprefix("#").upper()
+    found = await ctx.api.post("/v1/admin/customers/search", {"q": code})  # whose order it is comes first
+    page = await ctx.api.get(f"/v1/admin/customers/{found[0]['uid']}") if found else {}
+    # Six letters can also be the beginning of somebody's name.
+    if code not in {o["code"] for o in page.get("orders") or []}:
+        raise ToolError(
+            "not_found",
+            f"No customer has {code} among their latest orders. The Customers page also finds older orders, and people by "
+            "their name, number or e-mail address",
+        )
+    counts, block = page["counts"], page.get("blocked")
+    requests, refunds = page.get("tickets") or [], page.get("refunds") or []
     return ToolOutput(
         {
-            "open": [
+            "order_code": code,
+            "orders": counts["orders"],
+            "completed": counts["completed"],
+            "called_off_by_the_customer": counts["called_off_by_customer"],
+            "blocked": {"since": lagos_time(block["at"]), "why": without_contacts(block["reason"])}
+            if block
+            else False,
+            "requests": _how_many(requests, 20),
+            "latest_requests": [
                 {
-                    "ticket_id": t["id"],
-                    "category": t["category"],
-                    "priority": t["priority"],
-                    "order_id": t.get("order_id"),
+                    "reference": t["reference"],
+                    "about": t["category_label"],
+                    "status": t["status"],
+                    "sent": lagos_time(t["created_at"]),
                 }
-                for t in tickets[:20]
+                for t in requests[:5]
             ],
+            "refunds": _how_many(refunds, 20),
+            "latest_refunds": [_team_refund(r, r.get("order_code")) for r in refunds[:5]],
+        }
+    )
+
+
+def _team_request(ticket: dict[str, Any]) -> dict[str, Any]:
+    """Whose it is and what they wrote are on the request's own page, which the number leads to."""
+    refund = ticket.get("refund")
+    row = {
+        "reference": ticket["reference"],
+        "about": ticket["category_label"],
+        "from": ticket.get("opened_by_role"),
+        "order_code": ticket.get("order_code"),
+        "shop": ticket.get("restaurant_name"),
+        "emergency": ticket.get("emergency"),
+        "priority": ticket["priority"],
+        "status": ticket["status"],
+        "passed_on": lagos_time(ticket.get("escalated_at")),
+        "passed_on_because": without_contacts(ticket.get("escalation_reason")),
+        "overdue": ticket.get("overdue"),
+        "waiting_since": lagos_time(ticket.get("waiting_since")),
+        "not_solved_after_all": ticket.get("reopened"),
+        "with": ticket.get("assigned_name") or (None if ticket["status"] in SOLVED else "nobody"),
+        "refund": f"{naira(refund['amount_kobo'])}, {refund['status']}" if refund else None,
+    }
+    return {k: v for k, v in row.items() if v}
+
+
+async def list_open_tickets(args: TeamRequestsArgs, ctx: ToolContext) -> ToolOutput:
+    if args.number:
+        found = await ctx.api.get("/v1/admin/support/tickets", q=args.number)
+        return ToolOutput({"count": len(found), "requests": [_team_request(t) for t in found[:SHOWN]]})
+    # Also those that somebody has taken on or that were passed on, and the most urgent first.
+    tickets = await ctx.api.get("/v1/admin/support/tickets", status="active")
+    return ToolOutput(
+        {
             "count": len(tickets),
+            "overdue": sum(bool(t.get("overdue")) for t in tickets),
+            "passed_on": sum(t["status"] == "escalated" for t in tickets),
+            "with_nobody": sum(not t.get("assigned_to") for t in tickets),
+            "requests": [_team_request(t) for t in tickets[:SHOWN]],
         }
     )
 
@@ -321,20 +654,30 @@ def _for_the_kitchen(line: dict[str, Any]) -> str:
     return order_line(line) + (f". Note: {line['notes']}" if line.get("notes") else "")
 
 
+def _in_the_kitchen(order: dict[str, Any]) -> bool:
+    """Taken and not ready yet: also when a rider is already on the way, or while the customer chooses something else. (Then it
+    can't be marked ready, but there can be more time for it.)"""
+    actions = order.get("actions") or {}
+    return bool(actions.get("ready") or actions.get("more_time"))
+
+
 def _kitchen_order(order: dict[str, Any]) -> dict[str, Any]:
     """What the kitchen must not miss comes first. The pickup code, phone numbers and the customer's name stay out."""
     seconds, earning = order.get("accept_seconds_left"), order.get("restaurant_earning_kobo")
     rider = order.get("rider") or {}
     here = order["status"] == "rider_assigned" and bool(order.get("arrived_at_shop_at"))
-    unfinished = (order.get("actions") or {}).get("ready")  # also when a rider is already on the way
     row = {
         "ALLERGIES": order.get("allergy_notes") or None,
         "order_id": order["id"],
         "short_code": order["short_code"],
         "status": order["status"],
         "minutes_left_to_answer": None if seconds is None else seconds // 60,
-        "ready_by": lagos_time(order.get("ready_by")) if unfinished else None,
+        "ready_by": lagos_time(order.get("ready_by")) if _in_the_kitchen(order) else None,
         "ready_since": lagos_time(order.get("ready_at")),
+        # It can't be ready before they have answered, or before the time to answer is over.
+        "customer_is_choosing": [c["text"] for c in order.get("changes") or [] if c["state"] == "waiting"]
+        or None,
+        "can_report_sold_out": (order.get("actions") or {}).get("change_items") or None,
         "late": order.get("late") or None,
         "items": [{"item_id": ln["item_id"], "item": _for_the_kitchen(ln)} for ln in order["lines"]],
         "rider": rider.get("name"),
@@ -350,8 +693,8 @@ def _kitchen_order(order: dict[str, Any]) -> dict[str, Any]:
 
 def _urgency(order: dict[str, Any]) -> tuple[bool, bool, str]:
     """Orders without an answer, then what the kitchen has to finish, then the rest; what is due first comes first."""
-    actions = order.get("actions") or {}
-    return not actions.get("accept"), not actions.get("ready"), order.get("ready_by") or order["created_at"]
+    new = (order.get("actions") or {}).get("accept")
+    return not new, not _in_the_kitchen(order), order.get("ready_by") or order["created_at"]
 
 
 async def _shop_orders(ctx: ToolContext, rid: str, status: Sequence[str]) -> list[dict[str, Any]]:
@@ -458,7 +801,20 @@ async def reject_order(args: RejectArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def preview_availability(args: AvailabilityArgs, ctx: ToolContext) -> dict[str, Any]:
-    return {"title": f"Mark item {'available' if args.available else 'sold out'}?", "item_id": args.item_id}
+    rid = _rid(ctx, args.restaurant_id)
+    menu = await ctx.api.get(f"/v1/partner/restaurants/{rid}/menu")
+    name = next((i["name"] for i in menu["items"] if i["id"] == args.item_id), None)
+    if name is None:
+        raise ToolError("not_found", "This is not on the menu of the shop.")
+    said = (
+        "Customers can order it again."
+        if args.available
+        else "Nobody can order it until somebody marks it available again."
+    )
+    shops = [s["restaurant"] for s in await ctx.api.get("/v1/partner/restaurants")]
+    if any(s.get("menu_restaurant_id") for s in shops if rid in (s["id"], s.get("menu_restaurant_id"))):
+        said += " That counts for every branch with this menu."
+    return {"title": f"Mark {name} {'available' if args.available else 'sold out'}?", "message": said}
 
 
 async def set_item_availability(args: AvailabilityArgs, ctx: ToolContext) -> ToolOutput:
@@ -469,9 +825,42 @@ async def set_item_availability(args: AvailabilityArgs, ctx: ToolContext) -> Too
     return ToolOutput({"item": item["name"], "available": item["is_available"]})
 
 
+def _percent(rate: float | None) -> str | None:
+    return None if rate is None else f"{round(rate * 100)}%"
+
+
+def _how_it_does(figures: dict[str, Any]) -> dict[str, Any]:
+    """How a shop treats its orders (ADR-0043). What nobody knows yet, or an older answer does not say, is left out."""
+    row = {
+        "orders": figures.get("orders"),
+        "acceptance_rate": _percent(figures.get("acceptance_rate")),
+        "keeping_rate": _percent(figures.get("keeping_rate")),
+        "late_rate": _percent(figures.get("late_rate")),
+        "correct_rate": _percent(figures.get("correct_rate")),
+        "minutes_to_accept": figures.get("accept_minutes"),
+        "minutes_to_prepare": figures.get("prep_minutes", figures.get("avg_prep_minutes")),
+        "why_orders_were_called_off": figures.get("reasons") or None,
+    }
+    return {k: v for k, v in row.items() if v is not None}
+
+
+def _what_people_say(record: dict[str, Any]) -> dict[str, Any]:
+    complaints = {kind.replace("_", " "): n for kind, n in (record.get("complaints") or {}).items()}
+    ratings = record.get("rating_count")
+    return {
+        **({"complaints": complaints} if complaints else {}),
+        **({"rating": record["rating"], "ratings": ratings} if ratings else {}),
+    }
+
+
 async def get_restaurant_analytics(args: AnalyticsArgs, ctx: ToolContext) -> ToolOutput:
     rid = _rid(ctx, args.restaurant_id)
     a = await ctx.api.get(f"/v1/partner/restaurants/{rid}/analytics", days=args.days)
+    reviews = [
+        {"stars": r["stars"], "comment": without_contacts(r["comment"])}
+        for r in a.get("reviews") or []
+        if r["comment"]
+    ]
     return ToolOutput(
         {
             "period_days": a["period_days"],
@@ -479,8 +868,9 @@ async def get_restaurant_analytics(args: AnalyticsArgs, ctx: ToolContext) -> Too
             "gross_sales": naira(a["gross_sales_kobo"]),
             "net_earnings": naira(a["net_earnings_kobo"]),
             "average_order": naira(a["average_order_kobo"]),
-            "acceptance_rate": a["acceptance_rate"],
-            "avg_prep_minutes": a["avg_prep_minutes"],
+            **_how_it_does(a),
+            **_what_people_say(a),
+            **({"latest_reviews": reviews[:3]} if reviews else {}),
             "top_items": a["top_items"],
             "forecast_next_7_days_orders": a["forecast_next_7_days_orders"],
         },
@@ -489,6 +879,47 @@ async def get_restaurant_analytics(args: AnalyticsArgs, ctx: ToolContext) -> Too
 
 
 # ---------------------------------------------------------------- delivery & admin -------------
+async def _our_shop(ctx: ToolContext, name: str) -> dict[str, Any]:
+    """The one shop that is meant: our team knows its name, not its id. Those that customers can't see count too."""
+    asked = set(re.findall(r"\w+", name.casefold()))
+    shops = await ctx.api.get("/v1/admin/restaurants")
+    fits = [
+        s for s in shops if asked and asked <= set(re.findall(r"\w+", f"{s['name']} {s['area']}".casefold()))
+    ]
+    fits = [s for s in fits if s["name"].casefold() == name.strip().casefold()] or fits
+    if not fits:
+        raise ToolError("not_found", f"There is no shop called “{name}”. Check its name")
+    if len(fits) > 1:
+        which = ", ".join(f"{s['name']} ({s['area']})" for s in fits[:6])
+        raise ToolError("which_one", f"“{name}” can be more than one shop: {which}. Which one?")
+    return fits[0]
+
+
+async def get_shop_record(args: ShopRecordArgs, ctx: ToolContext) -> ToolOutput:
+    shop = await _our_shop(ctx, args.shop)
+    record = await ctx.api.get(f"/v1/admin/restaurants/{shop['id']}/record", days=args.days)
+    score, least = record["reliability"]["score"], record["rules"]["min_orders"]
+    return ToolOutput(
+        {
+            "shop": record["restaurant"]["name"],
+            "area": shop["area"],
+            "status": record["restaurant"]["status"],
+            "days": record["days"],
+            "score_out_of_100": f"None yet: that takes {least} orders" if score is None else score,
+            **_how_it_does(record["figures"]),
+            **_what_people_say(record),
+            "orders_that_count_against_it": [
+                {
+                    "order_code": o["code"],
+                    "why": without_contacts(". ".join([*o["text"], *([o["reason"]] if o["reason"] else [])])),
+                    **({"left_out": True} if o.get("not_counted") else {}),
+                }
+                for o in record["counted"][:5]
+            ],
+        }
+    )
+
+
 async def get_available_riders(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     riders = await ctx.api.get("/v1/admin/riders")
     online = [r for r in riders if r["is_online"] and r["status"] == "active"]
@@ -510,7 +941,17 @@ async def get_available_riders(args: NoArgs, ctx: ToolContext) -> ToolOutput:
 
 
 async def preview_assign(args: AssignArgs, ctx: ToolContext) -> dict[str, Any]:
-    return {"title": f"Assign rider {args.rider_uid} to order {args.order_id}?", "reason": args.reason}
+    order, riders = await ctx.api.get(f"/v1/orders/{args.order_id}"), await ctx.api.get("/v1/admin/riders")
+    rider = next((r["name"] for r in riders if r["uid"] == args.rider_uid), None)
+    if rider is None:
+        raise ToolError("not_found", "There is no such rider.")
+    if order.get("rider_id") == args.rider_uid:
+        raise ToolError("theirs_already", f"{rider} has this {kind_of(order)} already.")
+    said = [f"It is taken off {order.get('rider_name') or 'its rider'}."] if order.get("rider_id") else []
+    if order.get("trip_id"):
+        said.append("The other orders of this trip that are still at their shops go to the same rider.")
+    said.append(f"Reason: “{args.reason}”.")
+    return {"title": f"Assign {rider} to {name_of(order)}?", "message": " ".join(said)}
 
 
 async def request_rider_assignment(args: AssignArgs, ctx: ToolContext) -> ToolOutput:
@@ -522,10 +963,10 @@ async def request_rider_assignment(args: AssignArgs, ctx: ToolContext) -> ToolOu
     except ApiError as exc:
         if exc.code != "rider_not_suitable" or not exc.details.get("problems"):
             raise
-        why = ". ".join(exc.details["problems"])
+        said = exc.message.rstrip(".")
+        why = "".join(f". {problem}" for problem in exc.details["problems"] if problem not in said)
         raise ToolError(
-            exc.code,
-            f"{exc.message}. {why}. Choose another rider; only the order's page can assign this one anyway",
+            exc.code, f"{said}{why}. Choose another rider; only the order's page can assign this one anyway"
         ) from exc
     return ToolOutput({"order_id": o["id"], "status": o["status"], "rider": o.get("rider_name")})
 
@@ -539,7 +980,7 @@ async def list_open_alerts(args: NoArgs, ctx: ToolContext) -> ToolOutput:
             "alerts": [
                 {
                     "title": a["title"],
-                    "text": a["text"],
+                    "text": without_contacts(a["text"], 400),  # a rider's own words can be in it
                     "priority": a["priority"],
                     "minutes": a["minutes"],
                     "order_id": a.get("order_id"),
@@ -557,10 +998,18 @@ async def list_open_alerts(args: NoArgs, ctx: ToolContext) -> ToolOutput:
 
 async def get_admin_overview(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     o = await ctx.api.get("/v1/admin/overview")
+    minutes = {
+        k.removesuffix("_minutes"): v for k, v in (o.get("averages_today") or {}).items() if v is not None
+    }
     return ToolOutput(
         {
             "orders_today": o["orders_today"],
             "active_orders": o["active_orders"],
+            "waiting_for_a_rider": [
+                {"order_code": w["code"], "shop": w["shop"], "since": lagos_time(w["since"])}
+                for w in o.get("waiting_for_rider") or []
+            ],
+            **({"average_minutes_today": minutes} if minutes else {}),
             "gmv_today": naira(o["gmv_today_kobo"]),
             "platform_revenue_today": naira(o["platform_revenue_today_kobo"]),
             "riders_online": o["riders_online"],
@@ -568,7 +1017,9 @@ async def get_admin_overview(args: NoArgs, ctx: ToolContext) -> ToolOutput:
             "open_alerts": o.get("alert_counts"),
             "pending_applications": o["pending_applications"],
             "open_tickets": o["open_tickets"],
+            "overdue_tickets": o.get("overdue_tickets"),
             "pending_refunds": o["pending_refunds"],
+            "stopped_refunds": o.get("failed_refunds"),
             "flagged_payments": o["flagged_payments"],
             "orders_by_status": o["orders_by_status"],
         }
@@ -615,8 +1066,8 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "create_support_ticket",
-            "Open a support ticket for an order problem (missing/wrong items, late "
-            "delivery, quality, rider, account).",
+            "Send a request to our team (a support ticket) about something that went wrong. Gives its number (HELP-...) and "
+            "when we usually answer: tell the customer both.",
             TicketArgs,
             create_support_ticket,
             EVERYONE,
@@ -627,8 +1078,8 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "request_refund_review",
-            "Ask the Yummy Chops team to review a refund. The assistant cannot issue "
-            "refunds. Requires the customer's approval.",
+            "Ask the Yummy Chops team to review a refund. The assistant cannot issue refunds. Gives the number of the "
+            "request (HELP-...) and when we usually answer. Requires the customer's approval.",
             RefundReviewArgs,
             request_refund_review,
             EVERYONE,
@@ -636,6 +1087,16 @@ def register(reg: ToolRegistry) -> None:
             preview=preview_refund,
             mutating=True,
             rate_per_minute=3,
+        )
+    )
+    add(
+        ToolSpec(
+            "get_my_requests",
+            "What became of the customer's requests to our team: how each stands, our team's last answer, its refund and when "
+            "we answer. For 'what about my request' or a number like HELP-7K2M9Q.",
+            MyRequestsArgs,
+            get_my_requests,
+            EVERYONE,
         )
     )
     add(
@@ -651,7 +1112,9 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_payment_status",
-            "Check an order's payment status (verified server-side with the provider).",
+            "Check an order's payment status (verified server-side with the provider), and how its refunds are getting on. "
+            "'flagged': the money came, but it does not match the order, and our team looks at it. 'paid_in_shares': friends "
+            "each pay a share of a group order; group_order says whether the customer's is paid, who is missing and until when.",
             OrderArg,
             get_payment_status,
             EVERYONE,
@@ -661,13 +1124,35 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "list_pending_refunds",
-            "List refund requests awaiting a finance decision.",
+            "The refunds that need our team, the longest waiting first: nobody has decided about them (to_decide), the bank "
+            "needs the customer's account (need_bank_details), or they did not go through. on_their_way: how many are being "
+            "paid. Read only: they are decided, sent again and given an account on the Refunds page. There finance also puts a "
+            "refund that was made on the payment provider's own pages on the books, by its number.",
             NoArgs,
             list_pending_refunds,
-            FINANCE,
+            TEAM,
         )
     )
-    add(ToolSpec("list_open_tickets", "List open support tickets.", NoArgs, list_open_tickets, SUPPORT))
+    add(
+        ToolSpec(
+            "get_customer_figures",
+            "For our team: how often the customer of an order has ordered and called off, whether they are blocked, and their "
+            "latest requests and refunds. Who they are is only on the Customers page.",
+            CustomerFiguresArgs,
+            get_customer_figures,
+            SUPPORT,
+        )
+    )
+    add(
+        ToolSpec(
+            "list_open_tickets",
+            "The requests of customers, shops and riders that still need our team, the most urgent first: also those that are "
+            "overdue or were passed on to a senior member. With a number: that request, or those about that order.",
+            TeamRequestsArgs,
+            list_open_tickets,
+            SUPPORT,
+        )
+    )
     add(
         ToolSpec(
             "list_restaurant_orders",
@@ -733,10 +1218,24 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_restaurant_analytics",
-            "Sales, prep time, top items and a 7-day order forecast for a restaurant.",
+            "How a shop is doing: sales, top items, a 7-day order forecast, what became of its orders, complaints and reviews. "
+            "acceptance_rate: orders it took; keeping_rate: finished of those it took; late_rate: ready later than it said "
+            "first; correct_rate: with nothing missing or wrong. net_earnings: what our books say the shop earned, with the "
+            "refunds that it bears already taken off.",
             AnalyticsArgs,
             get_restaurant_analytics,
             RESTAURANT_MANAGERS,
+        )
+    )
+    add(
+        ToolSpec(
+            "get_shop_record",
+            "For our team: how reliable a shop is. Its score, the figures behind it (acceptance_rate, keeping_rate: finished of "
+            "those it took, late_rate, correct_rate), why orders were called off, complaints, and the latest orders that count "
+            "against it (left_out: our team decided that this one does not). Never tell a shop its score.",
+            ShopRecordArgs,
+            get_shop_record,
+            OPS,
         )
     )
     add(
@@ -763,20 +1262,23 @@ def register(reg: ToolRegistry) -> None:
     add(
         ToolSpec(
             "get_admin_overview",
-            "Real-time platform overview: orders, GMV, riders, open alerts by priority.",
+            "How the platform is doing now: today's orders, riders, which orders wait for a rider, open alerts by priority, and "
+            "what waits for our team. overdue_tickets: requests that nobody answered in time; stopped_refunds: they need bank "
+            "details or did not go through.",
             NoArgs,
             get_admin_overview,
-            STAFF,
+            TEAM,
         )
     )
     add(
         ToolSpec(
             "list_open_alerts",
             "What needs somebody of our team now, the most urgent first: orders without an answer, a late kitchen or "
-            "delivery, no rider found, what riders report. `minutes` is how long it has been going on. Read only.",
+            "delivery, no rider found, what riders report, and requests that wait for somebody senior (which ones: "
+            "list_open_tickets). `minutes` is how long it has been going on. Read only.",
             NoArgs,
             list_open_alerts,
-            ALERTS,
+            TEAM,
         )
     )
     add(

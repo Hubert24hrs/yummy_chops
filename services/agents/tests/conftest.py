@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import ssl
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -52,6 +54,18 @@ TOKENS = {
         ),
     ),
     "ops": ("tok_ops_99aa11", Principal(uid="ops-1", roles=frozenset({"customer", "operations_manager"}))),
+    "support": (
+        "tok_support_77bb22",
+        Principal(uid="support-1", roles=frozenset({"customer", "support_agent"}), name="Sade"),
+    ),
+    "finance": (
+        "tok_fin_55cc33",
+        Principal(uid="finance-1", roles=frozenset({"customer", "finance_manager"})),
+    ),
+    "marketing": (
+        "tok_mkt_33dd44",
+        Principal(uid="mkt-1", roles=frozenset({"customer", "marketing_manager"})),
+    ),
 }
 LEKKI_ADDRESS = {
     "label": "Home",
@@ -63,6 +77,12 @@ LEKKI_ADDRESS = {
 
 def bearer(who: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {TOKENS[who][0]}"}
+
+
+@functools.cache
+def _certificates() -> ssl.SSLContext:
+    """Reading them takes longer than many a test: once is enough for all."""
+    return httpx.create_ssl_context()
 
 
 class ScriptedModels:
@@ -148,6 +168,7 @@ async def make_stack(
     container = await build_container(
         api_settings,
         store=MemoryDocumentStore(),
+        http=httpx.AsyncClient(timeout=api_settings.payment_http_timeout_seconds, verify=_certificates()),
         verifier=StaticTokenVerifier({tok: p for tok, p in TOKENS.values()}),
         identity=MemoryIdentityAdmin(),
         task_queue=RecordingTaskQueue,
