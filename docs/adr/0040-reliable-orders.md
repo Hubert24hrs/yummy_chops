@@ -21,15 +21,17 @@ a time that is over. `promised_delivery_at` is what was promised first and never
 they were last told, and in every message that is sent anyway. One message per event, not two.
 
 **2. Riders are called so that they arrive as the food is ready:** 15 minutes before the time the shop gave, or at once
-when it is ready earlier. For several shops with one rider: for the last one, but the first one does not get cold.
+when it is ready earlier. For several shops with one rider: for the last one, but the first one does not get cold. For a package that is
+booked for later a rider is called half an hour before; the offer and the job say the time, and that is when they have to be there.
 
 **3. A job belongs to one rider.** Taking, changing, handing back and taking away change the order, the rider's list and the
 assignment in one transaction. Offers are numbered per job (`{order or trip}-{n}`), so two searches in the same second make
 one offer. A finished delivery counts once.
 
 **3a. Who is asked** (`domain/dispatch.py`). One who never got to answer is asked again; one who said no, or had the job and gave it
-back, is not. A rider with an order in hand gets another only when both go together: nothing collected yet, the shops at most 1 km
-and the doors at most 2 km apart. One question at a time.
+back, is not, and neither for the rest of that trip (one closed shop does not count). A rider with an order in hand gets another only
+when both go together: nothing collected yet, the shops at most 1 km and the doors at most 2 km apart. That also holds for a shop of
+their trip that accepts later. One question at a time, and one that we take back does not count for the rider.
 
 **4. The shop says when it is ready.** A rider can collect an order only after the shop pressed Ready. The shop can ask for
 more time (60 minutes at most, the customer and the rider hear it) and can still say that it cannot fulfil an order until
@@ -39,7 +41,8 @@ team can also have shops ask riders for a code (off at first).
 **5. Lost connections do no harm.** A rider who sends a step again gets the order as it is. A step tapped without a
 connection keeps its time (up to 30 minutes back, never before the step before it). A rider who says they have an order that
 is somebody else's now is told to stay where they are, and the team is told. The same when "collected" or "delivered" reaches us after
-our team stopped the order: it stays stopped, the rider is told to keep what they have, and the alert stays until our team closes it.
+our team stopped the order: it stays stopped, and the rider is told to keep what they have. Both wait for our call, so these alerts stay
+until our team closes them.
 A tap from before a rider had the job does not count. A shop, or
 somebody of our team, whose answer got lost and who taps again gets the order as it is, as long as nobody else has done anything since.
 
@@ -48,13 +51,16 @@ times that matter. What is wrong becomes an alert for the team, a ticket of the 
 shop, not ready in time, no rider, a rider who does not come or is silent, a late delivery, an order that nobody collects, a waybill
 past its day, a rider's report, a shop that turns down or delays many orders, a rider who gives many jobs back, a refund or payment that
 needs a person. An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
-also helps by itself:
+always names the rider who has the order now. What riders wrote before stays in its notes. One that somebody has solved stays solved until
+something new happens: the next order of the same trip, or a waybill that has not moved for a day at the next place. What a rider
+says about a shop is over once they have the order. The watch also helps by itself:
 
 - no answer in time: the order is called off and refunded, with the reason (as before);
 - no rider for 10 minutes: the customer hears that we keep looking; after 30 they may cancel and get everything back;
 - a rider who took a job and does not come closer is asked, and 10 minutes later another one is called. Only when fresh
   positions show it; when we do not know where they are, a person decides. The clock starts when the food was ready, not before, and a
-  rider who stands at a shop of their trip, or around the corner, is left alone.
+  rider who stands at a shop of their trip, or around the corner, is left alone. So is one who brings, or waits for, another delivery that
+  we gave them: the alert is there, and a person decides.
 
 **7. What an order allows is decided once,** in `domain/order_rules.py`, and sent as `actions`. Websites and apps show buttons
 from it instead of repeating the rules. Words for customers and shops are in `domain/wording.py`; the staff's own notes no
@@ -62,7 +68,9 @@ longer reach a customer.
 
 **8. The team acts with a reason and leaves a trace.** Only steps that make sense are offered (`moves`). "Delivered" needs the
 customer's code, or how the team knows it. A rider who does not fit can be assigned only with a second yes, one who is not
-verified or is suspended never. Everything is in the audit log. Suspending a rider gives back what they have not collected.
+verified or is suspended never. Everything is in the audit log. Suspending a rider gives back what they have not collected; the watch
+finishes that when it stopped half-way. Only the team ends a suspension, and that is no check of the ID card: whose card was never
+checked waits for that again.
 
 **9. The limits are settings,** not code: `GET`/`PUT /v1/admin/config/operations` (minutes, percentages, switches), versioned and
 audited like prices.

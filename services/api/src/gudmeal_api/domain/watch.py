@@ -76,6 +76,9 @@ WATCHED: tuple[OrderStatus, ...] = (
 REVIEW_TAKES = timedelta(hours=4)
 #: A waybill that waits this long at its hub for the person who should collect it.
 KEPT_AT_HUB = timedelta(days=3)
+#: A late one that was scanned a moment ago is on its way. After this long at the same place it is news once more, also
+#: when somebody has looked after it at the place before.
+NOT_MOVED = timedelta(days=1)
 HIGH_AFTER = timedelta(minutes=10)
 URGENT_AFTER = timedelta(minutes=20)
 
@@ -122,6 +125,7 @@ def over_because(rule: str, order: Order) -> str:
         if rider
         else "another rider is looked for",
         "rider_silent": "we can see the rider again" if rider else "another rider is looked for",
+        "rider_report": f"{rider} has the order now" if order.status in ON_THE_WAY else "the order is over",
         "waybill_late": "it has arrived",
     }.get(rule, "its reason is gone")
 
@@ -208,12 +212,12 @@ def order_findings(
             "page what happens with it.",
         )
     if order.waybill is not None and is_watched(order):
-        since, text = _waybill_overdue(order.waybill)
+        since, text = _waybill_overdue(order.waybill, now)
         check("waybill_late", since, "A waybill is late", f"Waybill {order.waybill.tracking_code} {text}")
     return found
 
 
-def _waybill_overdue(w: WaybillDetails) -> tuple[datetime, str]:
+def _waybill_overdue(w: WaybillDetails, now: datetime) -> tuple[datetime, str]:
     """From when somebody has to look after it, and what is wrong then."""
     if w.stage == WaybillStage.READY_FOR_COLLECTION:
         came = max((m.at for m in w.milestones if m.stage == w.stage), default=None)
@@ -222,6 +226,9 @@ def _waybill_overdue(w: WaybillDetails) -> tuple[datetime, str]:
                 f"waits at {w.destination_hub_name}, and nobody has collected it. Call the sender and {w.recipient.name}."
             )
     expected = datetime.combine(w.eta_to + timedelta(days=1), time.min, LAGOS)
+    stuck = max((m.at for m in w.milestones), default=expected) + NOT_MOVED
+    if expected < stuck <= now:
+        expected = stuck
     if w.stage in (None, WaybillStage.AWAITING_DROPOFF):
         return expected, (
             f"was paid, but the package has not been brought to {w.origin_hub_name}. Call the sender: they can still "

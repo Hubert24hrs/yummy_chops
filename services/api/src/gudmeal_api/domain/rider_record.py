@@ -14,7 +14,7 @@ from typing import Any
 from .models import AssignmentStatus, DeliveryAssignment, Order
 from .reliability import median_minutes, share
 from .rider_reasons import REASONS
-from .times import HAND_OVER, NEXT_SHOP
+from .times import HAND_OVER, NEXT_SHOP, handed_over_from
 
 Ride = Callable[[float], int]  # minutes for a distance in kilometres
 
@@ -39,7 +39,7 @@ def was_on_time(
     """Whether everything of a trip was at the door by the promised time or, where that was not in the rider's hands, as
     soon as they could have brought it. None when a time is missing, or how far they had to the shop."""
     delivered = [o.delivered_at for o in trip if o.delivered_at is not None]
-    ready = [o.ready_at for o in trip if o.ready_at is not None]
+    ready = [at for o in trip if (at := handed_over_from(o)) is not None]
     if len(delivered) < len(trip) or len(ready) < len(trip):
         return None
     taken = (taken_at(job) if job else None) or min(

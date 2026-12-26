@@ -14,6 +14,9 @@ ReportKind = Literal[
     "shop_not_ready", "shop_closed", "customer_unreachable", "wrong_address", "customer_refused", "other"
 ]
 
+#: Nothing that a rider can do anything about.
+SHOPS_FAULT: frozenset[str] = frozenset({"shop_closed", "shop_too_slow"})
+
 REASONS: dict[str, str] = {
     "too_far": "Too far away",
     "busy": "Busy with something else",

@@ -20,13 +20,21 @@ from sqlalchemy import and_, func, or_, select
 
 from ..domain.geo import haversine_km
 from ..domain.hours import LAGOS
-from ..domain.models import AssignmentStatus, Order, RiderProfile, SupportTicket, Vertical, WaybillStage
+from ..domain.models import (
+    AssignmentStatus,
+    Order,
+    RiderProfile,
+    RiderStatus,
+    SupportTicket,
+    Vertical,
+    WaybillStage,
+)
 from ..domain.money import format_naira
 from ..domain.notices import Notice, Way
 from ..domain.operations import OperationsConfig, RiderLimits, shop_lead_minutes
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.reliability import shops_fault, was_late
-from ..domain.rider_reasons import ReportKind, words_for
+from ..domain.rider_reasons import SHOPS_FAULT, ReportKind, words_for
 from ..domain.rider_record import how_many
 from ..domain.times import is_late, leaves_for_shop
 from ..domain.watch import (
@@ -76,6 +84,8 @@ REFUND_DECIDED = timedelta(days=1)
 #: The same report of a rider reaches the customer again after this long.
 SAY_AGAIN = 300
 RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
+#: What riders say about a shop is over once they have the order.
+ABOUT_THE_SHOP = ("-shop_not_ready", "-shop_closed")
 #: Alerts whose words follow what they are about while they are open. Others count minutes, and would change all the time.
 WORDS_FOLLOW = ("rider_report", "refund_waiting", "books_differ", "waybill_late")
 
@@ -120,6 +130,7 @@ class OrderWatch:
     # ============================================================================ looking
     async def run(self) -> dict[str, int]:
         """Everything, every few minutes."""
+        open_now = {t.id: t for t in await self._open_alerts()}  # first: a timer may raise one while we look
         now, cfg = utcnow(), await self.limits.get()
         orders = await self.repos.orders.find(
             where=[("status", "in", [s.value for s in WATCHED])], limit=2000
@@ -130,7 +141,6 @@ class OrderWatch:
         trips: dict[str, list[Order]] = {}
         for order in orders:
             trips.setdefault(order.trip_id or order.id, []).append(order)
-        open_now = {t.id: t for t in await self._open_alerts()}
         found: set[str] = set()
         news = 0
         for trip in trips.values():
@@ -147,9 +157,9 @@ class OrderWatch:
             found |= raised
             news += opened
         ended = 0
-        on_the_way = {o.id for o in orders}
+        still = {o.id: o for o in orders}
         for alert in open_now.values():
-            if alert.id in found or not self._ends_by_itself(alert, on_the_way):
+            if alert.id in found or not self._ends_by_itself(alert, still.get(alert.order_id or "")):
                 continue
             ended += await self._end(alert.id, await self._why(alert))
         await self._more_urgent(open_now.values(), now)
@@ -173,13 +183,23 @@ class OrderWatch:
         are right, and how many of them are new."""
         trip = sorted(trip, key=lambda o: (o.created_at, o.id))
         riders = await self.repos.riders.get_many(sorted({o.rider_id for o in trip if o.rider_id}))
+        for rider in riders.values():
+            if rider.status != RiderStatus.ACTIVE:
+                await self._stop_at_last(rider)
+                fresh = await self.repos.orders.get_many([o.id for o in trip])
+                trip = [o for o in (fresh.get(o.id, o) for o in trip) if is_watched(o)]
         found: set[str] = set()
         rules: dict[str, set[str]] = {}
         opened = 0
+        # Who stands at a shop of the trip waits for what is not ready there, and gets to the next one afterwards.
+        there = [o for o in trip if o.status == S.RIDER_ASSIGNED and o.arrived_at_shop_at is not None]
+        waits = {o.rider_id for o in there}
         for order in trip:
             rider = riders.get(order.rider_id or "")
             seen_at = rider.last_location_at if rider else None
             for f in order_findings(order, cfg, now, seen_at=seen_at):
+                if f.rule == "rider_not_at_shop" and order.rider_id in waits:
+                    continue
                 rules.setdefault(order.id, set()).add(f.rule)
                 alert_id = _alert_id(f.rule, order)
                 if alert_id in found:
@@ -195,10 +215,13 @@ class OrderWatch:
                     order=order,
                     priority=f.priority,
                 )
+        gone: set[str | None] = set()  # taken off just now, with all that they had of the trip
         for order in trip:
-            await self._help(
-                order, rules.get(order.id, set()), riders.get(order.rider_id or ""), trip, cfg, now
-            )
+            rider = riders.get(order.rider_id or "")
+            if order.rider_id not in gone and await self._help(
+                order, rules.get(order.id, set()), rider, trip, cfg, now
+            ):
+                gone.add(order.rider_id)
         # Where nobody's position says so, the arrival moves on with the clock (once for a trip).
         lost = {"prep_late", "no_rider", "rider_not_at_shop", "rider_silent", "delivery_late"}
         slow = next((o for o in trip if rules.get(o.id, set()) & lost or is_late(o, now)), None)
@@ -238,7 +261,8 @@ class OrderWatch:
         trip: list[Order],
         cfg: OperationsConfig,
         now: datetime,
-    ) -> None:
+    ) -> bool:
+        """People hear what they have to know. Whether the rider was taken off."""
         if "not_accepted" in rules and order.accept_by is not None:
             await self.notifier.notify_restaurant(
                 order.restaurant_id,
@@ -269,7 +293,8 @@ class OrderWatch:
                 once=f"{order.id}:hub",
             )
         if "rider_not_at_shop" in rules and rider is not None:
-            await self._not_at_shop(order, rider, trip, cfg, now)
+            if await self._not_at_shop(order, rider, trip, cfg, now):
+                return True
         if "rider_silent" in rules and rider is not None:
             await self.notifier.notify_user(
                 rider.uid,
@@ -279,6 +304,7 @@ class OrderWatch:
                 kind=Notice.JOB,
                 once=f"{order.assignment_id}:silent",
             )
+        return False
 
     async def _no_rider(self, order: Order, since: datetime, cfg: OperationsConfig, now: datetime) -> None:
         """The customer hears that we are still looking, and later on that they may call it off. Each has its own time; when
@@ -328,9 +354,9 @@ class OrderWatch:
 
     async def _not_at_shop(
         self, order: Order, rider: RiderProfile, trip: list[Order], cfg: OperationsConfig, now: datetime
-    ) -> None:
-        """The rider is asked. When they do not come any closer another one is called; what the team decides when we do not
-        know where they are."""
+    ) -> bool:
+        """The rider is asked. When they do not come any closer another one is called: then this is true. The team decides
+        when we do not know where they are, or when they bring something else that we gave them."""
         place = "the pickup" if order.is_parcel else order.restaurant_name
         cooking = is_late(order, now)
         waits = (
@@ -353,11 +379,16 @@ class OrderWatch:
             or cooking  # not ready, and nobody knows when it will be: another rider would only wait as well
             or now < since + timedelta(minutes=limits.to_shop_minutes + limits.release_after_minutes)
         ):
-            return
+            return False
         theirs = [o for o in trip if o.rider_id == rider.uid]
         if not await self._stays_away(rider, theirs, limits, now):
-            return
+            return False
         ids = [o.id for o in theirs]
+        for other in await self.orders.list_for_rider(rider.uid, list(ON_THE_WAY), limit=100):
+            if other.id not in ids and (
+                other.picked_up_at is not None or other.arrived_at_shop_at is not None
+            ):
+                return False
         try:
             await self.dispatch.take_off(
                 rider.uid,
@@ -369,6 +400,8 @@ class OrderWatch:
             )
         except InvalidTransition:  # collected, or given away, just now
             logger.info("order moved on", extra={"extra_fields": {"order_id": order.id}})
+            return False
+        return True
 
     async def _stays_away(
         self, rider: RiderProfile, orders: Sequence[Order], limits: RiderLimits, now: datetime
@@ -486,8 +519,14 @@ class OrderWatch:
             order=order,
             rider_id=rider.uid,
             priority="urgent" if did == "delivered" else "high",
-            stays=over is not None,
+            stays=True,  # they wait for our call, whatever becomes of the order
         )
+
+    async def _stop_at_last(self, rider: RiderProfile) -> None:
+        """Somebody who may not work (any more) still has an order: what follows from a suspension may have stopped half-way."""
+        carries = await self.dispatch.stop_rider(rider.uid, who=WATCH, reason="The rider was suspended")
+        known = await self.repos.tickets.get_many([f"watch-rider_suspended-{o.id}" for o in carries])
+        await self.rider_stopped(rider, [o for o in carries if f"watch-rider_suspended-{o.id}" not in known])
 
     async def rider_stopped(self, rider: RiderProfile, orders: Sequence[Order]) -> None:
         """A rider was suspended with orders in their hands."""
@@ -576,7 +615,11 @@ class OrderWatch:
         )
         week = now - timedelta(days=7)
         jobs = how_many(
-            a for a in gone if a.ended_by in ("rider", WATCH) and (a.responded_at or a.offered_at) >= week
+            a
+            for a in gone
+            if a.ended_by in ("rider", WATCH)
+            and a.reason_code not in SHOPS_FAULT
+            and (a.responded_at or a.offered_at) >= week
         )
         if jobs >= limit:
             name = facts.get("rider_name") or "A rider"
@@ -762,6 +805,8 @@ class OrderWatch:
         facts: dict[str, Any] = {"since": since.isoformat(), **({"stays": True} if stays else {})}
         path = self.repos.tickets.path(alert_id)
         shop = restaurant_id or (order.restaurant_id if order and not order.is_parcel else None)
+        rider = rider_id or (order.rider_id if order else None)
+        about = {"order_id": order.id if order else None, "restaurant_id": shop, "rider_id": rider}
 
         async def fn(tx: Transaction) -> bool:
             doc = await tx.get(path)
@@ -776,7 +821,7 @@ class OrderWatch:
                     priority=level,
                     rule=rule,
                     restaurant_id=shop,
-                    rider_id=rider_id or (order.rider_id if order else None),
+                    rider_id=rider,
                     facts=facts,
                     created_at=now,
                     updated_at=now,
@@ -784,26 +829,32 @@ class OrderWatch:
                 tx.create(path, to_doc(alert))
                 return True
             alert = self.repos.tickets.parse(doc)
+            # Of a trip: the order that it was about is over, and the same is true of the next one.
+            next_one = order is not None and alert.order_id != order.id
             if alert.status in ACTIVE:
-                if rule in WORDS_FOLLOW and (alert.title, alert.description) != (title, text):
-                    says = {"title": title, "description": text, "facts": {**alert.facts, **facts}}
-                    more = {"priority": min(alert.priority, level, key=RANK.__getitem__)}  # never less urgent
-                    tx.update(path, {**says, **more, "updated_at": now})
-                elif order is not None and alert.order_id != order.id:
-                    # The order of a trip that it was about is over, and the same is true of the next one.
-                    about = {"order_id": order.id, "restaurant_id": shop, "rider_id": order.rider_id}
+                same = (alert.title, alert.rider_id) == (title, rider)
+                if rule == "rider_report" and same and alert.description.startswith(text):
+                    return False  # the same once more, without what they wrote the first time
+                if rule in WORDS_FOLLOW and (not same or alert.description != text):
+                    says = {**about, "title": title, "description": text, "facts": {**alert.facts, **facts}}
+                    says["priority"] = min(alert.priority, level, key=RANK.__getitem__)  # never less urgent
+                    if rule == "rider_report":  # what was said before stays, and so does how long they wait
+                        said = {"at": alert.updated_at, "by": WATCH, "text": alert.description}
+                        says |= {"notes": [*alert.notes, said], "facts": {**facts, **alert.facts}}
+                    tx.update(path, to_doc({**says, "updated_at": now}))
+                elif next_one or (order is not None and alert.rider_id != rider):  # another rider has it now
                     tx.update(path, {**about, "description": text, "updated_at": now})
                 return False
             before = datetime.fromisoformat(alert.facts["since"]) if "since" in alert.facts else None
-            if before is not None and since <= before:
+            if before is not None and since <= before and not next_one:
                 return False
             again = {"at": now, "by": WATCH, "text": "It came back"}
             changes = {
+                **about,
                 "status": "open",
                 "title": title,
                 "description": text,
                 "priority": level,
-                "rider_id": rider_id or (order.rider_id if order else None),
                 "facts": {**alert.facts, **facts},
                 "notes": [*alert.notes, again],
                 "resolution": None,
@@ -837,15 +888,18 @@ class OrderWatch:
 
         return await self.repos.store.run_transaction(fn)
 
-    def _ends_by_itself(self, alert: SupportTicket, on_the_way: set[str]) -> bool:
-        """Alerts about an order or about money end with their reason; what a rider said, when the order is over. The
-        others are for the team to close, and so is an order that is over and still with a rider."""
+    def _ends_by_itself(self, alert: SupportTicket, order: Order | None) -> bool:
+        """Alerts about an order or about money end with their reason; what a rider said, when the `order` is over (None),
+        or collected when it was about the shop. The others are for the team to close, and so is an order that is over and
+        still with a rider."""
         rule = alert.rule or ""
         if alert.facts.get("stays"):
             return False
         if rule in ORDER_RULES or rule in MONEY_ENDS or rule == "under_review":
             return True
-        return rule in ("rider_report", "rider_suspended") and alert.order_id not in on_the_way
+        if rule == "rider_report" and order is not None and alert.id.endswith(ABOUT_THE_SHOP):
+            return order.picked_up_at is not None
+        return rule in ("rider_report", "rider_suspended") and order is None
 
     async def _why(self, alert: SupportTicket) -> str:
         if alert.rule in MONEY_RULES or alert.rule == "under_review":

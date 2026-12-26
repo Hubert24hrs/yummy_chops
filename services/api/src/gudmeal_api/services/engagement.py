@@ -620,6 +620,10 @@ class ApplicationService:
             rider = await self.repos.riders.get(principal.uid)
             if rider is not None and rider.status == RiderStatus.ACTIVE:
                 raise Conflict("You are a rider already. Sign in to Yummy Chops Rider with this account")
+            if rider is not None and rider.status == RiderStatus.SUSPENDED:
+                kyc = await self.repos.rider_kyc.get(principal.uid)
+                if kyc is None or kyc.status != "rejected":  # who was only turned down may try again
+                    raise Conflict("Your rider account is suspended. Please contact our support team")
         for path in getattr(data, "document_paths", []):
             if not path.startswith(f"applications/{principal.uid}/"):
                 raise ValidationFailed("Documents must be uploaded to your own application folder")

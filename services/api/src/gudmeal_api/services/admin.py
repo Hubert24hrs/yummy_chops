@@ -428,21 +428,26 @@ class AdminService:
                 raise Conflict(
                     "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online."
                 )
+            if rider.status == RiderStatus.SUSPENDED and kyc is not None and kyc.status != "verified":
+                status = RiderStatus.PENDING  # the end of a suspension is no check of their ID card
         changes: dict[str, Any] = {"status": status.value}
         if status != RiderStatus.ACTIVE:
             changes["is_online"] = False
         await self.repos.riders.update(uid, changes)
-        await self.audit.record(
-            actor_id=principal.uid,
-            actor_roles=principal.audit_roles(),
-            action="rider.status_changed",
-            resource_type="rider",
-            resource_id=uid,
-            details={"status": status.value, "reason": reason},
-        )
-        if status != RiderStatus.ACTIVE:
-            carries = await self.dispatch.stop_rider(uid, who=principal.uid, reason="The rider was suspended")
-            await self.watch.rider_stopped(rider, carries)
+        try:
+            if status != RiderStatus.ACTIVE:  # the watch finishes this when it stops half-way
+                because = "The rider was suspended"
+                carries = await self.dispatch.stop_rider(uid, who=principal.uid, reason=because)
+                await self.watch.rider_stopped(rider, carries)
+        finally:
+            await self.audit.record(
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="rider.status_changed",
+                resource_type="rider",
+                resource_id=uid,
+                details={"status": status.value, "reason": reason},
+            )
 
     async def set_roles(self, principal: Principal, uid: str, data: RolesInput) -> dict[str, Any]:
         require(principal, Permission.USERS_MANAGE_ROLES)

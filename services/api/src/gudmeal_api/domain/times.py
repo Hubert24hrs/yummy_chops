@@ -36,10 +36,18 @@ def is_late(order: Order, now: datetime) -> bool:
 COOKING = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.RIDER_ASSIGNED})
 
 
+def handed_over_from(order: Order) -> datetime | None:
+    """Since when it is ready, or for a package that is booked for later (a rider is called for it earlier): when its sender
+    wants it to be collected."""
+    if order.ready_at is None or order.scheduled_for is None or not order.is_parcel:
+        return order.ready_at
+    return max(order.ready_at, order.scheduled_for)
+
+
 def can_be_collected(order: Order, now: datetime) -> datetime:
     """When a rider (or the customer) can have it, as far as we know."""
-    if order.ready_at is not None:
-        return order.ready_at
+    if (ready := handed_over_from(order)) is not None:
+        return ready
     due = ready_by(order)
     if due is None:
         return now
@@ -49,8 +57,8 @@ def can_be_collected(order: Order, now: datetime) -> datetime:
 def call_rider_at(orders: Sequence[Order], lead_minutes: int, now: datetime) -> datetime:
     """When to look for a rider for these orders: one, or those of a trip that their shops accepted and nobody collects
     yet. So that the rider arrives as the last one is ready, but what is ready first does not get cold. A shop that is
-    past its time could be finished any moment."""
-    ready = [now if is_late(o, now) else can_be_collected(o, now) for o in orders]
+    past its time could be finished any moment. For a package the search begins when it is passed on to us."""
+    ready = [now if is_late(o, now) or o.is_parcel else can_be_collected(o, now) for o in orders]
     if not ready:
         return now
     last = max(ready) - timedelta(minutes=lead_minutes) - NEXT_SHOP * (len(ready) - 1)
@@ -61,7 +69,7 @@ def leaves_for_shop(order: Order, lead_minutes: int) -> datetime:
     """From when its rider should be on the way to the shop: since they took it, but nobody has to wait there long for
     food that the shop needs more time for."""
     taken = order.rider_assigned_at or order.updated_at
-    ready = order.ready_at or ready_by(order)
+    ready = handed_over_from(order) or ready_by(order)
     return taken if ready is None else max(taken, ready - timedelta(minutes=lead_minutes))
 
 

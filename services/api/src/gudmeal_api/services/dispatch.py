@@ -19,6 +19,7 @@ from ..domain.dispatch import (
     acceptance_rate,
     go_together,
     ineligibility_reasons,
+    left_the_trip,
     rank_riders,
     turned_down,
     way_of,
@@ -37,10 +38,10 @@ from ..domain.models import (
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_rules import may_choose_rider, may_collect, may_take_rider_off, needs_ready
 from ..domain.order_state import ActorType, OrderStatus
-from ..domain.times import call_rider_at, ready_by
+from ..domain.times import call_rider_at, can_be_collected, ready_by
 from ..domain.trips import navigation_url, quickest_order
 from ..domain.watch import TASK_WATCH_ORDER
-from ..domain.wording import almost_there
+from ..domain.wording import almost_there, at_time
 from ..errors import (
     Conflict,
     DomainError,
@@ -102,6 +103,7 @@ SOON = timedelta(seconds=30)
 EndedBy = Literal["rider", "staff", "watch", "system"]
 #: Whether this rider may have these orders, next to those they have in hand. Raises when not.
 Suits = Callable[[RiderProfile, Sequence[Order], Sequence[Order]], None]
+NOT_ACTIVE = "Your rider account is not active, so you cannot take deliveries. Please contact support."
 
 
 class _AnotherWay(InvalidTransition):
@@ -118,12 +120,13 @@ def coarse_cell(point: GeoPoint) -> GeoPoint:
     return GeoPoint(lat=round(lat, 5), lng=round(lng, 5))
 
 
-def _start_of(order: Order) -> tuple[str, GeoPoint]:
+def _start_of(order: Order, now: datetime) -> tuple[str, GeoPoint]:
     """Where an offer's job starts, as every rider who is asked may know it. The sender of a package is a private person:
     their name and street are for the rider who takes the job."""
     if order.parcel is not None and not order.is_leg:
-        sender = order.parcel.pickup
-        return f"Package pickup in {sender.area or sender.city}", coarse_cell(sender.location)
+        sender, at = order.parcel.pickup, can_be_collected(order, now)
+        when = f" {at_time(at, now)}" if at > now else ""  # booked for later
+        return f"Package pickup in {sender.area or sender.city}{when}", coarse_cell(sender.location)
     if order.leg_kind == "first_mile":  # a waybill, collected from its sender
         return order.restaurant_name, coarse_cell(order.restaurant_location)
     return order.restaurant_name, order.restaurant_location
@@ -180,6 +183,8 @@ class DispatchService:
 
     async def set_availability(self, principal: Principal, online: bool) -> RiderProfile:
         profile = await self.rider_profile(principal)
+        if online and profile.status == RiderStatus.SUSPENDED:
+            raise PermissionDenied(NOT_ACTIVE)
         if online and profile.status != RiderStatus.ACTIVE:
             raise PermissionDenied("You can go online once the team has checked your ID card")
         changes: dict[str, Any] = {"is_online": online}
@@ -205,23 +210,30 @@ class DispatchService:
         if not profile.is_online and not active:
             raise InvalidTransition("Go online to share your location")
         now = utcnow()
-        if active:
-            stored, precision = point, 7
-        else:
-            stored, precision = coarse_cell(point), COARSE_GEOHASH
         was_stale = (
             profile.last_location_at is None
             or (now - profile.last_location_at).total_seconds() > self.cfg.max_location_age_seconds
         )
-        await self.repos.riders.update(
-            principal.uid,
-            {
-                "last_location": to_doc(stored),
-                "last_location_at": now,
-                "geohash": geohash_encode(stored.lat, stored.lng, precision),
-                "heard_since": now if was_stale or profile.heard_since is None else profile.heard_since,
-            },
-        )
+        heard_since = now if was_stale or profile.heard_since is None else profile.heard_since
+
+        async def fn(tx: Transaction) -> bool:
+            path = self.repos.riders.path(principal.uid)
+            doc = await tx.get(path) or {}
+            busy = bool(active)
+            # Did their last delivery end while this was on its way?
+            if busy and not doc.get("active_order_ids"):
+                docs = [await tx.get(f"orders/{o.id}") for o in active]
+                orders = [Order.model_validate(d) for d in docs if d is not None]
+                busy = any(o.rider_id == principal.uid and o.status in ACTIVE_DELIVERY for o in orders)
+            if not busy and not doc.get("is_online"):
+                return False
+            stored, precision = (point, 7) if busy else (coarse_cell(point), COARSE_GEOHASH)
+            place = {"last_location": to_doc(stored), "last_location_at": now, "heard_since": heard_since}
+            tx.update(path, {**place, "geohash": geohash_encode(stored.lat, stored.lng, precision)})
+            return True
+
+        if not await self.repos.store.run_transaction(fn):
+            return
         for trip in _trips(active):
             await self._follow(principal, trip, point, accuracy_m, now)
         if was_stale and not active:
@@ -365,6 +377,9 @@ class DispatchService:
             or (order_id in a.trip_order_ids and (a.status == AssignmentStatus.DECLINED or ran_out(a)))
         ]
         said_no = {a.rider_id for a in previous if turned_down(a)}
+        # Nor is who gave the rest of this trip back, unless the team chose them again.
+        on_it = {a.rider_id for a in made if a.status == AssignmentStatus.ACCEPTED}
+        said_no |= {a.rider_id for a in made if left_the_trip(a)} - on_it
         if len(trip) > 1:
             # One rider collects a mixed cart's orders (ADR-0031): the rider already on this trip takes this one too,
             # unless that rider had this order and handed it back (or can no longer take it): then it is offered as
@@ -463,7 +478,7 @@ class DispatchService:
         planned = quickest_order(
             rider.last_location, jobs, dropoff, lambda o: o.restaurant_location, self._leg_cost
         )
-        place, near = _start_of(order)
+        place, near = _start_of(order, now)
         if len(jobs) > 1:
             job = f"{len(jobs)} pickups ({', '.join(o.restaurant_name for o in planned)}) · one customer"
         else:  # a package's place says what is to be done by itself, and so does a waybill's
@@ -674,8 +689,7 @@ class DispatchService:
             )
         except _AnotherWay:
             # Not a no: they took something else since we asked them. Somebody else is asked now.
-            if await self._close_offer(assignment_id, AssignmentStatus.CANCELLED, "took something else"):
-                await self._count_offers(principal.uid, -1, answered=True)
+            if await self._take_back(offer, "took something else"):
                 await self._restart(offer)
             raise
         return given[0]
@@ -720,9 +734,7 @@ class DispatchService:
             rider = RiderProfile.model_validate(doc)
             if rider.status != RiderStatus.ACTIVE:
                 # Suspended (or turned down) after the offer went out: the same test going online uses.
-                raise PermissionDenied(
-                    "Your rider account is not active, so you cannot take deliveries. Please contact support."
-                )
+                raise PermissionDenied(NOT_ACTIVE)
             if offer is not None and (offer.status != AssignmentStatus.OFFERED or offer.expires_at <= now):
                 raise InvalidTransition("This offer is no longer available")
             docs = [await tx.get(f"orders/{oid}") for oid in order_ids]
@@ -888,9 +900,14 @@ class DispatchService:
 
     async def join_trip(self, order: Order, rider_uid: str) -> Order | None:
         """Give an order of a mixed cart to the rider already doing its trip (ADR-0031): they agreed to every shop
-        of the trip when they took the offer. Nothing happens if the rider can no longer take it."""
+        of the trip when they took the offer. Nothing happens if the rider can no longer take it, or if it does not go
+        with what they have for another customer by now."""
+
+        def suits(rider: RiderProfile, new: Sequence[Order], theirs: Sequence[Order]) -> None:
+            self._goes_with_the_rest(rider, new, [o for o in theirs if o.trip_id != order.trip_id])
+
         try:
-            [updated] = await self._give(rider_uid, [order.id], who="dispatch")
+            [updated] = await self._give(rider_uid, [order.id], who="dispatch", suits=suits)
         except (InvalidTransition, NotFound, PermissionDenied):
             return None
         await self.notifier.notify_user(
@@ -913,6 +930,16 @@ class DispatchService:
             return
         await self._restart(assignment)
         await self._count_offers(principal.uid, answered=True)
+
+    async def _take_back(self, offer: DeliveryAssignment, reason: str) -> bool:
+        """We need no answer from them any more. That says nothing about them: it does not count as an offer."""
+        if not await self._close_offer(offer.id, AssignmentStatus.CANCELLED, reason):
+            return False
+        try:
+            await self._count_offers(offer.rider_id, -1, answered=True)
+        except Exception:  # only a note about the rider: what comes next must not wait for it
+            logger.exception("offer not counted", extra={"extra_fields": {"offer": offer.id}})
+        return True
 
     async def _close_offer(
         self,
@@ -1115,7 +1142,7 @@ class DispatchService:
             where=[("rider_id", "==", rider_uid), ("status", "==", AssignmentStatus.OFFERED.value)]
         )
         for offer in offers:
-            if await self._close_offer(offer.id, AssignmentStatus.CANCELLED, reason):
+            if await self._take_back(offer, reason):
                 await self._restart(offer)
         orders = await self.orders.list_for_rider(rider_uid, list(ACTIVE_DELIVERY), limit=100)
         waiting = [o.id for o in orders if o.status == S.RIDER_ASSIGNED]
@@ -1266,7 +1293,7 @@ class DispatchService:
             if a.order_id != order_id and a.status == AssignmentStatus.OFFERED
         ]
         for offer in offers:
-            if await self._close_offer(offer.id, AssignmentStatus.CANCELLED, "order called off"):
+            if await self._take_back(offer, "order called off"):
                 for other_id in dict.fromkeys([offer.order_id, *offer.trip_order_ids]) if look_again else ():
                     if other_id != order_id:
                         await self.start(other_id)

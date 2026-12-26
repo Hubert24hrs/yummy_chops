@@ -388,6 +388,9 @@ def rider_view(order: Order, *, pickup_code: bool = False, ready_first: bool = T
         "can_hand_back": may_hand_back(order),
         "pickup_code_required": pickup_code and needs_ready(order) and on_the_job,
         "estimated_delivery_at": data["estimated_delivery_at"],
+        "scheduled_for": data[
+            "scheduled_for"
+        ],  # a package: when to collect it; else when the customer wants it
         # Parcels: the rider needs both contacts and what they are carrying (no prices or declared value).
         "parcel": None
         if parcel is None

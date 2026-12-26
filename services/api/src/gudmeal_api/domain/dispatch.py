@@ -90,6 +90,15 @@ def turned_down(job: DeliveryAssignment) -> bool:
     return job.status == AssignmentStatus.DECLINED or taken_at(job) is not None
 
 
+def left_the_trip(job: DeliveryAssignment) -> bool:
+    """They had a part of this trip, and gave all of it back or did not come for it: the rest is for somebody else too. Not
+    so when only one shop was closed, or one order was called off."""
+    if job.status != AssignmentStatus.CANCELLED or taken_at(job) is None:
+        return False
+    by_choice = job.ended_by == "rider" and job.reason_code not in (None, "shop_closed")
+    return by_choice or job.ended_by in ("staff", "watch")
+
+
 def ineligibility_reasons(
     rider: RiderProfile,
     *,
