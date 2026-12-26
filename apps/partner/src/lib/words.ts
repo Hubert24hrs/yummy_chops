@@ -1,3 +1,5 @@
+import type { OptionGroup } from "@gudmeal/api-client";
+
 const KINDS = ["main", "combo", "side", "snack", "drink", "dessert", "extra", "product"] as const;
 
 /** How the dashboard talks to each kind of business (ADR-0018): restaurants have a menu, shops have products. */
@@ -16,4 +18,11 @@ export function shopWords(vertical?: string) {
     unitHint: vertical === "market" ? "e.g. derica, half paint, bunch, 1 kg" : vertical === "pharmacy" ? "e.g. 12 tablets, 100 ml" : "e.g. 75 cl x 12, 500 g",
     kinds: shop ? (["product", "combo"] as const) : KINDS,
   };
+}
+
+/** How many choices of an option group a customer takes. */
+export function howMany({ min_select: min, max_select: max }: Pick<OptionGroup, "min_select" | "max_select">): string {
+  if (min === max) return `choose ${min}`;
+  if (min > 0) return `choose ${min} to ${max}`;
+  return max === 1 ? "choose 1 or none" : `choose up to ${max} or none`;
 }

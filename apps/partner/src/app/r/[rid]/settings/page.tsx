@@ -1,13 +1,18 @@
 "use client";
 
-import type { Restaurant } from "@gudmeal/api-client";
-import { Button, Card, ErrorState, Field, Input, Skeleton, Toggle } from "@gudmeal/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatTime, type Restaurant } from "@gudmeal/api-client";
+import { Button, Card, ErrorState, Field, Input, Select, Skeleton, Toggle } from "@gudmeal/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { use, useState } from "react";
+import { useAction } from "@/lib/action";
 import { useApi } from "@/lib/api";
 import { LocationCard } from "./location-card";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** From ₦ to ₦₦₦₦. */
+const PRICE_LEVELS = ["Low prices", "Average prices", "Higher prices", "Top prices"];
+/** "17:00", as opening hours are kept, in the words of the rest of the site: "5:00 PM". */
+const clock = (time: string) => formatTime(`2000-01-01T${time}:00+01:00`);
 
 export default function SettingsPage({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);
@@ -31,10 +36,11 @@ function SettingsForm({ rid, shop }: { rid: string; shop: Restaurant }) {
   const [pickup, setPickup] = useState(shop.supports_pickup);
   const [delivery, setDelivery] = useState(shop.supports_delivery);
   const [description, setDescription] = useState(shop.description);
+  const [price, setPrice] = useState(shop.price_level);
 
-  const save = useMutation({
+  const save = useAction({
     mutationFn: () => api.partner.settings(rid, {
-      avg_prep_minutes: prep, supports_pickup: pickup, supports_delivery: delivery, description,
+      avg_prep_minutes: prep, supports_pickup: pickup, supports_delivery: delivery, description, price_level: price,
       opening_hours: {
         timezone: "Africa/Lagos", closed_dates: shop.opening_hours.closed_dates ?? [],
         weekly: Object.fromEntries(hours.flatMap((h, i) => (h.closed ? [] : [[String(i), [{ open: h.open, close: h.close }, ...h.later]]]))),
@@ -52,35 +58,42 @@ function SettingsForm({ rid, shop }: { rid: string; shop: Restaurant }) {
         {hours.map((h, i) => (
           <div key={DAYS[i]} className="flex flex-wrap items-center gap-3 text-sm">
             <span className="w-28 font-medium">{DAYS[i]}</span>
-            <Toggle checked={!h.closed} label={h.closed ? "Closed" : "Open"} ariaLabel={`${DAYS[i]}: ${h.closed ? "Closed" : "Open"}`} onChange={(v) => setHours((all) => all.map((x, j) => (j === i ? { ...x, closed: !v } : x)))} />
+            <Toggle checked={!h.closed} label={h.closed ? "Closed" : "Open"} ariaLabel={`${DAYS[i]}: ${h.closed ? "Closed" : "Open"}`} className="min-h-11" onChange={(v) => setHours((all) => all.map((x, j) => (j === i ? { ...x, closed: !v } : x)))} />
             {!h.closed && (
               <>
-                <Input type="time" value={h.open} aria-label={`${DAYS[i]} opening time`} className="h-9 w-32"
-                  onChange={(e) => setHours((all) => all.map((x, j) => (j === i ? { ...x, open: e.target.value } : x)))} />
+                <span className="w-32"><Input type="time" value={h.open} aria-label={`${DAYS[i]} opening time`}
+                  onChange={(e) => setHours((all) => all.map((x, j) => (j === i ? { ...x, open: e.target.value } : x)))} /></span>
                 <span>to</span>
-                <Input type="time" value={h.close} aria-label={`${DAYS[i]} closing time`} className="h-9 w-32"
-                  onChange={(e) => setHours((all) => all.map((x, j) => (j === i ? { ...x, close: e.target.value } : x)))} />
-                {h.later.length > 0 && <span className="text-muted">and {h.later.map((t) => `${t.open} to ${t.close}`).join(", ")}</span>}
+                <span className="w-32"><Input type="time" value={h.close} aria-label={`${DAYS[i]} closing time`}
+                  onChange={(e) => setHours((all) => all.map((x, j) => (j === i ? { ...x, close: e.target.value } : x)))} /></span>
+                {h.later.length > 0 && <span className="text-muted">and {h.later.map((t) => `${clock(t.open)} to ${clock(t.close)}`).join(", ")}</span>}
               </>
             )}
           </div>
         ))}
-        <p className="text-xs text-muted">Closing earlier than opening means you trade past midnight (e.g. 16:00 – 02:00).</p>
+        <p className="text-xs text-muted">Closing earlier than opening means you trade past midnight, for example from {clock("16:00")} to {clock("02:00")}.</p>
       </Card>
       <Card className="space-y-4 p-5">
         <Field label="Average preparation time (minutes)" htmlFor="prep">
-          <Input id="prep" type="number" min={1} max={180} value={prep} onChange={(e) => setPrep(Number(e.target.value))} className="w-32" />
+          <span className="w-32"><Input id="prep" type="number" min={1} max={180} value={prep} onChange={(e) => setPrep(Number(e.target.value))} /></span>
         </Field>
         <Field label="Description" htmlFor="desc"><Input id="desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} /></Field>
+        {price && (
+          <Field label="Price level" htmlFor="price" hint="Customers can look for shops by it.">
+            <Select id="price" value={price} onChange={(e) => setPrice(Number(e.target.value))} className="max-w-64">
+              {PRICE_LEVELS.map((text, i) => <option key={text} value={i + 1}>{"₦".repeat(i + 1)} · {text}</option>)}
+            </Select>
+          </Field>
+        )}
         <div className="flex flex-wrap gap-6">
-          <Toggle checked={delivery} onChange={setDelivery} label="Delivery" />
-          <Toggle checked={pickup} onChange={setPickup} label="Pickup" />
+          <Toggle checked={delivery} onChange={setDelivery} label="Delivery" className="min-h-11" />
+          <Toggle checked={pickup} onChange={setPickup} label="Pickup" className="min-h-11" />
         </div>
       </Card>
-      {save.error && <ErrorState message={(save.error as Error).message} />}
+      {save.error && <ErrorState message={save.error.message} />}
       <div className="flex items-center gap-3">
-        <Button onClick={() => save.mutate()} loading={save.isPending}>Save changes</Button>
-        {save.isSuccess && <span className="text-sm text-secondary">Saved</span>}
+        <Button className="min-h-11" onClick={() => save.run()} loading={save.isPending}>Save changes</Button>
+        <span role="status" className="text-sm text-secondary">{save.isSuccess && "Saved"}</span>
       </div>
     </div>
   );

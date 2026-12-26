@@ -49,6 +49,37 @@ describe("shop settings", () => {
     });
   });
 
+  it("keeps how dear the shop is, and changes it once however often it is saved", async () => {
+    api.partner.menu.mockResolvedValueOnce({ restaurant: { ...shop, price_level: 2 }, categories: [], items: [], option_groups: [] });
+    show();
+    const level = await screen.findByRole("combobox", { name: "Price level" }) as HTMLSelectElement;
+    expect([...level.options].map((o) => o.text)).toEqual(["₦ · Low prices", "₦₦ · Average prices", "₦₦₦ · Higher prices", "₦₦₦₦ · Top prices"]);
+    expect(level.value).toBe("2");
+    fireEvent.change(level, { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.partner.settings).toHaveBeenCalledTimes(1);
+    expect(api.partner.settings.mock.calls[0]![1]).toMatchObject({ price_level: 4 });
+  });
+
+  it("leaves the price level alone when the server does not tell it, and shows why something can't be saved", async () => {
+    show();
+    await screen.findByLabelText("Description");
+    expect(screen.queryByLabelText("Price level")).toBeNull();
+    api.partner.settings.mockRejectedValueOnce(new Error("Keep the description under 500 characters"));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Keep the description under 500 characters")).toBeTruthy();
+    expect(JSON.parse(JSON.stringify(api.partner.settings.mock.calls[0]![1]))).not.toHaveProperty("price_level");
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  it("writes times as the rest of the site does", async () => {
+    show();
+    expect(await screen.findByText("and 5:00 PM to 10:00 PM")).toBeTruthy(); // Monday's second opening time
+    expect(screen.getByText(/for example from 4:00 PM to 2:00 AM\./)).toBeTruthy();
+  });
+
   it("says what went wrong and offers to try again, instead of loading for ever", async () => {
     api.partner.menu.mockRejectedValueOnce(new Error("We couldn't reach Yummy Chops"));
     show();

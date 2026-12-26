@@ -10,7 +10,7 @@ const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta",
 
 export const metadata: Metadata = {
   title: { default: "Yummy Chops Partner", template: "%s · Yummy Chops Partner" },
-  description: "Manage orders, menus and earnings for your restaurant on Yummy Chops.",
+  description: "Your orders, what you sell and your earnings on Yummy Chops.",
   robots: { index: false },
 };
 

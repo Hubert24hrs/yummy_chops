@@ -84,6 +84,14 @@ describe("createApi", () => {
     await expect(api.orders.get("x")).rejects.toBeInstanceOf(ApiError);
   });
 
+  it("asks for a moment after too many tries, and keeps how long", async () => {
+    const limit = { error: { code: "rate_limited", message: "Too many requests; please slow down", details: { retry_after_seconds: 12.4 } } };
+    const api = createApi({ baseUrl: "http://api.test", fetchImpl: mockFetch(429, limit) });
+    const said = { status: 429, code: "rate_limited", message: "Too many tries. Please wait a moment.", details: { retry_after_seconds: 12.4 } };
+    await expect(api.support.rate("t1", 5)).rejects.toMatchObject(said);
+    await expect(api.support.photo("t1", 0)).rejects.toMatchObject(said); // also for a photo
+  });
+
   it("turns an answer that is not JSON (an error page from the host) into a plain error", async () => {
     const page = (status: number) => (async () => new Response("<html><body>502 Bad Gateway</body></html>", { status })) as typeof fetch;
     const api = createApi({ baseUrl: "http://api.test", fetchImpl: page(502) });
@@ -277,6 +285,18 @@ describe("reliable orders (ADR-0040)", () => {
       .toEqual(["POST /v1/admin/orders/o1/assign-rider", { rider_uid: "rider-1", reason: "They are at the shop", override: true }]);
     const move = { to: "delivered" as const, reason: "The rider's phone is empty", confirmation: { kind: "called_customer" as const, note: "They have it" } };
     expect(await sent((api) => api.admin.transition("o1", move))).toEqual(["POST /v1/admin/orders/o1/transition", move]);
+  });
+
+  it("approves a refund with a number only when it was made at the payment provider already: then nothing is sent", async () => {
+    const path = "POST /v1/admin/refunds/rf1/decision";
+    expect(await sent((api) => api.admin.decideRefund("rf1", true, "Seen"))).toEqual([path, { approve: true, note: "Seen" }]);
+    expect(await sent((api) => api.admin.decideRefund("rf1", true, undefined, "4711"))).toEqual([path, { approve: true, provider_refund_id: "4711" }]);
+  });
+
+  it("asks for the audit log only with what was chosen", async () => {
+    expect(await sent((api) => api.admin.audit())).toEqual(["GET /v1/admin/audit", undefined]);
+    expect(await sent((api) => api.admin.audit({ actor_id: "ada", resource_type: "", until: "", limit: 500 }))).toEqual(["GET /v1/admin/audit?actor_id=ada&limit=500", undefined]);
+    expect(await sent((api) => api.admin.audit({ since: "2026-12-25T00:00:00+01:00" }))).toEqual(["GET /v1/admin/audit?since=2026-12-25T00%3A00%3A00%2B01%3A00", undefined]);
   });
 
   it("saves the operations settings as they were loaded, without the defaults", async () => {

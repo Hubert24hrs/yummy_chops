@@ -80,10 +80,13 @@ export interface MapViewProps {
   onPinMoved?: (point: GeoPoint) => void;
 }
 
+/** With more pins than this a screen reader hears how many there are, not all their names in one breath. */
+const MOST_NAMES = 8;
+
 export function MapView({ pins, route, height = 260, className, selectedId, onPinClick, connect = true, googleKey, onPinMoved }: MapViewProps) {
   const routePoints = useMemo(() => (typeof route === "string" ? safeDecode(route) : route ?? []), [route]);
   const [googleFailed, setGoogleFailed] = useState(false);
-  const label = `Map showing ${pins.map((p) => p.label ?? PIN_NAME[p.kind]).join(", ")}`;
+  const label = `Map showing ${pins.length > MOST_NAMES ? `${pins.length} places` : pins.map((p) => p.label ?? PIN_NAME[p.kind]).join(", ")}`;
   return (
     <div className={cn("relative overflow-hidden rounded-xl border border-border bg-surface-muted", className)} style={{ height }}>
       {googleKey && !googleFailed ? (
@@ -117,7 +120,8 @@ function Schematic({ pins, route, height, selectedId, onPinClick, connect, label
   const gridId = useId().replace(/:/g, "");
   return (
     <>
-      <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="xMidYMid meet" className="block h-full w-full" role="img" aria-label={label}>
+      {/* A picture hides what is in it from screen readers: not when its pins can be pressed. */}
+      <svg viewBox={`0 0 ${box.width} ${box.height}`} preserveAspectRatio="xMidYMid meet" className="block h-full w-full" role={onPinClick ? "group" : "img"} aria-label={label}>
         <defs>
           <pattern id={`grid-${gridId}`} width="44" height="44" patternUnits="userSpaceOnUse">
             <path d="M44 0H0V44" fill="none" style={{ stroke: "var(--gm-border)" }} strokeWidth="1" />
@@ -135,6 +139,11 @@ function Schematic({ pins, route, height, selectedId, onPinClick, connect, label
             style={{ stroke: "var(--gm-muted)" }} strokeWidth="2.5" strokeDasharray="7 7" strokeLinecap="round"
           />
         ) : null}
+        {/* A finger needs 44 px, more than a pin has. Under all the pins: a tap right on one of them always means that one. */}
+        {onPinClick && ordered.map((p) => p.id && (
+          <circle key={p.id} cx={project(p.point).x} cy={project(p.point).y} r="1" fill="none" stroke="transparent" strokeWidth="44"
+            vectorEffect="non-scaling-stroke" className="cursor-pointer" onClick={() => onPinClick(p.id!)} />
+        ))}
         {ordered.map((p, i) => {
           const o = project(p.point);
           const selected = Boolean(p.id && p.id === selectedId);
@@ -150,8 +159,9 @@ function Schematic({ pins, route, height, selectedId, onPinClick, connect, label
               aria-label={clickable ? p.label ?? PIN_NAME[p.kind] : undefined}
               onClick={clickable ? () => onPinClick!(p.id!) : undefined}
               onKeyDown={clickable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPinClick!(p.id!); } } : undefined}
-              className={clickable ? "cursor-pointer outline-none" : undefined}
+              className={clickable ? "group cursor-pointer outline-none" : undefined}
             >
+              {clickable && <circle r={r + 7} fill="none" strokeWidth="4" style={{ stroke: "var(--gm-text)" }} className="opacity-0 group-focus-visible:opacity-100" />}
               <circle r={r + 3} fill="white" style={{ filter: "drop-shadow(0 1px 2px rgb(0 0 0 / 0.25))" }} />
               <circle r={r} style={{ fill: PIN_COLOR[p.kind] }} />
               <path d={PIN_ICON[p.kind]} transform={`translate(-${r * 0.6} -${r * 0.6}) scale(${(r * 1.2) / 16})`} fill="none" stroke="white" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
@@ -227,14 +237,14 @@ function GoogleCanvas({ apiKey, pins, route, label, onFail, onPinClick, onPinMov
   useEffect(() => {
     const m = mapRef.current;
     if (!ready || !m) return;
-    const { pins: ps, route: rt, onPinClick: click } = latest.current;
+    const { pins: ps, route: rt } = latest.current;
     const movable = Boolean(latest.current.onPinMoved);
     const cleanup: (() => void)[] = [];
     const bounds = new m.g.maps.LatLngBounds();
     for (const p of ps) {
       const draggable = movable && p.kind === "home";
       const marker = new m.g.maps.Marker({ position: p.point, map: m.map, title: p.label ?? PIN_NAME[p.kind], label: MARKER_LETTER[p.kind], draggable });
-      if (p.id && click) marker.addListener("click", () => click(p.id!));
+      if (p.id && latest.current.onPinClick) marker.addListener("click", () => latest.current.onPinClick?.(p.id!));
       if (draggable) {
         marker.addListener("dragend", () => {
           const at = marker.getPosition();
@@ -259,7 +269,7 @@ function GoogleCanvas({ apiKey, pins, route, label, onFail, onPinClick, onPinMov
     return () => cleanup.forEach((f) => f());
   }, [ready, sig]);
 
-  return <div ref={el} className="h-full w-full" role="img" aria-label={label} />;
+  return <div ref={el} className="h-full w-full" role={onPinClick ? "group" : "img"} aria-label={label} />;
 }
 
 // ------------------------------------------------------------------------------------- AddressSearch

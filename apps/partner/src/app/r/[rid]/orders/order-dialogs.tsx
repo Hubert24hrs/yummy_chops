@@ -1,8 +1,9 @@
 "use client";
 
 import type { Order } from "@gudmeal/api-client";
-import { Button, Dialog, Field, Textarea } from "@gudmeal/ui";
+import { Button, Field, Textarea } from "@gudmeal/ui";
 import { useState, type ReactNode } from "react";
+import { Dialog } from "@/components/dialog";
 import { shopWords } from "@/lib/words";
 
 interface DialogProps { order: Order; busy: boolean; error: string | null; onClose: () => void }
@@ -33,7 +34,7 @@ export function CallOffDialog({ order, busy, error, onClose, onCallOff }: Dialog
   const reason = typed ?? soldOutReason(names, words.soldOut.toLowerCase());
   const isNew = !order.accepted_at;
   return (
-    <Dialog open onClose={onClose} title={isNew ? `Reject #${order.short_code}?` : `Can't fulfil #${order.short_code}?`} footer={
+    <Dialog onClose={onClose} title={isNew ? `Reject #${order.short_code}?` : `Can't fulfil #${order.short_code}?`} footer={
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" className="min-h-11" onClick={onClose}>Keep the order</Button>
         <Button variant="danger" className="min-h-11" loading={busy} disabled={reason.trim().length < 3}
@@ -68,7 +69,7 @@ export function MoreTimeDialog({ order, busy, error, onClose, onAdd }: DialogPro
   // As it was when somebody asked: if the answer gets lost, the server sees at the next press that the time was added.
   const [readyBy] = useState(order.ready_by);
   return (
-    <Dialog open onClose={onClose} title={`More time for #${order.short_code}`}>
+    <Dialog onClose={onClose} title={`More time for #${order.short_code}`}>
       <div className="space-y-4">
         <p className="text-sm">How much longer do you need? We tell the customer{order.rider_id ? " and the rider" : ""} the new time.</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -85,7 +86,7 @@ export function MoreTimeDialog({ order, busy, error, onClose, onAdd }: DialogPro
 /** Asked before "Ready" when some items were not ticked. */
 export function NotTickedDialog({ order, ticked, busy, error, onClose, onReady }: DialogProps & { ticked: number[]; onReady: () => void }) {
   return (
-    <Dialog open onClose={onClose} title="Not everything is ticked" footer={
+    <Dialog onClose={onClose} title="Not everything is ticked" footer={
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" className="min-h-11" onClick={onClose}>Go back</Button>
         <Button variant="secondary" className="min-h-11" loading={busy} onClick={onReady}>It is all in, mark ready</Button>

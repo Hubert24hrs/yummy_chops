@@ -29,6 +29,12 @@ const ANSWER_MS = 30_000;
 /** Nothing came back. */
 const unreachable = () => new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
 
+/** The API said no. Its words are for the reader, only not those of its limit on requests (429). */
+function refused(status: number, error: { code?: string; message?: string; details?: Record<string, unknown> } | undefined, otherwise: string): ApiError {
+  const message = error?.code === "rate_limited" ? "Too many tries. Please wait a moment." : error?.message;
+  return new ApiError(status, error?.code ?? "error", message ?? otherwise, error?.details ?? {});
+}
+
 export function newIdempotencyKey(prefix = "gm"): string {
   const rand = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID().replace(/-/g, "")
@@ -133,11 +139,7 @@ export function createApi(opts: ClientOptions) {
       // Not JSON: an error page from the host or a proxy in front of the API. A plain message, never the parser's.
       throw new ApiError(res.status, "bad_response", "Yummy Chops sent an answer we couldn't read. Please try again in a moment.");
     }
-    if (!res.ok) {
-      const err = data?.error ?? {};
-      const detail = typeof data?.detail === "string" ? data.detail : undefined;
-      throw new ApiError(res.status, err.code ?? "error", err.message ?? detail ?? "Something went wrong", err.details ?? {});
-    }
+    if (!res.ok) throw refused(res.status, data?.error, typeof data?.detail === "string" ? data.detail : "Something went wrong");
     return data as R;
   }
 
@@ -152,13 +154,13 @@ export function createApi(opts: ClientOptions) {
     }
     const res = await answer(new URL(base + path), { method: "GET", headers });
     if (!res.ok) {
-      let err: { code?: string; message?: string } = {};
+      let err: { code?: string; message?: string } | undefined;
       try {
-        err = JSON.parse(await res.text())?.error ?? {};
+        err = JSON.parse(await res.text())?.error;
       } catch {
         // not JSON: keep the generic message
       }
-      throw new ApiError(res.status, err.code ?? "error", err.message ?? "Could not load the file");
+      throw refused(res.status, err, "Could not load the file");
     }
     return res.blob().catch(() => { throw unreachable(); });
   }
@@ -217,7 +219,9 @@ export function createApi(opts: ClientOptions) {
     me: {
       get: () => get<T.Me>("/v1/me"),
       profile: () => get<T.CustomerProfile>("/v1/me/profile"),
-      updateProfile: (data: Partial<T.CustomerProfile>) => patch<T.CustomerProfile>("/v1/me/profile", data),
+      /** What is left out stays as it is, also inside `notices`. */
+      updateProfile: (data: Partial<Omit<T.CustomerProfile, "notices">> & { notices?: Partial<T.NoticeChoices> }) =>
+        patch<T.CustomerProfile>("/v1/me/profile", data),
       addresses: () => get<T.SavedAddress[]>("/v1/me/addresses"),
       addAddress: (a: T.DeliveryAddress) => post<T.SavedAddress>("/v1/me/addresses", a),
       updateAddress: (id: string, a: T.DeliveryAddress) => put<T.SavedAddress>(`/v1/me/addresses/${id}`, a),
@@ -476,7 +480,7 @@ export function createApi(opts: ClientOptions) {
       orderPhoto: (id: string) => file(`/v1/admin/orders/${id}/photo`),
       /** Leaves an order out of the shop's figures, or counts it again. */
       excludeFromScore: (id: string, excluded: boolean, reason?: string) =>
-        put<T.Order>(`/v1/admin/orders/${id}/score-exclusion`, { excluded, reason }),
+        put<{ order_id: string; not_counted: T.Order["not_counted"] }>(`/v1/admin/orders/${id}/score-exclusion`, { excluded, reason }),
       /** Also changes the rider of an order that is not collected yet. One who does not fit now is refused with
        * `rider_not_suitable` and `details.problems`; with `override` they get it all the same. A rider who is not active
        * (not checked yet, or suspended), or whose own order it is, never does. */
@@ -497,7 +501,8 @@ export function createApi(opts: ClientOptions) {
       /** The commission agreed with one shop, in all its branches; null: the one in the price settings. */
       setCommission: (id: string, commission_bps: number | null, reason: string) =>
         put<void>(`/v1/admin/restaurants/${id}/commission`, { commission_bps, reason }),
-      restaurantRecord: (id: string, days = 30) => get<T.ShopRecord>(`/v1/admin/restaurants/${id}/record`, { days }),
+      /** Without `days` over as many as the score is worked out from (the settings say how many). */
+      restaurantRecord: (id: string, days?: number) => get<T.ShopRecord>(`/v1/admin/restaurants/${id}/record`, { days }),
       businesses: () => get<T.Business[]>("/v1/admin/businesses"),
       setRestaurantStatus: (id: string, status: string, reason: string) => put(`/v1/admin/restaurants/${id}/status`, { status, reason }),
       riders: () => get<T.RiderProfile[]>("/v1/admin/riders"),
@@ -515,11 +520,15 @@ export function createApi(opts: ClientOptions) {
       mapsStatus: () => get<T.MapsStatus>("/v1/admin/maps/status"),
       setRiderStatus: (uid: string, status: string, reason: string) => put(`/v1/admin/riders/${uid}/status`, { status, reason }),
       refunds: (status?: string) => get<T.Refund[]>("/v1/admin/refunds", { status }),
-      decideRefund: (id: string, approve: boolean, note?: string) => post<T.Refund>(`/v1/admin/refunds/${id}/decision`, { approve, note }),
+      /** `provider_refund_id`: it was made on the payment provider's own pages already, under this number, so nothing is sent.
+       * 422 with `details.field` "provider_refund_id" when the provider does not say the same. */
+      decideRefund: (id: string, approve: boolean, note?: string, provider_refund_id?: string) =>
+        post<T.Refund>(`/v1/admin/refunds/${id}/decision`, { approve, note, provider_refund_id }),
       /** Send a refund that failed at the payment provider again. */
       retryRefund: (id: string) => post<T.Refund>(`/v1/admin/refunds/${id}/retry`),
       /** How a refund turned out. The provider is asked and its answer counts: the row says how it is. 409 `still_running`
-       * when nothing can be said yet; 422 with `details.field` "provider_refund_id" when its number there is needed. */
+       * when nothing can be said yet; 422 with `details.field` "provider_refund_id" when its number there is needed. One
+       * that failed can only be called made, with its number. */
       refundOutcome: (id: string, made: boolean, note: string, provider_refund_id?: string) =>
         post<T.Refund>(`/v1/admin/refunds/${id}/outcome`, { made, note, provider_refund_id }),
       /** The customer's account for a refund that needs it, given to our team: the same two steps as their own form. */
@@ -572,10 +581,13 @@ export function createApi(opts: ClientOptions) {
         put<T.OperationsConfig>("/v1/admin/config/operations", cfg),
       flags: () => get<Record<string, { key: string; name: string; enabled: boolean; description: string }>>("/v1/admin/flags"),
       setFlag: (key: string, enabled: boolean) => put(`/v1/admin/flags/${key}`, { enabled }),
-      audit: (q: { resource_type?: string; resource_id?: string; actor_id?: string } = {}) => get<T.AuditEvent[]>("/v1/admin/audit", q),
-      /** `active`: every request the team still has to do something about. `before`: `created_at` of the last row. */
+      /** Who did what, the newest first: 100 of them, or `limit` (at most 500). `since` and `until` (not included) are moments: records of a time long ago. */
+      audit: (q: { resource_type?: string; resource_id?: string; actor_id?: string; since?: string; until?: string; limit?: number } = {}) =>
+        get<T.AuditEvent[]>("/v1/admin/audit", q),
+      /** `active`: every request the team still has to do something about. `rider_id`: what a rider asked, and
+       * the requests about orders that they carried. `before`: `created_at` of the last row. */
       tickets: (q?: string | {
-        status?: string; category?: string; restaurant_id?: string; assigned_to?: string; overdue?: boolean; q?: string; before?: string;
+        status?: string; category?: string; restaurant_id?: string; rider_id?: string; assigned_to?: string; overdue?: boolean; q?: string; before?: string;
       }) => get<T.SupportTicket[]>("/v1/admin/support/tickets", typeof q === "string" ? { status: q } : q),
       ticket: (id: string) => get<T.SupportTicket>(`/v1/admin/support/tickets/${id}`),
       /** Whom a request can be passed on to. */

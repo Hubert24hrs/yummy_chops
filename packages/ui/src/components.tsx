@@ -110,7 +110,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
     <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-4 text-sm">
       <p className="font-semibold text-danger">Something went wrong</p>
       <p className="text-muted">{message}</p>
-      {onRetry && <Button size="sm" variant="outline" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button size="sm" variant="outline" className="min-h-11" onClick={onRetry}>Try again</Button>}
     </div>
   );
 }

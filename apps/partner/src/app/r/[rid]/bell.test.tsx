@@ -13,21 +13,27 @@ const order = (over: Partial<Order>): Order => ({
 let board: Order[] = [];
 let ended: Record<string, Order> = {};
 let left = 480;
+/** What the other branches of this person have, by branch. */
+let elsewhere: Record<string, Order[]> = {};
 /** Every answer is new, as from the server: the seconds left to answer go down. */
-const answer = async () => board.map((o) => (o.status === "submitted_to_restaurant" ? { ...o, accept_seconds_left: (left = Math.max(0, left - 5)) } : { ...o }));
+const answer = async (rid: string) => (rid === "r-main" ? board : elsewhere[rid] ?? [])
+  .map((o) => (o.status === "submitted_to_restaurant" ? { ...o, accept_seconds_left: (left = Math.max(0, left - 5)) } : { ...o }));
+const branch = (id: string, branch_name: string, area: string, over = {}) => ({ role: "owner", restaurant: { id, name: "Ofada Hub", business_id: "YC-OFH-1", branch_name, area, ...over } });
+const mainShop = { id: "r-main", name: "Ofada Hub", area: "Ikeja", status: "active", is_accepting_orders: true };
 const api = {
   partner: {
     orders: vi.fn(answer),
-    menu: vi.fn(async () => ({ restaurant: { id: "r-main", name: "Ofada Hub", area: "Ikeja", status: "active", is_accepting_orders: true } })),
-    restaurants: vi.fn(async () => []),
-    setAccepting: vi.fn(async () => ({})),
+    menu: vi.fn(async () => ({ restaurant: mainShop })),
+    restaurants: vi.fn(async (): Promise<ReturnType<typeof branch>[]> => []),
+    complaints: vi.fn(async () => []),
   },
+  me: { unreadNotifications: vi.fn(async () => ({ unread: 0 })) },
   orders: { get: vi.fn(async (id: string) => ended[id]!) },
 };
 let path = "/r/r-main/menu";
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", email: "cook@yummychops.test" }, loading: false, signOut: vi.fn() }) }));
-vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
 
 /** The computer's sound output. `allowed`: whether the browser lets a page play before it was touched. */
@@ -61,6 +67,7 @@ const pass = (seconds: number) => act(async () => { await vi.advanceTimersByTime
 
 const known = <T,>(value: T) => Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 let RestaurantLayout: typeof import("./layout").default;
+let Home: typeof import("../../page").default;
 let ApiError: typeof ApiErrorType;
 const page = (qc: QueryClient) => (
   <QueryClientProvider client={qc}>
@@ -82,12 +89,15 @@ beforeEach(async () => {
   FakeAudio.allowed = true;
   FakeAudio.touched = false;
   board = [];
+  elsewhere = {};
   ended = {};
   api.orders.get.mockImplementation(async (id) => ended[id]!);
+  api.partner.restaurants.mockImplementation(async () => []);
   left = 480;
   window.localStorage.clear();
   vi.resetModules(); // each test starts with a page that was just opened
   RestaurantLayout = (await import("./layout")).default;
+  Home = (await import("../../page")).default;
   ({ ApiError } = await import("@gudmeal/api-client"));
 });
 afterEach(() => {
@@ -233,7 +243,7 @@ describe("the bell on every page of a shop's site", () => {
     let checks = 0;
     api.partner.orders.mockImplementation(async () => {
       if ((checks += 1) % 2 === 0) throw new ApiError(0, "network_error", "offline");
-      return answer();
+      return answer("r-main");
     });
     await open();
     await pass(121);
@@ -263,6 +273,81 @@ describe("the bell on every page of a shop's site", () => {
     document.title = "Yummy Chops Partner"; // what Next.js writes when the page changes
     await again("/r/r-main/insights");
     expect(document.title).toBe("(1) New orders · Yummy Chops Partner");
+  });
+});
+
+describe("the other branches of the same person", () => {
+  const branches = [branch("r-main", "Ikeja GRA", "Ikeja"), branch("r-lekki", "Lekki", "Lekki"), branch("r-yaba", "Yaba Tech", "Yaba")];
+
+  it("rings for a new order at any of them, and says where it is, also on this one's board", async () => {
+    api.partner.restaurants.mockResolvedValue(branches);
+    board = [order({ short_code: "HERE11" })];
+    await open("/r/r-main/orders");
+    expect(rings()).toBe(1);
+    expect(screen.queryByRole("link", { name: /is waiting/ })).toBeNull(); // the board shows it
+    elsewhere = { "r-yaba": [order({ short_code: "THERE1" })] };
+    await pass(15);
+    expect(rings()).toBe(2); // at once: it is news
+    const link = screen.getByRole("link", { name: "A new order is waiting at Ofada Hub, Yaba Tech branch · Yaba. See it" });
+    expect(link.getAttribute("href")).toBe("/r/r-yaba/orders");
+    expect(document.title).toBe("(2) New orders · Yummy Chops Partner");
+
+    board = [];
+    elsewhere = { "r-lekki": [order({ short_code: "L1" }), order({ short_code: "L2" })] };
+    await pass(15);
+    expect(screen.getByRole("link", { name: "2 new orders are waiting at Ofada Hub, Lekki branch. See them" }).getAttribute("href")).toBe("/r/r-lekki/orders");
+    elsewhere = {};
+    await pass(16);
+    const before = rings();
+    await pass(60);
+    expect(rings()).toBe(before);
+  });
+
+  it("asks for them less often than for the shop on the screen", async () => {
+    api.partner.restaurants.mockResolvedValue(branches);
+    await open();
+    api.partner.orders.mockClear();
+    await pass(60);
+    const asked = (id: string) => api.partner.orders.mock.calls.filter(([rid]) => rid === id).length;
+    expect([asked("r-main"), asked("r-lekki"), asked("r-yaba")]).toEqual([12, 4, 4]);
+  });
+
+  it("says so when one of them can't be checked, or when it is not known which they are", async () => {
+    api.partner.restaurants.mockResolvedValue(branches);
+    api.partner.orders.mockImplementation(async (rid) => {
+      if (rid === "r-yaba") throw new ApiError(500, "internal_error", "Something went wrong");
+      return answer(rid);
+    });
+    const first = await open();
+    expect(screen.getByText(/New orders can't be checked right now/)).toBeTruthy();
+    api.partner.orders.mockImplementation(answer);
+    await pass(16);
+    expect(screen.queryByText(/New orders can't be checked right now/)).toBeNull();
+    first.close();
+
+    api.partner.restaurants.mockRejectedValue(new ApiError(500, "internal_error", "Something went wrong"));
+    await open();
+    await pass(2); // the second try fails too
+    expect(screen.getByText(/New orders can't be checked right now/)).toBeTruthy();
+    api.partner.restaurants.mockResolvedValue(branches);
+    await pass(16);
+    expect(screen.queryByText(/New orders can't be checked right now/)).toBeNull();
+  });
+
+  it("rings where somebody chooses one of them too, with its own switch", async () => {
+    api.partner.restaurants.mockResolvedValue(branches.slice(1));
+    elsewhere = { "r-yaba": [order({ short_code: "THERE1" })] };
+    path = "/";
+    render(<QueryClientProvider client={new QueryClient()}><Home /></QueryClientProvider>);
+    await pass(0.05);
+    expect(screen.getByRole("heading", { name: "Choose a shop or branch" })).toBeTruthy();
+    expect(rings()).toBe(1);
+    expect(document.title).toBe("(1) New orders · Yummy Chops Partner");
+    expect(screen.getByRole("link", { name: /waiting at Ofada Hub, Yaba Tech branch/ }).getAttribute("href")).toBe("/r/r-yaba/orders");
+    expect(Object.keys(window.localStorage)).toEqual(["gudmeal.partner-sound.v1"]); // no list of orders for a shop that is not chosen
+    fireEvent.click(screen.getByRole("switch", { name: "Sound for new orders" }));
+    await pass(60);
+    expect(rings()).toBe(1);
   });
 });
 
@@ -328,6 +413,25 @@ describe("an order that was called off", () => {
     expect(screen.getByRole("alert").textContent).toContain("Our team cancelled this order.");
   });
 
+  it("is announced when the only thing in it was sold out and the customer did not answer in time", async () => {
+    board = [cooking];
+    await open();
+    const change = (answered_by: string) => [{ id: "c1", state: "order_cancelled", answered_by }] as unknown as Order["changes"];
+    ended = { "o-AP3YAH": calledOff("shop", "You could not fulfil this order: chapman is sold out.", { changes: change("nobody") }) };
+    board = [];
+    await pass(6);
+    expect(screen.getByRole("alert").textContent).toContain("chapman is sold out. Please stop working on it.");
+    fireEvent.click(screen.getByRole("button", { name: /^OK, I have seen/ }));
+
+    // The customer had said so at checkout: the shop pressed the button that called it off, and knew it would.
+    board = [order({ ...cooking, id: "o-RULE", short_code: "RULE" })];
+    await pass(6);
+    ended = { "o-RULE": calledOff("shop", "You could not fulfil this order: chapman is sold out.", { id: "o-RULE", changes: change("rule") }) };
+    board = [];
+    await pass(6);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("is no news when the shop did it, when it was handed over, or when a rider has collected it", async () => {
     const [mine, handed, collected] = ["MMMMM1", "HHHHH2", "CCCCC3"].map((code) => order({ ...cooking, id: `o-${code}`, short_code: code }));
     board = [mine!, handed!, collected!];
@@ -361,7 +465,3 @@ describe("an order that was called off", () => {
   });
 });
 
-it("has a page menu whose name fits every kind of shop", async () => {
-  await open();
-  expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
-});

@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 /** Where a partner starts: the shops and branches of the account. */
 const branch = (id: string, area: string) => ({ role: "owner", restaurant: { id, name: "Ofada Hub", area } });
 const goTo = vi.fn();
-const api = { partner: { restaurants: vi.fn(async () => [branch("r1", "Ikeja"), branch("r2", "Lekki")]) } };
+const api = { partner: { restaurants: vi.fn(async () => [branch("r1", "Ikeja"), branch("r2", "Lekki")]), orders: vi.fn(async () => []) } };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1" }, loading: false, signOut: vi.fn() }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: goTo, replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: goTo, replace: vi.fn() }) }));
 
 const { default: Home } = await import("./page");
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } })}><Home /></QueryClientProvider>);
@@ -37,7 +37,8 @@ describe("choosing a shop", () => {
     api.partner.restaurants.mockImplementationOnce(async () => []);
     show();
     expect(await screen.findByText("No shop or restaurant is linked to this account")).toBeTruthy();
-    expect(screen.getByText("Ask the owner to add you, or apply as a new partner.")).toBeTruthy();
+    // Owners can't add anybody themselves.
+    expect(screen.getByText("Our team adds people to a shop: its owner can ask for you under Help. Or apply as a new partner.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
   });
 });

@@ -1,11 +1,14 @@
 "use client";
 
 import { formatDateTime, type Business, type BusinessBranch, type MyBusinesses, type PlaceLookup } from "@gudmeal/api-client";
-import { AddressSearch, Badge, Button, Card, Dialog, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { Building2, Check, Copy, Landmark, MapPin, Phone, Plus } from "lucide-react";
+import { AddressSearch, Badge, Button, Card, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { Building2, Landmark, MapPin, Phone, Plus } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { CopyButton } from "@/components/copy-button";
+import { Dialog } from "@/components/dialog";
+import { useAction } from "@/lib/action";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -19,7 +22,8 @@ export default function BusinessPage({ params }: { params: Promise<{ rid: string
   const api = useApi();
   const mine = useQuery({ queryKey: ["business"], queryFn: () => api.partner.business() });
   if (mine.isLoading) return <Skeleton className="h-96" />;
-  if (mine.error || !mine.data) return <ErrorState message={(mine.error as Error)?.message ?? "Business unavailable"} onRetry={() => mine.refetch()} />;
+  // Only while there is nothing to show: a form that is open stays when the page can't be read again.
+  if (!mine.data) return <ErrorState message={mine.error?.message ?? "Business unavailable"} onRetry={() => mine.refetch()} />;
   const business = mine.data.businesses.find((b) => b.branches.some((branch) => branch.restaurant_id === rid));
   if (business) return <BusinessView business={business} rid={rid} />;
   const shop = mine.data.without_business.find((r) => r.restaurant_id === rid);
@@ -45,18 +49,18 @@ const fullAddress = (b: BusinessBranch) =>
 function GetBusinessId({ rid, name }: { rid: string; name: string }) {
   const api = useApi();
   const qc = useQueryClient();
-  const claim = useMutation({ mutationFn: () => api.partner.claimBusiness(rid), onSuccess: (saved) => remember(qc, saved) });
+  const claim = useAction({ mutationFn: () => api.partner.claimBusiness(rid), onSuccess: (saved) => remember(qc, saved) });
   return (
     <Card className="max-w-xl space-y-3 p-6">
       <Building2 className="size-8 text-primary" aria-hidden="true" />
       <h2 className="font-display text-2xl">Get your business ID</h2>
       <p className="text-sm text-muted">
         {name} gets its own business ID. With it you can add branches (customers order from the one nearest to them,
-        with one menu for all) and connect your bank account, so Paystack can send your share straight to you when a
-        customer pays.
+        and all of them sell the same things) and connect your bank account, so Paystack can send your share straight to
+        you when a customer pays.
       </p>
-      {claim.error && <p role="alert" className="text-sm text-danger">{(claim.error as Error).message}</p>}
-      <Button onClick={() => claim.mutate()} loading={claim.isPending}>Get my business ID</Button>
+      {claim.error && <p role="alert" className="text-sm text-danger">{claim.error.message}</p>}
+      <Button className="min-h-11" onClick={() => claim.run()} loading={claim.isPending}>Get my business ID</Button>
     </Card>
   );
 }
@@ -71,10 +75,10 @@ function BusinessView({ business, rid }: { business: Business; rid: string }) {
         <Card className="space-y-3 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">Branches <span className="font-normal text-muted">({business.branches.length})</span></h2>
-            <Button size="sm" onClick={() => setAdding(true)}><Plus className="size-4" aria-hidden="true" /> Add a branch</Button>
+            <Button size="sm" className="min-h-11" onClick={() => setAdding(true)}><Plus className="size-4" aria-hidden="true" /> Add a branch</Button>
           </div>
           <p className="text-xs text-muted">
-            Every branch sells the same menu. Customers see the branch nearest to them while it is open, and its orders
+            Every branch sells the same things. Customers see the branch nearest to them while it is open, and its orders
             arrive in that branch&apos;s own dashboard.
           </p>
           <ul className="divide-y divide-border" aria-label="Branches">
@@ -92,14 +96,6 @@ function BusinessView({ business, rid }: { business: Business; rid: string }) {
 }
 
 function IdCard({ business }: { business: Business }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(business.id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch { /* the browser blocked the clipboard: the ID is on screen to copy by hand */ }
-  };
   return (
     <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
       <div className="min-w-0">
@@ -110,9 +106,7 @@ function IdCard({ business }: { business: Business }) {
           contact Yummy Chops.
         </p>
       </div>
-      <Button variant="outline" onClick={copy}>
-        {copied ? <><Check className="size-4" aria-hidden="true" /> Copied</> : <><Copy className="size-4" aria-hidden="true" /> Copy ID</>}
-      </Button>
+      <CopyButton text={business.id} label="Copy ID" />
     </Card>
   );
 }
@@ -140,10 +134,10 @@ function BranchRow({ branch, current, onEdit }: { branch: BusinessBranch; curren
         </p>
       </div>
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={onEdit} aria-label={`Edit ${branchLabel(branch)}`}>Edit</Button>
+        <Button size="sm" variant="outline" className="min-h-11" onClick={onEdit} aria-label={`Edit ${branchLabel(branch)}`}>Edit</Button>
         {!current && (
           <Link href={`/r/${branch.restaurant_id}/orders`}
-            className="inline-flex h-9 items-center rounded-md px-3 text-sm font-semibold text-primary hover:bg-surface-muted">
+            className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-semibold text-primary hover:bg-surface-muted">
             Open
           </Link>
         )}
@@ -162,18 +156,23 @@ function AddBranchDialog({ business, onClose }: { business: Business; onClose: (
   const [phone, setPhone] = useState("");
   const [place, setPlace] = useState<PlaceLookup | null>(null);
   const [address, setAddress] = useState("");
-  const add = useMutation({
-    mutationFn: (found: PlaceLookup) => api.partner.addBranch(business.id, {
-      branch_name: name.trim() || null,
-      address: address.trim(),
-      area: found.place.area ?? "",
-      location: found.place.location,
-      manager_phone: phone.trim() || null,
-    }),
+  const [before] = useState(() => business.branches.map((b) => b.restaurant_id));
+  const add = useAction({
+    mutationFn: async (found: PlaceLookup) => {
+      const at = address.trim();
+      // The branch can be there although the answer got lost. Trying again must not make a second one.
+      const now = (await api.partner.business()).businesses.find((b) => b.id === business.id);
+      if (now?.branches.some((b) => b.address === at && !before.includes(b.restaurant_id))) return now;
+      return api.partner.addBranch(business.id, {
+        branch_name: name.trim() || null, address: at, area: found.place.area ?? "", location: found.place.location,
+        manager_phone: phone.trim() || null,
+      });
+    },
     onSuccess: async (saved) => {
       remember(qc, saved);
-      // The owner's sign-in lists the shops they manage: refresh it so the new branch's dashboard opens.
-      await refreshToken();
+      // The owner's sign-in lists the shops they manage: refresh it so the new branch's dashboard opens. When that can't be
+      // done now, the sign-in renews itself later; the branch is there, and the form must not offer to add it again.
+      await refreshToken().catch(() => undefined);
       await qc.invalidateQueries({ queryKey: ["my-restaurants"] });
       onClose();
     },
@@ -181,16 +180,16 @@ function AddBranchDialog({ business, onClose }: { business: Business; onClose: (
   const outside = place !== null && !place.serviceable;
   const ready = place !== null && !outside && address.trim().length >= 5 && !phoneError(phone);
   return (
-    <Dialog open onClose={onClose} title="Add a branch" footer={
+    <Dialog onClose={onClose} title="Add a branch" footer={
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={() => place && add.mutate(place)} loading={add.isPending} disabled={!ready}>Add branch</Button>
+        <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
+        <Button className="min-h-11" onClick={() => place && add.run(place)} loading={add.isPending} disabled={!ready}>Add branch</Button>
       </div>
     }>
       <div className="space-y-3">
         <p className="text-sm text-muted">
-          The branch sells your menu. It stays hidden from customers until you switch on Accepting orders in its own
-          dashboard.
+          The branch sells what your main branch sells. It stays hidden from customers until you press Open for orders
+          in its own dashboard.
         </p>
         <Field label="Branch name" htmlFor="branch-name" hint="Optional, for example Ikeja GRA">
           <Input id="branch-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
@@ -224,7 +223,7 @@ function AddBranchDialog({ business, onClose }: { business: Business; onClose: (
           error={phoneError(phone)}>
           <Input id="branch-phone" inputMode="tel" autoComplete="off" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
         </Field>
-        {add.error && <p role="alert" className="text-sm text-danger">{(add.error as Error).message}</p>}
+        {add.error && <p role="alert" className="text-sm text-danger">{add.error.message}</p>}
       </div>
     </Dialog>
   );
@@ -235,7 +234,7 @@ function EditBranchDialog({ business, branch, onClose }: { business: Business; b
   const qc = useQueryClient();
   const [name, setName] = useState(branch.branch_name ?? "");
   const [phone, setPhone] = useState(branch.manager_phone ?? "");
-  const save = useMutation({
+  const save = useAction({
     mutationFn: () => api.partner.updateBranch(business.id, branch.restaurant_id, {
       branch_name: name.trim() || null, manager_phone: phone.trim() || null,
     }),
@@ -245,10 +244,10 @@ function EditBranchDialog({ business, branch, onClose }: { business: Business; b
     },
   });
   return (
-    <Dialog open onClose={onClose} title={`Edit ${branchLabel(branch)}`} footer={
+    <Dialog onClose={onClose} title={`Edit ${branchLabel(branch)}`} footer={
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={() => save.mutate()} loading={save.isPending} disabled={Boolean(phoneError(phone))}>Save</Button>
+        <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
+        <Button className="min-h-11" onClick={() => save.run()} loading={save.isPending} disabled={Boolean(phoneError(phone))}>Save</Button>
       </div>
     }>
       <div className="space-y-3">
@@ -263,7 +262,7 @@ function EditBranchDialog({ business, branch, onClose }: { business: Business; b
           <Link href={`/r/${branch.restaurant_id}/settings`} className="font-semibold text-primary">Settings, Shop location</Link>:
           the pin is checked against the address there, like every shop&apos;s.
         </p>
-        {save.error && <p role="alert" className="text-sm text-danger">{(save.error as Error).message}</p>}
+        {save.error && <p role="alert" className="text-sm text-danger">{save.error.message}</p>}
       </div>
     </Dialog>
   );
@@ -276,7 +275,7 @@ function BankCard({ business }: { business: Business }) {
   const banks = useQuery({ queryKey: ["banks"], queryFn: () => api.partner.banks(), enabled: changing, staleTime: 3_600_000 });
   const [bank, setBank] = useState(business.settlement_bank_code ?? "");
   const [account, setAccount] = useState("");
-  const connect = useMutation({
+  const connect = useAction({
     mutationFn: () => api.partner.connectBank(business.id, bank, account),
     onSuccess: (saved) => {
       remember(qc, saved);
@@ -298,11 +297,11 @@ function BankCard({ business }: { business: Business }) {
           <p className="font-semibold">{business.settlement_account_name}</p>
           <p className="text-muted">{business.settlement_bank_name} · account ending {business.settlement_account_last4}</p>
           {business.settlement_changed_at && <p className="text-muted">Connected on {formatDateTime(business.settlement_changed_at)}</p>}
-          <Button size="sm" variant="outline" onClick={() => setChanging(true)}>Change account</Button>
+          <Button size="sm" variant="outline" className="min-h-11" onClick={() => setChanging(true)}>Change account</Button>
         </div>
       )}
       {changing && (
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (valid) connect.mutate(); }}>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (valid) connect.run(); }}>
           <Field label="Bank" htmlFor="bank">
             <Select id="bank" value={bank} onChange={(e) => setBank(e.target.value)} disabled={banks.isLoading}>
               <option value="">{banks.isLoading ? "Loading banks…" : "Choose your bank"}</option>
@@ -313,11 +312,11 @@ function BankCard({ business }: { business: Business }) {
             <Input id="account" inputMode="numeric" autoComplete="off" maxLength={10} value={account}
               onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))} />
           </Field>
-          {banks.error && <p role="alert" className="text-sm text-danger">{(banks.error as Error).message}</p>}
-          {connect.error && <p role="alert" className="text-sm text-danger">{(connect.error as Error).message}</p>}
+          {banks.error && <ErrorState message={banks.error.message} onRetry={() => banks.refetch()} />}
+          {connect.error && <p role="alert" className="text-sm text-danger">{connect.error.message}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" loading={connect.isPending} disabled={!valid}>Check and connect</Button>
-            {business.bank_connected && <Button type="button" variant="ghost" onClick={() => { setChanging(false); connect.reset(); }}>Cancel</Button>}
+            <Button type="submit" className="min-h-11" loading={connect.isPending} disabled={!valid}>Check and connect</Button>
+            {business.bank_connected && <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setChanging(false); connect.reset(); }}>Cancel</Button>}
           </div>
           <p className="text-xs text-muted">We check the account name with your bank before connecting it. It should be your business&apos;s account.</p>
         </form>

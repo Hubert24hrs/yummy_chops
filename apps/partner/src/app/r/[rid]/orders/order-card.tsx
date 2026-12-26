@@ -1,24 +1,36 @@
 "use client";
 
-import { formatTime, formatWhen, type Order, type PricedLine } from "@gudmeal/api-client";
+import { ApiError, formatTime, formatWhen, idempotentCalls, type Order, type OrderStatus, type PricedLine, type SoldOutReport } from "@gudmeal/api-client";
 import { Badge, Button, Card, Input, Price, StatusBadge, cn } from "@gudmeal/ui";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bike, CalendarClock, Check, CircleCheck, Clock, Phone, Store, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useApi } from "@/lib/api";
+import { countdown, useNow } from "@/lib/now";
+import { useMyShops } from "@/lib/shops";
 import { CallOffDialog, MoreTimeDialog, NotTickedDialog } from "./order-dialogs";
+import { SoldOutDialog, SoldOutThings, freeLines } from "./sold-out";
 
 const HURRY_SECONDS = 120;
+/** Money went back to the customer, or our team still looks into the order. The order's own figure does not know what that
+ * costs the shop (the payouts and the insights do), so the card promises nothing. */
+const NOT_SETTLED: OrderStatus[] = ["refund_pending", "partially_refunded", "refunded", "disputed"];
 
-/** `asOf`: when the server sent this order (its seconds count down from then). `ticked`: the lines packed so far. */
-export function OrderCard({ order, rid, asOf, ticked, onTick }: {
-  order: Order; rid: string; asOf: number; ticked: number[]; onTick: (line: number, done: boolean) => void;
+/** `asOf`: when the server sent this order (its seconds count down from then). `ticked`: the lines packed so far. `wanted`:
+ * somebody came to the board for this one. */
+export function OrderCard({ order, rid, asOf, ticked, onTick, wanted }: {
+  order: Order; rid: string; asOf: number; ticked: number[]; onTick: (line: number, done: boolean) => void; wanted?: boolean;
 }) {
   const api = useApi();
   const qc = useQueryClient();
-  const [prep, setPrep] = useState(String(order.prep_minutes ?? 20));
+  const usual = useMyShops().data?.find((m) => m.restaurant.id === rid)?.restaurant.avg_prep_minutes;
+  const [typedPrep, setTypedPrep] = useState<string | null>(null);
+  const prep = typedPrep ?? String(order.prep_minutes ?? usual ?? 20);
   const [code, setCode] = useState("");
-  const [asking, setAsking] = useState<"call off" | "more time" | "not ticked" | null>(null);
+  const [asking, setAsking] = useState<"call off" | "more time" | "not ticked" | "sold out" | null>(null);
+  /** A report that got no answer keeps its number when it is sent again, so that it counts once. When the order shows that it
+   * did arrive, the same words are another report. */
+  const [onceEach] = useState(() => idempotentCalls("sold-out"));
   // One step at a time: a second press does nothing, and the buttons stay busy until the list shows the result (also when
   // the card moved to another column). Without a connection it fails at once, instead of being sent by itself later on.
   const mutationKey = ["order-step", order.id];
@@ -30,6 +42,12 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
       setAsking(null);
       return qc.invalidateQueries({ queryKey: ["orders", rid] });
     },
+    onError: (e) => {
+      if (!(e instanceof ApiError) || e.status !== 409) return;
+      // The order, or what there is of something, is not what this page shows any more.
+      void qc.invalidateQueries({ queryKey: ["orders", rid] });
+      void qc.invalidateQueries({ queryKey: ["menu", rid] });
+    },
   });
   const busy = useIsMutating({ mutationKey }) > 0;
   const run = (send: () => Promise<unknown>) => { if (!qc.isMutating({ mutationKey })) step.mutate(send); };
@@ -38,8 +56,11 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
     setAsking(what);
   };
   const error = step.error ? step.error.message : null;
+  const problem = error && !asking && <p id={`problem-${order.id}`} role="alert" className="text-sm font-semibold text-danger">{error}</p>;
 
   const can = order.actions ?? {};
+  /** Also while the customer chooses what to do about something that is sold out: then it can't be marked ready. */
+  const packing = can.ready || can.change_items;
   const split = order.payment.split_to_business_kobo ?? 0;
   const minutes = Number(prep);
   const minutesFit = Number.isInteger(minutes) && minutes >= 1 && minutes <= 180;
@@ -49,14 +70,18 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
     await api.partner.reject(rid, order.id, reason, soldOut);
     if (soldOut.length) void qc.invalidateQueries({ queryKey: ["menu", rid] }); // they are switched off now
   });
+  const reportSoldOut = (report: Omit<SoldOutReport, "id">) => run(async () => {
+    await onceEach({ report, before: order.changes?.length }, (id) => api.partner.reportSoldOut(rid, order.id, { ...report, id }));
+    if (report.sold_out) void qc.invalidateQueries({ queryKey: ["menu", rid] });
+  });
   const dialog = { order, busy, error, onClose: () => ask(null) };
 
   return (
-    <Card className="space-y-3 p-4">
+    <Card id={cardId(order.id)} tabIndex={-1} className={cn("space-y-3 p-4", wanted && "ring-2 ring-primary")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-20 flex-1 break-words">
           <p className="font-display text-lg">#{order.short_code}</p>
-          <p className="text-xs text-muted">{formatTime(order.created_at)} · {order.customer_name ?? "Customer"}</p>
+          <p className="text-xs text-muted">{formatWhen(order.created_at)} · {order.customer_name ?? "Customer"}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
           <StatusBadge status={order.status} />
@@ -70,7 +95,7 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
       )}
       {can.accept && order.accept_seconds_left != null && <AnswerTime seconds={order.accept_seconds_left} asOf={asOf} />}
       {order.ready_at ? <p className="flex items-center gap-2 text-sm"><CircleCheck className="size-4 shrink-0" aria-hidden="true" /> Marked ready at {formatTime(order.ready_at)}</p>
-        : can.ready && order.ready_by && <ReadyBy by={order.ready_by} late={!!order.late} />}
+        : packing && order.ready_by && <ReadyBy by={order.ready_by} late={!!order.late} />}
       {!!order.allergy_notes?.length && (
         <div className="flex gap-2 rounded-md border-2 border-danger p-3 text-danger">
           <TriangleAlert className="size-6 shrink-0" aria-hidden="true" />
@@ -80,7 +105,7 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
       <ul className="space-y-1 text-sm">
         {order.lines.map((line, i) => (
           <li key={i}>
-            {can.ready ? (
+            {packing ? (
               <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md py-2">
                 <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={ticked.includes(i)} onChange={(e) => onTick(i, e.target.checked)} />
                 <LineText line={line} />
@@ -94,11 +119,15 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
           </li>
         ))}
       </ul>
-      <div className="space-y-1 text-xs">
-        <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
-        <p className="text-muted">Your earning: <Price kobo={order.restaurant_earning_kobo} className="font-semibold text-text" />
-          {split > 0 ? " · sent to your bank account by Paystack" : " · in your weekly payout"}</p>
-      </div>
+      <SoldOutThings order={order} busy={busy} onFound={(change) => run(() => api.partner.withdrawSoldOut(rid, order.id, change.id))} />
+      {order.cancellation ? <p className="text-sm font-semibold">{order.cancellation.text}</p>
+        : order.restaurant_earning_kobo !== undefined && !NOT_SETTLED.includes(order.status) && (
+        <div className="space-y-1 text-xs">
+          <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
+          <p className="text-muted">Your earning: <Price kobo={order.restaurant_earning_kobo} className="font-semibold text-text" />
+            {split > 0 ? " · sent to your bank account by Paystack" : " · in your weekly payout"}</p>
+        </div>
+      )}
       <RiderInfo order={order} />
       {order.pickup_code && (
         <div className="rounded-md border-2 border-secondary p-3 text-center">
@@ -106,13 +135,13 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
           <p className="font-display text-3xl tabular-nums tracking-widest">{order.pickup_code}</p>
         </div>
       )}
-      {error && !asking && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
+      {!can.handover && problem}
 
       {can.accept && (
         <label className="flex flex-wrap items-center gap-2 text-sm">Prep time
           <span className="flex items-center gap-2">
             <span className="w-20">
-              <Input type="number" inputMode="numeric" min={1} max={180} value={prep} onChange={(e) => setPrep(e.target.value)} aria-invalid={!minutesFit} />
+              <Input type="number" inputMode="numeric" min={1} max={180} value={prep} onChange={(e) => setTypedPrep(e.target.value)} aria-invalid={!minutesFit} />
             </span> min
           </span>
           {!minutesFit && <span className="text-danger">(1 to 180)</span>}
@@ -131,6 +160,11 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
             onClick={() => (allTicked ? ready() : ask("not ticked"))}>Mark ready</Button>
         )}
         {can.more_time && <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => ask("more time")}>Need more time</Button>}
+        {can.change_items && freeLines(order).length > 0 && (
+          <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => ask("sold out")}>
+            <span className="whitespace-normal">Something is sold out</span>
+          </Button>
+        )}
         {can.cannot_fulfil && (
           <Button variant="ghost" className="min-h-11" disabled={busy} onClick={() => ask("call off")}>
             <span className="whitespace-normal">Can&apos;t fulfil this order</span>
@@ -140,16 +174,22 @@ export function OrderCard({ order, rid, asOf, ticked, onTick }: {
       {can.handover && (
         <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); run(() => api.partner.handover(rid, order.id, code)); }}>
           <label htmlFor={`code-${order.id}`} className="sr-only">Customer pickup code</label>
-          <Input id={`code-${order.id}`} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={4} placeholder="Pickup code" />
+          <Input id={`code-${order.id}`} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={4} placeholder="Pickup code"
+            aria-describedby={problem ? `problem-${order.id}` : undefined} />
+          {problem /* about the code: the server says which one it is not, and whom to ask */}
           <Button type="submit" className="min-h-11" loading={busy} disabled={code.length !== 4}>Hand over</Button>
         </form>
       )}
       {asking === "call off" && <CallOffDialog {...dialog} onCallOff={callOff} />}
       {asking === "more time" && <MoreTimeDialog {...dialog} onAdd={(more, readyBy) => run(() => api.partner.moreTime(rid, order.id, more, readyBy))} />}
       {asking === "not ticked" && <NotTickedDialog {...dialog} ticked={ticked} onReady={ready} />}
+      {asking === "sold out" && <SoldOutDialog {...dialog} rid={rid} error={step.error} onReport={reportSoldOut} />}
     </Card>
   );
 }
+
+/** Where a card is on the page, for what opens the board at one order. */
+export const cardId = (orderId: string) => `order-${orderId}`;
 
 function LineText({ line }: { line: PricedLine }) {
   return (
@@ -161,26 +201,15 @@ function LineText({ line }: { line: PricedLine }) {
   );
 }
 
-/** The time, again every second. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
 /** How long the shop still has to answer: the server's seconds, counted down here. A computer whose clock is wrong shows
  * the right time too. */
 function AnswerTime({ seconds, asOf }: { seconds: number; asOf: number }) {
   const left = Math.max(0, Math.ceil(seconds - Math.max(0, useNow() - asOf) / 1000));
-  const time = left >= 60 ? `${Math.floor(left / 60)} min ${left % 60} s` : `${left} s`;
   return (
     <p role="timer" className={cn("flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold",
       left < HURRY_SECONDS ? "bg-danger text-on-primary" : "bg-accent-soft")}>
       <Clock className="size-4 shrink-0" aria-hidden="true" />
-      {left > 0 ? `${time} left to answer` : "Time is up. Answer now, before the order is cancelled."}
+      {left > 0 ? `${countdown(left)} left to answer` : "Time is up. Answer now, before the order is cancelled."}
     </p>
   );
 }

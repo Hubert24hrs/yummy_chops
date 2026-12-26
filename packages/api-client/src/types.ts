@@ -100,8 +100,12 @@ export interface Restaurant {
   owner_uid: string | null; commission_bps: number | null; phone: string | null; price_level?: number;
   /** A pause ends by itself then. */
   paused_until?: string | null;
-  /** In the team's list only: last night's score, null while there are too few orders for one. */
-  reliability?: { score: number | null; orders: number; at: string } | null;
+  /** In the team's list only: last night's score, null while there are too few orders for one, and figures it is made of;
+   * `complaints` about the shop in those days, null when they were not counted yet. */
+  reliability?: {
+    score: number | null; orders: number; acceptance_rate?: number | null; late_rate?: number | null; correct_rate?: number | null; complaints?: number | null;
+    at: string;
+  } | null;
   /** A branch of a business (ADR-0028): its business ID, the branch's name and its manager's number. A branch sells
    * the menu of `menu_restaurant_id` (the main branch). */
   business_id?: string | null; branch_name?: string | null; manager_phone?: string | null; menu_restaurant_id?: string | null;
@@ -183,7 +187,7 @@ export interface OrderChange {
   asked_at: string;
   /** Without an answer until then it is left out and refunded. */
   answer_by: string;
-  answered_at: string | null; answered_by: "customer" | "shop" | "system" | "team" | "rule" | null;
+  answered_at: string | null; answered_by: "customer" | "shop" | "nobody" | "system" | "team" | "rule" | null;
   /** What came back, once it is decided. */
   refund_kobo: Kobo;
   text: string;
@@ -191,8 +195,8 @@ export interface OrderChange {
   choices?: { answer: ChangeAnswer; refund_kobo: Kobo }[];
   /** The shop's and the team's view: its place in `lines`, null when it is decided. */
   line?: number | null;
-  /** The team's view: who at the shop reported it, and the refund it led to. */
-  asked_by?: string; refund_id?: string | null;
+  /** The team's view: who at the shop reported it, what came back by its parts, and the refund it led to. */
+  asked_by?: string; refund_parts?: RefundParts; refund_id?: string | null;
 }
 /** A shop's report. `id` is made by the page, a new one per report and the same one when it is sent again. */
 export interface SoldOutReport {
@@ -474,6 +478,8 @@ export interface Analytics {
   // a shop's own figures (ADR-0043): rates from 0 to 1, null when there is nothing to work them out from
   orders?: ShopOrderCounts; keeping_rate?: number | null; late_rate?: number | null; correct_rate?: number | null;
   accept_minutes?: number | null; prep_minutes?: number | null; reasons?: { text: string; count: number }[];
+  /** An order is late when it was ready more than this after the time the shop had said first. */
+  late_tolerance_minutes?: number;
   /** How many complaints of each category. */
   complaints?: Record<string, number>;
   rating?: number; rating_count?: number; reviews?: { stars: number; comment: string | null; at: string }[];
@@ -515,6 +521,8 @@ export interface AdminRiderRecord extends RiderRecord {
   jobs: {
     id: string; order_id: string; code: string | null; shop: string | null; status: string; offered_at: string;
     accepted_at: string | null; reason: string | null; ended_by: string | null;
+    /** It ran out while their app was closed: not one that they missed. */
+    unseen?: boolean;
   }[];
 }
 
@@ -524,6 +532,10 @@ export interface Overview {
   stuck_orders: { id: string; short_code: string; status: OrderStatus; minutes_since_update: number }[];
   riders_online: number; riders_busy: number; pending_applications: number; open_tickets: number;
   pending_refunds: number; flagged_payments: number;
+  /** Of the payments that were started in the last hour; a mixed cart counts once. */
+  payments_last_hour?: { started: number; paid: number; failed: number };
+  /** Requests to our team that are not answered or solved in time. */
+  overdue_tickets?: number;
   /** Refunds that did not go through: the provider refused them, could not be reached, or needs the customer's bank details. */
   failed_refunds?: number;
   /** Orders in progress by status, whatever day they were placed (`orders_by_status` has today's orders). */
@@ -543,8 +555,8 @@ export type AlertPriority = "normal" | "high" | "urgent";
 export interface WatchAlert {
   id: string;
   /** not_accepted, prep_late, no_rider, rider_not_at_shop, rider_silent, delivery_late, not_collected, waybill_late,
-   * rider_report, rider_suspended, shop_rejections, shop_delays, rider_drops, under_review, refund_waiting, payment_check,
-   * chargeback, books_differ, or manual (opened by the team). */
+   * rider_report, rider_suspended, shop_rejections, shop_delays, rider_drops, under_review, requests_waiting, refund_waiting,
+   * payment_check, chargeback, books_differ, or manual (opened by the team). */
   rule: string;
   title: string; text: string; priority: AlertPriority; status: "open" | "in_progress" | "escalated" | "resolved";
   /** How long it has been going on. */
@@ -589,6 +601,8 @@ export interface AdminOrder {
   /** Whether this person can choose the rider now, and take the one it has off again. */
   rider_actions?: { choose: boolean; take_off: boolean };
   notices?: OrderNotice[]; payments?: PaymentView[];
+  /** The money that went back for this order, or that somebody asked for, the oldest first. Only for those who may ask for a refund. */
+  refunds?: Refund[];
   ledger?: { kind: string; account: string; direction: string; amount_kobo: Kobo }[];
 }
 
@@ -611,6 +625,8 @@ export interface RiderKyc {
   missing: string[];
   review_note: string | null; submitted_at: string | null; reviewed_at: string | null; reviewed_by: string | null;
   updated_at: string | null;
+  /** They can take no deliveries for now, whatever became of the ID card. An older server does not say it. */
+  suspended?: boolean;
 }
 /** The team's view: the kind of ID in words, and files the rider sent with the longer form before (usually none). */
 export interface RiderKycReview extends RiderKyc {
@@ -715,6 +731,8 @@ export interface SupportTicket extends TicketBase {
   waiting_since?: string | null; answer_due_at?: string | null; solve_due_at?: string | null; overdue?: boolean;
   escalated_at?: string | null; escalation_reason?: string | null; reopened?: number; title?: string | null; emergency?: boolean;
   first_answer_at?: string | null; reopened_at?: string | null;
+  /** Which rule of the order watch opened it, for one of its alerts (category "operations"; see `WatchAlert`). */
+  rule?: string | null;
   refund?: { id: string; amount_kobo: Kobo; status: string; decision_note: string | null } | null;
 }
 
@@ -765,8 +783,9 @@ export interface CustomerPage {
   blocked: { reason: string; by: string; by_name: string | null; at: string } | null;
   counts: { orders: number; completed: number; called_off_by_customer: number };
   orders: { id: string; code: string; vertical: Vertical; shop: string; status: OrderStatus; total_kobo: Kobo; created_at: string }[];
+  /** `reference` is null for a request from before they had a number. */
   tickets: {
-    id: string; reference: string; category: string; category_label: string; status: TicketStatus; order_id: string | null; created_at: string;
+    id: string; reference: string | null; category: string; category_label: string; status: TicketStatus; order_id: string | null; created_at: string;
   }[];
   refunds: (Refund & { order_code: string | null })[];
   notices: OrderNotice[];
@@ -780,7 +799,7 @@ export interface TeamMember {
 
 export interface RiderProfile {
   uid: string; name: string; phone: string | null; vehicle: "bicycle" | "motorcycle" | "car"; status: string;
-  is_online: boolean; rating: number; acceptance_rate: number; active_order_ids: string[]; completed_deliveries: number;
+  is_online: boolean; rating: number; rating_count?: number; acceptance_rate: number; active_order_ids: string[]; completed_deliveries: number;
   last_location: GeoPoint | null; last_location_at: string | null;
   /** Last night's figures over 30 days, null when there are none yet. */
   record?: (RiderFigures & { at: string }) | null;

@@ -1,4 +1,4 @@
-import { ApiError, type Order, type OrderActions, type OrderStatus, type PricedLine } from "@gudmeal/api-client";
+import { ApiError, type MenuItem, type OptionGroup, type Order, type OrderActions, type OrderChange, type OrderStatus, type PricedLine, type SoldOutReport } from "@gudmeal/api-client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense } from "react";
@@ -35,10 +35,37 @@ const order = (over: Partial<Order> & { status: OrderStatus }): Order => ({
   actions: ACTIONS[over.status], ...over,
 });
 
+const item = (id: string, name: string, price_kobo: number, over: Partial<MenuItem> = {}): MenuItem => ({
+  id, restaurant_id: "r-main", category_id: "c-rice", name, description: "", price_kobo, image_url: null, kind: "main", tags: [], dietary: [],
+  allergens: [], serves: 1, spice_level: 0, is_available: true, is_active: true, popularity: 0, option_group_ids: [], prep_minutes: null, position: 0, ...over,
+});
+const PROTEIN: OptionGroup = {
+  id: "g-protein", restaurant_id: "r-main", name: "Choose your protein", min_select: 1, max_select: 1, choices: [
+    { id: "chicken", name: "Fried chicken", price_delta_kobo: 0, is_available: false },
+    { id: "beef", name: "Beef", price_delta_kobo: 0, is_available: true },
+    { id: "goat", name: "Goat meat", price_delta_kobo: 80_000, is_available: true },
+  ],
+};
+const MENU = {
+  items: [
+    item("moimoi", "Moi Moi", 150_000, { category_id: "c-sides" }),
+    item("jollof", "Party Jollof Rice", 550_000, { option_group_ids: ["g-protein"] }),
+    item("chapman", "Chapman", 250_000, { category_id: "c-drinks" }),
+    item("zobo", "Zobo", 300_000, { category_id: "c-drinks", unit_label: "50 cl" }),
+    item("malt", "Malt drink", 100_000, { category_id: "c-drinks", is_available: false }),
+  ],
+  option_groups: [PROTEIN], categories: [], restaurant: {},
+};
+
 let board: Order[] = [];
 const api = {
+  orders: { get: vi.fn(async (_id: string): Promise<Order> => { throw new ApiError(404, "not_found", "Order not found"); }) },
   partner: {
+    menu: vi.fn(async (_rid: string) => MENU),
+    reportSoldOut: vi.fn(async (_rid: string, _oid: string, _report: SoldOutReport) => ({})),
+    withdrawSoldOut: vi.fn(async (_rid: string, _oid: string, _change: string) => ({})),
     orders: vi.fn(async () => board),
+    restaurants: vi.fn(async () => [{ role: "staff", restaurant: { id: "r-lekki", avg_prep_minutes: 50 } }, { role: "staff", restaurant: { id: "r-main", avg_prep_minutes: 35 } }]),
     accept: vi.fn(async (_rid: string, _oid: string, _prep: number) => ({})),
     preparing: vi.fn(async (_rid: string, _oid: string) => ({})),
     ready: vi.fn(async (_rid: string, _oid: string, _checked?: number[]) => ({})),
@@ -55,11 +82,12 @@ const { default: OrdersBoard } = await import("./page");
 const known = <T,>(value: T) => Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 
 let qc: QueryClient;
-function show() {
+/** `opened`: the order in the address, when a notice led here. */
+function show(opened?: string) {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <Suspense fallback={<p>Loading</p>}><OrdersBoard params={known({ rid: "r-main" })} /></Suspense>
+      <Suspense fallback={<p>Loading</p>}><OrdersBoard params={known({ rid: "r-main" })} searchParams={known({ order: opened })} /></Suspense>
     </QueryClientProvider>,
   );
 }
@@ -86,8 +114,29 @@ describe("the order board (ADR-0028)", () => {
     const card = within(await screen.findByRole("region", { name: "New" }));
     expect(card.getByText("Payment received")).toBeTruthy();
     expect(card.getByText(/sent to your bank account by Paystack/)).toBeTruthy();
+    // It starts with the time that this shop usually needs, as its settings have it.
+    await waitFor(() => expect(card.getByRole("spinbutton")).toHaveProperty("value", "35"));
     fireEvent.click(card.getByRole("button", { name: "Confirm order" }));
-    await waitFor(() => expect(api.partner.accept).toHaveBeenCalledWith("r-main", "o-K7Q2", 20));
+    await waitFor(() => expect(api.partner.accept).toHaveBeenCalledWith("r-main", "o-K7Q2", 35));
+  });
+
+  it("does not wait for the shop's usual time, and does not change what was typed when it comes", async () => {
+    let answer!: () => void;
+    api.partner.restaurants.mockImplementationOnce(() => new Promise((done) => { answer = () => done([{ role: "staff", restaurant: { id: "r-main", avg_prep_minutes: 35 } }]); }));
+    board = [order({ status: "submitted_to_restaurant", short_code: "ONE" }), order({ status: "submitted_to_restaurant", short_code: "TWO" })];
+    show();
+    const [one, two] = (await column("New")).getAllByRole<HTMLInputElement>("spinbutton");
+    expect([one!.value, two!.value]).toEqual(["20", "20"]);
+    fireEvent.change(one!, { target: { value: "45" } });
+    await act(async () => answer());
+    await waitFor(() => expect(two!.value).toBe("35"));
+    expect(one!.value).toBe("45");
+  });
+
+  it("says on which day an order was made that is not from today", async () => {
+    board = [order({ status: "submitted_to_restaurant", created_at: "2026-11-24T10:00:00Z", scheduled_for: "2099-12-25T12:00:00Z" })];
+    show();
+    expect((await column("New")).getByText("24 Nov, 11:00 AM · Ada Obi")).toBeTruthy();
   });
 
   it("says that the payment is in, and where the money goes, when an order arrives", async () => {
@@ -136,7 +185,7 @@ describe("the order board (ADR-0028)", () => {
       }),
     ];
     show();
-    const waiting = within(await screen.findByRole("region", { name: "Ready / awaiting rider" }));
+    const waiting = within(await screen.findByRole("region", { name: "Ready / awaiting rider or customer" }));
     expect(waiting.getByText("Musa Bello")).toBeTruthy();
     expect(waiting.getByText("Verified")).toBeTruthy();
     expect(waiting.getByRole("link", { name: "+2348011112222" }).getAttribute("href")).toBe("tel:+2348011112222");
@@ -182,7 +231,7 @@ describe("reliable orders (ADR-0040)", () => {
     const codes = async (name: string) => (await column(name)).queryAllByText(/^#/).map((e) => e.textContent);
     expect(await codes("New")).toEqual(["#NEW1", "#NEW2"]);
     expect(await codes("Preparing")).toEqual(["#COOK1", "#COOK2"]);
-    expect(await codes("Ready / awaiting rider")).toEqual(["#DONE1"]);
+    expect(await codes("Ready / awaiting rider or customer")).toEqual(["#DONE1"]);
   });
 
   it("shows when an order should be ready, and that it is late when the server says so", async () => {
@@ -332,12 +381,25 @@ describe("reliable orders (ADR-0040)", () => {
       order({ status: "ready_for_pickup", short_code: "SHOP", fulfillment: "pickup", actions: { cannot_fulfil: true, handover: true } }),
     ];
     show();
-    const waiting = await column("Ready / awaiting rider");
+    const waiting = await column("Ready / awaiting rider or customer");
     expect(waiting.getAllByRole("button").map((b) => b.textContent)).toEqual(["Can't fulfil this order", "Can't fulfil this order", "Hand over"]);
     expect((await column("Preparing")).queryAllByRole("button")).toEqual([]);
     fireEvent.change(screen.getByLabelText("Customer pickup code"), { target: { value: "1234" } });
     fireEvent.click(screen.getByRole("button", { name: "Hand over" }));
     await waitFor(() => expect(api.partner.handover).toHaveBeenCalledWith("r-main", "o-SHOP", "1234"));
+  });
+
+  it("says at the field that a code is wrong, and whom to ask", async () => {
+    board = [order({ status: "ready_for_pickup", short_code: "SHOP", fulfillment: "pickup", actions: { cannot_fulfil: true, handover: true } })];
+    show();
+    const field = await screen.findByLabelText("Customer pickup code");
+    fireEvent.change(field, { target: { value: "1243" } });
+    api.partner.handover.mockRejectedValueOnce(new ApiError(422, "incorrect_code", "This is not the pickup code. Ask the customer to read it out again."));
+    fireEvent.click(screen.getByRole("button", { name: "Hand over" }));
+    const said = await screen.findByRole("alert"); // once
+    expect(said.textContent).toBe("This is not the pickup code. Ask the customer to read it out again.");
+    expect(field.getAttribute("aria-describedby")).toBe(said.id);
+    expect(field.closest("form")!.contains(said)).toBe(true);
   });
 
   it("says that the rider is here, which code to read to them, and what was packed", async () => {
@@ -347,7 +409,7 @@ describe("reliable orders (ADR-0040)", () => {
       rider: { name: "Chidi Okafor", phone: "+2348000000200", eta_minutes: 1, verified: false },
     })];
     show();
-    const card = await column("Ready / awaiting rider");
+    const card = await column("Ready / awaiting rider or customer");
     expect(card.getByText(/Rider is here, since 2:20 PM/)).toBeTruthy();
     expect(card.queryByText(/Arrives in/)).toBeNull();
     expect(card.getByText("Read this code to the rider").nextElementSibling!.textContent).toBe("1184");
@@ -416,5 +478,372 @@ describe("reliable orders (ADR-0040)", () => {
     await act(async () => { await new Promise((later) => setTimeout(later, 20)); }); // the page has heard of it
     expect(screen.getByText("#A1B2")).toBeTruthy();
     expect(screen.queryByText("We couldn't reach Yummy Chops.")).toBeNull(); // the bell says so, on every page
+  });
+});
+
+describe("the note about a payment", () => {
+  it("goes away once the order is confirmed, and comes back for the next one", async () => {
+    board = [];
+    show();
+    await screen.findByText("No active orders");
+    const again = () => qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
+    board = [order({ status: "submitted_to_restaurant", short_code: "K7Q2" })];
+    await again();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Payment received for #K7Q2. Confirm the order to start."));
+    api.partner.accept.mockImplementationOnce(async () => {
+      board = [order({ status: "restaurant_accepted", short_code: "K7Q2" })];
+      return {};
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm order" }));
+    expect(await (await column("Preparing")).findByText("#K7Q2")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+
+    board = [...board, order({ status: "submitted_to_restaurant", short_code: "W3KL" })];
+    await again();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Payment received for #W3KL. Confirm the order to start."));
+    board = [board[0]!]; // the customer cancelled it before anybody answered
+    await again();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""));
+  });
+});
+
+describe("the order that a notice is about", () => {
+  it("is shown among the others while it is on the board", async () => {
+    board = [order({ status: "preparing", short_code: "ONE" }), order({ status: "preparing", short_code: "TWO" })];
+    show("o-TWO");
+    const card = (await screen.findByText("#TWO")).closest<HTMLElement>("[tabindex='-1']")!;
+    await waitFor(() => expect(document.activeElement).toBe(card));
+    expect(api.orders.get).not.toHaveBeenCalled();
+  });
+
+  it("is looked up when it is over", async () => {
+    board = [];
+    api.orders.get.mockResolvedValueOnce(order({
+      status: "cancelled", short_code: "OVER", actions: {}, cancelled_at: "2026-12-25T13:10:00Z",
+      cancellation: { by: "customer", text: "The customer cancelled this order." },
+    }));
+    show("o-OVER");
+    const box = within(await screen.findByRole("region", { name: "The order you opened" }));
+    expect(await box.findByText("#OVER")).toBeTruthy();
+    expect(box.getByText("The customer cancelled this order.")).toBeTruthy();
+    expect(box.queryByText(/Your earning/)).toBeNull(); // there is none
+    expect(box.queryAllByRole("button")).toEqual([]);
+    expect(box.getByRole("link", { name: "Close" }).getAttribute("href")).toBe("/r/r-main/orders");
+  });
+
+  it.each<[OrderStatus, string]>([
+    ["refund_pending", "Refund pending"], ["partially_refunded", "Partially refunded"], ["refunded", "Refunded"], ["disputed", "Under review"],
+  ])("promises no money for it when it is %s", async (status, label) => {
+    board = [];
+    // Finished first: the server has no words of a cancellation for it, and its earning is the one from before the refund.
+    api.orders.get.mockResolvedValueOnce(order({ status, short_code: "BACK", actions: {}, completed_at: "2026-12-25T13:10:00Z", cancellation: null }));
+    show("o-BACK");
+    const box = within(await screen.findByRole("region", { name: "The order you opened" }));
+    expect(await box.findByText(label)).toBeTruthy();
+    expect(box.queryByText(/Your earning|payout|Payment received/)).toBeNull();
+  });
+
+  it("says what the shop earns on a finished one, but not on one of the reader's own, which comes without it", async () => {
+    board = [];
+    api.orders.get.mockResolvedValueOnce(order({ status: "completed", short_code: "DONE", actions: {} }));
+    show("o-DONE");
+    expect((await screen.findByText(/Your earning/)).textContent).toBe("Your earning: ₦5,950 · in your weekly payout");
+    cleanup();
+    api.orders.get.mockResolvedValueOnce(order({ status: "completed", short_code: "MINE", actions: {}, restaurant_earning_kobo: undefined }));
+    show("o-MINE");
+    expect(await screen.findByText("#MINE")).toBeTruthy();
+    expect(screen.queryByText(/Your earning/)).toBeNull();
+  });
+
+  it("is opened at its own branch, where it can be worked on", async () => {
+    board = [];
+    api.partner.restaurants.mockResolvedValueOnce([
+      { role: "owner", restaurant: { id: "r-main", avg_prep_minutes: 35 } },
+      { role: "owner", restaurant: { id: "r-lekki", name: "Ofada Hub", branch_name: "Lekki", area: "Lekki Phase 1", avg_prep_minutes: 50 } as never },
+    ]);
+    api.orders.get.mockResolvedValueOnce(order({ status: "preparing", short_code: "LEKKI", restaurant_id: "r-lekki" }));
+    show("o-LEKKI");
+    const box = within(await screen.findByRole("region", { name: "The order you opened" }));
+    expect((await box.findByRole("link", { name: "See it there" })).getAttribute("href")).toBe("/r/r-lekki/orders?order=o-LEKKI");
+    expect(box.getByText(/^Order #LEKKI is at Ofada Hub, Lekki/)).toBeTruthy();
+    expect(box.queryAllByRole("button")).toEqual([]); // they would ask this shop for an order that it does not have
+  });
+
+  it("says why it can't be shown, and can try again", async () => {
+    board = [];
+    show("o-GONE");
+    expect(await screen.findByText("Order not found")).toBeTruthy();
+    api.orders.get.mockResolvedValueOnce(order({ status: "completed", short_code: "GONE", actions: {} }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("#GONE")).toBeTruthy();
+  });
+});
+
+describe("something is sold out (ADR-0046)", () => {
+  const CAN: OrderActions = { preparing: true, ready: true, more_time: true, change_items: true, cannot_fulfil: true };
+  const JOLLOF = line("jollof", "Party Jollof Rice", {
+    quantity: 2, selections: [{ group_id: "g-protein", choice_ids: ["chicken"] }], selection_labels: ["Choose your protein: Fried chicken"],
+  });
+  const CHAPMAN = line("chapman", "Chapman", { quantity: 2, unit_price_kobo: 250_000, line_total_kobo: 500_000 });
+  const taken = (over: Partial<Order> = {}) => order({ status: "restaurant_accepted", actions: CAN, lines: [JOLLOF, CHAPMAN], if_unavailable: "ask", ...over });
+  const change = (over: Partial<OrderChange> = {}): OrderChange => ({
+    id: "till-3-0001", item_id: "chapman", name: "Chapman", options: [], quantity: 2, replacement: null, allergies: [], note: null, state: "waiting",
+    asked_at: new Date(Date.now() - 60_000).toISOString(), answer_by: new Date(Date.now() + 420_000).toISOString(), answered_at: null, answered_by: null,
+    refund_kobo: 0, text: "The customer can choose until 6:03 PM what to do about 2 × Chapman.", line: 1, ...over,
+  });
+  /** The dialog, with Chapman picked. */
+  async function chapmanIsOut() {
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    const box = within(screen.getByRole("dialog", { name: "Something is sold out in #A1B2" }));
+    fireEvent.click(box.getByRole("radio", { name: /^2× Chapman/ }));
+    return box;
+  }
+  const sent = (call = 0) => api.partner.reportSoldOut.mock.calls[call]![2];
+
+  it("asks the customer, and offers something else from the menu", async () => {
+    board = [taken()];
+    show();
+    const menu = vi.spyOn(qc, "invalidateQueries");
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    const box = within(screen.getByRole("dialog", { name: "Something is sold out in #A1B2" }));
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", true); // which thing?
+    fireEvent.click(box.getByRole("radio", { name: /^2× Chapman/ }));
+    // First what is on the same shelf; not the missing thing itself, nor what is sold out too.
+    await box.findByRole("radio", { name: /Zobo/ });
+    const offered = box.getAllByRole("radio").slice(2).map((r) => r.closest("label")!.textContent);
+    expect(offered).toEqual(["No, nothing else", "Zobo50 cl₦3,000", "Moi Moi₦1,500", "Party Jollof Rice₦5,500"]);
+
+    fireEvent.change(box.getByRole("searchbox", { name: "Search your menu" }), { target: { value: "moi" } });
+    expect(box.queryByRole("radio", { name: /Zobo/ })).toBeNull();
+    fireEvent.click(box.getByRole("radio", { name: /Moi Moi/ }));
+    fireEvent.change(box.getByRole("combobox", { name: "How many are missing?" }), { target: { value: "1" } });
+    fireEvent.change(box.getByRole("textbox", { name: "A note for the customer (optional)" }), { target: { value: " The mix is finished " } });
+    expect(box.getByRole("checkbox", { name: "Take it off the menu too" })).toHaveProperty("checked", true);
+    api.partner.reportSoldOut.mockImplementationOnce(async () => { board = [taken({ actions: { ...CAN, ready: false }, changes: [change()] })]; return {}; });
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.partner.reportSoldOut.mock.calls.map((c) => c.slice(0, 2))).toEqual([["r-main", "o-A1B2"]]);
+    expect(sent()).toEqual({
+      id: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/), line: 1, item_id: "chapman", quantity: 1, note: "The mix is finished", sold_out: true,
+      replacement: { item_id: "moimoi", selections: [] }, same_price: false,
+    });
+    expect(await screen.findByText("The customer can choose until 6:03 PM what to do about 2 × Chapman.")).toBeTruthy();
+    expect(menu).toHaveBeenCalledWith({ queryKey: ["menu", "r-main"] });
+  });
+
+  it("asks before it offers something dearer for the same price", async () => {
+    board = [taken()];
+    show();
+    const box = await chapmanIsOut();
+    fireEvent.click(await box.findByRole("radio", { name: /Zobo/ }));
+    const dearer = new ApiError(422, "dearer_replacement", "2 × Zobo costs ₦1,000 more. Offer it for the same price, or choose something else.", { difference_kobo: 100_000 });
+    api.partner.reportSoldOut.mockRejectedValueOnce(dearer);
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    expect(await box.findByText("It costs ₦1,000 more. Offer it for the same price?")).toBeTruthy();
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", true); // a second press does not say yes
+
+    fireEvent.click(box.getByRole("button", { name: "Choose something else" }));
+    expect(box.queryByText(/Offer it for the same price\?/)).toBeNull();
+    expect(box.getByRole("radio", { name: "No, nothing else" })).toHaveProperty("checked", true);
+
+    fireEvent.click(box.getByRole("radio", { name: /Zobo/ }));
+    api.partner.reportSoldOut.mockRejectedValueOnce(dearer);
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    fireEvent.click(await box.findByRole("button", { name: "Offer it for the same price" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(3);
+    expect(sent(2)).toMatchObject({ same_price: true, replacement: { item_id: "zobo", selections: [] } });
+    expect(sent(2).id).not.toBe(sent(1).id); // another report
+  });
+
+  it("offers the same dish with another choice, which then stays on the menu", async () => {
+    board = [taken()];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    const box = within(screen.getByRole("dialog"));
+    fireEvent.click(box.getByRole("radio", { name: /^2× Party Jollof Rice/ }));
+    expect(box.getByText(/Is only one choice gone\?/)).toBeTruthy();
+    fireEvent.click(await box.findByRole("radio", { name: /with another choice/ }));
+    expect(box.getByRole("group", { name: "Choose your protein (choose 1)" })).toBeTruthy();
+    expect(box.getByRole("radio", { name: "Fried chicken (sold out)" })).toHaveProperty("disabled", true);
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", true); // which one?
+    fireEvent.click(box.getByRole("radio", { name: "Beef" }));
+    const offMenu = box.getByRole("checkbox", { name: "Take it off the menu too" });
+    expect(offMenu).toHaveProperty("checked", false);
+    expect(offMenu).toHaveProperty("disabled", true);
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    await waitFor(() => expect(api.partner.reportSoldOut).toHaveBeenCalled());
+    expect(sent()).toMatchObject({
+      line: 0, item_id: "jollof", quantity: 2, sold_out: false,
+      replacement: { item_id: "jollof", selections: [{ group_id: "g-protein", choice_ids: ["beef"] }] },
+    });
+  });
+
+  it("offers it also when these were the last ones that the shop counted, but not when it is sold out", async () => {
+    const jollof = (over: Partial<MenuItem>) => ({ ...MENU, items: MENU.items.map((i) => (i.id === "jollof" ? { ...i, is_available: false, ...over } : i)) });
+    board = [taken()];
+    for (const [stock_left, offered] of [[0, 1], [null, 0]] as const) {
+      api.partner.menu.mockResolvedValueOnce(jollof({ stock_left }));
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+      const box = within(screen.getByRole("dialog"));
+      fireEvent.click(box.getByRole("radio", { name: /^2× Party Jollof Rice/ }));
+      await box.findByRole("radio", { name: /Zobo/ });
+      expect(box.queryAllByRole("radio", { name: /with another choice/ })).toHaveLength(offered);
+      cleanup();
+    }
+  });
+
+  it("says what the customer wanted when they don't want to be asked", async () => {
+    board = [taken({ if_unavailable: "remove" })];
+    show();
+    let box = await chapmanIsOut();
+    expect(box.getByText(/This customer wants it taken off and refunded\./)).toBeTruthy();
+    expect(box.queryByRole("searchbox")).toBeNull();
+    expect(api.partner.menu).not.toHaveBeenCalled();
+    fireEvent.click(box.getByRole("button", { name: "Take it off and refund" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent()).toEqual({ id: expect.any(String), line: 1, item_id: "chapman", quantity: 2, note: null, sold_out: true });
+
+    cleanup();
+    board = [taken({ if_unavailable: "cancel" })];
+    show();
+    box = await chapmanIsOut();
+    expect(box.getByText(/This customer wants the order cancelled then\./)).toBeTruthy();
+    fireEvent.click(box.getByRole("button", { name: "Cancel the order and refund" }));
+    await waitFor(() => expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(2));
+  });
+
+  it("counts a report once: pressed twice, and sent again after a lost answer", async () => {
+    board = [taken()];
+    show();
+    const box = await chapmanIsOut();
+    api.partner.reportSoldOut.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    const send = box.getByRole("button", { name: "Ask the customer" });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect((await box.findByRole("alert")).textContent).toBe("We couldn't reach Yummy Chops.");
+    expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(1);
+    // Closed and opened again: it is still the same report.
+    fireEvent.click(box.getByRole("button", { name: "Go back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("radio", { name: /^2× Chapman/ }));
+    expect(screen.queryByText("We couldn't reach Yummy Chops.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask the customer" }));
+    await waitFor(() => expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(2));
+    expect(sent(1).id).toBe(sent(0).id);
+  });
+
+  it("asks once more when it is gone after all, also when the answer to the first report got lost", async () => {
+    board = [taken()];
+    show();
+    let box = await chapmanIsOut();
+    api.partner.reportSoldOut.mockImplementationOnce(async () => {
+      board = [taken({ actions: { ...CAN, ready: false }, changes: [change()] })]; // it did arrive
+      throw new ApiError(0, "network_error", "We couldn't reach Yummy Chops.");
+    });
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    await box.findByRole("alert");
+    await act(() => qc.invalidateQueries({ queryKey: ["orders", "r-main"] })); // the next check of the bell
+    await waitFor(() => expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", true));
+    fireEvent.click(box.getByRole("button", { name: "Go back" }));
+    api.partner.withdrawSoldOut.mockImplementationOnce(async () => {
+      board = [taken({ changes: [change({ state: "withdrawn", text: "You have Chapman after all.", line: null })] })];
+      return {};
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "We have it after all" }));
+    await screen.findByText("You have Chapman after all.");
+
+    box = await chapmanIsOut();
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    await waitFor(() => expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(2));
+    const [{ id: first, ...report }, { id: second, ...again }] = [sent(0), sent(1)];
+    expect(again).toEqual(report);
+    expect(second).not.toBe(first); // with the old number the server would think that it knows this one
+  });
+
+  it("lets somebody pick the line again when the order has changed meanwhile", async () => {
+    board = [taken({ lines: [CHAPMAN, line("chapman", "Chapman", { notes: "No ice" }), JOLLOF] })];
+    show();
+    const box = await chapmanIsOut();
+    api.partner.reportSoldOut.mockImplementationOnce(async () => {
+      board = [taken({ lines: [line("chapman", "Chapman", { notes: "No ice" }), JOLLOF] })]; // a colleague was faster
+      throw new ApiError(409, "conflict", "This order has changed. Please look at it again", { field: "line" });
+    });
+    fireEvent.click(box.getByRole("button", { name: "Ask the customer" }));
+    expect((await box.findByRole("alert")).textContent).toBe("This order has changed. Please look at it again");
+    await waitFor(() => expect(box.queryByRole("radio", { name: /^2× Chapman/ })).toBeNull());
+    expect(box.getByRole("alert")).toBeTruthy(); // still there
+    expect(box.getByRole("radio", { name: /^1× Chapman/ })).toHaveProperty("checked", false); // the same place, another thing
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", true);
+  });
+
+  it("shows what the customer is choosing, and that the shop has it after all", async () => {
+    board = [taken({
+      actions: { ...CAN, ready: false },
+      changes: [change({ replacement: { item_id: "moimoi", name: "Moi Moi", quantity: 2, selection_labels: [], line_total_kobo: 300_000 } })],
+    })];
+    show();
+    const card = await column("Preparing");
+    expect(card.getByText("The customer can choose until 6:03 PM what to do about 2 × Chapman.")).toBeTruthy();
+    expect(card.getByText("You offered 2× Moi Moi instead.")).toBeTruthy();
+    expect(card.getByRole("timer").textContent).toMatch(/^\s*(7 min 0 s|6 min 5\d s) left to choose$/);
+    expect(card.queryByRole("button", { name: "Mark ready" })).toBeNull();
+    fireEvent.click(card.getByRole("checkbox", { name: /Party Jollof Rice/ })); // the packing goes on
+    expect(card.getByRole("checkbox", { name: /Party Jollof Rice/ })).toHaveProperty("checked", true);
+
+    fireEvent.click(card.getByRole("button", { name: "Something is sold out" }));
+    const box = within(screen.getByRole("dialog"));
+    expect(box.getByRole("radio", { name: /^2× Chapman.*The customer is choosing already/ })).toHaveProperty("disabled", true);
+    fireEvent.click(box.getByRole("button", { name: "Go back" }));
+
+    const decided = new ApiError(409, "already_decided", "This is decided already: Chapman is replaced");
+    api.partner.withdrawSoldOut.mockRejectedValueOnce(decided);
+    fireEvent.click(card.getByRole("button", { name: "We have it after all" }));
+    expect((await card.findByRole("alert")).textContent).toBe(decided.message);
+    fireEvent.click(card.getByRole("button", { name: "We have it after all" }));
+    await waitFor(() => expect(api.partner.withdrawSoldOut).toHaveBeenLastCalledWith("r-main", "o-A1B2", "till-3-0001"));
+  });
+
+  it("leaves the time out when this computer's clock can't be right, and says how the others ended", async () => {
+    board = [taken({
+      actions: { ...CAN, ready: false }, lines: [CHAPMAN],
+      changes: [
+        change({ line: 0, asked_at: "2031-01-01T00:00:00Z", answer_by: "2031-01-01T00:08:00Z" }),
+        change({ id: "b", state: "removed", text: "Malt drink was sold out and is off the order.", line: null }),
+        change({ id: "c", state: "withdrawn", text: "You have Zobo after all.", line: null }),
+      ],
+    })];
+    show();
+    const card = await column("Preparing");
+    expect(card.queryByRole("timer")).toBeNull();
+    expect(within(card.getByRole("list", { name: "What was sold out" })).getAllByRole("listitem").map((li) => li.textContent!.trim()))
+      .toEqual(["Malt drink was sold out and is off the order.", "You have Zobo after all."]);
+    // Nothing is left to report: the only line is the one they are asked about.
+    expect(card.queryByRole("button", { name: "Something is sold out" })).toBeNull();
+  });
+
+  it("drops the ticks of an order whose lines changed, because they go by the place of a line", async () => {
+    board = [taken(), taken({ id: "o-B", short_code: "B" })];
+    show();
+    const ticked = (code: string) => within(document.getElementById(`order-${code}`)!).getAllByRole("checkbox").map((c) => (c as HTMLInputElement).checked);
+    await screen.findByText("#B");
+    for (const id of ["o-A1B2", "o-B"]) fireEvent.click(within(document.getElementById(`order-${id}`)!).getAllByRole("checkbox")[0]!);
+    expect([ticked("o-A1B2"), ticked("o-B")]).toEqual([[true, false], [true, false]]);
+    board = [taken({ lines: [CHAPMAN] }), board[1]!];
+    await qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
+    await waitFor(() => expect(ticked("o-A1B2")).toEqual([false]));
+    expect(ticked("o-B")).toEqual([true, false]);
+  });
+
+  it("can still ask the customer when the menu can't be loaded", async () => {
+    api.partner.menu.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    board = [taken()];
+    show();
+    const box = await chapmanIsOut();
+    expect(await box.findByText("We couldn't reach Yummy Chops.")).toBeTruthy();
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", false);
+    fireEvent.click(box.getByRole("button", { name: "Try again" }));
+    expect(await box.findByRole("radio", { name: /Zobo/ })).toBeTruthy();
   });
 });

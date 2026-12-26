@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, createApi } from "./index";
-import type { CustomerRefund, MyTicket, Order, OrderChange, RefundProposal, TeamMember } from "./index";
+import type { CustomerRefund, MyTicket, Order, OrderChange, Overview, RefundProposal, Restaurant, SupportTicket, TeamMember } from "./index";
 
 /** Refunds (ADR-0041), requests to our team (ADR-0042), records (ADR-0043), notices and accounts (ADR-0044), finding food
  * (ADR-0045) and what is sold out after the order (ADR-0046): what the websites send and read. */
@@ -44,6 +44,15 @@ describe("something is sold out after the order", () => {
     const changes = (order: Pick<Order, "changes">) => order.changes ?? [];
     expect(changes({ changes: [question] }).map((c) => c.choices?.length)).toEqual([3]);
     expect(changes({})).toEqual([]);
+  });
+
+  it("the team reads what went back for it, by its parts", () => {
+    const { choices: _, ...asked } = question;
+    const change: OrderChange = {
+      ...asked, state: "removed", answered_at: "2026-12-25T17:03:40Z", answered_by: "nobody", line: null, asked_by: "u1", refund_kobo: 526_875,
+      refund_parts: { food: 500_000, service: 25_000, vat: 1_875 }, refund_id: null,
+    };
+    expect(Object.values(change.refund_parts!).reduce((sum, part) => sum + part, 0)).toBe(change.refund_kobo);
   });
 
   it("an answer that comes too late says so", async () => {
@@ -114,10 +123,22 @@ describe("requests to our team", () => {
     expect(s.call()).toBe("GET /v1/admin/support/tickets?status=escalated");
     await s.api.admin.tickets({ overdue: true, assigned_to: "me" });
     expect(s.call()).toBe("GET /v1/admin/support/tickets?overdue=true&assigned_to=me");
+    await s.api.admin.tickets({ rider_id: "u1", status: "active" });
+    expect(s.call()).toBe("GET /v1/admin/support/tickets?rider_id=u1&status=active");
     await s.api.admin.resolveTicket("t1", { assigned_to: null, note: "Not mine" });
     expect([s.call(), await s.sent()]).toEqual(["PATCH /v1/admin/support/tickets/t1", { assigned_to: null, note: "Not mine" }]);
     await s.api.admin.supportStats(7);
     expect(s.call()).toBe("GET /v1/admin/support/stats?days=7");
+  });
+
+  it("one that the order watch opened says by which rule; a person's request has none", () => {
+    const rule = (t: Pick<SupportTicket, "rule">) => t.rule ?? null;
+    expect([rule({ rule: "delivery_late" }), rule({ rule: null }), rule({})]).toEqual(["delivery_late", null, null]);
+  });
+
+  it("the overview counts the late ones; one from an older server does not", () => {
+    const late = (o: Pick<Overview, "overdue_tickets">) => o.overdue_tickets ?? 0;
+    expect([late({ overdue_tickets: 2 }), late({})]).toEqual([2, 0]);
   });
 
   it("a shop answers a complaint", async () => {
@@ -128,6 +149,31 @@ describe("requests to our team", () => {
 });
 
 describe("shops, stock and people", () => {
+  it("reads a shop's record over the days that its score is worked out from, unless others are asked for", async () => {
+    const s = server({});
+    await s.api.admin.restaurantRecord("r1");
+    expect(s.call()).toBe("GET /v1/admin/restaurants/r1/record");
+    await s.api.admin.restaurantRecord("r1", 90);
+    expect(s.call()).toBe("GET /v1/admin/restaurants/r1/record?days=90");
+  });
+
+  it("lists shops with last night's figures; an older server sends only the score", () => {
+    const at = "2026-12-25T02:00:00Z";
+    const late = (shop: Pick<Restaurant, "reliability">) => shop.reliability?.late_rate ?? null;
+    expect([
+      late({ reliability: { score: 82, orders: 14, acceptance_rate: 0.9, late_rate: 0.1, correct_rate: 1, at } }), late({ reliability: { score: 82, orders: 14, at } }),
+      late({ reliability: null }), late({}),
+    ]).toEqual([0.1, null, null, null]);
+  });
+
+  it("leaves an order out of its shop's figures for a reason, and counts it again", async () => {
+    const s = server({ order_id: "o1", not_counted: { reason: "The street was flooded", by: "u1", by_name: "Tola", at: "2026-12-25T17:45:46Z" } });
+    expect((await s.api.admin.excludeFromScore("o1", true, "The street was flooded")).not_counted?.by_name).toBe("Tola");
+    expect([s.call(), await s.sent()]).toEqual(["PUT /v1/admin/orders/o1/score-exclusion", { excluded: true, reason: "The street was flooded" }]);
+    await s.api.admin.excludeFromScore("o1", false);
+    expect(await s.sent()).toEqual({ excluded: false });
+  });
+
   it("stops a shop for a while, sells something out for today, and counts stock", async () => {
     const s = server({});
     await s.api.partner.setAccepting("r1", false, 30);
@@ -172,6 +218,8 @@ describe("choosing food, and the account", () => {
     expect([s.call(), await s.sent()]).toEqual(["PUT /v1/me/favourites/r1", { favourite: true }]);
     expect(await s.api.me.readNotifications(["n1"])).toEqual({ unread: 0 });
     expect(await s.sent()).toEqual({ ids: ["n1"], app: "customer" });
+    await s.api.me.updateProfile({ notices: { email: false } }); // only what changed
+    expect([s.call(), await s.sent()]).toEqual(["PATCH /v1/me/profile", { notices: { email: false } }]);
     await s.api.orders.reorderLines("o1");
     expect([s.call(), await s.sent()]).toEqual(["POST /v1/orders/o1/reorder", { cart_only: true }]);
   });
