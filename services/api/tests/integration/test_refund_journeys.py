@@ -423,6 +423,43 @@ async def test_a_payment_of_another_amount_goes_back_and_the_customer_can_pay_ag
     assert (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
 
 
+async def test_a_wrong_payment_that_went_back_on_the_providers_pages_is_closed(flow, client, container):
+    fake = FakePaystack()
+    use_paystack(container, fake)
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout",
+        json={"provider": "paystack"},
+        headers={**auth("customer"), **idem()},
+    )
+    ref, came = r.json()["reference"], order["breakdown"]["total_kobo"] - 5_000
+    fake.arrived = came
+    await paystack_event(client, "charge.success", {"id": 4099, "reference": ref})
+    [odd] = (await client.get("/v1/admin/payments?status=flagged", headers=auth("finance"))).json()
+    fake.payment = "reversed"  # what Paystack calls one that went back in full
+    await paystack_event(client, "refund.processed", refund_event(ref, came, "processed"))
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert '"Give it back" on the Payments page' in alert["text"]
+
+    async def resolve(action: str):
+        body = {"action": action, "note": "It went back at Paystack"}
+        return await client.post(
+            f"/v1/admin/payments/{odd['id']}/resolve", json=body, headers=auth("finance")
+        )
+
+    r = await resolve("accept")
+    assert (
+        r.status_code == 409
+        and "went back on the payment provider's own pages" in r.json()["error"]["message"]
+    )
+    r = await resolve("refund")
+    assert (r.status_code, r.json()["status"]) == (200, "failed"), r.text
+    assert not await refunds(container, order["id"]) and not await books(client)
+    await flow.sweep()
+    assert "payment_check" not in await flow.alerts("finance")
+    assert (await resolve("refund")).status_code == 422  # decided
+
+
 async def test_a_flagged_payment_that_was_right_after_all_is_taken(flow, client, container):
     order = await flow.order()
     r = await client.post(

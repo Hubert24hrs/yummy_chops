@@ -784,6 +784,12 @@ class OrderWatch:
             "To put it on the books, ask for the same refund on the order's page; whoever approves it gives its number at the "
             "provider, and nothing is sent a second time. Please refund on our own pages only."
         )
+        if payload.get("flagged"):  # one that did not fit, and never was on the books
+            text = (
+                f"The payment provider refunded {money} of the payment {payload['reference']}, which did not fit. Choose "
+                '"Give it back" on the Payments page as well: that closes it, and nothing is sent a second time. Please '
+                "refund on our own pages only."
+            )
         if by:
             text = (
                 f"{by[0].upper()}{by[1:]} took {money} of the payment {payload['reference']} back, and on our books it was "

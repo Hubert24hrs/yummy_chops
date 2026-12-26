@@ -111,6 +111,7 @@ FURTHEST: tuple[RefundStatus, ...] = ("processed", "pending", "needs_attention",
 APART = (*OTHER_PAYMENT, SMALLER_ORDER)
 # How a bank ends a dispute when the customer gets the money. "declined" is the other way round.
 GIVEN_TO_THE_CUSTOMER = ("merchant-accepted", "auto-accepted")
+WENT_BACK = "went back on the payment provider's own pages"
 # What a payment is for. Money that arrives for anything else is flagged for finance, never guessed at.
 Purpose = Literal["order", "basket", "plus", "group_share"]
 # The gateway a request asks for. Any word is let in, so that one we do not have gets an answer in plain words
@@ -2398,10 +2399,18 @@ class PaymentService:
         async with self.db.transaction() as s:
             if await self._disputed(s, str(reference)):
                 return  # the bank's money goes on the books when the dispute ends, and the nightly check looks as well
+            flagged = select(PaymentRecord.id).where(
+                PaymentRecord.reference == str(reference), PaymentRecord.status == "flagged"
+            )
             add_outbox_event(
                 s,
                 "refund.unmatched",
-                {"provider": provider, "reference": reference, "amount_kobo": amount},
+                {
+                    "provider": provider,
+                    "reference": reference,
+                    "amount_kobo": amount,
+                    "flagged": await s.scalar(flagged) is not None,
+                },
             )
         await self.relay.relay_pending()
 
@@ -2640,7 +2649,10 @@ class PaymentService:
             raise ValidationFailed(f"This payment needs no decision; it is {rec.status}")
         result = await self.provider(rec.provider).verify(rec.reference)
         arrived = result.amount_kobo
-        if result.status != "success" or arrived <= 0:
+        gone = result.status == "reversed"  # somebody gave it back on the provider's own pages
+        if gone and action == "accept":
+            raise StillRunning(f"This payment {WENT_BACK}. Choose to give it back: nothing is sent again")
+        if not gone and (result.status != "success" or arrived <= 0):
             raise StillRunning(
                 "The payment provider has no money for this payment, so there is nothing to decide"
             )
@@ -2669,7 +2681,9 @@ class PaymentService:
                 details={"order_id": row.order_id, "received_kobo": arrived, "note": note[:300]},
             )
             refund = None
-            if action == "accept":
+            if gone:  # it came and went, and never was on our books
+                row.status, row.failure_reason, row.updated_at = "failed", f"It {WENT_BACK}", utcnow()
+            elif action == "accept":
                 await self._captured(s, row, source="finance")
             else:
                 await self._keep_what_came(s, row, arrived, source="finance")
