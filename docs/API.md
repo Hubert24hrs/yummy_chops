@@ -355,7 +355,10 @@ Centre asks for the last day only, among the whole days that are over. The list
 gives the shop's name and the bank account to pay into (last four digits). `net_kobo` is all that the shop is owed on the day
 the statement is made and that no other unpaid statement promises; what it earned on days without a statement waits for
 theirs. What it has to give back (a refund it bears, a share it had by split payment) is taken off once, on the next statement
-that is made, whatever day it fell on.
+that is made, whatever day it fell on. `payable_kobo` in the list is what to transfer for an unpaid statement now: less than
+`net_kobo` when the shop has had to give something back since. `POST /v1/admin/settlements/{settlement_id}/paid` takes that as
+`amount_kobo` (left out: all of it), and the statement is then for that amount. The list always has every statement that is
+still to be paid.
 
 **A payment that the bank sent back** (a wrong or a closed account) after Finance had marked it as paid:
 `POST /v1/admin/settlements/{settlement_id}/returned` for a shop, `POST /v1/admin/payouts/{payout_id}/returned` for a rider

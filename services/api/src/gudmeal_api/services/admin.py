@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.models import (
@@ -797,11 +797,26 @@ class AdminService:
             pass
         else:
             require(principal, Permission.SETTLEMENTS_MANAGE)
-        stmt = select(RestaurantSettlement).order_by(RestaurantSettlement.period_end.desc()).limit(200)
+        stmt = select(RestaurantSettlement).order_by(
+            RestaurantSettlement.period_end.desc(), RestaurantSettlement.id
+        )
         if restaurant_id:
             stmt = stmt.where(RestaurantSettlement.restaurant_id == restaurant_id)
+        to_pay = and_(RestaurantSettlement.status.in_(UNPAID_SETTLEMENTS), RestaurantSettlement.net_kobo > 0)
         async with self.db.session() as s:
-            rows = list((await s.execute(stmt)).scalars())
+            waiting = list(await s.scalars(stmt.where(to_pay).limit(2000)))  # however old they are
+            rows = [*waiting, *await s.scalars(stmt.where(not_(to_pay)).limit(200))]
+            account = "liability:restaurant:"
+            left = {
+                a["account"].removeprefix(account): int(a["balance_kobo"])
+                for a in await self.ledger.balances(s, account + (restaurant_id or ""))
+            }
+        rows.sort(key=lambda r: as_utc(r.period_end), reverse=True)
+        # What to transfer now: less than the statement says when the shop has had to give something back since.
+        pay_now: dict[str, int] = {}
+        for r in reversed(waiting):
+            pay_now[r.id] = max(0, min(r.net_kobo, left.get(r.restaurant_id, 0)))
+            left[r.restaurant_id] = left.get(r.restaurant_id, 0) - pay_now[r.id]
         # Whom to pay: the shop, and its business's bank account as far as it is kept here (Paystack has the full number).
         shops = await self.repos.restaurants.get_many(sorted({r.restaurant_id for r in rows}))
         businesses = await self.repos.businesses.get_many(
@@ -831,6 +846,7 @@ class AdminService:
                 "commission_kobo": r.commission_kobo,
                 "adjustments_kobo": r.adjustments_kobo,
                 "net_kobo": r.net_kobo,
+                "payable_kobo": pay_now.get(r.id),
                 "status": r.status,
                 "payout_reference": r.payout_reference,
                 "paid_at": r.paid_at,
@@ -839,8 +855,11 @@ class AdminService:
         ]
 
     async def mark_settlement_paid(
-        self, principal: Principal, settlement_id: str, bank_reference: str
+        self, principal: Principal, settlement_id: str, bank_reference: str, amount_kobo: int | None = None
     ) -> dict[str, Any]:
+        """Finance has transferred the money of a statement: all of it, or `amount_kobo` when the shop is owed less by now
+        (`payable_kobo` in the list). What is not paid is no longer promised by this statement: as far as the shop is
+        still owed it, it comes with the next one."""
         require(principal, Permission.PAYOUTS_APPROVE)
         async with self.db.transaction() as s:
             row = await s.get(RestaurantSettlement, settlement_id, with_for_update=True)
@@ -859,13 +878,21 @@ class AdminService:
                 # split payment since, may have lowered what it is owed. Never pay out more than that.
                 account = f"liability:restaurant:{row.restaurant_id}"
                 await self.ledger.lock_account(s, account)
-                owed = await self.ledger.balance(s, account)
-                if row.net_kobo > owed:
+                owed, pays = await self.ledger.balance(s, account), row.net_kobo
+                if amount_kobo is not None:
+                    pays = amount_kobo
+                    if pays > row.net_kobo:
+                        raise ValidationFailed(
+                            f"This statement is for {format_naira(row.net_kobo)}, not more",
+                            details={"net_kobo": row.net_kobo},
+                        )
+                if pays > owed:
                     raise ValidationFailed(
-                        "The shop is owed less than this statement says, so nothing was paid. "
-                        "It can be paid once the shop has earned the difference.",
+                        f"The shop is owed less than that by now: {format_naira(max(owed, 0))}. Nothing was marked as paid",
                         details={"net_kobo": row.net_kobo, "owed_kobo": owed},
                     )
+                row.adjustments_kobo -= row.net_kobo - pays
+                row.net_kobo = pays
                 came_back = await self._came_back(s, row.id)
                 if bank_reference in came_back:  # also a page that sends its old answer once more
                     raise Conflict(
@@ -1087,7 +1114,9 @@ class AdminService:
         self, principal: Principal, status: str | None = None
     ) -> list[dict[str, Any]]:
         require(principal, Permission.PAYOUTS_APPROVE)
-        stmt = select(RiderPayout).order_by(RiderPayout.requested_at.desc()).limit(300)
+        asked = RiderPayout.requested_at
+        # Whoever has waited longest comes first; of those that are done, the newest.
+        stmt = select(RiderPayout).order_by(asked if status == "requested" else asked.desc()).limit(300)
         if status:
             stmt = stmt.where(RiderPayout.status == status)
         async with self.db.session() as s:

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from conftest import PRINCIPALS, auth
 from gudmeal_api.ledger import ledger as postings
+from gudmeal_api.ledger.tables import RestaurantSettlement
 
 SHOP = "r-jollof-junction"
 
@@ -331,3 +332,58 @@ async def test_statements_start_where_the_last_one_ended(flow, client, container
     for row in rows:
         assert row["gross_kobo"] - row["commission_kobo"] + row["adjustments_kobo"] == row["net_kobo"]
     assert sum(row["net_kobo"] for row in rows) == await owed(container)
+
+
+async def test_a_shop_that_stopped_selling_gets_what_it_is_still_owed(flow, client, container):
+    """A refund that the shop bears came after its last statement. It never earns the difference: it is paid the rest."""
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    [last] = await generate(client, None, datetime.now(UTC))
+    earned = last["net_kobo"]
+    assert [row["payable_kobo"] for row in await statements(client)] == [earned]
+    await bears(container, 10_000, "test:after")
+    [row] = await statements(client)
+    assert (row["net_kobo"], row["payable_kobo"]) == (earned, earned - 10_000)
+
+    async def paid(**amount):
+        body = {"bank_reference": "BANK-1", **amount}
+        return await client.post(
+            f"/v1/admin/settlements/{row['id']}/paid", json=body, headers=auth("finance")
+        )
+
+    for amount in (
+        {},
+        {"amount_kobo": earned},
+        {"amount_kobo": earned + 1},
+    ):  # a page that is older than the refund
+        r = await paid(**amount)
+        assert r.status_code == 422 and await owed(container) == earned - 10_000, r.text
+    r = await paid(amount_kobo=earned - 10_000)
+    assert r.status_code == 200 and await owed(container) == 0, r.text
+    [row] = await statements(client)
+    assert (row["status"], row["net_kobo"], row["payable_kobo"]) == ("paid", earned - 10_000, None)
+    assert row["gross_kobo"] - row["commission_kobo"] + row["adjustments_kobo"] == row["net_kobo"]
+    [after] = await generate(client, None, datetime.now(UTC))  # the refund's own week: it was taken already
+    assert after["net_kobo"] == 0
+
+
+async def test_an_old_statement_that_nobody_paid_stays_on_the_list(client, container):
+    """The list has the newest ones, and every one that is still to be paid."""
+    monday = datetime(2026, 1, 5, tzinfo=UTC)
+    async with container.db.transaction() as s:
+        for week in range(205):
+            s.add(
+                RestaurantSettlement(
+                    restaurant_id=SHOP,
+                    period_start=monday + timedelta(weeks=week),
+                    period_end=monday + timedelta(weeks=week + 1),
+                    orders_count=1,
+                    gross_kobo=1_000,
+                    commission_kobo=0,
+                    net_kobo=1_000,
+                    status="paid" if week else "pending",
+                )
+            )
+    rows = await statements(client)
+    assert len(rows) == 201 and [row["status"] for row in rows[-2:]] == ["paid", "pending"]
+    assert rows[-1]["payable_kobo"] == 0  # nothing is owed to this shop

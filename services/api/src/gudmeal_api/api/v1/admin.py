@@ -99,6 +99,9 @@ class SettlementPeriod(BaseModel):
 
 class PaidInput(BaseModel):
     bank_reference: str = Field(min_length=4, max_length=120)
+    amount_kobo: int | None = Field(
+        default=None, gt=0
+    )  # what was transferred, when it is not all of the statement
 
 
 class CameBackInput(BaseModel):
@@ -467,7 +470,7 @@ async def settlements(c: Ctr, principal: CurrentPrincipal, restaurant_id: str | 
 
 @router.post("/settlements/{settlement_id}/paid")
 async def settlement_paid(settlement_id: str, data: PaidInput, c: Ctr, principal: CurrentPrincipal) -> Any:
-    return await c.admin.mark_settlement_paid(principal, settlement_id, data.bank_reference)
+    return await c.admin.mark_settlement_paid(principal, settlement_id, data.bank_reference, data.amount_kobo)
 
 
 @router.post("/settlements/{settlement_id}/returned")
