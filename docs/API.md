@@ -349,7 +349,9 @@ A rider hears when they are suspended and when that is over, and so do the peopl
 jollof, "paracetamol" no longer finds "party".
 
 **Shop statements** (`POST /v1/admin/settlements/generate`): `period_end` can't be in the future (422), because what is
-earned after a statement was made would be on no statement. The Command Centre offers whole days that are over. The list
+earned after a statement was made would be on no statement. Without `period_start` each shop's statement starts where its last
+one ended, and its first one with the day of its first sale: no day is left out, and none is on two statements. The Command
+Centre asks for the last day only, among the whole days that are over. The list
 gives the shop's name and the bank account to pay into (last four digits). `net_kobo` is all that the shop is owed on the day
 the statement is made and that no other unpaid statement promises; what it earned on days without a statement waits for
 theirs. What it has to give back (a refund it bears, a share it had by split payment) is taken off once, on the next statement

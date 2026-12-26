@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..domain.models import (
@@ -639,10 +639,12 @@ class AdminService:
             return await self.ledger.entries_for_order(s, order_id)
 
     async def generate_settlements(
-        self, principal: Principal, period_start: datetime, period_end: datetime
+        self, principal: Principal, period_start: datetime | None, period_end: datetime
     ) -> list[dict[str, Any]]:
         """Statements of what each shop is owed for a period (period_end is not included, so the next period
-        starts where this one ends). A statement never asks Finance to pay more than the shop is owed now:
+        starts where this one ends). Without a `period_start`, each shop's statement starts where its last one ended:
+        no day is left out, and none is on two of them. A statement never asks Finance to pay more than the shop is owed
+        now:
 
         - a share the shop has had already by split payment counts against its earnings;
         - what its other unpaid statements promise is taken off first, and money it owes back (a refunded split
@@ -650,8 +652,8 @@ class AdminService:
         - days that are on one of the shop's statements already are not put on another. So the period must be over:
           what a shop earned after the statement was made would never come on one."""
         require(principal, Permission.SETTLEMENTS_MANAGE)
-        period_start, period_end = as_utc(period_start), as_utc(period_end)
-        if period_end <= period_start:
+        period_start, period_end = as_utc(period_start) if period_start else None, as_utc(period_end)
+        if period_start and period_end <= period_start:
             raise ValidationFailed("The period must end after it starts")
         if period_end > utcnow():
             raise ValidationFailed(
@@ -659,6 +661,15 @@ class AdminService:
             )
         created: list[dict[str, Any]] = []
         async with self.db.transaction() as s:
+            last = (
+                select(
+                    RestaurantSettlement.restaurant_id.label("shop"),
+                    func.max(RestaurantSettlement.period_end).label("end"),
+                )
+                .group_by(RestaurantSettlement.restaurant_id)
+                .subquery()
+            )
+            at = FinancialTransaction.created_at
             rows = (
                 await s.execute(
                     select(
@@ -666,32 +677,38 @@ class AdminService:
                         LedgerEntry.direction,
                         func.sum(LedgerEntry.amount_kobo),
                         func.count(func.distinct(FinancialTransaction.order_id)),
+                        func.min(at),
+                        last.c.end,
                     )
                     .join(LedgerEntry, LedgerEntry.account_id == FinancialAccount.id)
                     .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+                    .outerjoin(last, last.c.shop == FinancialAccount.owner_id)
                     .where(
-                        and_(
-                            FinancialAccount.owner_type == "restaurant",
-                            FinancialTransaction.kind.in_(SETTLEMENT_KINDS),
-                            FinancialTransaction.created_at >= period_start,
-                            FinancialTransaction.created_at < period_end,
-                        )
+                        FinancialAccount.owner_type == "restaurant",
+                        FinancialTransaction.kind.in_(SETTLEMENT_KINDS),
+                        at >= period_start if period_start else or_(last.c.end.is_(None), at >= last.c.end),
+                        at < period_end,
                     )
-                    .group_by(FinancialAccount.owner_id, LedgerEntry.direction)
+                    .group_by(FinancialAccount.owner_id, LedgerEntry.direction, last.c.end)
                 )
             ).all()
             totals: dict[str, dict[str, int]] = defaultdict(lambda: {"credit": 0, "debit": 0, "orders": 0})
-            for owner_id, direction, amount, orders in rows:
+            starts: dict[str, datetime] = {}
+            for owner_id, direction, amount, orders, first, ended in rows:
                 totals[owner_id][direction] += int(amount or 0)
                 if direction == "credit":
                     totals[owner_id]["orders"] = int(orders or 0)
+                # A shop's first statement starts with the day on which it first earned something.
+                start = period_start or (as_utc(ended) if ended else lagos_day_start(as_utc(first)))
+                starts[owner_id] = min(start, starts.get(owner_id, start))
             for restaurant_id, t in totals.items():
+                start = starts[restaurant_id]
                 overlaps = await s.scalar(
                     select(RestaurantSettlement.id)
                     .where(
                         RestaurantSettlement.restaurant_id == restaurant_id,
                         RestaurantSettlement.period_start < period_end,
-                        RestaurantSettlement.period_end > period_start,
+                        RestaurantSettlement.period_end > start,
                     )
                     .limit(1)
                 )
@@ -700,7 +717,7 @@ class AdminService:
                 commission = await s.scalar(
                     select(func.coalesce(func.sum(CommissionRecord.commission_kobo), 0)).where(
                         CommissionRecord.restaurant_id == restaurant_id,
-                        CommissionRecord.created_at >= period_start,
+                        CommissionRecord.created_at >= start,
                         CommissionRecord.created_at < period_end,
                     )
                 )
@@ -715,12 +732,12 @@ class AdminService:
                 # Everything it is owed and was not promised yet, but what it earned on days without a statement (since
                 # this period, as a rule) waits for theirs. When those days only took from it, the money is taken now:
                 # it was counted in `owed`, and is not taken again on their statement, which starts from `owed` too.
-                later = await self._on_no_statement_yet(s, restaurant_id, period_start, period_end)
+                later = await self._on_no_statement_yet(s, restaurant_id, start, period_end)
                 net = owed - int(promised or 0) - max(later, 0)
                 row = RestaurantSettlement(
                     id=str(uuid.uuid4()),
                     restaurant_id=restaurant_id,
-                    period_start=period_start,
+                    period_start=start,
                     period_end=period_end,
                     orders_count=t["orders"],
                     gross_kobo=t["credit"] + int(commission or 0),
@@ -739,7 +756,7 @@ class AdminService:
                 actor_roles=principal.audit_roles(),
                 action="settlements.generated",
                 resource_type="settlement",
-                resource_id=f"{period_start.isoformat()}..{period_end.isoformat()}",
+                resource_id=f"{period_start.isoformat() if period_start else ''}..{period_end.isoformat()}",
                 details={"count": len(created)},
             )
         return created

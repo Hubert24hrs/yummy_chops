@@ -93,7 +93,7 @@ class RiderStatusInput(StatusInput):
 
 
 class SettlementPeriod(BaseModel):
-    period_start: datetime
+    period_start: datetime | None = None  # left out: where the last statement of each shop ended
     period_end: datetime
 
 

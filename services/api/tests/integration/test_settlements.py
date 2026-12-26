@@ -14,12 +14,9 @@ def iso(moment: datetime) -> str:
     return moment.isoformat()
 
 
-async def generate(client, start: datetime, end: datetime) -> list[dict]:
-    r = await client.post(
-        "/v1/admin/settlements/generate",
-        json={"period_start": iso(start), "period_end": iso(end)},
-        headers=auth("finance"),
-    )
+async def generate(client, start: datetime | None, end: datetime) -> list[dict]:
+    period = {"period_end": iso(end)} | ({"period_start": iso(start)} if start else {})
+    r = await client.post("/v1/admin/settlements/generate", json=period, headers=auth("finance"))
     assert r.status_code == 201, r.text
     return [row for row in r.json() if row["restaurant_id"] == SHOP]
 
@@ -308,3 +305,29 @@ async def test_a_payment_that_the_bank_sent_back_is_owed_again(flow, client, con
     went = report["refunded_kobo"] + report["provider_fees_kobo"] + report["paid_out_kobo"]
     kept = report["result_kobo"] + report["vat_kobo"] + sum(report["owed_change"].values())
     assert report["received_kobo"] - went == kept
+
+
+async def test_statements_start_where_the_last_one_ended(flow, client, container):
+    """Finance says only up to which day: no day is left out between two statements, and none is on both."""
+
+    async def sold() -> int:
+        order = await flow.paid_order()
+        assert (await flow.deliver(order["id"]))["status"] == "completed"
+        return (await flow.doc(order["id"])).settlement.restaurant_earning_kobo
+
+    began, earned = datetime.now(UTC), await sold()
+    first_end = datetime.now(UTC)
+    [first] = await generate(client, None, first_end)
+    assert first["net_kobo"] == earned and await generate(client, None, first_end) == []
+    earned_later = await sold() + await sold()
+    [second] = await generate(client, None, datetime.now(UTC))
+    assert (second["net_kobo"], second["orders"]) == (earned_later, 2)
+    assert await generate(client, None, datetime.now(UTC)) == []  # nothing since
+    rows = sorted(await statements(client), key=lambda row: row["period_end"])
+    starts = [datetime.fromisoformat(row["period_start"]) for row in rows]
+    # The first one begins with the day of the first sale, in Nigerian time.
+    midnight = (began + timedelta(hours=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    assert starts == [midnight - timedelta(hours=1), first_end]
+    for row in rows:
+        assert row["gross_kobo"] - row["commission_kobo"] + row["adjustments_kobo"] == row["net_kobo"]
+    assert sum(row["net_kobo"] for row in rows) == await owed(container)
