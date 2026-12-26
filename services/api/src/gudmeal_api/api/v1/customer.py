@@ -353,7 +353,7 @@ async def order_events(order_id: str, c: Ctr, principal: CurrentPrincipal) -> An
     events = await c.orders.events(principal, order_id)
     if order.customer_id == principal.uid:
         reader: Literal["customer", "shop", "rider"] = "customer"
-    elif principal.is_staff:
+    elif principal.can(Permission.ORDERS_READ_ALL):
         return [team_event_view(e, order) for e in events]
     else:
         reader = "shop" if principal.can_on_restaurant(order.restaurant_id, "orders") else "rider"

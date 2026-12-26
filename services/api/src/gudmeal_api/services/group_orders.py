@@ -822,7 +822,7 @@ class GroupOrderService:
                 f"The {g.restaurant_name} group order is not coming. {note}",
                 {"group_order_id": g.id},
                 kind=Notice.GROUP_ORDER,
-                once=f"called-off:{payload.get('event_id') or order.id}",
+                once=f"called-off:{order.id}",  # finance can say no, and our team ask again: nothing new to them
             )
 
     async def _refund_payment(

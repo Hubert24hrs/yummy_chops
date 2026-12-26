@@ -202,3 +202,23 @@ async def test_the_friends_hear_that_the_group_order_is_cancelled(flow, client, 
         assert flow.told(friend).count("Group order cancelled") == 1
     [back] = await refunds(container, order_id)
     assert back.status == "succeeded"
+
+
+# ------------------------------------------------------------------------------------------ news that could not be saved
+@pytest.mark.parametrize("times", [1, 2])
+async def test_news_that_could_not_be_saved_is_saved_again(flow, client, container, monkeypatch, times):
+    """The step is done and is not taken again, so nobody would come back to tell of it."""
+    order_id = await cooking(flow)
+    monkeypatch.setattr("gudmeal_api.services.notices.SAVE_AGAIN", (0, 0))
+    real, left = container.repos.notifications.create, [times]
+
+    async def create(note):
+        if left[0]:
+            left[0] -= 1
+            raise ConnectionError("503 unavailable")
+        return await real(note)
+
+    monkeypatch.setattr(container.repos.notifications, "create", create)
+    await flow.ready(order_id)
+    assert left == [0]
+    assert flow.told("customer").count("Ready") == 1

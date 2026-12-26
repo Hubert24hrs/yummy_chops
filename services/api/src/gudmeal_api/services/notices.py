@@ -61,6 +61,8 @@ TOLD = {"id", "title", "body", "created_at", "queued_at", "sent", "read_at"}  # 
 INBOX = {"id", "kind", "title", "body", "data", "created_at", "read_at"}  # what the person themselves sees
 #: Unread news is counted up to here ("99+").
 MANY = 100
+#: Seconds to wait before a notice that could not be saved is saved again.
+SAVE_AGAIN = (0.2, 1.0)
 
 
 def _belongs(note: Notification, app: PhoneApp | None) -> bool:
@@ -313,15 +315,22 @@ class Notifier:
         return sent
 
     async def _save(self, note: Notification, once: str | None) -> bool:
-        """Whether the notice still has to be sent."""
-        try:
-            await self.repos.notifications.create(note)
-            return True
-        except Conflict:
-            # Without `once` the id is new, so it is there because the database repeated the write by itself. With it,
-            # an earlier run saved the notice, and may have stopped before handing it over.
-            saved = await self.repos.notifications.get(note.id) if once else note
-            return saved is not None and saved.queued_at is None
+        """Whether the notice still has to be sent. The step it tells of is done, and nobody comes back to tell of it: when
+        the database does not answer, it is asked again."""
+        for wait in (*SAVE_AGAIN, None):
+            try:
+                await self.repos.notifications.create(note)
+                return True
+            except Conflict:
+                # Without `once` the id is new, so it is there because a write that seemed to fail did not. With it, an
+                # earlier run saved the notice, and may have stopped before handing it over.
+                saved = await self.repos.notifications.get(note.id) if once else note
+                return saved is not None and saved.queued_at is None
+            except Exception:
+                if wait is None:
+                    raise
+                await asyncio.sleep(wait)
+        raise AssertionError("not reached")
 
     async def notify_restaurant(
         self,

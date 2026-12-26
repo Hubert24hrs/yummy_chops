@@ -38,7 +38,9 @@ team can also have shops ask riders for a code (off at first).
 
 **5. Lost connections do no harm.** A rider who sends a step again gets the order as it is. A step tapped without a
 connection keeps its time (up to 30 minutes back, never before the step before it). A rider who says they have an order that
-is somebody else's now is told to stay where they are, and the team is told. A tap from before a rider had the job does not count. A shop, or
+is somebody else's now is told to stay where they are, and the team is told. The same when "collected" or "delivered" reaches us after
+our team stopped the order: it stays stopped, the rider is told to keep what they have, and the alert stays until our team closes it.
+A tap from before a rider had the job does not count. A shop, or
 somebody of our team, whose answer got lost and who taps again gets the order as it is, as long as nobody else has done anything since.
 
 **6. The order watch** (`domain/watch.py`, `services/watch.py`) looks at every active order each five minutes and at the exact

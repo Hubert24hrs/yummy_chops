@@ -17,6 +17,8 @@ and a customer who call each other see each other's private number.
 **1. Nothing that was told is lost.** Every notice stays in the account's list, the newest first, with a dot for what was not opened yet
 (`GET /v1/me/notifications`). An app shows only its own: a rider who also orders food does not find jobs among their orders, and an answer
 of ours is where it was asked. Offers of a job are not in the list: they are over after some seconds, and a busy rider gets hundreds.
+A notice that could not be saved is saved again. When a step was saved and the server stopped before its news, the news comes when somebody
+presses again or with the sweep, and nobody is told twice.
 
 **2. Few choices, and none that would hide what matters.** People can switch off notices about points and Plus on their phone, e-mail, and
 text messages; WhatsApp they switch on. News about an order, money, or an answer from us always reaches the app. A choice is only

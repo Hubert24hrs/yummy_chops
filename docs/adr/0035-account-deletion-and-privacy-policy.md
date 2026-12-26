@@ -33,12 +33,15 @@ the ledger is append-only, and an order's status only changes through `OrderServ
 2. Otherwise, in this order:
    - every order of the customer keeps its status, lines, money and version, but loses `customer_name`,
      `customer_phone`, the street, area, instructions, contact phone and place ID of the delivery address (the pin
-     is rounded to about 1 km), the names, phones and streets of parcel and waybill parties, and the private
-     delivery codes. This is a field update, not a status change; the ledger is never touched;
+     is rounded to about 1 km), the names, phones and streets of parcel and waybill parties, where a package was
+     collected (the same rounding), and the private delivery codes. This is a field update, not a status change; the
+     ledger is never touched;
    - what the person wrote goes as a whole, because any sentence can hold a name or a street: requests to our team with
      their photos, the reason they gave for cancelling, notes on their dishes (also in a friend's group order). What
      others wrote about them stays, without the names, streets, numbers and e-mail addresses we know of: our answers and
-     notes, the shop's answer, the history of the order, the reasons on refunds, the text of a review;
+     notes, the shop's answer, the history of the order with how our team knew that it had arrived, the reasons on refunds,
+     the text of a review. A request that is still open is closed, because nobody is there to read an answer;
+   - the answers that the server keeps for a day, for requests that a phone sends twice, are deleted;
    - WhatsApp is disconnected; quotes are deleted; of an application that was turned down only the name of the business and
      the kind of vehicle stay;
    - group orders show "Deleted customer" instead of the name;

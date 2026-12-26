@@ -4,6 +4,7 @@ team each see their own part, on the pages and in the copy of their data."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from test_group_orders import DRINK, JOLLOF, add, card, create, join, paid_up, pay, place, view
 from test_order_changes import answered, reported
@@ -212,3 +213,28 @@ async def test_what_the_host_cant_eat_is_still_said_to_the_host(flow, client, co
     page = (await flow.get(order["id"]))["changes"][0]
     assert page["allergies"] == ["egg"] and "ask them" not in page["text"]
     await answered(client, order["id"], asked["id"], "remove")
+
+
+async def test_a_rider_who_also_works_at_a_hub_reads_what_riders_read(flow, client, container):
+    """The team's notes about a delivery are for those who may look into orders, not for everybody with a role."""
+    order_id = (await flow.paid_order())["id"]
+    await flow.accept(order_id)
+    rider = await flow.take(order_id)
+    await flow.ready(order_id)
+    await flow.collect(order_id, rider)
+    r = await client.post(
+        f"/v1/admin/orders/{order_id}/transition",
+        json={
+            "to": "delivered",
+            "reason": "Complaint about this rider",
+            "confirmation": {"kind": "called_customer", "note": "Ada Obi on 0801 111 1111 has it"},
+        },
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    url, known = f"/v1/orders/{order_id}/events", container.verifier._fallback.principals
+    as_a_rider = (await client.get(url, headers=auth(rider))).json()
+    known[rider] = replace(known[rider], roles=frozenset({*known[rider].roles, "hub_agent"}))
+    both = (await client.get(url, headers=auth(rider))).json()
+    assert both == as_a_rider and "Complaint" not in str(both) and "Ada" not in str(both)
+    assert "Complaint about this rider" in (await client.get(url, headers=auth("ops"))).text

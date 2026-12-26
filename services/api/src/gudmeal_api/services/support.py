@@ -21,6 +21,7 @@ from ..domain.geo import GeoPoint
 from ..domain.models import (
     REQUESTS,
     Order,
+    OrderEvent,
     Requester,
     ShopResponse,
     SupportTicket,
@@ -29,6 +30,7 @@ from ..domain.models import (
     TicketMessage,
     TicketPhoto,
 )
+from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..domain.operations import Priority, SupportTargets
 from ..domain.order_state import ActorType, OrderStatus
@@ -93,6 +95,8 @@ TICKET_NEWS = {
     "closed": ("Your ticket is closed", _LOOK_AGAIN),
 }
 ANSWERED = "We answered your ticket"
+#: Orders whose refund was asked for and not refused.
+MONEY_BACK = (OrderStatus.REFUND_PENDING, OrderStatus.REFUNDED, OrderStatus.PARTIALLY_REFUNDED)
 #: Instead of what somebody wrote before they deleted their account.
 GONE = "(removed with the account)"
 
@@ -392,8 +396,10 @@ class SupportService:
         await self.files.put(path, raw, content_type)
         try:
             _, ticket = await self._change(ticket_id, add)
-        except Exception:  # no ticket names it, so nobody would ever look for it
-            await self.files.delete(path)
+        except Exception:
+            kept = await self.repos.tickets.get(ticket_id)
+            if kept is None or all(p.path != path for p in kept.photos):
+                await self.files.delete(path)  # no ticket names it, so nobody would ever look for it
             raise
         return await self._own_view(ticket)
 
@@ -485,7 +491,9 @@ class SupportService:
 
     async def forget(self, uid: str, order_ids: Sequence[str], clean: Callable[[str], str]) -> int:
         """Somebody deleted their account. What they wrote to us goes, with their photos: any of it can say who they are.
-        What we answered, and what others and the watch wrote about their orders, stays without them (`clean`)."""
+        What we answered, and what others and the watch wrote about their orders, stays without them (`clean`). What was
+        still open is closed: nobody is there to read an answer."""
+        now = utcnow()
 
         def tidy(text: str | None, most: int = 2000) -> str | None:
             return clean(text)[:most] if text else text
@@ -508,7 +516,11 @@ class SupportService:
             await self.files.delete_folder(f"support/{ticket.id}")
             gone = {"opened_by_name": None, "photos": [], "location": None, "description": GONE}
             gone |= {"rating_comment": None, "escalation_reason": None}
-            await self.repos.tickets.update(ticket.id, to_doc({**written(ticket, True), **gone}))
+            left = written(ticket, True)
+            if is_active(ticket):
+                gone |= {"status": "closed", "resolved_at": now, "waits_since": None}
+                left["notes"] = [*left["notes"], _note(now, "Yummy Chops", "They deleted their account")]
+            await self.repos.tickets.update(ticket.id, to_doc({**left, **gone}))
         for ids in batched(order_ids, 30):
             for ticket in await self.repos.tickets.find(where=[("order_id", "in", list(ids))]):
                 if ticket.opened_by == uid:
@@ -665,13 +677,17 @@ class SupportService:
             raise NotFound("Ticket not found")
         name = principal.name or "Our team"
         assigned = await self._assigned(principal, data)
-        if data.refund_amount_kobo or data.reason_code:
-            await self._give_back(principal, ticket, data)
+        asked = data.refund_amount_kobo or data.reason_code
+        step = await self._give_back(principal, ticket, data) if asked else None
 
         def write(current: SupportTicket, now: datetime) -> dict[str, Any]:
-            return _by_team(current, now, data, name, assigned, principal.uid)
+            changes = _by_team(current, now, data, name, assigned, principal.uid)
+            if step is not None and step not in current.refund_steps:
+                changes["refund_steps"] = [*current.refund_steps, step]
+            return changes
 
         before, after = await self._change(ticket_id, write)
+        await self._tell(before, after, data)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
@@ -688,9 +704,6 @@ class SupportService:
                 "refund_amount_kobo": data.refund_amount_kobo,
                 "reason_code": data.reason_code,
             },
-        )
-        await self._tell(
-            before, after, data.resolution if len(after.messages) > len(before.messages) else None
         )
         return await self._team_view(after)
 
@@ -744,16 +757,18 @@ class SupportService:
         return {"tickets_passed_on": passed_on}
 
     async def never_came(self, principal: Principal, order_id: str, words: str) -> Order:
-        """A customer says that an order did not arrive. It goes under review, which makes the request. When it is under
-        review already, because they pressed twice or our team was quicker, their words still have to reach us."""
+        """A customer says that an order did not arrive. It goes under review, and the request is made here as well as by
+        that news: one of them can fail. When it is under review already, because they pressed twice or our team was
+        quicker, their words still have to reach us."""
+        again = False
         try:
-            return await self.orders.dispute(principal, order_id, words or IN_WORDS["not_received"])
+            order = await self.orders.dispute(principal, order_id, words or IN_WORDS["not_received"])
         except InvalidTransition:
-            order = await self.orders.get(order_id)
+            order, again = await self.orders.get(order_id), True
             if order.status != OrderStatus.DISPUTED or order.is_leg:
                 raise
         step = await self.orders.last_step(order_id, OrderStatus.DISPUTED)
-        await self._never_came(order, words, step.id if step else order_id, again=True)
+        await self._never_came(order, words, step.id if step else order_id, again=again)
         return order
 
     async def on_order_disputed(self, payload: Mapping[str, Any]) -> None:
@@ -967,11 +982,22 @@ class SupportService:
         known = await self.identity.lookup(data.assigned_to)
         return data.assigned_to, known.get("name") or known.get("email") or "Our team"
 
-    async def _give_back(self, principal: Principal, ticket: SupportTicket, data: TicketUpdate) -> None:
+    async def _give_back(self, principal: Principal, ticket: SupportTicket, data: TicketUpdate) -> str | None:
+        """Asks for the money; which step of the order did. Pressed again because the answer could not be saved the first
+        time: the money was asked for, and is not asked for twice."""
         if not ticket.order_id:
             raise ValidationFailed("Refunds need an order")
         require(principal, Permission.REFUNDS_REQUEST)
         order = await self.orders.get(ticket.order_id)
+        step = await self.orders.last_step(order.id, OrderStatus.REFUND_PENDING)
+        if step is not None and order.status in MONEY_BACK and _unanswered(ticket, step):
+            amount = int(step.metadata.get("refund_amount_kobo") or 0)
+            if data.refund_amount_kobo not in (None, amount):
+                raise Conflict(
+                    f"{format_naira(amount)} was already asked for with this ticket. Send your answer with that amount",
+                    details={"field": "refund_amount_kobo", "refund_amount_kobo": amount},
+                )
+            return step.id
         if not order.completed_at:
             # Refunding now stops the order (the kitchen and the rider are told to stop), and in full.
             require(principal, Permission.ORDERS_INTERVENE)
@@ -994,6 +1020,8 @@ class SupportService:
             patch=lambda o: off("staff", reason) if o.completed_at is None else {},
             metadata=lambda o: {**refund(o), "ticket_id": ticket.id},
         )
+        step = await self.orders.last_step(order.id, OrderStatus.REFUND_PENDING)
+        return step.id if step else None
 
     async def _refunds(self, tickets: Sequence[SupportTicket]) -> dict[str, list[dict[str, Any]]]:
         return await self.payments.refunds_of_tickets([t.id for t in tickets if t.order_id])
@@ -1019,9 +1047,14 @@ class SupportService:
             order=await self.repos.orders.get(ticket.order_id) if ticket.lines and ticket.order_id else None,
         )
 
-    async def _tell(self, before: SupportTicket, after: SupportTicket, text: str | None) -> None:
-        """Whoever asked hears of an answer, and when their ticket moves on; not of what we do among ourselves."""
-        moved = TICKET_NEWS.get(after.status) if after.status != before.status else None
+    async def _tell(self, before: SupportTicket, after: SupportTicket, data: TicketUpdate) -> None:
+        """Whoever asked hears of an answer, and when their ticket moves on; not of what we do among ourselves. An answer
+        that is sent again is told again, in case the first time ended before this: nobody hears it twice."""
+        if after.description == GONE:
+            return  # they deleted their account
+        text = data.resolution
+        again = text is not None and _said_last(before, text) and data.status == after.status
+        moved = TICKET_NEWS.get(after.status) if again or after.status != before.status else None
         if moved is None and not text:
             return
         title, otherwise = moved or (ANSWERED, "")
@@ -1030,9 +1063,13 @@ class SupportService:
             "order_id": after.order_id,
             "restaurant_id": after.restaurant_id if after.opened_by_role == "shop" else None,
         }
-        data = {"ticket_id": after.id, "role": after.opened_by_role, **{k: v for k, v in about.items() if v}}
         await self.notifier.notify_user(
-            after.opened_by, title, (text or otherwise)[:300], data, kind=Notice.SUPPORT
+            after.opened_by,
+            title,
+            (text or otherwise)[:300],
+            {"ticket_id": after.id, "role": after.opened_by_role, **{k: v for k, v in about.items() if v}},
+            kind=Notice.SUPPORT,
+            once=f"ticket:{after.id}:{len(said(after))}:{after.status}",
         )
 
     async def _audit(
@@ -1184,6 +1221,13 @@ def _is_late(ticket: SupportTicket, targets: SupportTargets, now: datetime) -> b
     return ticket.status in ("open", "in_progress") and not passed_on and is_overdue(ticket, targets, now)
 
 
+def _unanswered(ticket: SupportTicket, step: OrderEvent) -> bool:
+    """Whether this step asked for money for the ticket, and the ticket does not know of it: saving the answer failed."""
+    if step.metadata.get("ticket_id") != ticket.id or step.id in ticket.refund_steps:
+        return False
+    return not any(m.sender == "team" and m.at > step.at for m in said(ticket))
+
+
 def _said_last(ticket: SupportTicket, text: str) -> bool:
     """Our team's last words: a button that was pressed twice says them again."""
     last = said(ticket)[-1:]
@@ -1207,7 +1251,7 @@ def _by_team(
             *said(ticket),
             TicketMessage(at=now, sender="team", by_name=name, text=data.resolution),
         ]
-    if data.note:
+    if data.note and [(n.get("by"), n.get("text")) for n in ticket.notes[-1:]] != [(name, data.note)]:
         changes["notes"] = [*ticket.notes, _note(now, name, data.note)]
     if data.resolution or ends:
         changes["waits_since"] = None

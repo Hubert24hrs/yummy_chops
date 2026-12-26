@@ -11,8 +11,10 @@ from test_group_orders import DRINK, JOLLOF, add, card, create, join, pay, place
 from test_money_fixes import refunds
 from test_order_changes import answered, finish, reported
 from test_refund_journeys import BANK, mine, paid_by_transfer
-from test_services_and_parcels import paid_parcel, parcel_quote
-from test_support_tickets import answer, ask, do
+from test_services_and_parcels import DROPOFF_VI, PICKUP, paid_parcel, parcel_quote
+from test_support_tickets import answer, ask, desk, do, seen
+from test_waybills import ENUGU_RECIPIENT, SENDER
+from test_what_stopped import out_for_delivery
 from test_whatsapp import ADA_PHONE, enable, link, say
 
 from conftest import ADDRESS, auth, idem, who_is
@@ -361,6 +363,23 @@ async def test_quotes_and_an_old_application_go_too(flow, client, container):
     assert left.data == {"business_name": "Ada's Kitchen", "contact_name": "Deleted customer"}
 
 
+async def named(container, *words: str) -> dict[str, str]:
+    """What still says one of these. The demo shops share streets with the demo people."""
+    found = await everything(container)
+    return {k: v for k, v in found.items() if any(w in v for w in words) and not k.startswith("restaurant_")}
+
+
+def doors(container) -> list[str]:
+    """Orders that still say to some metres where something was collected or brought."""
+    found = []
+    for key, doc in container.repos.store._collections["orders"].items():
+        address = doc.get("delivery_address") or {}
+        for name, at in (("from", doc["restaurant_location"]), ("to", address.get("location"))):
+            if at and (at["lat"], at["lng"]) != (round(at["lat"], 2), round(at["lng"], 2)):
+                found.append(f"{key} {name}")
+    return found
+
+
 async def test_a_package_of_a_deleted_account_has_no_door_left(flow, client, container):
     parcel = await paid_parcel(client)
     rider = await flow.take(parcel["id"])
@@ -372,3 +391,64 @@ async def test_a_package_of_a_deleted_account_has_no_door_left(flow, client, con
     assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
     [left] = await container.repos.assignments.find(where=[("order_id", "==", parcel["id"])])
     assert (left.pickup.lat, left.pickup.lng) == (round(job.pickup.lat, 2), round(job.pickup.lng, 2))
+    kept = await flow.doc(parcel["id"])
+    assert (kept.restaurant_name, kept.restaurant_address) == ("Package", "")
+    assert doors(container) == []
+    theirs = (PICKUP["name"], PICKUP["line1"], DROPOFF_VI["name"], DROPOFF_VI["line1"], "Ada Obi")
+    assert await named(container, *theirs) == {}
+
+
+async def test_a_waybill_of_a_deleted_account_has_no_door_left(flow, client, container):
+    order_id, leg_id, rider = await out_for_delivery(client, container)
+    code = (await flow.codes(leg_id))["delivery_code"]
+    path = f"/v1/rider/deliveries/{leg_id}/deliver"
+    assert (await client.post(path, json={"code": code}, headers=auth(rider))).status_code == 200
+    for each in (leg_id, order_id):
+        await flow.later(each, days=3)
+    await flow.sweep()
+    hub = (await flow.doc(leg_id)).restaurant_address
+    assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+    assert (await flow.doc(leg_id)).restaurant_address == hub, "ours, not theirs"
+    first = await flow.doc(f"{order_id}-fm")
+    assert (first.restaurant_address, first.restaurant_name.split()[0]) == ("", "Waybill")
+    assert sorted(doors(container)) == sorted([f"{order_id} from", f"{leg_id} from"]), "only our hubs"
+    theirs = (SENDER["name"], SENDER["line1"], ENUGU_RECIPIENT["name"], ENUGU_RECIPIENT["line1"])
+    assert await named(container, *theirs) == {}
+
+
+async def test_how_our_team_knew_that_it_had_arrived(flow, client, container):
+    """What we wrote down when we confirmed a delivery names the customer too."""
+    order_id = (await flow.paid_order())["id"]
+    await flow.accept(order_id)
+    rider = await flow.take(order_id)
+    await flow.ready(order_id)
+    await flow.collect(order_id, rider)
+    r = await client.post(
+        f"/v1/admin/orders/{order_id}/transition",
+        json={
+            "to": "delivered",
+            "reason": "The rider's phone is dead, Ada Obi says",
+            "confirmation": {"kind": "called_customer", "note": f"Ada Obi on {OTHER} says she has it"},
+        },
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    await flow.later(order_id, days=3)
+    await flow.sweep()
+    assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+    events = await container.repos.order_events.find(where=[("order_id", "==", order_id)])
+    [sure] = [e.metadata["confirmation"] for e in events if e.metadata.get("confirmation")]
+    assert sure["kind"] == "called_customer"
+    assert sure["note"] == "(removed) (removed) on (number hidden) says she has it"
+    assert not any("Ada" in str(e.model_dump()) for e in events)
+
+
+async def test_an_open_request_goes_with_the_account(flow, client, container):
+    ticket = await ask(client, "customer2", category="other", description="Please call me back")
+    assert (await client.delete("/v1/me", headers=auth("customer2"))).status_code == 200
+    assert await desk(client, status="active") == []
+    closed = await seen(client, ticket, "support")
+    assert (closed["status"], closed["notes"][-1]["text"]) == ("closed", "They deleted their account")
+    # Whoever still had it on the screen answers: nobody is told, so nothing about them is kept again.
+    await answer(client, ticket, status="resolved", resolution="We could not reach you")
+    assert await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-2")]) == []

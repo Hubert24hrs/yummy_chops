@@ -246,7 +246,7 @@ def team_view(
 ) -> dict[str, Any]:
     overdue = is_overdue(ticket, targets, now)
     return {
-        **ticket.model_dump(exclude={"photos", "waits_since", "shop_response"}),
+        **ticket.model_dump(exclude={"photos", "waits_since", "shop_response", "refund_steps"}),
         **_shared(ticket, names=True),
         "lines": things_now(ticket, order),
         "rider_name": rider_name,

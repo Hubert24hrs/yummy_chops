@@ -423,6 +423,7 @@ async def build_container(
         watch=watch,
         support=support,
     )
+    idempotency = IdempotencyService(db)
     people = People(repos, payments, notifier, identity, audit, admin, blocks)
     whatsapp = WhatsAppService(
         repos,
@@ -440,7 +441,7 @@ async def build_container(
         db=db,
         ledger=ledger,
         audit=audit,
-        idempotency=IdempotencyService(db),
+        idempotency=idempotency,
         handlers=handlers,
         bus=bus,
         relay=relay,
@@ -503,6 +504,7 @@ async def build_container(
             payments=payments,
             blocks=blocks,
             whatsapp=whatsapp,
+            idempotency=idempotency,
         ),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,

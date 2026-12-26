@@ -34,7 +34,8 @@ about its orders without who the customer is (phone numbers and email addresses 
 goes to our team, not to the customer. Our team sees everything, except that alerts about money are for those who look after it.
 
 **5. Money back from a request follows ADR-0041.** The refund belongs to the request, and the customer reads its steps there. When
-finance does not agree, the request opens again with a note, so nobody was promised something that never comes.
+finance does not agree, the request opens again with a note, so nobody was promised something that never comes. An answer with money
+back that could not be saved can be sent again: the request knows which step of the order asked for its money, and asks once.
 
 **6. "I did not receive it" is a request too.** When a customer says so on the order page, the order goes under review and a request
 with their words is opened by itself, high up on our team's list; the customer follows it like any other. The money moves only when our

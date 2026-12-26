@@ -38,6 +38,7 @@ from ..domain.support import without_person
 from ..domain.wording import CARE_EMAIL, OWN_REASONS
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
+from ..ledger.idempotency import IdempotencyService
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require
 from .blocks import Blocks
@@ -184,6 +185,7 @@ class ProfileService:
         payments: PaymentService,
         blocks: Blocks,
         whatsapp: WhatsAppService,
+        idempotency: IdempotencyService,
     ) -> None:
         self.repos = repos
         self.identity = identity
@@ -194,6 +196,7 @@ class ProfileService:
         self.payments = payments
         self.blocks = blocks
         self.whatsapp = whatsapp
+        self.idempotency = idempotency
 
     async def get(self, principal: Principal) -> CustomerProfile:
         doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
@@ -305,6 +308,7 @@ class ProfileService:
         tickets = await self.support.forget(uid, [o.id for o in orders], clean)
         await self.payments.forget(uid, clean)
         await self.blocks.forget(uid, clean)
+        await self.idempotency.forget(uid, [o.id for o in orders])
         for order in orders:
             await self._scrub_history(order.id, clean)
         for review in await self.repos.reviews.find(where=[("customer_id", "==", uid)]):
@@ -428,10 +432,16 @@ class ProfileService:
     async def _scrub_history(self, order_id: str, clean: Callable[[str], str]) -> None:
         """What people wrote along the way: the customer's own words go, the others' lose them."""
         for event in await self.repos.order_events.find(where=[("order_id", "==", order_id)]):
+            fields: dict[str, Any] = {}
             if event.reason:
                 words = None if event.actor_type == ActorType.CUSTOMER else clean(event.reason)
                 if words != event.reason:
-                    await self.repos.order_events.update(event.id, {"reason": words})
+                    fields["reason"] = words
+            sure = event.metadata.get("confirmation")  # how our team knew that the order had arrived
+            if isinstance(sure, dict) and sure.get("note"):
+                fields["metadata.confirmation.note"] = clean(sure["note"])
+            if fields:
+                await self.repos.order_events.update(event.id, fields)
 
     async def _scrub_order(self, order_id: str, clean: Callable[[str], str]) -> None:
         """Contact details off a finished order, and what they wrote and are allergic to. Status, money, things and
@@ -458,6 +468,13 @@ class ProfileService:
                 "pickup": _scrub_party(parcel.get("pickup")),
                 "dropoff": _scrub_party(parcel.get("dropoff")),
             }
+            if (
+                doc.get("leg_kind") != "last_mile"
+            ):  # it was collected at a door; the last leg starts at our hub
+                fields["restaurant_address"] = ""
+                fields["restaurant_location"] = _round_pin(doc.get("restaurant_location"))
+            if not doc.get("leg_of"):
+                fields["restaurant_name"] = "Package"  # it said whose
             for job in await self.repos.assignments.find(where=[("order_id", "==", order_id)]):
                 await self.repos.assignments.update(job.id, {"pickup": _round_pin(to_doc(job.pickup))})
         if isinstance(doc.get("waybill"), dict):

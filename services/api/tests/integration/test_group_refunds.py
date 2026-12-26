@@ -206,3 +206,19 @@ async def test_nobody_pays_for_somebody_else_by_mistake(client, container, who, 
     assert [(r.reason_code, r.amount_kobo) for r in rows] == [("duplicate_payment", share)]
     now = await view(client, group["id"])
     assert [s["name"] for s in now["shares"] if s["status"] == "paid"] == [name]
+
+
+async def test_finance_says_no_and_our_team_asks_again(flow, client, container):
+    """For the friends nothing has changed: the order is not coming, and they heard so."""
+    group = await three_friends(client)
+    order_id = (await place(client, group["id"]))["order"]["id"]
+    for who in ("customer", "customer2", "customer3"):
+        await card(client, await pay(client, group["id"], who))
+    for reason in ("The shop is closed", "It really is closed"):
+        r = await ask(client, order_id, reason=reason)
+        assert r.status_code == 200, r.text
+        for row in await refunds(container, order_id):
+            if row.status == "requested":
+                r = await decide(client, row.id, approve=False, note="Ask the shop first")
+                assert r.status_code == 200, r.text
+    assert flow.told("customer2").count("Group order called off") == 1
