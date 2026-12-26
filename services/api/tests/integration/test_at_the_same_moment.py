@@ -19,7 +19,7 @@ from test_mixed_cart import pay_all, two_orders
 from test_money_fixes import SK, make_older, paid_by_paystack, paystack_event, refund_event, refunds
 from test_order_changes import cooking, sold_out
 from test_paid_in_time import GOES_ON, page
-from test_refund_attempts import PART, Bank, ago, half_paid_back, retry
+from test_refund_attempts import PART, Bank, ago, another, half_paid_back, retry
 from test_refund_journeys import SHOP_ACCOUNT, ask, books, check, decide, yesterday
 from test_settlements import generate, owed
 
@@ -246,6 +246,30 @@ async def test_the_bank_takes_the_money_while_finance_agrees_to_a_refund(flow, c
         (r.status, r.amount_kobo) for r in rows
     ]
     assert (await books(client))["cash:paystack"] == total - left
+
+
+async def test_two_refunds_of_one_cart_look_for_their_numbers(flow, client, container):
+    """Paystack made both, of the same amount, and its answers got lost. Each order of the cart has a payment of its own."""
+    fake = Bank()
+    slowly(container, fake)
+    ids = [order["id"] for order in await two_orders(flow)]
+    assert (await pay_all(client, ids, "paystack")).status_code == 200
+    [ref] = fake.amounts
+    await paystack_event(client, "charge.success", {"id": fake.number(ref), "reference": ref})
+    fake.silent = True
+    rows = [(await another(container, order_id)).id for order_id in ids]
+    await ago(container, fake, 70)
+
+    async def numbers() -> list[str]:
+        await at_once(*(container.payments.look_at_refund(row) for row in rows))
+        found = [r.provider_refund_id for order_id in ids for r in await refunds(container, order_id)]
+        return sorted(n for n in found if n)
+
+    assert (await numbers()) in (
+        ["100"],
+        ["100", "101"],
+    )  # both see the same one first: only one of them takes it
+    assert (await numbers()) == ["100", "101"]
 
 
 async def test_two_things_sold_out_together(flow, client, container):

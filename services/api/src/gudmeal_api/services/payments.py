@@ -1671,6 +1671,10 @@ class PaymentService:
                 raise ValidationFailed(f"This refund is already {SO_FAR[rec.status]}")
             payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
+            if made is not None and number in await self._numbers_taken(s, payment):
+                raise ValidationFailed(  # a colleague has just closed another one with it
+                    "That number belongs to another refund", details={"field": "provider_refund_id"}
+                )
             rec.status = "approved" if approve else "rejected"
             rec.decided_by = principal.uid
             rec.decided_by_name = (principal.name or "")[:120] or None
@@ -1747,7 +1751,7 @@ class PaymentService:
                 raise ValidationFailed("Somebody else has just decided about this refund")
             payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
-            if number in await self._numbers_of_charge(s, payment):
+            if number in await self._numbers_taken(s, payment):
                 raise ValidationFailed(
                     "That number belongs to another refund", details={"field": "provider_refund_id"}
                 )
@@ -1890,9 +1894,9 @@ class PaymentService:
             raise ValidationFailed(
                 f"Only a refund that could not be made can be tried again; this one is {SO_FAR[rec.status]}"
             )
-        before = await self._attempts_say(rec)
+        asked, before = utcnow(), await self._attempts_say(rec)
         if before is not None and before.status != "failed":
-            await self._stands(refund_id, before.status, number=before.provider_refund_id)
+            await self._stands(refund_id, before.status, number=before.provider_refund_id, asked=asked)
             return await self._refund_now(refund_id)
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
@@ -1942,7 +1946,7 @@ class PaymentService:
             rec = await s.get(RefundRecord, refund_id)
         if rec is None:
             raise NotFound("Refund not found")
-        number = (provider_refund_id or "").strip() or None
+        number, asked = (provider_refund_id or "").strip() or None, utcnow()
         if (
             rec.status == "failed" and made
         ):  # refused by the provider, as somebody had made it on its own pages
@@ -1979,10 +1983,16 @@ class PaymentService:
                     "We can't find this refund at the payment provider. Give the number that it has there",
                     details={"field": "provider_refund_id"},
                 )
-            await self._stands(refund_id, "failed", "the payment provider knows of no such refund")
+            await self._stands(
+                refund_id, "failed", "the payment provider knows of no such refund", asked=asked
+            )
         else:
             await self._stands(
-                refund_id, result.status, number=result.provider_refund_id, given=rec.status == "failed"
+                refund_id,
+                result.status,
+                number=result.provider_refund_id,
+                given=rec.status == "failed",
+                asked=asked,
             )
             if result.status == "needs_attention":
                 raise StillRunning(
@@ -2108,6 +2118,13 @@ class PaymentService:
         )
         return {number for now, before in rows for number in (now, *(before or ())) if number}
 
+    async def _numbers_taken(self, s: AsyncSession, payment: PaymentRecord) -> set[str]:
+        """The same, right before a number is written down, with the payment locked. The orders of a mixed cart have payments
+        of their own, so the cart's is locked as well: nobody can write a number for the charge down meanwhile."""
+        if payment.parent_id:
+            await locked(s, PaymentRecord, payment.parent_id)
+        return await self._numbers_of_charge(s, payment)
+
     async def _numbers_on_record(self, numbers: Sequence[str]) -> set[str]:
         async with self.db.session() as s:
             return {
@@ -2138,13 +2155,13 @@ class PaymentService:
             raise NotFound("Refund not found")
         if rec.status == "needs_attention" and rec.provider_refund_id is None:
             # The answer with its number got lost when it was made. It is looked up while we still know when that was.
-            found = await self._ask_about(rec)
+            asked, found = utcnow(), await self._ask_about(rec)
             if found is None:
                 raise StillRunning(
                     "The payment provider is still looking into this refund. Please try again in a few minutes"
                 )
             if (
-                await self._stands(refund_id, found.status, number=found.provider_refund_id)
+                await self._stands(refund_id, found.status, number=found.provider_refund_id, asked=asked)
                 and found.status != "needs_attention"
             ):
                 return await self._refund_now(refund_id)  # it needs no account any more
@@ -2253,9 +2270,11 @@ class PaymentService:
                     await s.execute(
                         update(RefundRecord).where(RefundRecord.id == rec.id).values(asked_at=utcnow())
                     )
-                result = await self._ask_about(rec)
+                asked, result = utcnow(), await self._ask_about(rec)
                 if result is not None:
-                    moved += await self._stands(rec.id, result.status, number=result.provider_refund_id)
+                    moved += await self._stands(
+                        rec.id, result.status, number=result.provider_refund_id, asked=asked
+                    )
             except Exception:
                 logger.exception("refund not checked", extra={"extra_fields": {"refund_id": rec.id}})
         return moved
@@ -2266,10 +2285,10 @@ class PaymentService:
             rec = await s.get(RefundRecord, refund_id)
         if rec is None or rec.status not in (*SENT_REFUNDS, "failed"):
             return False
-        result = await self._attempts_say(rec)
+        asked, result = utcnow(), await self._attempts_say(rec)
         if result is None:
             return False
-        return await self._stands(rec.id, result.status, number=result.provider_refund_id)
+        return await self._stands(rec.id, result.status, number=result.provider_refund_id, asked=asked)
 
     async def _stands(
         self,
@@ -2280,26 +2299,27 @@ class PaymentService:
         number: str | None = None,
         given: bool = False,
         at_once: bool = False,
+        asked: datetime | None = None,
     ) -> bool:
         """The only place where a refund that was sent goes on: it stands as the provider says. Made, still going on
         (`pending`), `failed`, or stopped until the customer names a bank account (`needs_attention`: a bank transfer does
         not always tell which account the money came from). Whether that is news. `number`: what the provider calls it,
         `given`: by finance, for one that has another. `at_once`: its answer when we sent it. A message can have been
-        faster, and is newer."""
+        faster, and is newer. `asked`: when we asked, for the answer to a question."""
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
                 return False
             payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
+            if status != "processed" and _about_an_earlier_attempt(rec, number, asked):
+                return False
             sent = rec.status in (*SENT_REFUNDS, "failed")
             before = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
             if number is not None and number not in before:
                 # Two refunds of the same payment can be of the same amount: a number that was looked up a moment ago is not
                 # for one that has its own by now, and not a second one's either.
-                if (rec.provider_refund_id and not given) or number in await self._numbers_of_charge(
-                    s, payment
-                ):
+                if (rec.provider_refund_id and not given) or number in await self._numbers_taken(s, payment):
                     return False
             if (
                 number is not None
@@ -2468,11 +2488,11 @@ class PaymentService:
         found, named = await self._refunds_for_event(provider, data, said)
         explained, undecided = False, []
         for rec in found:
-            answer = await self._heard(rec, self._ask_about(rec))
+            asked, answer = utcnow(), await self._heard(rec, self._ask_about(rec))
             if answer is None or (answer.status == "pending" and said != "pending"):
                 undecided.append(rec)  # the provider's pages are not as far as its message
                 continue
-            await self._stands(rec.id, answer.status, number=answer.provider_refund_id)
+            await self._stands(rec.id, answer.status, number=answer.provider_refund_id, asked=asked)
             explained |= answer.status == said
         if explained or again or said == "pending":  # "we are working on it" changes nothing by itself
             return
@@ -3385,6 +3405,14 @@ def _same_charge(payment: PaymentRecord) -> ColumnElement[bool]:
     if payment.parent_id:
         return PaymentRecord.parent_id == payment.parent_id
     return PaymentRecord.id == payment.id
+
+
+def _about_an_earlier_attempt(rec: RefundRecord, number: str | None, asked: datetime | None) -> bool:
+    """The refund was sent again, or to another account, while the provider answered. How it stood before that says nothing
+    about the attempt that is on its way now, and must not take the place of its number."""
+    if number is not None and number in (rec.former_numbers or ()):
+        return rec.status != "failed"
+    return asked is not None and rec.sent_at is not None and _aware(rec.sent_at) > asked
 
 
 def _sent(rec: RefundRecord) -> datetime:

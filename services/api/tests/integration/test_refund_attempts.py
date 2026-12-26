@@ -211,6 +211,66 @@ async def test_a_message_that_comes_twice_stops_nothing_else(flow, client, conta
     }
 
 
+@pytest.mark.parametrize("step", ["process_refund", "refund"])
+async def test_an_old_answer_does_not_undo_a_new_attempt(flow, client, container, monkeypatch, step):
+    """Paystack was asked about the first attempt, and answers when somebody has pressed "Try again": right before the second
+    one goes out, or while it does. The second one's number was lost then, so a third one could go out."""
+    fake = Bank()
+    order, _, row = await half_paid_back(flow, client, container, fake)
+    fake.made[0]["status"] = "failed"
+    assert await container.payments.look_at_refund(row.id)
+    where = container.payments if step == "process_refund" else container.payments.provider("paystack")
+    goes_on = getattr(where, step)
+
+    async def answered_first(*args, **more):
+        assert not await container.payments._stands(row.id, "failed", number="100")
+        return await goes_on(*args, **more)
+
+    monkeypatch.setattr(where, step, answered_first)
+    assert (await retry(client, row.id)).json()["status"] == "processing"
+    [now] = await refunds(container, order["id"])
+    assert (now.status, now.provider_refund_id, now.former_numbers) == ("processing", "101", ["100"])
+    fake.made[1]["status"] = "processed"
+    assert await container.payments.look_at_refund(row.id)
+    [now] = await refunds(container, order["id"])
+    assert (now.status, now.provider_refund_id, len(fake.made)) == ("succeeded", "101", 2)
+
+
+async def test_two_people_close_two_requests_with_one_number(flow, client, container, monkeypatch):
+    fake = Bank()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    await flow.deliver(order["id"])
+    assert (await ask(client, order["id"], refund_amount_kobo=PART)).status_code == 200
+    made = await container.payments.create_refund(
+        order_id=order["id"],
+        amount_kobo=PART,
+        reason="The same amount again",
+        liability="platform",
+        stage="after_completion",
+        requested_by="staff-2",
+        idempotency_key="test:second",
+        auto_approve=False,
+        reason_code="quality",
+    )
+    first = next(r for r in await refunds(container, order["id"]) if r.id != made["id"])
+    number, look = by_hand(fake, ref), container.payments._made_elsewhere
+
+    async def a_colleague_is_faster(refund_id, typed, **more):
+        found = await look(refund_id, typed, **more)
+        if refund_id == first.id:
+            done = await decide(client, made["id"], provider_refund_id=number)
+            assert done.status_code == 200 and done.json()["status"] == "succeeded", done.text
+        return found
+
+    monkeypatch.setattr(container.payments, "_made_elsewhere", a_colleague_is_faster)
+    no = await decide(client, first.id, provider_refund_id=number)
+    assert no.status_code == 422 and "another refund" in no.json()["error"]["message"], no.text
+    assert {r.id: r.status for r in await refunds(container, order["id"])} == {
+        first.id: "requested",
+        made["id"]: "succeeded",
+    }
+
+
 # ------------------------------------------------------------------------------------------- nobody's word is taken
 async def test_two_equal_refunds_never_share_a_number(flow, client, container, monkeypatch):
     """Finance tries one again in the very moment in which Paystack makes the other: it is on the list already, and we don't
@@ -403,6 +463,31 @@ async def test_a_late_message_does_not_close_the_form(flow, client, container, s
     await paystack_event(client, "refund.needs-attention", refund_event(ref, total, "needs-attention"))
     await paystack_event(client, f"refund.{said}", refund_event(ref, total, said))  # sent first, comes second
     assert [x["status"] for x in await mine(client, order["id"])] == ["needs_details"]
+
+
+async def test_the_account_is_not_asked_for_again(flow, client, container, monkeypatch):
+    """The customer names their account while the hourly question is on its way: its answer is older than that."""
+    fake = Bank()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    total = order["breakdown"]["total_kobo"]
+    await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    fake.made[0]["status"] = "needs-attention"
+    await paystack_event(client, "refund.needs-attention", refund_event(ref, total, "needs-attention"))
+    [row] = await mine(client, order["id"])
+    look, told = container.payments._look_up, flow.told("customer")
+
+    async def named_meanwhile(rec, number, **more):
+        answer = await look(rec, number, **more)
+        monkeypatch.setattr(container.payments, "_look_up", look)
+        url = f"/v1/orders/{order['id']}/refunds/{row['id']}/bank-details"
+        r = await client.post(url, json=BANK | {"confirm": True}, headers=auth("customer"))
+        assert r.status_code == 200, r.text
+        return answer
+
+    monkeypatch.setattr(container.payments, "_look_up", named_meanwhile)
+    assert not await container.payments.look_at_refund(row["id"])
+    assert [x["status"] for x in await mine(client, order["id"])] == ["on_the_way"]
+    assert flow.told("customer").count(told[-1]) == told.count(told[-1])  # "We need your bank details", once
 
 
 # ------------------------------------------------------------------------------------------- the money is gone already
