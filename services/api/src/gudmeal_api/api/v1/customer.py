@@ -520,6 +520,8 @@ async def reorder(order_id: str, data: ReorderInput, c: Ctr, principal: CurrentP
 @router.post("/payments/verify", dependencies=[Depends(limit("payment_verify"))])
 async def verify_payment(data: VerifyInput, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
     view = await c.payments.verify_for_customer(principal, data.reference)
+    if view["purpose"] == "plus" and view["status"] == "succeeded":
+        await c.membership.start_paid(principal.uid)
     view.pop("authorization_url", None)
     return view
 

@@ -64,7 +64,7 @@ from ..security.rbac import Principal
 from .notices import Notifier
 from .orders import OrderService
 from .payments import GatewayName, PaymentService, Wanted
-from .quotes import QuoteService
+from .quotes import QuoteService, ensure_offers
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -357,6 +357,9 @@ class GroupOrderService:
             raise NotFound("Store not found")
         if restaurant.vertical not in (Vertical.FOOD, Vertical.BEAUTY):
             raise ValidationFailed("Group orders are for restaurants and Beauty & Skin Care shops")
+        ensure_offers(
+            restaurant, data.fulfillment
+        )  # now, before friends join and choose: it can't be changed later
         if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is None:
             raise ValidationFailed("Add the delivery address for the group order")
         if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is not None:

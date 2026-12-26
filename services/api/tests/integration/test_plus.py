@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from test_money_fixes import make_older
+
 from conftest import auth, idem, join_plus
+from gudmeal_api.ledger.tables import PaymentRecord
 
 PRICE = 150_000  # ₦1,500 per 30 days, VAT included
 VAT = 10_465
@@ -82,6 +85,43 @@ async def test_renewing_in_the_last_week_adds_to_the_end(client, container):
     assert later["membership"]["periods"] == 2
     assert datetime.fromisoformat(later["membership"]["paid_through"]) == five_days + timedelta(days=30)
     assert "Yummy Chops Plus renewed" in await notes(container, "cust-1")
+
+
+async def subscribe(client):
+    return await client.post("/v1/plus/subscribe", json={}, headers={**auth("customer"), **idem()})
+
+
+async def paid_page(client) -> str:
+    """They paid, and the payment page sends them back."""
+    ref = (await subscribe(client)).json()["payment"]["reference"]
+    r = await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+    assert r.status_code == 303, r.text
+    return ref
+
+
+async def test_nobody_pays_twice_while_the_news_of_a_payment_is_on_its_way(client, container, pubsub):
+    """Online the news of a payment is handled a moment later, and until then the page still offers "Join"."""
+    first, again = [(await subscribe(client)).json()["payment"]["reference"] for _ in range(2)]
+    assert first == again  # the page that is open, not a second one that could be paid as well
+    await make_older(container, PaymentRecord, "created_at", timedelta(minutes=26))
+    assert await paid_page(client) != first
+    assert (await plus(client))["member"] is False
+    r = await subscribe(client)
+    assert r.status_code == 422 and "already a Yummy Chops Plus member" in r.json()["error"]["message"]
+    assert await pubsub.deliver("plus.paid") == 1
+    now = await plus(client)
+    assert now["member"] is True and now["membership"]["periods"] == 1
+    assert (await notes(container, "cust-1")).count("Welcome to Yummy Chops Plus") == 1
+    assert (await ledger(client))["revenue:plus"] == PRICE - VAT
+
+
+async def test_the_membership_is_there_when_they_come_back(client, container, pubsub):
+    ref = await paid_page(client)
+    r = await client.post("/v1/payments/verify", json={"reference": ref}, headers=auth("customer"))
+    assert r.status_code == 200 and r.json()["status"] == "succeeded", r.text
+    assert (await plus(client))["member"] is True
+    await pubsub.deliver()
+    assert (await plus(client))["membership"]["periods"] == 1
 
 
 async def test_members_are_told_once_before_it_ends_and_never_charged_by_themselves(client, container):

@@ -12,7 +12,7 @@ from test_refund_attempts import Bank
 from test_refund_journeys import SHOP_ACCOUNT, ask, books, decide
 from test_what_stopped import loses
 
-from conftest import PRINCIPALS, auth
+from conftest import PRINCIPALS, auth, who_is
 from gudmeal_api.domain.money import format_naira
 
 WHY = "cancelled_after_preparation"
@@ -48,6 +48,11 @@ async def paid_once(flow, client, order_id: str, rider: str) -> dict[str, int]:
             [said] = news_of_pay(flow, who)
             assert format_naira(kobo) in said
     return after
+
+
+async def on_their_list(client, rider: str, order_id: str) -> int:
+    jobs = (await client.get("/v1/rider/deliveries?active=false", headers=auth(rider))).json()
+    return next(job["earned_kobo"] for job in jobs if job["id"] == order_id)
 
 
 def news_of_pay(flow, who: str) -> list[str]:
@@ -102,6 +107,19 @@ async def test_the_bank_takes_a_part_and_finance_agrees_to_the_rest(flow, client
     assert (await flow.get(order_id))["status"] == "refunded"
     after = await paid_once(flow, client, order_id, rider)
     assert (after[FUNDS], after["cash:paystack"]) == (0, 0)
+
+
+async def test_the_rider_sees_what_each_job_brought(flow, client, container):
+    """An order that ended early stood in their list with its full pay, whether they had got it or not."""
+    done, ended = [(await flow.paid_order())["id"] for _ in range(2)]
+    await flow.deliver(done)
+    order = await flow.doc(done)
+    assert await on_their_list(client, who_is(order.rider_id), done) == order.settlement.rider_pay_kobo > 0
+    rider = await at_the_shop(flow, client, ended)
+    [row] = await called_off(client, container, ended)
+    assert await on_their_list(client, rider, ended) == 0  # nobody has agreed to it yet
+    assert (await decide(client, row.id)).status_code == 200
+    assert await on_their_list(client, rider, ended) == (await flow.doc(ended)).settlement.rider_pay_kobo
 
 
 async def test_it_did_arrive_after_all(flow, client, container):

@@ -129,6 +129,16 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _still_open(page: PaymentRecord, provider: str, amount_kobo: int) -> bool:
+    """Whether the payer can go on with a page that was opened before."""
+    return (
+        page.provider == provider
+        and bool(page.authorization_url)
+        and page.amount_kobo == amount_kobo
+        and utcnow() - _aware(page.created_at) < REUSE_WINDOW
+    )
+
+
 def payment_view(rec: PaymentRecord) -> dict[str, Any]:
     return {
         "id": rec.id,
@@ -333,7 +343,6 @@ class PaymentService:
         self, order: Order, principal: Principal, provider_name: str | None, idempotency_key: str
     ) -> dict[str, Any]:
         names = self.gateways(provider_name)
-        now = utcnow()
         async with self.db.session() as s:
             if await self._is_paid(s, [order.id]):
                 raise ValidationFailed("This order is already paid")
@@ -343,13 +352,7 @@ class PaymentService:
                 .order_by(PaymentRecord.created_at.desc())
                 .limit(1)
             )
-        if (
-            existing is not None
-            and existing.provider == names[0]
-            and existing.authorization_url
-            and existing.amount_kobo == order.breakdown.total_kobo
-            and now - _aware(existing.created_at) < REUSE_WINDOW
-        ):
+        if existing is not None and _still_open(existing, names[0], order.breakdown.total_kobo):
             return self._init_view(existing)
         return await self._hosted_checkout(
             names,
@@ -400,8 +403,22 @@ class PaymentService:
         self, principal: Principal, amount_kobo: int, provider_name: str | None, idempotency_key: str
     ) -> dict[str, Any]:
         """Hosted checkout for Yummy Chops Plus; the membership starts once the gateway payment is verified."""
+        names = self.gateways(provider_name)
+        async with self.db.session() as s:
+            existing = await s.scalar(
+                select(PaymentRecord)
+                .where(
+                    PaymentRecord.customer_id == principal.uid,
+                    PaymentRecord.purpose == "plus",
+                    PaymentRecord.status == "pending",
+                )
+                .order_by(PaymentRecord.created_at.desc())
+                .limit(1)
+            )
+        if existing is not None and _still_open(existing, names[0], amount_kobo):
+            return self._init_view(existing)  # a second page could be paid as well
         return await self._hosted_checkout(
-            self.gateways(provider_name),
+            names,
             purpose="plus",
             order_id=None,
             customer_id=principal.uid,
@@ -2905,6 +2922,22 @@ class PaymentService:
                 refund.decision_note = clean(refund.decision_note) if refund.decision_note else None
                 refund.provider_note = clean(refund.provider_note) if refund.provider_note else None
 
+    async def last_plus_payment(self, payer: str, since: datetime) -> PaymentRecord | None:
+        """Their newest payment for a membership that has come in since then, unless it went back."""
+        async with self.db.session() as s:
+            return await s.scalar(
+                select(PaymentRecord)
+                .where(
+                    PaymentRecord.customer_id == payer,
+                    PaymentRecord.purpose == "plus",
+                    PaymentRecord.status == "succeeded",
+                    PaymentRecord.refunded_kobo == 0,
+                    PaymentRecord.updated_at > since,
+                )
+                .order_by(PaymentRecord.updated_at.desc())
+                .limit(1)
+            )
+
     async def checkout_open(self, payer: str, since: datetime) -> bool:
         """Whether somebody opened a payment page lately that may still bring money, also for an order that was called off."""
         async with self.db.session() as s:
@@ -2960,6 +2993,13 @@ class PaymentService:
         """What a shop earned on these orders, as our books have it: also less what it gave back."""
         async with self.db.session() as s:
             return await self.ledger.earned_on(s, f"liability:restaurant:{restaurant_id}", order_ids)
+
+    async def earned_by_rider(self, rider_id: str, jobs: Sequence[Order]) -> dict[str, int]:
+        """What each of these jobs brought the rider, as our books have it now."""
+        orders, rides = [o.id for o in jobs if not o.is_leg], [o.id for o in jobs if o.is_leg]
+        async with self.db.session() as s:
+            earned = await self.ledger.earned_each(s, postings.rider_account(rider_id), orders, rides)
+        return {o.id: earned.get(o.id, 0) for o in jobs}
 
     async def is_payer(self, uid: str, reference: str) -> bool:
         async with self.db.session() as s:

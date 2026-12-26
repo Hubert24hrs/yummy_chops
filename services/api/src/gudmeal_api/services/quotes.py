@@ -73,6 +73,14 @@ def measured_ride(route: RouteEstimate | None) -> int | None:
     return route.duration_minutes
 
 
+def ensure_offers(shop: Restaurant, fulfillment: Fulfillment) -> None:
+    """Refuses a way to get an order that the shop does not have."""
+    if fulfillment == Fulfillment.DELIVERY and not shop.supports_delivery:
+        raise RestaurantUnavailable(f"{shop.name} does not offer delivery")
+    if fulfillment == Fulfillment.PICKUP and not shop.supports_pickup:
+        raise RestaurantUnavailable(f"{shop.name} does not offer pickup")
+
+
 class QuoteService:
     def __init__(
         self,
@@ -130,10 +138,7 @@ class QuoteService:
                 f"{restaurant.name} is not taking orders right now."
                 + (f" It takes them again {at_time(back, now)}." if back else "")
             )
-        if fulfillment == Fulfillment.DELIVERY and not restaurant.supports_delivery:
-            raise RestaurantUnavailable(f"{restaurant.name} does not offer delivery")
-        if fulfillment == Fulfillment.PICKUP and not restaurant.supports_pickup:
-            raise RestaurantUnavailable(f"{restaurant.name} does not offer pickup")
+        ensure_offers(restaurant, fulfillment)
         target = now
         if scheduled_for is not None:
             sched = scheduled_for if scheduled_for.tzinfo else scheduled_for.replace(tzinfo=UTC)

@@ -159,12 +159,14 @@ ON_THE_JOB = ("rider_assigned", "picked_up", "in_transit")
 
 @router.get("/deliveries")
 async def deliveries(c: Ctr, principal: CurrentPrincipal, active: bool = True) -> list[dict[str, Any]]:
-    """What the rider has in hand now, or with `active=false` their last hundred that are over, the newest first."""
+    """What the rider has in hand now, or with `active=false` their last hundred that are over, the newest first, each with
+    what it brought them."""
     require_rider(principal)
     if active:
         return await _views(c, await c.orders.list_for_rider(principal.uid, ACTIVE))
-    done = await c.orders.list_for_rider(principal.uid, limit=100)
-    return await _views(c, [o for o in done if o.status not in ACTIVE])
+    done = [o for o in await c.orders.list_for_rider(principal.uid, limit=100) if o.status not in ACTIVE]
+    earned = await c.payments.earned_by_rider(principal.uid, done)
+    return [{**view, "earned_kobo": earned[view["id"]]} for view in await _views(c, done)]
 
 
 @router.get("/trip")

@@ -87,7 +87,7 @@ do not repeat the rules.
 | `GET /v1/orders/{id}` | customer | Also `actions` (`pay`, `cancel`, `edit_instructions`, `reorder`, `review`, `report_problem`, `not_received`), `cancel_note`, `cancellation` (`by`, `text`), `rider` (`name`, `phone` while they have the order, `vehicle`), `waiting` (still looking for a rider), `late`, `estimated_delivery_at` (kept up to date) and `promised_delivery_at` |
 | `GET /v1/orders/{id}/events` | customer, shop, rider, team | The history: `kind` (`step` or `note`) and `text`, ready to show |
 | `GET /v1/admin/orders/{id}` | `orders:read_all` | Also `moves` (the steps that are possible, with `needs_confirmation`), `rider_actions` (`choose`, `take_off`) for those with `dispatch:manual`, and `events` with the same `kind` and `text` |
-| `GET /v1/rider/deliveries?…` | rider | `can_collect`: whether they can take it with them now; `scheduled_for`: for a package, when its sender wants it to be collected (a rider is called half an hour before); `restaurant_phone`; `called_back` with `called_back_text`: the package goes to the hub instead. `active=false`: the last hundred that are over, the newest first; they carry `delivered_at` |
+| `GET /v1/rider/deliveries?…` | rider | `can_collect`: whether they can take it with them now; `scheduled_for`: for a package, when its sender wants it to be collected (a rider is called half an hour before); `restaurant_phone`; `called_back` with `called_back_text`: the package goes to the hub instead. `active=false`: the last hundred that are over, the newest first; they carry `delivered_at`, and `earned_kobo`: what is on our books for the rider (0 until it is booked, a moment after the delivery, and for a job that ended early and paid nothing) |
 | `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `rider`, `estimated_delivery_at`; `eta_minutes` counts down between two positions, and is null when nothing was heard of the rider for some minutes. For the rider the customer's place is there while they are on the job |
 | `PATCH /v1/orders/{id}/instructions` `{"instructions"?, "contact_phone"?}` | customer | Until it is delivered; the rider is told |
 | `POST /v1/partner/restaurants/{id}/orders/{order}/more-time` `{"minutes", "ready_by"?}` | shop | Moves the time it is ready and the arrival, tells the customer and the rider; `shops.more_time_max_minutes` at most in all. With `ready_by`, the time that was on the shop's screen, a second press adds nothing |
@@ -206,11 +206,11 @@ Waybill fields in other responses:
 | Method & path | Who | Purpose |
 |---|---|---|
 | `GET /v1/plus` | customer | The plan (price, benefits) and my membership (until when, savings, `can_renew`) |
-| `POST /v1/plus/subscribe` (Idempotency-Key) | customer | Join or renew: returns the payment page. Paying again works only in the last 7 days of a period. Nothing renews by itself |
+| `POST /v1/plus/subscribe` (Idempotency-Key) | customer | Join or renew: returns the payment page. Paying again works only in the last 7 days of a period; a page that is open is given again for 25 minutes. Nothing renews by itself |
 | `GET /v1/rewards` · `GET /v1/rewards/vouchers` | customer | Yummy points, redeem steps, personal vouchers, referral code, history. `referral.terms` says in one sentence what an invitation brings, with the limit for a month |
 | `POST /v1/rewards/redeem` (Idempotency-Key) `{"points"}` | customer | Turn points into a personal voucher (in steps, e.g. 500 points = ₦500) |
 | `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
-| `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`) |
+| `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`); 409 `restaurant_unavailable` when the store does not deliver, or has no pickup |
 | `POST /v1/group-orders/join` `{"code"}` | customer (rate-limited) | Join with the 6-character code |
 | `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices), shares, my share, what is still unpaid, pay-by time; once it is an order, `order.progress` (`step`, `total_steps`, `label`) and `order.estimated_delivery_at` |
 | `PUT /v1/group-orders/{id}/lines` · `…/ready` · `…/settings` | members (settings: host) | Replace my items · I'm done · who pays |

@@ -246,7 +246,7 @@ async def test_finance_can_try_a_failed_refund_again(flow, client, container, mo
     try:
         await container.payments.retry_refund(PRINCIPALS["finance"], refund.id)
     except Exception as exc:
-        assert "Only a failed refund" in str(exc)
+        assert "Only a refund that could not be made can be tried again" in str(exc)
     else:
         raise AssertionError("a refund that succeeded must not be sent again")
 
@@ -695,7 +695,7 @@ async def test_an_order_being_refunded_cannot_be_completed_or_settled(flow, clie
     (refund,) = await refunds(container, order["id"])
     assert refund.status == "requested" and refund.amount_kobo == order["breakdown"]["total_kobo"]
     r = await staff_move(client, order["id"], "completed", who="admin")
-    assert r.status_code == 409 and "refund pending" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "the order is being refunded" in r.json()["error"]["message"]
     stored = await container.orders.get(order["id"])
     assert await container.payments.settle_completed_order(stored) is False
 

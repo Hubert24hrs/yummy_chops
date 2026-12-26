@@ -276,6 +276,15 @@ async def test_a_delivery_group_needs_a_number_the_rider_can_call_before_friends
     assert placed["order"]["status"] == "pending_payment"
 
 
+async def test_a_group_starts_only_in_a_way_that_its_shop_offers(client, container):
+    """At checkout, after everyone had chosen, it could not be put right: a group can't change from pickup to delivery."""
+    await container.repos.restaurants.update("r-jollof-junction", {"supports_pickup": False})
+    pickup = {"restaurant_id": "r-jollof-junction", "fulfillment": "pickup"}
+    r = await client.post("/v1/group-orders", json=pickup, headers=auth("customer"))
+    assert r.status_code == 409 and "does not offer pickup" in r.json()["error"]["message"], r.text
+    assert (await create(client))["fulfillment"] == "delivery"
+
+
 async def test_group_rules(client, container):
     r = await client.post(
         "/v1/group-orders",

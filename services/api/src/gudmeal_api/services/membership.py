@@ -147,6 +147,7 @@ class MembershipService:
         plan = (await self.repos.get_pricing_config()).plus
         if not plan.enabled:
             raise ValidationFailed("Yummy Chops Plus is not available right now")
+        await self.start_paid(principal.uid)
         now = utcnow()
         m = await self.get(principal.uid)
         if m is not None and m.paid_through > now + RENEW_EARLY:
@@ -157,6 +158,15 @@ class MembershipService:
             principal, plan.price_kobo, provider, idempotency_key
         )
         return {"payment": payment, **(await self.overview(principal))}
+
+    async def start_paid(self, uid: str) -> None:
+        """Counts what they have just paid, also when the news of it (`on_paid`) is still on its way. Whoever comes back
+        from the payment page reads their membership at once, and would pay again. Every payment counts once."""
+        paid = await self.payments.last_plus_payment(uid, utcnow() - timedelta(days=1))
+        if paid is not None:
+            await self.activate(
+                uid=uid, payment_id=paid.id, reference=paid.reference, amount_kobo=paid.amount_kobo
+            )
 
     async def on_paid(self, payload: dict[str, Any]) -> None:
         await self.activate(

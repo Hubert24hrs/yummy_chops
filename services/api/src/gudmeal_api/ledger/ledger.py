@@ -59,6 +59,10 @@ OWNED_ACCOUNTS = {
 }
 
 
+#: What an order brings a shop or a rider in the end, and what is taken back of it. Being paid out is not among it.
+OF_AN_ORDER = ("order_settlement", "compensation", "refund", "chargeback")
+
+
 def rider_account(uid: str) -> str:
     return f"liability:rider:{uid}"
 
@@ -548,15 +552,47 @@ class LedgerService:
                     .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
                     .where(
                         FinancialAccount.code == code,
-                        FinancialTransaction.kind.in_(
-                            ("order_settlement", "compensation", "refund", "chargeback")
-                        ),
+                        FinancialTransaction.kind.in_(OF_AN_ORDER),
                         FinancialTransaction.order_id.in_(list(order_ids[at : at + 500])),
                     )
                 )
                 or 0
             )
         return total
+
+    async def earned_each(
+        self, session: AsyncSession, code: str, order_ids: Sequence[str], rides: Sequence[str] = ()
+    ) -> dict[str, int]:
+        """The same, one by one; nothing for those that brought nothing. `rides`: a rider's jobs for a waybill. They are
+        booked under the waybill, each with a settlement of its own."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        key, settled = (
+            FinancialTransaction.idempotency_key,
+            {f"order:{ride}:settlement": ride for ride in rides},
+        )
+        rows = await session.execute(
+            select(FinancialTransaction.order_id, key, func.sum(signed))
+            .join(LedgerEntry, LedgerEntry.transaction_id == FinancialTransaction.id)
+            .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .where(
+                FinancialAccount.code == code,
+                or_(
+                    key.in_(list(settled)),
+                    and_(
+                        FinancialTransaction.kind.in_(OF_AN_ORDER),
+                        FinancialTransaction.order_id.in_(list(order_ids)),
+                    ),
+                ),
+            )
+            .group_by(FinancialTransaction.order_id, key)
+        )
+        each: dict[str, int] = {}
+        for order_id, booked, kobo in rows:
+            job = settled.get(booked, order_id)
+            each[job] = each.get(job, 0) + int(kobo)
+        return each
 
     async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
         """Everything added to an account since a moment (a rider's earnings of the last week). Pay for an order that ended
