@@ -431,9 +431,13 @@ async def test_called_off_while_a_rider_brings_it_from_the_sender(flow, client, 
     taken = await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code})
     assert taken["stage"] == "cancelled" and "Keep it here for the sender" in taken["label"]
     await free_and_paid(client, container, rider, leg_id)
-    assert flow.told("customer")[-1] == "Your package is at the hub"
-    # It is over: a second scan has nothing to take in, and it does not go on the road.
-    await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code}, expect=409)
+    told = flow.told("customer")
+    assert told[-1] == "Your package is at the hub"
+    # It is over: a second scan gives the same answer and tells nobody again, and it does not go on the road.
+    again = await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code})
+    assert (again["stage"], again["label"]) == (taken["stage"], taken["label"])
+    assert flow.told("customer") == told
+    await free_and_paid(client, container, rider, leg_id)
     sent = await hub(
         client, "depart", {"hub_id": "lagos-lekki", "tracking_codes": [code], "trip_reference": "LAG-ENU-8"}
     )

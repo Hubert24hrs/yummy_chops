@@ -350,7 +350,7 @@ async def test_what_is_sold_out_leaves_the_menu_also_when_the_first_try_ended_be
     flow, client, container, monkeypatch
 ):
     order_id = await cooking(flow)
-    off = fails_once(monkeypatch, container.changes, "_off_the_menu")
+    off = fails_once(monkeypatch, container.orders, "off_the_menu")
     more = {"id": "0123456789abcdef", "sold_out": True}
     with pytest.raises(ConnectionError):
         await sold_out(client, order_id, **more)
