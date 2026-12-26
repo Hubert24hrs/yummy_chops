@@ -52,7 +52,9 @@ documents. What changed for people:
   facts and the lawyer's approval are in `apps/web/src/lib/legal.ts`.
 
 Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
-audit". Online since 25 December 2026: the test server, the three websites and the tester apps.
+audit". Online since 25 December 2026: the test server, the three websites and the tester apps. Since 26 December they are at the version
+in which everything is paid in the app and riders verify with one ID card ([ADR-0038](adr/0038-everything-paid-in-the-app.md),
+[ADR-0039](adr/0039-riders-one-id-card.md)).
 
 ## Reliable orders (26 December 2026)
 

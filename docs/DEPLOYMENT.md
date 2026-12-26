@@ -412,8 +412,8 @@ Deploy the Command Centre of the same version together with the API.
 For testers anywhere, without the owner's computer: the API and Yummy on Cloud Run, real Firebase sign-in (anyone can
 sign up), Paystack test mode and the invented demo shops. **Running since 25 Nov 2026** (the steps below were done
 then); the three yummy247.com websites use it at Cloud Run's addresses (`gudmeal-api-347413934838.europe-west1.run.app`,
-`gudmeal-agents-…`). Last redeployed on 25 Dec 2026: the API at `c14c4b7` (notifications), Yummy at `5a08959`, the database at
-migration 0006. Testers' apps: https://yummy-chops-dev.web.app.
+`gudmeal-agents-…`). Last redeployed on 26 Dec 2026: the API and Yummy at `524e31d` (everything paid in the app, one ID card for
+riders), the database at migration 0007. Testers' apps: https://yummy-chops-dev.web.app.
 
 **The order of a release**:
 
@@ -430,19 +430,19 @@ is uploaded, then swap the image, which keeps every setting and secret (`deploy.
 
 ```bash
 git archive HEAD services/api services/agents | tar -x -C <empty folder>
-gcloud builds submit <folder>/services/api --tag europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/gudmeal-api:<sha> --project yummy-chops-dev --region europe-west1
-gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/gudmeal-api:<sha> --project yummy-chops-dev --region europe-west1
+gcloud builds submit <folder>/services/api --tag europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/api:<sha> --project yummy-chops-dev --region europe-west1
+gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy-chops-dev/gudmeal/api:<sha> --project yummy-chops-dev --region europe-west1
 ```
 
-(the same for `gudmeal-agents`; the indexes and `alembic upgrade head` come first, as above). The API needs
+(the same for `services/agents`, the image `gudmeal/agents` and the service `gudmeal-agents`; the indexes and `alembic upgrade head`
+come first, as above: that is the job `gudmeal-migrate` with the new image). To look at a version before people get it, add
+`--no-traffic --tag next`, compare the answers at the `next---…` address, then `gcloud run services update-traffic <service>
+--to-latest` and `--remove-tags next`. The API needs
 `--timeout 300` once (since 2026-12-26: the nightly check asks the payment provider for a whole day). Roll back
 with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100` (section 7 says what else
 belongs to it).
 
-**The release that removes the wallet and pay on delivery (ADR-0038)** cannot finish what was begun in cash: riders are no
-longer told to collect any. On the old server first: Config page, "Most cash per package" 0 and "Pay on delivery" off; wait
-half an hour, so that unpaid orders expire; then finish or cancel every open order that is paid in cash or from a wallet,
-and every package with cash to collect. Move the traffic when there are none, no rider holds cash and no seller is owed money.
+The release that took out the wallet and pay on delivery (ADR-0038) went online on 26 December 2026; nothing had been begun in cash.
 
 The apps get their notifications through two Google services that also have to be on in the project (they are, seen on
 25 December): `gcloud services list --enabled --project yummy-chops-dev` shows `fcmregistrations.googleapis.com` and
