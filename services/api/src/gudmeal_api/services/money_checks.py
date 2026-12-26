@@ -22,7 +22,7 @@ from ..ledger.ledger import LedgerService
 from ..ledger.tables import CheckRun, PaymentRecord, RefundRecord, new_id
 from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund, has_none
 from ..security.rbac import Permission, Principal, require
-from .payments import PaymentService
+from .payments import PaymentService, by_dispute
 from .watch import OrderWatch
 
 logger = logging.getLogger(__name__)
@@ -341,7 +341,7 @@ class MoneyChecks:
                 f"another payment ({which}). Find out whether ours was made.",
                 **facts,
             )
-        elif made.amount_kobo != rec.amount_kobo and not made.dispute:
+        elif made.amount_kobo != rec.amount_kobo and not (made.dispute or rec.reason_code == "chargeback"):
             found.differs(
                 "refund_differs",
                 f"{there} says that refund {made.provider_refund_id} of {which} is {money}, and our books say "
@@ -355,6 +355,15 @@ class MoneyChecks:
                 f"{NOT_SENT.get(rec.status, 'was sent again')}: look whether too much went back.",
                 **facts,
             )
+        elif rec.status in NOT_SENT and made.provider_refund_id == rec.provider_refund_id:
+            # It was with the provider, and stopped there; then the customer's bank took the money.
+            if made.status not in ("failed", "needs_attention"):
+                found.differs(
+                    "refunded_twice",
+                    f"{there} made a refund of {money} of {which} after all, and meanwhile it {NOT_SENT[rec.status]}: look "
+                    "whether too much went back.",
+                    **facts,
+                )
         elif rec.status in NOT_SENT:
             if made.status != "failed":
                 found.differs(
@@ -447,6 +456,11 @@ class MoneyChecks:
             for r in unnamed
             if r.amount_kobo == made.amount_kobo and r.reason_code != "chargeback" and r.id not in listed
         ]
+        if made.status != "failed" and all(r.status in NOT_SENT for r in same_amount):
+            for taken in by_dispute(unnamed):  # the list does not always say that it was a bank
+                new = listed.isdisjoint(r.id for r in taken)
+                if new and made.amount_kobo == sum(r.amount_kobo for r in taken):
+                    return taken[0], "last"
         # Of several, the one that went out; one that nobody has sent only when there is no other.
         return min(same_amount, key=lambda r: r.status in NOT_SENT, default=None), "last"
 

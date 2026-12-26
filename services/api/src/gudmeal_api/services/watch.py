@@ -648,6 +648,9 @@ class OrderWatch:
             await self._end(
                 alert_id, f"the bank gave {money} to the customer" if back else "the money stays with us"
             )
+            if back:  # the provider can have told us of the money before it told us of the bank
+                unknown = f"watch-books_differ-refund-{payload['reference']}-{payload['amount_kobo']}"
+                await self._end(unknown[:120], "it is what the customer's bank took back")
             return
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         by = payload.get("answer_by")

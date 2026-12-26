@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -913,8 +913,11 @@ class PaymentService:
                 )
             )
         if seen:
+            if event.event_type.startswith("refund."):
+                await self._apply_refund_webhook(provider.name, event.event_type, event.data, again=True)
             return {"status": "duplicate"}
 
+        payment_id = None
         if event.event_type in ("charge.success", "charge.failed") and event.reference:
             try:
                 await self.verify_reference(event.reference, source="webhook")
@@ -923,12 +926,13 @@ class PaymentService:
         elif event.event_type.startswith("refund."):
             await self._apply_refund_webhook(provider.name, event.event_type, event.data)
         elif event.event_type.startswith("dispute.") and event.reference:
-            await self._apply_dispute(event)
+            payment_id = await self._apply_dispute(event)
 
         try:
             async with self.db.transaction() as s:
                 s.add(
                     PaymentEvent(
+                        payment_id=payment_id,
                         provider=provider.name,
                         dedupe_key=event.dedupe_key,
                         event_type=event.raw_event,
@@ -1961,7 +1965,7 @@ class PaymentService:
                 details={"field": "account_number"},
             ) from exc
         log_event(logger, "refund sent to an account", refund_id=refund_id, name_given=bool(account_name))
-        await self._stands(refund_id, result.status)
+        await self._stands(refund_id, result.status, at_once=True)
         return await self._refund_now(refund_id)
 
     async def resume_refunds(self) -> int:
@@ -2036,11 +2040,18 @@ class PaymentService:
         return await self._stands(rec.id, result.status, number=result.provider_refund_id)
 
     async def _stands(
-        self, refund_id: str, status: RefundStatus, note: str | None = None, *, number: str | None = None
+        self,
+        refund_id: str,
+        status: RefundStatus,
+        note: str | None = None,
+        *,
+        number: str | None = None,
+        at_once: bool = False,
     ) -> bool:
         """The only place where a refund that was sent goes on: it stands as the provider says. Made, still going on
         (`pending`), `failed`, or stopped until the customer names a bank account (`needs_attention`: a bank transfer does
-        not always tell which account the money came from). Whether that is news. `number`: what the provider calls it."""
+        not always tell which account the money came from). Whether that is news. `number`: what the provider calls it.
+        `at_once`: its answer when we sent it. A message can have been faster, and is newer."""
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
@@ -2055,7 +2066,7 @@ class PaymentService:
                 rec.former_numbers = [n for n in before if n != number] or None
                 rec.provider_refund_id = number
             new = {"processed": "succeeded", "pending": "processing"}.get(status, status)
-            if not sent or rec.status == new:
+            if not sent or rec.status == new or (at_once and rec.status != "processing"):
                 return False
             payment = await locked(s, PaymentRecord, rec.payment_id)
             assert payment is not None
@@ -2116,9 +2127,9 @@ class PaymentService:
             log_event(logger, "refund sent, no answer from the provider", logging.ERROR, refund_id=refund_id)
             await self._note(refund_id, f"no answer from the payment provider: {exc.message}")
         except (PaymentProviderError, ValidationFailed) as exc:  # refused, or paid in a way we no longer have
-            await self._stands(refund_id, "failed", f"provider error: {exc.message}")
+            await self._stands(refund_id, "failed", f"provider error: {exc.message}", at_once=True)
         else:  # `pending`: still with the provider, whose message completes it
-            await self._stands(refund_id, result.status, number=result.provider_refund_id)
+            await self._stands(refund_id, result.status, number=result.provider_refund_id, at_once=True)
         return await self._refund_now(refund_id)
 
     async def _complete(self, s: AsyncSession, rec: RefundRecord) -> None:
@@ -2206,50 +2217,54 @@ class PaymentService:
             order=order,
         )
 
-    async def _apply_refund_webhook(self, provider: str, event_type: str, data: dict[str, Any]) -> None:
+    async def _apply_refund_webhook(
+        self, provider: str, event_type: str, data: dict[str, Any], *, again: bool = False
+    ) -> None:
         """A message about a refund names the payment and the amount. It does not say which attempt it is about, or which of
-        two refunds, and it can come late. So the provider is asked, and what it says counts."""
+        two refunds, or that a bank took the money, and it can come late. So the provider is asked, and what it says counts.
+        `again`: word for word this came before. It can be about a second refund of the same amount, or be sent twice."""
         said = REFUND_SAYS.get(event_type, "pending")
-        found = await self._refunds_for_event(provider, data, said)
-        if not found:
-            await self._unmatched_refund(provider, event_type, data)
-            return
-        if (
-            said == "processed" and len(found) == 1
-        ):  # money of this payment did go back: it can only be this one
-            await self._stands(found[0].id, said)
-            return
-        undecided = []
+        found, named = await self._refunds_for_event(provider, data, said)
+        explained, undecided = False, []
         for rec in found:
-            answer = await self._answer_about(rec)
+            answer = await self._heard(rec, self._ask_about(rec))
             if answer is None or (answer.status == "pending" and said != "pending"):
                 undecided.append(rec)  # the provider's pages are not as far as its message
                 continue
             await self._stands(rec.id, answer.status, number=answer.provider_refund_id)
-            if answer.status == said:
-                return
-        if said == "pending":  # "we are working on it" changes nothing by itself
+            explained |= answer.status == said
+        if explained or again or said == "pending":  # "we are working on it" changes nothing by itself
             return
-        for rec in undecided:  # the message is signed: when nothing else can be meant, it is believed
-            if said == "processed" or not await self._an_earlier_one(rec, said):
+        # The message is signed: when nothing else can be meant, it is believed. Only of one that the provider had refused it
+        # has to say itself that it was made after all.
+        for rec in undecided:
+            if named or (rec.status in SENT_REFUNDS and not await self._something_else(rec, said)):
                 await self._stands(rec.id, said)
                 return
+        await self._unmatched_refund(provider, event_type, data)
 
-    async def _answer_about(self, rec: RefundRecord) -> RefundResult | None:
+    @staticmethod
+    async def _heard(rec: RefundRecord, answer: Awaitable[RefundResult | None]) -> RefundResult | None:
+        """What the provider answers about a refund of ours; None when that settles nothing."""
         try:
-            return await self._ask_about(rec)
+            return await answer
         except ValidationFailed:  # it has something else under this number: the daily check tells our team
             logger.exception("refund does not match", extra={"extra_fields": {"refund_id": rec.id}})
             return None
+        except PaymentProviderError as exc:
+            if not has_none(exc):
+                raise  # it could not be asked: it sends its message again, and then it is
+            return None
 
-    async def _an_earlier_one(self, rec: RefundRecord, said: RefundStatus) -> bool:
-        """An attempt before this one ended the way the message says, or another refund of the same charge and amount."""
-        for number in rec.former_numbers or ():
-            if (await self._look_up(rec, number)).status == said:
-                return True
+    async def _something_else(self, rec: RefundRecord, said: RefundStatus) -> bool:
+        """The message can be about something else of the same charge and amount that went this way."""
         async with self.db.session() as s:
             payment = await s.get(PaymentRecord, rec.payment_id)
             assert payment is not None
+            reference, _ = await self._at_provider(s, payment)
+            bank = await self._disputed(
+                s, reference
+            )  # its money can be there before we hear that it has decided
             same = await s.scalar(
                 select(func.count())
                 .select_from(RefundRecord)
@@ -2261,35 +2276,53 @@ class PaymentService:
                     RefundRecord.status == said,
                 )
             )
+        if said == "processed":  # an attempt at this one that was made after all is this refund, and no other
+            return bank or await self._is_on_the_books(reference, rec.amount_kobo)
+        for number in rec.former_numbers or ():
+            before = await self._heard(rec, self._look_up(rec, number))
+            if before is not None and before.status == said:
+                return True
         return bool(same)
+
+    @staticmethod
+    async def _disputed(s: AsyncSession, reference: str) -> bool:
+        """A customer's bank wants this payment back, and nobody has decided yet."""
+        rows = await s.execute(
+            select(PaymentEvent.event_type, PaymentEvent.payload)
+            .join(PaymentRecord, PaymentRecord.id == PaymentEvent.payment_id)
+            .where(PaymentRecord.reference == reference, PaymentEvent.event_type.contains("dispute"))
+        )
+        told = [(str(payload.get("id")), kind.endswith("resolve")) for kind, payload in rows]
+        return not {which for which, _ in told} <= {which for which, over in told if over}
 
     async def _unmatched_refund(self, provider: str, event_type: str, data: dict[str, Any]) -> None:
         reference = data.get("transaction_reference") or data.get("reference")
         log_event(
             logger, "refund event matches no refund", logging.WARNING, event=event_type, reference=reference
         )
-        if event_type != "refund.processed" or await self._is_on_the_books(reference, data):
+        amount = _whole(data.get("amount"))
+        if event_type != "refund.processed" or await self._is_on_the_books(reference, amount):
             return
         async with self.db.transaction() as s:
+            if await self._disputed(s, str(reference)):
+                return  # the bank's money goes on the books when the dispute ends, and the nightly check looks as well
             add_outbox_event(
                 s,
                 "refund.unmatched",
-                {"provider": provider, "reference": reference, "amount_kobo": _whole(data.get("amount"))},
+                {"provider": provider, "reference": reference, "amount_kobo": amount},
             )
         await self.relay.relay_pending()
 
-    async def _is_on_the_books(self, reference: Any, data: dict[str, Any]) -> bool:
-        """An event that came again, or the money of a dispute: that refund was put on the books before. What a bank took back
-        of a mixed cart is there once per order."""
-        amount = _whole(data.get("amount"))
+    async def _is_on_the_books(self, reference: Any, amount: int | None) -> bool:
+        """An event that came again, or the money of a dispute: that refund was put on the books before."""
         if not reference or amount is None:
             return False
         basket = aliased(PaymentRecord)
         baskets = select(basket.id).where(basket.reference == str(reference), basket.purpose == "basket")
         async with self.db.session() as s:
             rows = (
-                await s.execute(
-                    select(RefundRecord.idempotency_key, RefundRecord.amount_kobo, RefundRecord.reason_code)
+                await s.scalars(
+                    select(RefundRecord)
                     .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
                     .where(
                         or_(PaymentRecord.reference == str(reference), PaymentRecord.parent_id.in_(baskets)),
@@ -2297,16 +2330,12 @@ class PaymentService:
                     )
                 )
             ).all()
-        disputes: dict[str, int] = {}
-        for key, part, reason in rows:
-            if reason == "chargeback":
-                about = key.rpartition(":")[0]
-                disputes[about] = disputes.get(about, 0) + part
-        return amount in [part for _, part, _ in rows] or amount in disputes.values()
+        ours = [r.amount_kobo for r in rows if r.reason_code != "chargeback"]
+        return amount in ours or any(amount == _sum_of(taken) for taken in by_dispute(rows))
 
-    async def _apply_dispute(self, event: WebhookEvent) -> None:
+    async def _apply_dispute(self, event: WebhookEvent) -> str | None:
         """A customer asked their bank for the money back. Our team has to answer the bank in time. When the customer gets
-        the money, it is on our books like a refund, although nobody here made it."""
+        the money, it is on our books like a refund, although nobody here made it. Gives the payment that it is about."""
         data = event.data
         async with self.db.transaction() as s:
             payment = await s.scalar(
@@ -2316,7 +2345,7 @@ class PaymentService:
                 log_event(
                     logger, "dispute about an unknown payment", logging.ERROR, reference=event.reference
                 )
-                return
+                return None
             amount = _whole(data.get("refund_amount")) or payment.received_kobo or payment.amount_kobo
             given = (
                 event.event_type == "dispute.closed"
@@ -2341,6 +2370,7 @@ class PaymentService:
                 },
             )
         await self.relay.relay_pending()
+        return payment.id
 
     async def _charge_back(
         self, s: AsyncSession, payment: PaymentRecord, amount_kobo: int, dispute: str
@@ -2575,11 +2605,11 @@ class PaymentService:
 
     async def _refunds_for_event(
         self, provider: str, data: dict[str, Any], said: RefundStatus
-    ) -> list[RefundRecord]:
+    ) -> tuple[list[RefundRecord], bool]:
         """The refunds a provider's message can be about, the oldest first. Paystack's messages name the payment
         (`transaction_reference`) and the amount, not the refund: those of that payment and amount that are with the
         provider, or that our books call failed when the message says that the money did go back. An `id` (other providers,
-        older payloads) says which one it is."""
+        older payloads) says which one it is, and then the second value is true."""
         statuses = (*SENT_REFUNDS, "failed") if said == "processed" else SENT_REFUNDS
         async with self.db.session() as s:
             if data.get("id") is not None:
@@ -2592,11 +2622,11 @@ class PaymentService:
                     )
                 )
                 if rec is not None:
-                    return [rec] if rec.status in statuses else []
+                    return ([rec] if rec.status in statuses else []), True
             reference = data.get("transaction_reference") or data.get("reference")
             amount = _whole(data.get("amount"))
             if not reference or amount is None:
-                return []
+                return [], False
             basket = aliased(PaymentRecord)
             baskets = select(basket.id).where(basket.reference == str(reference), basket.purpose == "basket")
             rows = (
@@ -2612,7 +2642,7 @@ class PaymentService:
                 )
             ).all()
         with_provider = [r for r in rows if r.status in SENT_REFUNDS]
-        return with_provider or list(rows)[:1]
+        return with_provider or list(rows)[:1], False
 
     async def refund(self, refund_id: str) -> dict[str, Any]:
         async with self.db.session() as s:
@@ -3029,6 +3059,19 @@ def _divided(kobo: int, payments: Sequence[PaymentRecord]) -> dict[str, int]:
         rest -= more
     takes[payments[-1].id] += rest
     return takes
+
+
+def by_dispute(refunds: Iterable[RefundRecord]) -> list[list[RefundRecord]]:
+    """What customers' banks took back, each dispute by itself: of a mixed cart it is there once per order."""
+    disputes: dict[str, list[RefundRecord]] = {}
+    for r in refunds:
+        if r.reason_code == "chargeback":
+            disputes.setdefault(r.idempotency_key.rpartition(":")[0], []).append(r)
+    return list(disputes.values())
+
+
+def _sum_of(refunds: Iterable[RefundRecord]) -> int:
+    return sum(r.amount_kobo for r in refunds)
 
 
 def _same_charge(payment: PaymentRecord) -> ColumnElement[bool]:
