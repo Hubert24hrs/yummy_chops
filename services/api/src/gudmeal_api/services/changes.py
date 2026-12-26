@@ -30,7 +30,6 @@ from ..domain.notices import Notice, Way
 from ..domain.order_rules import may_change_items, open_changes
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.pricing import price_line, too_few
-from ..domain.refunds import SMALLER_ORDER
 from ..domain.wording import (
     change_news,
     change_news_for_shop,
@@ -545,19 +544,10 @@ class OrderChanges:
                 await self._pay_back(order, change)
 
     async def _pay_back(self, order: Order, change: OrderChange) -> None:
+        paid_with = await self._paid_with(order, change)
         try:
-            refund = await self.payments.create_refund(
-                order_id=order.id,
-                amount_kobo=change.refund_kobo,
-                reason=f"{gone(change)} was sold out",
-                liability="platform",
-                stage="before_completion",  # what is refunded was never earned by anybody, whenever it is refunded
-                requested_by="system",
-                idempotency_key=f"order:{order.id}:refund:{change.id}",
-                auto_approve=True,
-                reason_code=SMALLER_ORDER,
-                parts=change.refund_parts,
-                paid_with=await self._paid_with(order, change),
+            refund_id = await self.payments.refund_sold_out(
+                order, change, paid_with=paid_with, reason=f"{gone(change)} was sold out"
             )
         except ValidationFailed as exc:
             log_event(
@@ -578,7 +568,7 @@ class OrderChanges:
             if data is None:
                 return
             changes = [
-                c.model_copy(update={"refund_id": refund["id"]}) if c.id == change.id else c
+                c.model_copy(update={"refund_id": refund_id}) if c.id == change.id else c
                 for c in Order.model_validate(data).changes
             ]
             tx.update(

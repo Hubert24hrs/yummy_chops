@@ -17,7 +17,7 @@ from test_order_changes import answered, reported
 from test_refund_journeys import BANK, SHOP_ACCOUNT, ask, books, decide, dispute, proposal
 
 from conftest import PRINCIPALS, auth, idem
-from gudmeal_api.ledger.tables import PaymentRecord
+from gudmeal_api.ledger.tables import PaymentRecord, RefundRecord
 
 FUNDS = "liability:customer_funds"
 
@@ -198,9 +198,22 @@ async def test_the_bank_was_faster_than_the_form(flow, client, container):
     await client.post(f"/v1/orders/{order_id}/cancel", json={}, headers=auth("customer"))
     fake.refund = "needs-attention"
     await paystack_event(client, "refund.needs-attention", refund_event(ref, total, "needs-attention"))
-    async with container.db.transaction() as s:
-        await s.execute(update(PaymentRecord).values(refunded_kobo=PaymentRecord.amount_kobo))
     [row] = await refunds(container, order_id)
+    async with container.db.transaction() as s:
+        await s.execute(update(PaymentRecord).values(refunded_kobo=total))
+        taken = {"reason_code": "chargeback", "status": "succeeded", "stage": "before_completion"}
+        s.add(
+            RefundRecord(
+                payment_id=row.payment_id,
+                order_id=order_id,
+                amount_kobo=total,
+                reason="The customer's bank took it back",
+                liability="platform",
+                requested_by="provider",
+                idempotency_key="dispute:2867",
+                **taken,
+            )
+        )
     r = await client.post(
         f"/v1/orders/{order_id}/refunds/{row.id}/bank-details",
         json={**BANK, "confirm": True},
@@ -208,7 +221,8 @@ async def test_the_bank_was_faster_than_the_form(flow, client, container):
     )
     assert r.status_code == 200 and fake.accounts == [], r.text
     assert "another way already" in r.json()["refund"]["text"]
-    assert (await refunds(container, order_id))[0].status == "called_off"
+    states = {r.reason_code: r.status for r in await refunds(container, order_id)}
+    assert states == {"customer_cancelled": "called_off", "chargeback": "succeeded"}
     assert (await flow.get(order_id))["status"] == "refunded"
 
 
@@ -254,7 +268,8 @@ async def test_just_when_an_order_is_called_off(flow, client, container, monkeyp
 
 
 async def test_more_than_the_payment_still_had(flow, client, container):
-    """We had paid a part back, and then the bank took all of it: a part went back twice, and finance is told."""
+    """We had paid a part back, and then the bank took all of it: a part went back twice. That is our loss, the books show all
+    that the bank took, and finance is told."""
     order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
     order_id, total = order["id"], order["breakdown"]["total_kobo"]
     await flow.deliver(order_id)
@@ -263,13 +278,16 @@ async def test_more_than_the_payment_still_had(flow, client, container):
     await decide(client, row.id)
     await paystack_event(client, "refund.processed", refund_event(ref, 300_000, "processed"))
     await bank_takes(client, ref, total)
-    rows = {r.reason_code: r.amount_kobo for r in await refunds(container, order_id)}
-    assert rows["chargeback"] == total - 300_000
+    taken = next(r for r in await refunds(container, order_id) if r.reason_code == "chargeback")
+    assert (taken.amount_kobo, sum(taken.parts.values())) == (total, total - 300_000)
     alert = (await flow.alerts("finance"))["books_differ"]
     assert "₦3,000 went back twice" in alert["text"] and ref in alert["text"]
     async with container.db.session() as s:
         payment = await s.scalar(select(PaymentRecord))
     assert payment.refunded_kobo == payment.amount_kobo
+    after = await books(client)
+    assert (after["cash:paystack"], after[FUNDS], after["liability:vat"]) == (-300_000, 0, 0)
+    assert (await flow.get(order_id))["refund_total_kobo"] == total
 
 
 async def test_a_shop_that_bears_the_refund_is_not_paid_for_the_order(flow, client, container):

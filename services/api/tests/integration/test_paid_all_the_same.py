@@ -75,24 +75,34 @@ async def test_a_friends_part_is_refused_and_asked_for_again(flow, client, conta
     assert (await paid_once(flow, client, order_id, rider))[FUNDS] == 0
 
 
-async def test_the_bank_takes_a_part_and_the_rest_is_asked_for_again(flow, client, container):
+async def left_by_the_bank(container, order_id: str):
+    """What the bank did not take of a refund that can't go out any more: finance looks at it again."""
+    [rest] = [r for r in await refunds(container, order_id) if r.status == "requested"]
+    return rest
+
+
+async def test_the_bank_takes_a_part_and_finance_agrees_to_the_rest(flow, client, container):
     order_id, ref, rider, total = await held_up(flow, client, container)
     await bank_takes(client, ref, total * 40 // 100)
-    assert (await flow.get(order_id))["status"] == "disputed"  # what is left of it is for our team
-    [again] = await called_off(client, container, order_id)
-    assert again.amount_kobo == total - total * 40 // 100
-    assert (await decide(client, again.id)).status_code == 200
-    await paystack_event(client, "refund.processed", refund_event(ref, again.amount_kobo, "processed"))
+    rest = await left_by_the_bank(container, order_id)
+    assert (rest.reason_code, rest.amount_kobo) == (WHY, total - total * 40 // 100)
+    assert (await flow.get(order_id))["status"] == "refund_pending"  # the order waits for it
+    assert (await decide(client, rest.id)).status_code == 200
+    await paystack_event(client, "refund.processed", refund_event(ref, rest.amount_kobo, "processed"))
     assert (await flow.get(order_id))["status"] == "refunded"
     after = await paid_once(flow, client, order_id, rider)
     assert (after[FUNDS], after["cash:paystack"]) == (0, 0)
 
 
 async def test_it_did_arrive_after_all(flow, client, container):
-    """The team completes the order, which pays the shop and the rider as usual: what they had before goes back."""
+    """Finance says no to the rest. The team completes the order, which pays the shop and the rider as usual: what they had
+    before goes back."""
     order_id, ref, rider, total = await held_up(flow, client, container)
     taken = total * 40 // 100
     await bank_takes(client, ref, taken)
+    rest = await left_by_the_bank(container, order_id)
+    await decide(client, rest.id, False, note="The rider has a photo of it")
+    assert (await flow.get(order_id))["status"] == "disputed"
     r = await client.post(
         f"/v1/admin/orders/{order_id}/transition",
         json={

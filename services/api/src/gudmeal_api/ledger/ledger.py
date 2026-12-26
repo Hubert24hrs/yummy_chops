@@ -160,18 +160,27 @@ def refund_issued(
     restaurant_id: str,
     parts: Mapping[str, int] | None = None,
     beyond_kobo: int = 0,
+    twice_kobo: int = 0,
     order: Order | None = None,
 ) -> list[Posting]:
     """Refund the way the customer paid: the money leaves the provider. Until an order completes, its money is the
     customer's own. Afterwards every part is taken from where the completion put it (ADR-0041); `beyond_kobo` of it was
-    never in the order's price, so that is the customer's own still. A refund from before the parts were kept takes all of
-    it from whoever bears it."""
+    never in the order's price, so that is the customer's own still. `twice_kobo` had gone back before, from us or from
+    their bank: that is our loss, at any time. A refund from before the parts were kept takes all of it from whoever bears
+    it."""
     money = Posting(f"cash:{provider}", "credit", amount_kobo)
+    twice = Posting("expense:refunds", "debit", twice_kobo)
     if stage == "before_completion":
-        return [Posting("liability:customer_funds", "debit", amount_kobo), money]
-    if parts is not None and order is not None and sum(parts.values()) + beyond_kobo == amount_kobo:
+        result = net([Posting("liability:customer_funds", "debit", amount_kobo - twice_kobo), twice, money])
+        validate_postings(result)
+        return result
+    if (
+        parts is not None
+        and order is not None
+        and sum(parts.values()) + beyond_kobo + twice_kobo == amount_kobo
+    ):
         beyond = Posting("liability:customer_funds", "debit", beyond_kobo)
-        result = net([*_taken_back(order, parts, liability), beyond, money])
+        result = net([*_taken_back(order, parts, liability), beyond, twice, money])
         validate_postings(result)
         return result
     account = f"liability:restaurant:{restaurant_id}" if liability == "restaurant" else "expense:refunds"
@@ -297,15 +306,17 @@ def leg_rider_pay(rider_id: str, amount_kobo: int) -> list[Posting]:
 
 
 def plus_taken_back(
-    provider: str, amount_kobo: int, *, before_kobo: int, paid_kobo: int, vat_kobo: int
+    provider: str, amount_kobo: int, *, before_kobo: int, paid_kobo: int, vat_kobo: int, twice_kobo: int = 0
 ) -> list[Posting]:
     """A bank took a payment for Yummy Chops Plus back, or a part of it: out of what the payment put on the books
-    (`vat_kobo` of `paid_kobo` was VAT), `before_kobo` of which went back earlier."""
-    vat = _share(vat_kobo, before_kobo + amount_kobo, paid_kobo) - _share(vat_kobo, before_kobo, paid_kobo)
+    (`vat_kobo` of `paid_kobo` was VAT), `before_kobo` of which went back earlier. `twice_kobo`: more than it still had."""
+    there = amount_kobo - twice_kobo
+    vat = _share(vat_kobo, before_kobo + there, paid_kobo) - _share(vat_kobo, before_kobo, paid_kobo)
     postings = net(
         [
-            Posting("revenue:plus", "debit", amount_kobo - vat),
+            Posting("revenue:plus", "debit", there - vat),
             Posting("liability:vat", "debit", vat),
+            Posting("expense:refunds", "debit", twice_kobo),
             Posting(f"cash:{provider}", "credit", amount_kobo),
         ]
     )

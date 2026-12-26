@@ -18,19 +18,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ..domain.changes import owes
 from ..domain.growth import GroupShare
-from ..domain.models import Order
+from ..domain.models import Order, OrderChange
 from ..domain.money import allocate, format_naira
 from ..domain.pricing import vat_inclusive_split
 from ..domain.refunds import (
     IN_WORDS,
     OTHER_PAYMENT,
+    PARTS,
     SMALLER_ORDER,
     Liability,
     Stage,
     Taken,
     left_of,
+    paid_parts,
     share_of,
     spread,
     stage_of,
@@ -106,6 +107,8 @@ REFUND_SAYS: dict[str, RefundStatus] = {
 }
 # Of several attempts at one refund, the one that got furthest says how it stands.
 FURTHEST: tuple[RefundStatus, ...] = ("processed", "pending", "needs_attention", "failed")
+# What we owe a customer whatever becomes of the order: it was never the order's money, or is not any more.
+APART = (*OTHER_PAYMENT, SMALLER_ORDER)
 # How a bank ends a dispute when the customer gets the money. "declined" is the other way round.
 GIVEN_TO_THE_CUSTOMER = ("merchant-accepted", "auto-accepted")
 # What a payment is for. Money that arrives for anything else is flagged for finance, never guessed at.
@@ -160,6 +163,20 @@ class GoneBack:
     in_full: bool
     under_way: int  # refunds that are not over: one that failed is tried again
     ended: int  # refunds that came to nothing: finance refused them, or the money was gone already
+
+
+@dataclass(frozen=True)
+class Standing:
+    """How the money of one payment stands with the order that it came for."""
+
+    price: int  # what it pays of the order, as the order is now
+    ours: int  # of that, what we gave back or will
+    bank: int  # of that, what the customer's bank took
+    owed: int  # not for the order and not given back yet: it came twice, was more than was open, or something was sold out
+
+    @property
+    def off(self) -> int:
+        return min(self.price, self.ours + self.bank)
 
 
 def refund_view(rec: RefundRecord) -> dict[str, Any]:
@@ -451,33 +468,28 @@ class PaymentService:
         group = await self.repos.group_orders.get(order.group_order_id) if order.group_order_id else None
         return [share for share in group.shares if share.payment_reference] if group else []
 
-    async def _room(
-        self,
-        s: AsyncSession,
-        order: Order,
-        payments: Sequence[PaymentRecord],
-        *,
-        for_sold_out: bool = False,
-    ) -> dict[str, int]:
+    @staticmethod
+    async def _refunds_of(
+        s: AsyncSession, payments: Sequence[PaymentRecord]
+    ) -> dict[str, list[RefundRecord]]:
+        """Every refund of each of these payments, also the ones that came to nothing."""
+        rows: dict[str, list[RefundRecord]] = {p.id: [] for p in payments}
+        for rec in await s.scalars(
+            select(RefundRecord)
+            .where(RefundRecord.payment_id.in_(list(rows)))
+            .order_by(RefundRecord.created_at, RefundRecord.id)
+        ):
+            rows[rec.payment_id].append(rec)
+        return rows
+
+    async def _room(self, s: AsyncSession, order: Order, payments: Sequence[PaymentRecord]) -> dict[str, int]:
         """What a refund of the order can still take from each of these payments: what the order is paid with, less what went
         back of that or is held. What has to go back as something was sold out is kept for its own refund."""
-        rows = await s.execute(
-            select(RefundRecord.payment_id, func.sum(RefundRecord.amount_kobo))
-            .where(
-                RefundRecord.payment_id.in_([p.id for p in payments]),
-                RefundRecord.status.not_in(ENDED_REFUNDS),
-                func.coalesce(RefundRecord.reason_code, "").not_in(sorted(OTHER_PAYMENT)),
-            )
-            .group_by(RefundRecord.payment_id)
-        )
-        taken = {pid: int(kobo) for pid, kobo in rows}
-        shares = await self._shares(order)
+        shares, rows = await self._shares(order), await self._refunds_of(s, payments)
         room = {}
         for p in payments:
-            most = _for_order(p, order, shares) - taken.get(p.id, 0)
-            if not for_sold_out:
-                most -= _owed_of(p, order, shares)
-            room[p.id] = max(0, min(most, await self._refundable(s, p)))
+            stands = _standing(p, order, shares, rows[p.id])
+            room[p.id] = max(0, min(stands.price - stands.off, await self._refundable(s, p)))
         return room
 
     async def _hosted_checkout(
@@ -743,6 +755,7 @@ class PaymentService:
                 if problems:
                     row.status = "flagged"
                     row.received_kobo = result.amount_kobo
+                    row.provider_transaction_id = result.provider_transaction_id  # it goes back by that
                     row.failure_reason = ",".join(problems)
                     row.updated_at = now
                     AuditLog.add(
@@ -1008,12 +1021,10 @@ class PaymentService:
         shop_kobo: int = 0,
         rider_kobo: int = 0,
         ticket_id: str | None = None,
-        paid_with: str | None = None,
     ) -> dict[str, Any]:
         """Refund an order. A split-bill group order (several share payments) is refunded to every payer in
-        proportion to what they still have paid in, or all of it to the payment `paid_with` when it is about the things of
-        one friend; approval is decided on the whole amount. `reason_code`, `parts`, `lines`, `shop_kobo` and `rider_kobo`
-        are a plan of domain/refunds.py."""
+        proportion to what they still have paid in; approval is decided on the whole amount. `payment_id`: only this payment.
+        `reason_code`, `parts`, `lines`, `shop_kobo` and `rider_kobo` are a plan of domain/refunds.py."""
         wanted = Wanted(
             order_id=order_id,
             reason=reason,
@@ -1034,8 +1045,58 @@ class PaymentService:
             auto_approve=auto_approve,
             payment_id=payment_id,
             parts=parts,
-            paid_with=paid_with,
         )
+
+    async def refund_sold_out(
+        self, order: Order, change: OrderChange, *, paid_with: str | None, reason: str
+    ) -> str:
+        """What the order costs less goes back to whoever paid for it, out of their own payment (`paid_with`: its reference,
+        when friends split the bill). Their bank can have given them the money first: then that is how it went back. Gives the
+        refund that settles it."""
+        key = f"order:{order.id}:refund:{change.id}"
+        async with self.db.session() as s:
+            if made := await s.scalar(select(RefundRecord.id).where(RefundRecord.idempotency_key == key)):
+                return made
+            shares = await self._shares(order)
+            payments = await s.scalars(
+                select(PaymentRecord)
+                .where(PaymentRecord.order_id == order.id, PaymentRecord.status == "succeeded")
+                .order_by(PaymentRecord.created_at)
+            )
+            payment = next(
+                (
+                    p
+                    for p in payments
+                    if (p.reference == paid_with if paid_with else _for_order(p, order, shares))
+                ),
+                None,
+            )
+            if payment is None:
+                raise ValidationFailed("Order has no captured payment to refund")
+            rows = (await self._refunds_of(s, [payment]))[payment.id]
+            owed, there = _standing(payment, order, shares, rows).owed, await self._refundable(s, payment)
+        kobo = min(change.refund_kobo, owed, there)
+        if kobo <= 0:
+            bank = [r.id for r in rows if r.reason_code == "chargeback"]
+            if owed or not bank:
+                raise ValidationFailed(
+                    "Refund exceeds the refundable amount", details={"refundable_kobo": max(0, there)}
+                )
+            return bank[-1]
+        refund = await self.create_refund(
+            order_id=order.id,
+            amount_kobo=kobo,
+            reason=reason,
+            liability="platform",
+            stage="before_completion",  # what is refunded was never earned by anybody, whenever it is refunded
+            requested_by="system",
+            idempotency_key=key,
+            auto_approve=True,
+            payment_id=payment.id,
+            reason_code=SMALLER_ORDER,
+            parts=change.refund_parts if kobo == change.refund_kobo else spread(kobo, change.refund_parts),  # type: ignore[arg-type]
+        )
+        return str(refund["id"])
 
     async def _refund(
         self,
@@ -1046,15 +1107,12 @@ class PaymentService:
         auto_approve: bool,
         payment_id: str | None,
         parts: Mapping[str, int] | None,
-        paid_with: str | None = None,
     ) -> dict[str, Any]:
         assert wanted.order_id is not None
         order_id = wanted.order_id
         approved = auto_approve or (0 < amount_kobo <= self.refund_auto_approve_limit)
         shares = (
-            await self._split_refund(order_id, amount_kobo, idempotency_key, paid_with)
-            if payment_id is None
-            else None
+            await self._split_refund(order_id, amount_kobo, idempotency_key) if payment_id is None else None
         )
         if not shares:
             return await self._create_refund(
@@ -1163,9 +1221,7 @@ class PaymentService:
             return recorded, sum((await self._room(s, order, others)).values())
         return recorded, sum([max(0, await self._refundable(s, p)) for p in others])
 
-    async def _split_refund(
-        self, order_id: str, amount_kobo: int, key: str, paid_with: str | None = None
-    ) -> dict[str, int] | None:
+    async def _split_refund(self, order_id: str, amount_kobo: int, key: str) -> dict[str, int] | None:
         """What each payer gets back. Events arrive at least once, so a refund may be asked for again: the parts on
         record under this key stay as they are, and only what is still missing is divided over the others."""
         order = await self.repos.orders.get(order_id)
@@ -1185,7 +1241,7 @@ class PaymentService:
             )
             if not shares or order is None:
                 return None
-            room = await self._room(s, order, shares, for_sold_out=paid_with is not None)
+            room = await self._room(s, order, shares)
             # Read last: were the same request being written now, its parts would be missing here only if they are
             # missing above too, and then both divide it the same way and only one of them is saved.
             part_of = {f"{key}:{p.id}": p.id for p in shares}
@@ -1205,15 +1261,6 @@ class PaymentService:
             raise ValidationFailed(
                 "Refund exceeds the refundable amount", details={"refundable_kobo": sum(left.values())}
             )
-        theirs = next((p.id for p in shares if paid_with is not None and p.reference == paid_with), None)
-        if (
-            theirs is not None and not recorded
-        ):  # their payment first; the others only for what it does not have
-            first = {theirs: min(missing, left.pop(theirs))}
-            missing -= first[theirs]
-            if not missing:
-                return first
-            return first | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
         return recorded | allocate({pid: v for pid, v in left.items() if v > 0}, missing)
 
     async def _create_refund(
@@ -1417,15 +1464,20 @@ class PaymentService:
             )
         ).all()
         shares = await self._shares(order)
-        return taken_by(
-            order,
-            [
-                {"amount_kobo": rec.amount_kobo, "parts": rec.parts, "lines": rec.lines}
-                for rec, payment in rows
-                if rec.reason_code not in (*OTHER_PAYMENT, SMALLER_ORDER)
-                and _for_order(payment, order, shares)
-            ],
-        )
+        # What went back twice, from us and from a bank, is off the order once: the other friends' money is still there.
+        most: dict[str, int] = {}
+        counted = []
+        for rec, payment in rows:
+            if rec.reason_code in APART:
+                continue
+            left = most.setdefault(payment.id, _pays(payment, order, shares))
+            parts, kobo = rec.parts, rec.amount_kobo if rec.parts is None else sum(rec.parts.values())
+            if kobo > left:
+                parts, kobo = (None if parts is None else spread(left, parts)), left  # type: ignore[arg-type]
+            most[payment.id] = left - kobo
+            if kobo:
+                counted.append({"amount_kobo": kobo, "parts": parts, "lines": rec.lines})
+        return taken_by(order, counted)
 
     async def gone_back(self, order: Order) -> GoneBack:
         """How far the refunds of an order are, as it is on record now. What went back because something was sold out is
@@ -1438,28 +1490,18 @@ class PaymentService:
                     )
                 )
             )
-            refunds = list(
-                await s.scalars(
-                    select(RefundRecord).where(RefundRecord.payment_id.in_([p.id for p in payments]))
-                )
-            )
-        shares = await self._shares(order)
-        paid = {p.id: kobo for p in payments if (kobo := _for_order(p, order, shares))}
-        # What somebody paid twice, or too late, goes back by itself: it can be a part of the payment for the order.
-        extra = [r for r in refunds if r.reason_code in OTHER_PAYMENT and r.status == "succeeded"]
-        theirs = [r for r in refunds if r.payment_id in paid and r.reason_code not in OTHER_PAYMENT]
-        sold_out = sum(
-            r.amount_kobo for r in theirs if r.reason_code == SMALLER_ORDER and r.status == "succeeded"
-        )
-        states = [r.status for r in theirs if r.reason_code != SMALLER_ORDER]
-        back = -sold_out
+            rows = await self._refunds_of(s, payments)
+        shares, total = await self._shares(order), order.breakdown.total_kobo
+        back = price = 0
+        states: list[str] = []
         for p in payments:
-            other = sum(r.amount_kobo for r in extra if r.payment_id == p.id)
-            back += min(paid.get(p.id, 0), p.refunded_kobo - other)
-        price = sum(paid.values()) - sum(c.refund_kobo for c in order.changes)
+            stands = _standing(p, order, shares, rows[p.id], made=True)
+            if stands.price > 0:
+                back, price = back + stands.off, price + stands.price
+                states += [r.status for r in rows[p.id] if r.reason_code not in APART]
         return GoneBack(
-            amount_kobo=max(0, min(back, order.breakdown.total_kobo)),
-            in_full=back >= price if paid else order.breakdown.total_kobo == 0,
+            amount_kobo=min(back, total),
+            in_full=back >= min(price, total) if price else total == 0,
             under_way=sum(state in HELD_REFUNDS for state in states),
             ended=sum(state in ENDED_REFUNDS for state in states),
         )
@@ -1531,7 +1573,7 @@ class PaymentService:
             if send:
                 await self._news(s, "refund.approved", rec)
             elif approve:
-                await self._call_off(s, rec)
+                await self._call_off(s, payment, rec)
             else:
                 await self._news(s, "refund.rejected", rec, decided_by=principal.uid, note=rec.decision_note)
             view = refund_view(rec)
@@ -1540,33 +1582,86 @@ class PaymentService:
         await self.relay.relay_pending()
         return view
 
-    @staticmethod
-    async def _fits(s: AsyncSession, rec: RefundRecord, payment: PaymentRecord) -> bool:
+    async def _fits(self, s: AsyncSession, rec: RefundRecord, payment: PaymentRecord) -> bool:
         """The payment still has what this refund gives back, besides what others that are agreed to take from it. Asked
         under the locks of both, right before money goes out: the customer's bank can take a payment back at any time."""
-        others = await s.scalar(
-            select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0)).where(
-                RefundRecord.payment_id == payment.id,
-                RefundRecord.id != rec.id,
-                RefundRecord.status.in_(("approved", *SENT_REFUNDS)),
-            )
+        rows = (await self._refunds_of(s, [payment]))[payment.id]
+        others = sum(
+            r.amount_kobo for r in rows if r.id != rec.id and r.status in ("approved", *SENT_REFUNDS)
         )
-        return rec.amount_kobo <= payment.amount_kobo - payment.refunded_kobo - int(others or 0)
+        if rec.amount_kobo > payment.amount_kobo - payment.refunded_kobo - others:
+            return False
+        if rec.reason_code not in APART or not any(r.reason_code == "chargeback" for r in rows):
+            return True
+        # The payment has room, but it can be the order's: what the bank took was first of all this money.
+        order = await self.repos.orders.get(rec.order_id) if rec.order_id else None
+        shares = await self._shares(order) if order else []
+        return rec.amount_kobo <= _standing(payment, order, shares, rows, but=rec).owed
 
-    async def _call_off(self, s: AsyncSession, rec: RefundRecord) -> None:
-        """The money went back another way before this refund was sent: nothing goes out for it any more."""
-        rec.status = "called_off"
-        rec.provider_note = "not sent: this money had gone back another way already"
-        AuditLog.add(
+    async def _call_off(self, s: AsyncSession, payment: PaymentRecord, *refunds: RefundRecord) -> None:
+        """The money went back another way before these refunds of a payment were sent: nothing goes out for them any more.
+        When that was only a part of it, what is still owed is a refund of its own."""
+        for rec in refunds:
+            rec.status = "called_off"
+            rec.provider_note = "not sent: this money had gone back another way already"
+            AuditLog.add(
+                s,
+                actor_id="system",
+                actor_roles=["system"],
+                action="refund.called_off",
+                resource_type="refund",
+                resource_id=rec.id,
+                details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
+            )
+        await s.flush()
+        for rec in refunds:
+            if rest := await self._add_rest(s, payment, rec):
+                rec.provider_note = f"{rec.provider_note}, all but {format_naira(rest)}"
+            await self._news(s, "refund.called_off", rec)
+
+    async def _add_rest(self, s: AsyncSession, payment: PaymentRecord, rec: RefundRecord) -> int:
+        """What is still owed of a refund that was called off. A payment that no order needs, and what something cost that was
+        sold out, go back in any case: that is sent by the sweep. Anything else finance decides about again."""
+        order = await self.repos.orders.get(rec.order_id) if rec.order_id else None
+        rows = (await self._refunds_of(s, [payment]))[payment.id]
+        owed = rec.reason_code in APART
+        if owed:
+            shares = await self._shares(order) if order else []
+            kobo = _standing(payment, order, shares, rows).owed
+        elif rec.stage == "after_completion":
+            # They were to get this much, and have a part of it from their bank.
+            asked = _aware(rec.created_at)
+            since = [r for r in rows if r.reason_code == "chargeback" and _aware(r.created_at) >= asked]
+            kobo = rec.amount_kobo - sum(r.amount_kobo for r in since)
+        else:  # an order that never arrives is paid back in full
+            kobo = rec.amount_kobo
+        kobo = min(kobo, rec.amount_kobo, await self._refundable(s, payment))
+        if kobo <= 0:
+            return 0
+        parts = rec.parts
+        if parts and order is not None:
+            left = parts if owed else left_of(order, await self._taken(s, order))
+            parts = spread(kobo, left, [p for p in PARTS if parts.get(p)])  # type: ignore[arg-type, assignment]
+        await self._add_refund(
             s,
-            actor_id="system",
-            actor_roles=["system"],
-            action="refund.called_off",
-            resource_type="refund",
-            resource_id=rec.id,
-            details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
+            Wanted(
+                order_id=rec.order_id,
+                reason=rec.reason,
+                liability=rec.liability,  # type: ignore[arg-type]
+                stage=rec.stage,  # type: ignore[arg-type]
+                requested_by=rec.requested_by,
+                requested_by_name=rec.requested_by_name,
+                reason_code=rec.reason_code,
+                lines=tuple(rec.lines or ()),
+                ticket_id=rec.ticket_id,
+            ),
+            kobo,
+            f"rest:{rec.id}",
+            approved=owed,
+            payment_id=payment.id,
+            parts=parts,
         )
-        await self._news(s, "refund.called_off", rec)
+        return kobo
 
     async def retry_refund(self, principal: Principal, refund_id: str) -> dict[str, Any]:
         """Finance sends a failed refund again (the provider refused it, or could not be reached). The provider is asked
@@ -1605,7 +1700,7 @@ class PaymentService:
                     details={"order_id": rec.order_id, "amount_kobo": rec.amount_kobo},
                 )
             else:
-                await self._call_off(s, rec)
+                await self._call_off(s, payment, rec)
         await self.relay.relay_pending()
         return await self.process_refund(refund_id)
 
@@ -1843,7 +1938,7 @@ class PaymentService:
                     },
                 )
             else:
-                await self._call_off(s, rec)
+                await self._call_off(s, paid, rec)
         if not send:
             await self.relay.relay_pending()
             return await self._refund_now(refund_id)
@@ -1962,8 +2057,12 @@ class PaymentService:
             new = {"processed": "succeeded", "pending": "processing"}.get(status, status)
             if not sent or rec.status == new:
                 return False
+            payment = await locked(s, PaymentRecord, rec.payment_id)
+            assert payment is not None
             if new == "succeeded":
                 await self._complete(s, rec)
+            elif new in REFUND_EVENTS and not await self._fits(s, rec, payment):
+                await self._call_off(s, payment, rec)  # their bank took the money while this was on its way
             else:
                 rec.status = new
                 rec.provider_note = (note or REFUND_STANDS[new])[:1000]
@@ -2001,7 +2100,7 @@ class PaymentService:
                 rec.status = "processing"
                 rec.sent_at = utcnow()
             else:
-                await self._call_off(s, rec)
+                await self._call_off(s, payment, rec)
             provider_name, amount = payment.provider, rec.amount_kobo
             reference, transaction_id = await self._at_provider(s, payment)
         if not send:
@@ -2023,14 +2122,16 @@ class PaymentService:
         return await self._refund_now(refund_id)
 
     async def _complete(self, s: AsyncSession, rec: RefundRecord) -> None:
-        """The customer has the money back: it goes on the books, and the order moves on."""
+        """The customer has the money back: it goes on the books, and the order moves on. A refund that is with the provider
+        can't be stopped any more, and a bank does not ask what we gave back: the two together can be more than was paid."""
         payment = await locked(s, PaymentRecord, rec.payment_id)
         assert payment is not None
         order = await self.repos.orders.get(rec.order_id) if rec.order_id else None
-        taken_from = await self._taken_from(s, rec, payment, order)
+        there = min(rec.amount_kobo, payment.amount_kobo - payment.refunded_kobo)
+        taken_from = await self._taken_from(s, rec, payment, order, rec.amount_kobo - there)
         rec.status = "succeeded"
         rec.completed_at = utcnow()
-        payment.refunded_kobo += rec.amount_kobo
+        payment.refunded_kobo += there
         payment.updated_at = utcnow()
         what = f"order {order.short_code}" if order else f"payment {payment.reference}"
         await self.ledger.post(
@@ -2045,11 +2146,29 @@ class PaymentService:
             metadata={"refund_id": rec.id, "reason_code": rec.reason_code, "parts": rec.parts},
         )
         await self._news(s, "refund.succeeded", rec)
+        if rec.amount_kobo > there:
+            made = [r for r in (await self._refunds_of(s, [payment]))[payment.id] if r.status == "succeeded"]
+            add_outbox_event(
+                s,
+                "refund.doubled",
+                {
+                    "refund_id": rec.id,
+                    "order_id": rec.order_id,
+                    "reference": payment.reference,
+                    "amount_kobo": rec.amount_kobo - there,
+                    "provider_refund_ids": [r.provider_refund_id for r in made if r.provider_refund_id],
+                },
+            )
 
     async def _taken_from(
-        self, s: AsyncSession, rec: RefundRecord, payment: PaymentRecord, order: Order | None
+        self,
+        s: AsyncSession,
+        rec: RefundRecord,
+        payment: PaymentRecord,
+        order: Order | None,
+        twice_kobo: int,
     ) -> list[postings.Posting]:
-        """Which accounts a refund comes out of."""
+        """Which accounts a refund comes out of. `twice_kobo` of it was not there any more."""
         if payment.purpose == "plus":
             booked = await self.ledger.credited(s, f"payment:{payment.id}:captured")
             if "revenue:plus" in booked:  # else it did not fit, and was never earned
@@ -2059,18 +2178,31 @@ class PaymentService:
                     before_kobo=payment.refunded_kobo,
                     paid_kobo=payment.amount_kobo,
                     vat_kobo=booked.get("liability:vat", 0),
+                    twice_kobo=twice_kobo,
                 )
+        parts, beyond = rec.parts, 0
+        if parts is not None and order is not None and rec.stage == "after_completion":
+            if rec.reason_code == "chargeback":
+                # A bank takes back what was paid, also what we still owed the customer for something that was sold out.
+                beyond = rec.amount_kobo - twice_kobo - sum(parts.values())
+            else:
+                # As it was agreed, also when the shop has to bear it. But VAT and our fee can't go back a second time.
+                left, agreed = left_of(order, await self._taken(s, order, made=True)), sum(parts.values())
+                service, vat = (
+                    min(parts.get("service", 0), left["service"]),
+                    min(parts.get("vat", 0), left["vat"]),
+                )
+                parts = {**parts, "service": service, "vat": vat}
+                twice_kobo = agreed - sum(parts.values())
         return postings.refund_issued(
             provider=payment.provider,
             amount_kobo=rec.amount_kobo,
             stage=rec.stage,  # type: ignore[arg-type]
             liability=rec.liability,  # type: ignore[arg-type]
             restaurant_id=order.restaurant_id if order else "unknown",
-            parts=rec.parts,
-            # A bank takes back what was paid, also what we still owed the customer for something that was sold out.
-            beyond_kobo=rec.amount_kobo - sum(rec.parts.values())
-            if rec.reason_code == "chargeback" and rec.parts is not None
-            else 0,
+            parts=parts,
+            beyond_kobo=beyond,
+            twice_kobo=twice_kobo,
             order=order,
         )
 
@@ -2185,14 +2317,13 @@ class PaymentService:
                     logger, "dispute about an unknown payment", logging.ERROR, reference=event.reference
                 )
                 return
-            amount = _whole(data.get("refund_amount")) or payment.amount_kobo
+            amount = _whole(data.get("refund_amount")) or payment.received_kobo or payment.amount_kobo
             given = (
                 event.event_type == "dispute.closed"
                 and str(data.get("resolution") or "").lower() in GIVEN_TO_THE_CUSTOMER
             )
-            beyond = 0
             if given:
-                beyond = await self._charge_back(s, payment, amount, str(data.get("id") or event.reference))
+                await self._charge_back(s, payment, amount, str(data.get("id") or event.reference))
             add_outbox_event(
                 s,
                 "payment.disputed",
@@ -2207,26 +2338,36 @@ class PaymentService:
                     "answer_by": data.get("dueAt") or data.get("due_at"),
                     "resolution": data.get("resolution"),
                     "taken_back": given,
-                    "beyond_kobo": beyond,
                 },
             )
         await self.relay.relay_pending()
 
     async def _charge_back(
         self, s: AsyncSession, payment: PaymentRecord, amount_kobo: int, dispute: str
-    ) -> int:
-        """The bank took this much of a payment back. Written down and booked in one step, so that nothing can send it
-        to the customer a second time: a refund that was to be paid out of that money is called off. Returns what the
-        payment did not have any more, as we had refunded it before."""
+    ) -> None:
+        """The bank took this much of a payment back. All of it is written down and booked in one step, so that nothing can send
+        it to the customer a second time: a refund that was to be paid out of that money is called off."""
+        if payment.status == "flagged":
+            return await self._charge_back_flagged(s, payment.id, amount_kobo, dispute)
+        if payment.status != "succeeded":
+            log_event(
+                logger, "a bank took an unpaid payment back", logging.ERROR, reference=payment.reference
+            )
+            add_outbox_event(
+                s,
+                "refund.unmatched",
+                {"reference": payment.reference, "amount_kobo": amount_kobo, "by": "the customer's bank"},
+            )
+            return
         charged = [payment.id]
         if payment.purpose == "basket":
-            charged = list(
-                await s.scalars(
-                    select(PaymentRecord.id)
-                    .where(PaymentRecord.parent_id == payment.id)
-                    .order_by(PaymentRecord.created_at)
-                )
+            # Each order of a cart has its part of the payment. One that did not fit was never divided.
+            parts = await s.scalars(
+                select(PaymentRecord.id)
+                .where(PaymentRecord.parent_id == payment.id)
+                .order_by(PaymentRecord.created_at, PaymentRecord.id)
             )
+            charged = list(parts) or charged
         # Locked in the same order as everywhere: the refunds first, then their payments.
         waiting = list(
             await s.scalars(
@@ -2240,49 +2381,122 @@ class PaymentService:
                 .execution_options(populate_existing=True)
             )
         )
-        rest = amount_kobo
-        for payment_id in charged:
-            key = f"dispute:{dispute}:{payment_id}"
-            if await s.scalar(select(RefundRecord.id).where(RefundRecord.idempotency_key == key)):
-                return 0  # said twice
-            each = await locked(s, PaymentRecord, payment_id)
-            assert each is not None
-            part = min(rest, each.amount_kobo - each.refunded_kobo)
-            if part <= 0 or each.status != "succeeded":
-                continue
-            rest -= part
-            # Read once the payment is locked: whether the order is settled decides where the money comes from.
-            order = await self.repos.orders.get(each.order_id) if each.order_id else None
-            parts, stage = None, "before_completion"
-            if order is not None and _for_order(each, order, await self._shares(order)):
-                left = left_of(order, await self._taken(s, order, made=True))
-                parts, stage = spread(min(part, sum(left.values())), left), stage_of(order)
-            now = utcnow()
-            rec = RefundRecord(
-                id=new_id(),
-                payment_id=each.id,
-                order_id=each.order_id,
-                amount_kobo=part,
-                reason=IN_WORDS["chargeback"],
-                reason_code="chargeback",
-                parts=parts,
-                liability="platform",
-                stage=stage,
-                status="processing",
-                requested_by="provider",
-                decided_by="provider",
-                decided_at=now,
-                sent_at=now,
-                idempotency_key=key,
-            )
-            s.add(rec)
-            await s.flush()
-            await self._complete(s, rec)
+        payments = [p for pid in charged if (p := await locked(s, PaymentRecord, pid)) is not None]
+        keys = {p.id: f"dispute:{dispute}:{p.id}" for p in payments}
+        said = select(RefundRecord.id).where(RefundRecord.idempotency_key.in_(list(keys.values()))).limit(1)
+        if await s.scalar(said):
+            return  # said twice
+        takes = _divided(amount_kobo, payments)
+        for each in payments:
+            if takes[each.id]:
+                theirs = [r for r in waiting if r.payment_id == each.id]
+                await self._take_back(s, each, takes[each.id], keys[each.id], waiting=theirs)
+
+    async def _take_back(
+        self,
+        s: AsyncSession,
+        payment: PaymentRecord,
+        kobo: int,
+        key: str,
+        *,
+        waiting: Sequence[RefundRecord] = (),
+        fits: bool = True,
+    ) -> None:
+        """What a bank took of one payment, which is locked, and so are its refunds that are still to go out (`waiting`). `fits`:
+        it was what we had asked for, so it can have paid for the order that it names."""
+        # Read once the payment is locked: whether the order is settled decides where the money comes from.
+        order = await self.repos.orders.get(payment.order_id) if payment.order_id and fits else None
+        now = utcnow()
+        rec = RefundRecord(
+            id=new_id(),
+            payment_id=payment.id,
+            order_id=payment.order_id if fits else None,
+            amount_kobo=kobo,
+            reason=IN_WORDS["chargeback"],
+            reason_code="chargeback",
+            liability="platform",
+            stage="before_completion",
+            status="processing",
+            requested_by="provider",
+            decided_by="provider",
+            decided_at=now,
+            sent_at=now,
+            idempotency_key=key,
+        )
+        s.add(rec)
+        await s.flush()
+        gone = []
         for refund in waiting:
-            of = await locked(s, PaymentRecord, refund.payment_id)
-            if of is not None and not await self._fits(s, refund, of):
-                await self._call_off(s, refund)
-        return rest
+            if not await self._fits(s, refund, payment):
+                refund.status = "called_off"  # at once: the next one may fit without it
+                gone.append(refund)
+        await self._call_off(s, payment, *gone)
+        if order is not None:
+            shares, rows = await self._shares(order), (await self._refunds_of(s, [payment]))[payment.id]
+            after = _standing(payment, order, shares, rows, made=True)
+            if after.price > 0:  # else the order is paid with another payment
+                before = _standing(payment, order, shares, rows, made=True, but=rec)
+                left = left_of(order, await self._taken(s, order, made=True))
+                there = payment.amount_kobo - payment.refunded_kobo
+                rec.parts = spread(min(kobo, there, after.off - before.off, sum(left.values())), left)
+                rec.stage = stage_of(order)
+        await self._complete(s, rec)
+
+    async def _charge_back_flagged(
+        self, s: AsyncSession, payment_id: str, amount_kobo: int, dispute: str
+    ) -> None:
+        """A bank takes money back that was not what we had asked for, before finance decided about it. It never paid for
+        anything: it goes on the books with what had arrived, and what the bank left waits for finance."""
+        payment = await locked(s, PaymentRecord, payment_id)
+        assert payment is not None
+        if payment.status != "flagged":  # finance was faster
+            return await self._charge_back(s, payment, amount_kobo, dispute)
+        arrived = payment.received_kobo or payment.amount_kobo
+        AuditLog.add(
+            s,
+            actor_id="system",
+            actor_roles=["system"],
+            action="payment.charged_back",
+            resource_type="payment",
+            resource_id=payment.id,
+            details={"order_id": payment.order_id, "received_kobo": arrived, "taken_kobo": amount_kobo},
+        )
+        await self._keep_what_came(s, payment, arrived, source="dispute")
+        await self._take_back(s, payment, amount_kobo, f"dispute:{dispute}:{payment.id}", fits=False)
+        if left := await self._refundable(s, payment):
+            await self._add_refund(
+                s,
+                Wanted(
+                    order_id=payment.order_id,
+                    reason=IN_WORDS["payment_mismatch"],
+                    liability="platform",
+                    stage="before_completion",
+                    requested_by="system",
+                    reason_code="payment_mismatch",
+                ),
+                left,
+                f"payment:{payment.id}:given-back",
+                approved=False,
+                payment_id=payment.id,
+            )
+
+    async def _keep_what_came(
+        self, s: AsyncSession, row: PaymentRecord, arrived: int, *, source: str
+    ) -> None:
+        """A payment that is not what we asked for is on the books with what really arrived, until that goes back."""
+        row.status, row.amount_kobo, row.updated_at = "succeeded", arrived, utcnow()
+        if row.split_amount_kobo >= arrived:
+            row.split_amount_kobo = 0
+        await self.ledger.post(
+            s,
+            kind="payment_captured",
+            idempotency_key=f"payment:{row.id}:captured",
+            postings=postings.payment_captured(row.provider, arrived),
+            created_by=f"payments:{source}",
+            reference=row.reference,
+            order_id=row.order_id,
+            description=f"Payment {row.reference} does not fit, and goes back",
+        )
 
     # ============================================================================ payments that do not fit
     async def resolve_flagged(
@@ -2334,19 +2548,7 @@ class PaymentService:
             if action == "accept":
                 await self._captured(s, row, source="finance")
             else:
-                row.status, row.amount_kobo, row.updated_at = "succeeded", arrived, utcnow()
-                if row.split_amount_kobo >= arrived:
-                    row.split_amount_kobo = 0
-                await self.ledger.post(
-                    s,
-                    kind="payment_captured",
-                    idempotency_key=f"payment:{row.id}:captured",
-                    postings=postings.payment_captured(row.provider, arrived),
-                    created_by="payments:finance",
-                    reference=row.reference,
-                    order_id=row.order_id,
-                    description=f"Payment {row.reference} does not fit, and goes back",
-                )
+                await self._keep_what_came(s, row, arrived, source="finance")
                 refund = await self._add_refund(
                     s,
                     Wanted(
@@ -2572,8 +2774,9 @@ class PaymentService:
         return sum(recorded.values()) >= wanted_kobo or not left
 
     async def orders_paid_twice(self, since: datetime, before: datetime) -> list[str]:
-        """Orders holding more than one whole payment, the last one made in this time (used by the sweep).
-        Shares of a split bill are not counted: there, several payments are how the order is paid."""
+        """Orders that were paid with more than one whole payment, the last one made in this time, and that still have some of
+        that money (used by the sweep). One of them can have gone back long ago. Shares of a split bill are not counted:
+        there, several payments are how the order is paid."""
         async with self.db.session() as s:
             rows = await s.execute(
                 select(PaymentRecord.order_id)
@@ -2581,10 +2784,10 @@ class PaymentService:
                     PaymentRecord.order_id.is_not(None),
                     PaymentRecord.purpose == "order",
                     PaymentRecord.status == "succeeded",
-                    PaymentRecord.refunded_kobo < PaymentRecord.amount_kobo,
                 )
                 .group_by(PaymentRecord.order_id)
                 .having(func.count() > 1)
+                .having(func.sum(PaymentRecord.refunded_kobo) < func.sum(PaymentRecord.amount_kobo))
                 .having(func.max(PaymentRecord.updated_at) >= since)
                 .having(func.max(PaymentRecord.updated_at) < before)
                 .limit(500)
@@ -2592,10 +2795,18 @@ class PaymentService:
             return [str(oid) for oid in rows.scalars()]
 
     async def unrefunded_payments(self, order_ids: list[str]) -> list[dict[str, Any]]:
-        """Money still held for these orders that no refund (in any state) points at (used by the sweep)."""
+        """Money still held for these orders that no refund (in any state) points at (used by the sweep). A bank that took
+        a part of it is none: the rest still has to go back."""
         if not order_ids:
             return []
-        has_refund = select(RefundRecord.id).where(RefundRecord.payment_id == PaymentRecord.id).exists()
+        has_refund = (
+            select(RefundRecord.id)
+            .where(
+                RefundRecord.payment_id == PaymentRecord.id,
+                func.coalesce(RefundRecord.reason_code, "") != "chargeback",
+            )
+            .exists()
+        )
         async with self.db.session() as s:
             rows = (
                 await s.execute(
@@ -2621,29 +2832,30 @@ class PaymentService:
             ]
 
     # ============================================================================ settlement
-    async def _bear_chargebacks(self, s: AsyncSession, order: Order, payment_ids: list[str]) -> None:
-        """What the customer's bank took of an order before it was completed. Safe to repeat."""
-        taken_back = await s.scalars(
-            select(RefundRecord).where(
-                RefundRecord.payment_id.in_(payment_ids),
-                RefundRecord.reason_code == "chargeback",
-                RefundRecord.stage == "before_completion",
-                RefundRecord.status == "succeeded",
+    async def _bear_chargebacks(
+        self, s: AsyncSession, order: Order, payments: Sequence[PaymentRecord]
+    ) -> None:
+        """What customers' banks took of an order's price before it was completed. Counted when it is settled, as the order can
+        have become smaller since, and once. Safe to repeat."""
+        shares, rows, taken = await self._shares(order), await self._refunds_of(s, payments), 0
+        for p in payments:
+            before = [
+                r for r in rows[p.id] if r.reason_code != "chargeback" or r.stage == "before_completion"
+            ]
+            taken += _standing(p, order, shares, before).bank
+        if taken := min(taken, order.breakdown.total_kobo):
+            parts = spread(taken, paid_parts(order))
+            await self.ledger.post(
+                s,
+                kind="chargeback",
+                idempotency_key=f"order:{order.id}:borne",
+                postings=postings.borne_by_us(order, parts),
+                created_by="system",
+                reference=order.short_code,
+                order_id=order.id,
+                description=f"Order {order.short_code}: a customer's bank took this back, and it arrived",
+                metadata={"parts": parts},
             )
-        )
-        for rec in taken_back:
-            if rec.parts:
-                await self.ledger.post(
-                    s,
-                    kind="chargeback",
-                    idempotency_key=f"refund:{rec.id}:borne",
-                    postings=postings.borne_by_us(order, rec.parts),
-                    created_by="system",
-                    reference=order.short_code,
-                    order_id=order.id,
-                    description=f"Order {order.short_code}: the customer's bank took this back, and it arrived",
-                    metadata={"refund_id": rec.id, "parts": rec.parts},
-                )
 
     async def settle_completed_order(self, order: Order) -> bool:
         if order.is_leg:
@@ -2715,8 +2927,7 @@ class PaymentService:
                     order_id=order.id,
                     description=f"Order {order.short_code} did arrive: paid for as usual, not all the same",
                 )
-            shares = await self._shares(order)
-            await self._bear_chargebacks(s, order, [p.id for p in captured if _for_order(p, order, shares)])
+            await self._bear_chargebacks(s, order, captured)
         await self.repos.orders.update(order.id, {"settled_at": utcnow()})
         return created
 
@@ -2767,15 +2978,57 @@ def _for_order(payment: PaymentRecord, order: Order, shares: Sequence[GroupShare
     return payment.amount_kobo if pays else 0
 
 
-def _owed_of(payment: PaymentRecord, order: Order, shares: Sequence[GroupShare]) -> int:
-    """What has to go back of a payment as something was sold out, and is not on record as a refund yet."""
+def _pays(payment: PaymentRecord, order: Order, shares: Sequence[GroupShare]) -> int:
+    """What a payment pays of the order as the order is now: something can have been sold out since it was paid."""
+    pays = _for_order(payment, order, shares)
+    if not pays:
+        return 0
     settled = {share.uid for share in shares if share.payment_reference == payment.reference}
-    pays = _for_order(payment, order, shares) > 0
-    return sum(
-        change.refund_kobo
-        for change in order.changes
-        if owes(change) and (change.member_uid in settled if shares else pays)
+    sold_out = sum(c.refund_kobo for c in order.changes if not shares or c.member_uid in settled)
+    return max(0, pays - sold_out)
+
+
+def _standing(
+    payment: PaymentRecord,
+    order: Order | None,
+    shares: Sequence[GroupShare],
+    refunds: Sequence[RefundRecord],
+    *,
+    made: bool = False,
+    but: RefundRecord | None = None,
+) -> Standing:
+    """How a payment stands with its order, by all of its `refunds`. What a bank takes counts first for what we owed the
+    customer apart from the order, and only then for the order: they have it back, and the order goes on being paid.
+    `made`: of our own refunds of the order, only those that are back with the customer. `but`: as if this one were not
+    there."""
+    # Money that came too late, or that was not what we asked for, never paid for the order that it names.
+    other = any(r.reason_code in ("late_payment", "payment_mismatch") for r in refunds)
+    price = 0 if order is None or other else _pays(payment, order, shares)
+    back = [r for r in refunds if r is not but and r.status not in ENDED_REFUNDS]
+    apart = sum(r.amount_kobo for r in back if r.reason_code in APART)
+    bank = sum(r.amount_kobo for r in back if r.reason_code == "chargeback")
+    ours = sum(
+        r.amount_kobo
+        for r in back
+        if r.reason_code not in (*APART, "chargeback") and (not made or r.status == "succeeded")
     )
+    owed = max(0, payment.amount_kobo - price - apart)
+    return Standing(price=price, ours=ours, bank=min(price, max(0, bank - owed)), owed=max(0, owed - bank))
+
+
+def _divided(kobo: int, payments: Sequence[PaymentRecord]) -> dict[str, int]:
+    """What a bank took of a charge, over the payments of its orders: first what they still have, and then what we had given
+    back before, which went back twice."""
+    rest, takes = kobo, {}
+    for p in payments:
+        takes[p.id] = min(rest, p.amount_kobo - p.refunded_kobo)
+        rest -= takes[p.id]
+    for p in payments:
+        more = min(rest, p.refunded_kobo)
+        takes[p.id] += more
+        rest -= more
+    takes[payments[-1].id] += rest
+    return takes
 
 
 def _same_charge(payment: PaymentRecord) -> ColumnElement[bool]:

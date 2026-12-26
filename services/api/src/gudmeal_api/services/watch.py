@@ -648,13 +648,6 @@ class OrderWatch:
             await self._end(
                 alert_id, f"the bank gave {money} to the customer" if back else "the money stays with us"
             )
-            if beyond := int(payload.get("beyond_kobo") or 0):
-                await self.books_differ(
-                    f"dispute-{payload['payment_id']}",
-                    f"The customer's bank took {money} of the payment {payload['reference']}, and we had refunded a part of "
-                    f"that before: {format_naira(beyond)} went back twice. The books don't show it. Answer the bank with the "
-                    "refund's number, or write the money off.",
-                )
             return
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         by = payload.get("answer_by")
@@ -672,15 +665,31 @@ class OrderWatch:
             priority="urgent",
         )
 
+    async def on_doubled_refund(self, payload: dict[str, Any]) -> None:
+        """We refunded a payment, and the customer's bank took it back as well."""
+        numbers = ", ".join(payload.get("provider_refund_ids") or ())
+        await self.books_differ(
+            f"doubled-{payload['refund_id']}",
+            f"{format_naira(int(payload['amount_kobo']))} went back twice of the payment {payload['reference']}: from us, "
+            "and from the customer's bank. The books have it as our loss. Write to the payment provider"
+            f"{f' with the number of our refund ({numbers})' if numbers else ''}: a bank must not take what was refunded.",
+            title="Money went back twice",
+        )
+
     async def on_unmatched_refund(self, payload: dict[str, Any]) -> None:
         """The provider paid a refund that is not on our books: somebody made it on the provider's own pages."""
-        amount = payload.get("amount_kobo")
-        await self.books_differ(
-            f"refund-{payload['reference']}-{amount}",
-            f"The payment provider refunded {format_naira(int(amount)) if amount else 'money'} of the payment "
-            f"{payload['reference']}, and we know nothing about it. Refund on our own pages only: what is refunded at "
-            "the provider is missing on the books.",
+        amount, by = payload.get("amount_kobo"), payload.get("by")
+        money = format_naira(int(amount)) if amount else "money"
+        text = (
+            f"The payment provider refunded {money} of the payment {payload['reference']}, and we know nothing about it. "
+            "Refund on our own pages only: what is refunded at the provider is missing on the books."
         )
+        if by:
+            text = (
+                f"{by[0].upper()}{by[1:]} took {money} of the payment {payload['reference']} back, and on our books it was "
+                "never paid. Look it up on the payment provider's pages: both are missing on the books."
+            )
+        await self.books_differ(f"refund-{payload['reference']}-{amount}", text)
 
     async def books_agree(self, day: str) -> bool:
         """A day was checked again, and is in order now."""
