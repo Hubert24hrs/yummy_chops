@@ -425,6 +425,15 @@ async def build_container(
     )
     idempotency = IdempotencyService(db)
     people = People(repos, payments, notifier, identity, audit, admin, blocks)
+    waybills = WaybillService(
+        repos,
+        orders,
+        tasks=tasks,
+        notifier=notifier,
+        audit=audit,
+        unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
+        sample_network_bookable=settings.environment in ("local", "test"),
+    )
     whatsapp = WhatsAppService(
         repos,
         settings=settings,
@@ -433,6 +442,8 @@ async def build_container(
         tasks=tasks,
         rate_limiter=rate_limiter,
         audit=audit,
+        switches=switches,
+        to_other_cities=waybills.bookable,
     )
     payments.others_who_may = people.others_who_may  # two people look at money that goes out
     container = Container(
@@ -463,15 +474,7 @@ async def build_container(
         parcels=ParcelService(repos, maps=maps),
         payments=payments,
         carriers=CarrierService(repos=repos, db=db, ledger=ledger),
-        waybills=WaybillService(
-            repos,
-            orders,
-            tasks=tasks,
-            notifier=notifier,
-            audit=audit,
-            unpaid_order_ttl_seconds=settings.unpaid_order_ttl_seconds,
-            sample_network_bookable=settings.environment in ("local", "test"),
-        ),
+        waybills=waybills,
         membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
         rewards=RewardsService(repos, notifier=notifier, audit=audit),
         receipts=ReceiptService(repos),

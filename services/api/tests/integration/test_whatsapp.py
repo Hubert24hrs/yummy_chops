@@ -195,6 +195,29 @@ async def test_linking_by_code_and_disconnecting(client, container):
     assert r.status_code == 200 and r.json()["linked"] is False
 
 
+async def test_it_offers_only_what_is_open(client, container, monkeypatch):
+    """Medicines while pharmacies are open, another city while a route to one is; in all three texts that say so."""
+    enable(container)
+
+    async def three_texts() -> list[str]:
+        hello = await say(client, container, ADA_PHONE, text="hi")
+        await link(client, container)
+        connected = container.whatsapp.sender.outbox[ADA_PHONE][-1]["text"]["body"]
+        help_ = await say(client, container, ADA_PHONE, text="help")
+        await say(client, container, ADA_PHONE, text="STOP")
+        return [texts(hello)[0], connected, texts(help_)[0]]
+
+    open_ = await three_texts()
+    assert all("foodstuff, pharmacy or beauty products" in t for t in open_)
+    assert "'send a package to Yaba' or 'send to Abuja'" in open_[2]
+
+    await container.switches.set("pharmacies", False, "test")
+    monkeypatch.setattr(container.waybills, "sample_network_bookable", False)
+    closed = await three_texts()
+    assert all("foodstuff or beauty products" in t and "pharmacy" not in t for t in closed)
+    assert "'send a package to Yaba'\n" in closed[2] and "Abuja" not in closed[2]
+
+
 async def test_conversations_use_customer_only_tokens_and_approvals(client, container):
     agents = enable(container)
     await link(client, container)

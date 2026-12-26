@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -41,6 +42,7 @@ from ..security.compare import same_secret
 from ..security.rate_limit import RateLimiter
 from ..security.rbac import Principal
 from .infra import TaskQueue
+from .switches import PHARMACIES, Switches
 
 logger = logging.getLogger(__name__)
 TASK_WHATSAPP_MESSAGE = "/internal/tasks/whatsapp-message"
@@ -180,6 +182,8 @@ class WhatsAppService:
         tasks: TaskQueue,
         rate_limiter: RateLimiter,
         audit: AuditLog,
+        switches: Switches,
+        to_other_cities: Callable[[], Awaitable[bool]],
     ) -> None:
         self.repos = repos
         self.settings = settings
@@ -188,6 +192,8 @@ class WhatsAppService:
         self.tasks = tasks
         self.rate_limiter = rate_limiter
         self.audit = audit
+        self.switches = switches
+        self.to_other_cities = to_other_cities  # whether a package to another city can be booked yet
         secret = settings.whatsapp_app_secret.get_secret_value() if settings.whatsapp_app_secret else None
         self.app_secret = secret or (SANDBOX_APP_SECRET if settings.environment in ("local", "test") else "")
         self.web_url = settings.public_web_url.rstrip("/")
@@ -241,6 +247,11 @@ class WhatsAppService:
     async def _say(self, wa_id: str, text: str) -> None:
         await self.sender.send(wa_id, text_message(text))
 
+    async def _goods(self) -> str:
+        """What can be ordered here: medicines only while pharmacies are open (they wait for a licence)."""
+        medicines = ", pharmacy" if await self.switches.on(PHARMACIES) else ""
+        return f"food, groceries, foodstuff{medicines} or beauty products"
+
     def _support_line(self) -> str:
         return support_line(self.settings.support_contacts())
 
@@ -269,8 +280,8 @@ class WhatsAppService:
             name = _first(payload.get("name"))
             return await self._say(
                 wa_id,
-                f"Hi{' ' + name if name else ''}! I'm Yummy from Yummy Chops. To order food, groceries, foodstuff, "
-                f"pharmacy or beauty products, or send packages here, connect your Yummy Chops account: in the app "
+                f"Hi{' ' + name if name else ''}! I'm Yummy from Yummy Chops. To order {await self._goods()}, or "
+                f"send packages here, connect your Yummy Chops account: in the app "
                 f"open Profile → Connect WhatsApp (or {self.web_url}/account), then send me the code it shows.\n"
                 f"New to Yummy Chops? Sign up at "
                 f"{self.web_url}.\n{self._support_line()}",
@@ -280,14 +291,15 @@ class WhatsAppService:
         if STOP_COMMAND.match(text):
             return await self._disconnect(wa_id, link)
         if HELP_COMMAND.match(text):
-            return await self._say(wa_id, self._help(link.get("name")))
+            return await self._say(wa_id, await self._help(link.get("name")))
         await self._converse(wa_id, link, payload, text)
 
-    def _help(self, name: str | None) -> str:
+    async def _help(self, name: str | None) -> str:
+        abroad = " or 'send to Abuja'" if await self.to_other_cities() else ""
         return (
             f"I'm Yummy{', ' + _first(name) if name else ''}. Ask me in English, Pidgin, Igbo, Yoruba or Hausa:\n"
-            "• food, groceries, foodstuff, pharmacy or beauty products, e.g. 'jollof rice for 2 under ₦10,000'\n"
-            "• 'send a package to Yaba' or 'send to Abuja'\n"
+            f"• {await self._goods()}, e.g. 'jollof rice for 2 under ₦10,000'\n"
+            f"• 'send a package to Yaba'{abroad}\n"
             "• 'where is my order', 'my points', 'Yummy Chops Plus'\n"
             "Share your location (📎 → Location) and I'll find stores that deliver to you; otherwise I use the "
             "first address saved in your app.\n"
@@ -462,9 +474,8 @@ class WhatsAppService:
         )
         await self._say(
             wa_id,
-            f"You're connected{', ' + _first(name) if name else ''}! I'm Yummy. Ask me for food, groceries, "
-            "foodstuff, pharmacy or beauty products, a package delivery, your order status, your points or Yummy "
-            "Chops Plus, for example: 'jollof rice for 2 "
+            f"You're connected{', ' + _first(name) if name else ''}! I'm Yummy. Ask me for {await self._goods()}, "
+            "a package delivery, your order status, your points or Yummy Chops Plus, for example: 'jollof rice for 2 "
             "under ₦10,000'. Share your location (📎 → Location) so I can find stores that deliver to you. You approve every order with a Yes button. Send HELP for tips or STOP to disconnect.",
         )
 
