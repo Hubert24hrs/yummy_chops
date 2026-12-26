@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
+import ssl
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime, timedelta
@@ -78,6 +80,12 @@ async def join_plus(client: httpx.AsyncClient, who: str = "customer") -> str:
     return ref
 
 
+@functools.cache
+def _certificates() -> ssl.SSLContext:
+    """Reading them takes longer than many a test: once is enough for all."""
+    return httpx.create_ssl_context()
+
+
 async def make_container(
     database_url: str = "sqlite+aiosqlite:///:memory:",
     db: Database | None = None,
@@ -103,6 +111,7 @@ async def make_container(
         settings,
         store=MemoryDocumentStore(),
         db=db,
+        http=httpx.AsyncClient(timeout=settings.payment_http_timeout_seconds, verify=_certificates()),
         verifier=StaticTokenVerifier(PRINCIPALS),
         identity=MemoryIdentityAdmin(),
         task_queue=RecordingTaskQueue,
