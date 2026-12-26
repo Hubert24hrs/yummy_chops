@@ -1,11 +1,12 @@
 "use client";
 
 import { formatWhen, type AlertPriority, type WatchAlert } from "@gudmeal/api-client";
-import { Badge, Button, Card, Dialog, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
+import { Badge, Button, Card, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
+import { Dialog, DialogButtons, Refused } from "@/components/dialog";
 import { useApi } from "@/lib/api";
 import { KEEPS_ASKING } from "@/lib/asking";
 import { useCan } from "@/lib/can";
@@ -141,11 +142,10 @@ export function IncidentDialog({ order, onClose }: { order?: { id: string; short
     () => { onClose(); return readAgain(); },
   );
   return (
-    <Dialog open onClose={onClose} title={order ? `Open an incident about #${order.short_code}` : "Open an incident"} footer={
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
+    <Dialog onClose={onClose} title={order ? `Open an incident about #${order.short_code}` : "Open an incident"} footer={
+      <DialogButtons onClose={onClose}>
         <Button className="min-h-11" loading={open.busy} disabled={title.trim().length < 3 || text.trim().length < 3} onClick={() => open.run()}>Tell the team</Button>
-      </div>
+      </DialogButtons>
     }>
       <div className="space-y-4">
         <p className="text-sm text-muted">
@@ -162,7 +162,7 @@ export function IncidentDialog({ order, onClose }: { order?: { id: string; short
             {(["normal", "high", "urgent"] as const).map((p) => <option key={p} value={p}>{PRIORITY[p].label}</option>)}
           </Select>
         </Field>
-        {open.error && <ErrorState message={open.error.message} />}
+        <Refused error={open.error} />
       </div>
     </Dialog>
   );

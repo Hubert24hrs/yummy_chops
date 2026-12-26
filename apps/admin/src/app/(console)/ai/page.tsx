@@ -3,6 +3,7 @@
 import { formatDateTime } from "@gudmeal/api-client";
 import { Badge, Card, DataTable, ErrorState, Skeleton, Stat } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
+import { TryingAgain } from "@/components/trying-again";
 import { useAgentsApi } from "@/lib/api";
 
 interface Metrics {
@@ -21,10 +22,11 @@ export default function AiPage() {
         <h1 className="font-display text-3xl">AI agents</h1>
         <p className="text-sm text-muted">LangGraph orchestrator · last 7 days · model {m.data?.model ?? "…"}</p>
       </div>
-      {m.isLoading ? <Skeleton className="h-28" /> : m.error || !m.data ? (
-        <ErrorState message={(m.error as Error)?.message ?? "Agents service unavailable"} onRetry={() => m.refetch()} />
+      {!m.data ? (
+        m.isFetching ? <Skeleton className="h-28" /> : <ErrorState message={m.error?.message ?? "Unavailable"} onRetry={() => m.refetch()} />
       ) : (
         <>
+          {m.isError && <TryingAgain what="These figures" />}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Stat label="Conversations turns" value={m.data.runs} hint={Object.entries(m.data.by_status).map(([k, v]) => `${k} ${v}`).join(" · ")} />
             <Stat label="Tokens" value={(m.data.input_tokens + m.data.output_tokens).toLocaleString()} hint={`${m.data.input_tokens.toLocaleString()} in · ${m.data.output_tokens.toLocaleString()} out`} />
@@ -57,14 +59,19 @@ export default function AiPage() {
       )}
       <section className="space-y-2">
         <h2 className="font-semibold">Recent tool invocations</h2>
-        <DataTable rows={(inv.data ?? []) as Record<string, unknown>[]} rowKey={(r) => `${r.thread_id}-${r.created_at}-${r.tool}`} empty="No invocations yet" columns={[
-          { key: "t", header: "When", render: (r) => formatDateTime(String(r.created_at)) },
-          { key: "tool", header: "Tool", render: (r) => <span className="font-mono text-xs">{String(r.tool)}</span> },
-          { key: "s", header: "Result", render: (r) => <Badge tone={r.status === "ok" ? "success" : "danger"}>{String(r.status)}{r.error ? `: ${r.error}` : ""}</Badge> },
-          { key: "m", header: "Mutating", render: (r) => (r.mutating ? "yes" : "") },
-          { key: "l", header: "Latency", render: (r) => `${Math.round(Number(r.latency_ms))} ms` },
-          { key: "u", header: "User", render: (r) => String(r.uid).slice(0, 10) },
-        ]} />
+        {inv.isError && inv.data && <TryingAgain what="This list" />}
+        {!inv.data ? (
+          inv.isFetching ? <Skeleton className="h-48" /> : <ErrorState message={inv.error?.message ?? "Unavailable"} onRetry={() => inv.refetch()} />
+        ) : (
+          <DataTable rows={inv.data as Record<string, unknown>[]} rowKey={(r) => `${r.thread_id}-${r.created_at}-${r.tool}`} empty="No invocations yet" columns={[
+            { key: "t", header: "When", render: (r) => formatDateTime(String(r.created_at)) },
+            { key: "tool", header: "Tool", render: (r) => <span className="font-mono text-xs">{String(r.tool)}</span> },
+            { key: "s", header: "Result", render: (r) => <Badge tone={r.status === "ok" ? "success" : "danger"}>{String(r.status)}{r.error ? `: ${r.error}` : ""}</Badge> },
+            { key: "m", header: "Mutating", render: (r) => (r.mutating ? "yes" : "") },
+            { key: "l", header: "Latency", render: (r) => `${Math.round(Number(r.latency_ms))} ms` },
+            { key: "u", header: "User", render: (r) => String(r.uid).slice(0, 10) },
+          ]} />
+        )}
       </section>
     </div>
   );

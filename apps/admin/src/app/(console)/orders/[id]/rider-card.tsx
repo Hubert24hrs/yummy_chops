@@ -43,12 +43,14 @@ export function RiderCard({ order, offers = [], actions }: { order: Order; offer
       ) : <p className="text-muted">No rider.</p>}
       {changes > 0 && <p>{changes === 1 ? "1 rider had it before" : `${changes} riders had it before`} and did not collect it.</p>}
       {(choose || takeOff) && order.trip_id && <p className="text-muted">This order is part of a trip: a change counts for every order of it that is still at its shop.</p>}
-      {takeOff && (
-        <ReasonButton label="Take rider off" title={`Take ${order.rider_name ?? "the rider"} off?`} action="Take rider off" danger
-          send={(reason) => api.admin.unassignRider(order.id, reason)}>
-          <p>They hear that they do not need to collect order #{order.short_code} any more. We tell the shop and the customer, and look for another rider.</p>
-        </ReasonButton>
-      )}
+      {/* The key: when a colleague gave it to another rider, an open question goes away and is never about that one. */}
+      <ReasonButton key={order.rider_id} offered={takeOff} label="Take rider off" title={`Take ${order.rider_name ?? "the rider"} off?`} action="Take rider off" danger
+        send={(reason) => api.admin.unassignRider(order.id, reason)}>
+        <p>
+          They hear that they do not need to collect order #{order.short_code} any more. We tell {order.parcel ? "the customer" : "the shop and the customer"},
+          and look for another rider.
+        </p>
+      </ReasonButton>
       {choose && can("riders:manage") && <ChooseRider order={order} />}
       {offers.length > 0 && (
         <div className="space-y-2 border-t border-border pt-4">

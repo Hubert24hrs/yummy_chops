@@ -1,23 +1,26 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const replace = vi.fn();
 let path = "/";
 vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ replace }) }));
 let me = { email: "a@yummychops.test", roles: ["customer"], permissions: [] as string[] };
+const ask = vi.fn(async () => me);
 const emergencies = vi.fn(async () => []);
 const alerts = vi.fn(async () => ({ items: [], counts: { normal: 0, high: 0, urgent: 0 } }));
-vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { get: async () => me }, admin: { emergencies, alerts } }) }));
+vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { get: ask }, admin: { emergencies, alerts } }) }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1" }, loading: false, signOut: vi.fn() }) }));
 
 const { default: ConsoleLayout } = await import("./layout");
 const signIn = (role: string, permissions: string[], at = "/") => {
   me = { email: `${role}@yummychops.test`, roles: ["customer", role], permissions };
   path = at;
-  render(<QueryClientProvider client={new QueryClient()}><ConsoleLayout><p>the page</p></ConsoleLayout></QueryClientProvider>);
+  const qc = new QueryClient();
+  render(<QueryClientProvider client={qc}><ConsoleLayout><p>the page</p></ConsoleLayout></QueryClientProvider>);
+  return qc;
 };
-const menu = () => screen.getAllByRole("link").map((a) => a.textContent?.trim()).filter((t) => t && !/yummy/i.test(t));
+const menu = () => screen.queryAllByRole("link").map((a) => a.textContent?.trim()).filter((t) => t && !/yummy/i.test(t));
 
 describe("the Command Centre's menu", () => {
   afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -58,6 +61,31 @@ describe("the Command Centre's menu", () => {
     cleanup();
     signIn("operations_manager", ["orders:read_all", "users:read", "audit:read"]);
     await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Customers", "Audit log"]));
+  });
+
+  it("opens neither the menu nor a page before it is known what somebody may see", async () => {
+    let know: (value: typeof me) => void = () => undefined;
+    ask.mockImplementationOnce(() => new Promise((done) => { know = done; }));
+    signIn("hub_agent", ["hubs:operate"]);
+    expect([menu(), screen.queryByText("the page")]).toEqual([[], null]);
+    expect(screen.getAllByRole("button", { name: "Sign out" }).length).toBeGreaterThan(0);
+    await act(async () => know(me));
+    await waitFor(() => expect(menu()).toEqual(["Hubs"]));
+    expect(screen.queryByText("the page")).toBeNull(); // the overview is not for them
+  });
+
+  it("opens all of it when that can't be found out, and keeps the page while it asks again", async () => {
+    ask.mockRejectedValueOnce(new Error("We couldn't reach Yummy Chops."));
+    const qc = signIn("support_agent", ["orders:read_all"]);
+    expect(await screen.findByText("the page")).toBeTruthy();
+    expect(menu()).toContain("Support");
+    let know: (value: typeof me) => void = () => undefined;
+    ask.mockImplementationOnce(() => new Promise((done) => { know = done; }));
+    await act(async () => void qc.refetchQueries({ queryKey: ["me"] }));
+    expect(screen.getByText("the page")).toBeTruthy();
+    await act(async () => know(me));
+    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders"]));
+    expect(screen.getByText("the page")).toBeTruthy();
   });
 
   it("does not take a hub agent away from the hub's own page", async () => {

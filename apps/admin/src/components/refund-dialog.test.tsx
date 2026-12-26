@@ -43,7 +43,12 @@ function rules(code: string | undefined, lines: RefundLine[]): RefundProposal {
   return { ...now, plan: plan(code ?? "other", 1_600_000, { parts: { food: 1_600_000 } }) };
 }
 let now: RefundProposal = COMPLETED;
-const api = { admin: { refundProposal: vi.fn(async (_id: string, code?: string, lines: RefundLine[] = []) => rules(code, lines)) } };
+const OPERATIONS = ["refunds:request", "orders:intervene"];
+let permissions = OPERATIONS;
+const api = {
+  me: { get: vi.fn(async () => ({ permissions })) },
+  admin: { refundProposal: vi.fn(async (_id: string, code?: string, lines: RefundLine[] = []) => rules(code, lines)) },
+};
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 
 const { RefundDialog } = await import("./refund-dialog");
@@ -80,8 +85,19 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
   now = COMPLETED;
+  permissions = OPERATIONS;
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+/** Opens it for an order that nobody can ask money back for now: the words are all there is, and one way out. */
+async function refused(words: string) {
+  render(<QueryClientProvider client={new QueryClient()}><Page /></QueryClientProvider>);
+  fireEvent.click(button("Refund"));
+  expect(await screen.findByText(words)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask for it" })).toBeNull();
+  expect([screen.queryByRole("textbox"), screen.queryByRole("combobox")]).toEqual([null, null]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
+  expect(screen.queryByRole("dialog")).toBeNull();
+}
 
 describe("money back for an order that the customer has", () => {
   it("is what the rules say for the reason and the ticked things, asked again after every change", async () => {
@@ -195,12 +211,12 @@ describe("money back for an order that the customer has", () => {
 
   it("says so when nothing is left to give back", async () => {
     now = { ...COMPLETED, left_kobo: 0 };
-    render(<QueryClientProvider client={new QueryClient()}><Page /></QueryClientProvider>);
-    fireEvent.click(button("Refund"));
-    expect(await screen.findByText("Nothing is left to give back: all of it was refunded already, or a refund for it is waiting.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Ask for it" })).toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await refused("Nothing is left to give back: all of it was refunded already, or a refund for it is waiting.");
+  });
+
+  it("says in the server's words why nobody can ask for money back now", async () => {
+    now = { ...COMPLETED, left_kobo: 0, reasons: WHILE_OPEN, why_not: "This order ended before it was paid for. Money that comes in late goes back by itself." };
+    await refused("This order ended before it was paid for. Money that comes in late goes back by itself.");
   });
 
   it("follows the order when it moved on: a reason that does not fit any more is chosen again", async () => {
@@ -223,7 +239,7 @@ describe("money back for an order that stops", () => {
   it("is everything: there is no amount and nothing to tick", async () => {
     await show();
     expect(field("What happened?").value).toBe("cancelled_after_accept"); // what fits best
-    expect((await screen.findByText(/The order stops/)).textContent).toBe("The order stops. The customer gets everything back: ₦17,720.");
+    expect((await screen.findByText(/The order stops/)).textContent).toBe("The order stops. Everything goes back to whoever paid it: ₦17,720.");
     expect(screen.getByText("Items ₦16,000 · Delivery ₦800 · Service fees ₦800 · VAT ₦120")).toBeTruthy();
     expect(screen.queryByLabelText("Amount (₦)")).toBeNull();
     expect(screen.queryByRole("group", { name: "Which things?" })).toBeNull();
@@ -237,6 +253,16 @@ describe("money back for an order that stops", () => {
     fill("Reason", "The shop burnt it");
     fireEvent.click(button());
     await waitFor(() => expect(sent).toHaveBeenCalledWith({ words: "The shop burnt it", reason_code: "cancelled_after_preparation", liability: "restaurant" }));
+  });
+
+  it("is only for somebody who may stop an order: the others read it before they write an answer that the server refuses", async () => {
+    permissions = ["refunds:request"];
+    await refused("This order is not over yet. A refund would stop it, and only Operations can do that: pass it on to them.");
+    cleanup();
+    now = COMPLETED; // for one that the customer has, they can
+    await show();
+    pick("late_delivery");
+    expect((await screen.findByLabelText<HTMLInputElement>("Amount (₦)")).value).toBe("860");
   });
 
   it("can stop an order whose money the customer's bank took back already", async () => {

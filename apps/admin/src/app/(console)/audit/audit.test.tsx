@@ -75,6 +75,117 @@ describe("the audit log", () => {
     expect(screen.getByRole("link", { name: "YC-12" }).getAttribute("href")).toBe("/orders/o1"); // the order by its code
   });
 
+  it("says in words that a part of a refund was given back by hand", async () => {
+    audit.mockResolvedValueOnce([event("e1", {
+      action: "refund.part_made", resource_type: "refund", resource_id: "rf2", details: { order_id: "o1", amount_kobo: 810_000, part_kobo: 500_000, note: "Ngozi did it", provider_refund_id: "4711" },
+    })]);
+    await show();
+    expect(await screen.findByText("Refund: a part of it was given back by hand, and the rest is sent")).toBeTruthy();
+    expect(screen.getAllByRole("term").map((term) => `${term.textContent}${term.nextSibling!.textContent}`)).toEqual([
+      "Order id: o1", "Amount: ₦8,100", "Part: ₦5,000", "Note: Ngozi did it", "Number at the payment provider: 4711",
+    ]);
+  });
+
+  it("says for which days statements were made, as days in Lagos", async () => {
+    const made = (id: string, days: string) => event(id, { action: "settlements.generated", resource_type: "settlement", resource_id: days, details: { count: 3 } });
+    audit.mockResolvedValueOnce([made("e1", "2026-12-17T23:00:00+00:00..2026-12-24T23:00:00+00:00"), made("e2", "..2026-12-25T23:00:00+00:00")]);
+    await show();
+    expect(await screen.findByText("18 Dec – 24 Dec")).toBeTruthy();
+    expect(screen.getByText("Up to 25 Dec")).toBeTruthy(); // each shop's from where its last one ended
+    expect(screen.queryByText(/2026-12-/)).toBeNull();
+  });
+
+  it("says in words that the bank sent a payment to a shop or to a rider back", async () => {
+    audit.mockResolvedValueOnce([
+      event("e1", { action: "settlement.returned", resource_type: "settlement", resource_id: "st1", details: { net_kobo: 900_000, reference: "TRF-1234", note: "The account is closed" } }),
+      event("e2", { action: "payout.returned", resource_type: "rider_payout", resource_id: "rp1", details: { amount_kobo: 450_000, reference: "TRF-7788", note: "Wrong number" } }),
+    ]);
+    await show();
+    expect(await screen.findByText("Payout to a shop: the bank sent the money back")).toBeTruthy();
+    expect(screen.getByText("Payout to a rider: the bank sent the money back")).toBeTruthy();
+    expect(screen.getAllByRole("term").map((term) => `${term.textContent}${term.nextSibling!.textContent}`)).toEqual([
+      "Net: ₦9,000", "Reference: TRF-1234", "Note: The account is closed", "Amount: ₦4,500", "Reference: TRF-7788", "Note: Wrong number",
+    ]);
+  });
+
+  // As the server writes them (services/catalog.py `_changed`, services/menu_tools.py), in the order that its database keeps.
+  const said = () => screen.getAllByRole("term").map((term) => `${term.textContent}${term.nextSibling!.textContent}`);
+  const shop = (id: string, what: string, details: Record<string, unknown>) => event(id, { action: `restaurant.${what}`, actor_id: "owner-7", actor_roles: ["restaurant_owner"], details });
+
+  it("says what a shop changed: as it is now, and as it was before", async () => {
+    const hours = (weekly: Record<string, { open: string; close: string }[]>) => ({ weekly, timezone: "Africa/Lagos", closed_dates: [] });
+    const day = [{ open: "08:00", close: "22:00" }];
+    audit.mockResolvedValueOnce([
+      shop("e1", "menu_item_changed", { now: { price_kobo: 1_900_000 }, item: "Long grain rice", before: { price_kobo: 1_850_000 }, changed: ["price"], price_kobo: 1_900_000, price_before_kobo: 1_850_000 }),
+      shop("e2", "settings_changed", {
+        now: { description: "", opening_hours: hours({ 0: day, 5: [{ open: "10:00", close: "14:00" }, { open: "18:00", close: "02:00" }] }), min_order_kobo: 200_000, supports_pickup: true, avg_prep_minutes: 25 },
+        before: { description: "Smoky party jollof", opening_hours: hours({ 0: day, 6: day }), min_order_kobo: 0, supports_pickup: false, avg_prep_minutes: 20 },
+        changed: ["avg_prep_minutes", "description", "min_order", "opening_hours", "supports_pickup"],
+      }),
+    ]);
+    await show();
+    expect(await screen.findByText("Shop: menu item changed")).toBeTruthy();
+    expect(screen.getAllByText("Shop owner")).toHaveLength(2);
+    expect(said()).toEqual([
+      "Item: Long grain rice", "Price: ₦19,000 (before: ₦18,500)",
+      "Description: nothing (before: Smoky party jollof)",
+      "Opening hours, Saturday: 10:00 AM to 2:00 PM; 6:00 PM to 2:00 AM (before: closed)", "Opening hours, Sunday: closed (before: 8:00 AM to 10:00 PM)", // and not the Monday
+      "Minimum order: ₦2,000 (before: ₦0)", "Pickup: yes (before: no)", "Average preparation time (minutes): 25 (before: 20)",
+    ]);
+    expect(screen.queryByText("Show all of it")).toBeNull(); // nothing is left to read there
+  });
+
+  it("says what the choices of a menu cost, now and before", async () => {
+    const choice = (name: string, price_delta_kobo: number, is_available = true) => ({ id: name.toLowerCase(), name, is_available, sold_out_until: null, price_delta_kobo });
+    audit.mockResolvedValueOnce([
+      shop("e1", "menu_choices_added", { now: { name: "Extras", choices: [choice("Plantain", 30_000)], max_select: 2, min_select: 0 }, choices_of: "Extras" }),
+      shop("e2", "menu_choices_changed", {
+        now: { choices: [choice("Plantain", 40_000), choice("Egg", 20_000, false)] }, before: { choices: [choice("Plantain", 30_000)] }, changed: ["choices"], choices_of: "Extras",
+      }),
+    ]);
+    await show();
+    await screen.findByText("Shop: menu choices added");
+    expect(said()).toEqual([
+      "Choices of: Extras", "Name: Extras", "Choices: Plantain ₦300", "They can choose up to: 2", "They must choose: 0",
+      "Choices of: Extras", "Choices: Plantain ₦400; Egg ₦200 (sold out) (before: Plantain ₦300)",
+    ]);
+  });
+
+  it("names the new prices of a spreadsheet, and keeps a long list of them closed until somebody wants to read it", async () => {
+    const prices = (many: number) => Array.from({ length: many }, (_, n) => ({ item: `Rice ${n + 1}`, price_kobo: 1_900_000, price_before_kobo: 1_850_000 }));
+    const sheet = (id: string, many: number, kept = many) => shop(id, "menu_imported", { prices: prices(kept), items_added: 0, items_changed: many, prices_changed: many });
+    audit.mockResolvedValueOnce([sheet("e1", 2), sheet("e2", 6), sheet("e3", 1200, 300)]); // the server keeps the first 300
+    await show();
+    expect(await screen.findAllByText("Shop: menu changed with a spreadsheet")).toHaveLength(3);
+    expect(said()).toEqual([
+      "Prices: Rice 1 ₦19,000 (before: ₦18,500); Rice 2 ₦19,000 (before: ₦18,500)", "Items added: 0", "Items changed: 2", "Prices changed: 2",
+      "Items added: 0", "Items changed: 6", "Prices changed: 6",
+      "Items added: 0", "Items changed: 1200", "Prices changed: 1200",
+    ]);
+    const [six, many] = screen.getAllByText("Show the new prices").map((summary) => summary.closest("details")!);
+    expect([six!.open, many!.open]).toEqual([false, false]);
+    expect([...six!.querySelectorAll("li")].map((price) => price.textContent)).toEqual(prices(6).map(({ item }) => `${item} ₦19,000 (before: ₦18,500)`));
+    expect(many!.querySelectorAll("li")).toHaveLength(300);
+    // Who does not find a price there must not think that it was not changed.
+    expect([six, many].map((list) => list!.querySelector("p")?.textContent)).toEqual([undefined, "Only the first 300 of 1200 are on record."]);
+    expect(screen.queryByText("Show all of it")).toBeNull();
+  });
+
+  it("says what a hub could not send on, however many packages these were", async () => {
+    const skipped = Array.from({ length: 6 }, (_, n) => ({ tracking_code: `YCW2222222${n + 2}`, reason: "Not found" }));
+    audit.mockResolvedValueOnce([event("e1", { action: "waybills.departed", resource_type: "hub", resource_id: "hub-1", details: { skipped, departed: ["YCW33333333"], trip_reference: "GIGM-7" } })]);
+    await show();
+    await screen.findByText("Hub: packages sent on");
+    expect(said()).toEqual([`Skipped: ${skipped.map((it) => `tracking code ${it.tracking_code}, reason Not found`).join("; ")}`, "Departed: YCW33333333", "Trip: GIGM-7"]);
+  });
+
+  it("says who of our team opened a photo of a rider's ID", async () => {
+    audit.mockResolvedValueOnce([event("e1", { action: "rider_kyc.document_opened", resource_type: "rider_kyc", resource_id: "rider-3", details: { document: "id_card" } })]);
+    await show();
+    expect(await screen.findByText("Rider's ID check: document opened")).toBeTruthy();
+    expect([within(rows()[0]!).getByText("Bola Ade").textContent, ...said()]).toEqual(["Bola Ade", "Document: id card"]);
+  });
+
   it("keeps whole settings closed until somebody wants to read them", async () => {
     audit.mockResolvedValueOnce([event("e1", {
       action: "config.operations_published", resource_type: "config", resource_id: "operations", details: { from_version: 3, to_version: 4, config: { shops: { accept_minutes: 7 } } },

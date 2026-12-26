@@ -9,7 +9,7 @@ export const REFUND_STATUS: Record<string, { label: string; tone: Tone; it: stri
   failed: { label: "Did not go through", tone: "danger", it: "did not go through" },
   succeeded: { label: "Paid back", tone: "success", it: "was paid back" },
   rejected: { label: "Not approved", tone: "neutral", it: "was not approved" },
-  called_off: { label: "Called off: the bank had taken the money back", tone: "neutral", it: "was called off: the bank had taken the money back" },
+  called_off: { label: "Called off: the money had gone back another way", tone: "neutral", it: "was called off: the money had gone back another way" },
 };
 
 /** Who asked for a refund or decided about it, when it was nobody of the team. */

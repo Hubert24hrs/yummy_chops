@@ -145,6 +145,24 @@ describe("the team checks a rider's ID card", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Rider KYC" }).closest('[tabindex="-1"]')));
   });
 
+  it("says how it stands when a colleague was faster, and forgets the rider when that is read", async () => {
+    riders = [summary({})];
+    detail = review({});
+    await open();
+    fireEvent.change(await screen.findByLabelText("Note to the rider"), { target: { value: "The photo is blurred" } });
+    api.admin.decideRiderKyc.mockImplementationOnce(async () => {
+      detail = review({ status: "verified" });
+      riders = [];
+      throw new ApiError(409, "invalid_transition", "Somebody has decided about it already");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Ask for a new photo" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Somebody has decided about it meanwhile. This is how it stands now:");
+    expect(screen.getByText("Verified", { selector: "span" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Verify rider" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close: Musa Bello" }));
+    expect(await screen.findByText("Nothing to review")).toBeTruthy();
+  });
+
   it("says what a rider without a photo waits for, and leads to their page only who may see it", async () => {
     asked = "rider=rider-1";
     permissions = ["applications:review"];

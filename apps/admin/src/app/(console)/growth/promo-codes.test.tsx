@@ -1,4 +1,4 @@
-import type { PromoCode } from "@gudmeal/api-client";
+import { ApiError, type PromoCode } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ const api = {
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 
 const { PromoCodes } = await import("./promo-codes");
-const show = () => render(<QueryClientProvider client={new QueryClient()}><PromoCodes /></QueryClientProvider>);
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PromoCodes /></QueryClientProvider>);
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("promo codes", () => {
@@ -67,6 +67,16 @@ describe("promo codes", () => {
     expect(screen.queryByText("Promo codes")).toBeNull();
     expect(api.admin.promoCodes).not.toHaveBeenCalled();
     permissions = ["promotions:manage"];
+  });
+
+  it("says why the codes can't be read, not that there are none, and can ask for them again", async () => {
+    api.admin.promoCodes.mockRejectedValueOnce(new ApiError(503, "unavailable", "The codes are not there right now"));
+    show();
+    expect(await screen.findByText("The codes are not there right now")).toBeTruthy();
+    expect(screen.queryByText("No promo codes yet")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Change JOLLOF20" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Percent off").value).toBe("20");
   });
 
   it("never replaces a code by accident, and switching one off changes nothing else", async () => {

@@ -141,7 +141,8 @@ function LookUp({ refund: r, step, onClose }: Props) {
       <fieldset disabled={step.busy} className="min-w-0 space-y-4">
         {failed ? (
           <p className="break-words text-sm">
-            Did one of us give back <strong>{formatNaira(r.amount_kobo)}</strong> on the payment provider&apos;s own pages? {NOT_TWICE}
+            Did one of us give back <strong>{formatNaira(r.amount_kobo)}</strong> on the payment provider&apos;s own pages? {NOT_TWICE} If only a part was
+            given back there, give the number of that part: we put it on our books and send the rest.
           </p>
         ) : (
           <>

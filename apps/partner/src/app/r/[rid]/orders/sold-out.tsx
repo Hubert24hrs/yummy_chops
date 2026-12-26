@@ -51,7 +51,7 @@ export function SoldOutThings({ order, busy, onFound }: { order: Order; busy: bo
 
 /** By this computer's clock, so only while that makes sense: the text above says the time as the server has it. */
 function TimeToChoose({ change }: { change: OrderChange }) {
-  const until = Date.parse(change.answer_by);
+  const until = Date.parse(change.answer_by ?? "");
   const left = Math.ceil((until - useNow()) / 1000);
   if (!(left > 0 && left * 1000 <= until - Date.parse(change.asked_at) + 1000)) return null;
   return <p role="timer" className="flex items-center gap-2 font-semibold tabular-nums"><Clock className="size-4 shrink-0" aria-hidden="true" /> {countdown(left)} left to choose</p>;

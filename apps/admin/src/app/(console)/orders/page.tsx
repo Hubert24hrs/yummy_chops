@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 
 export default function OrdersPage() {
@@ -28,10 +29,11 @@ function Orders() {
           </Select>
         </label>
       </div>
-      {orders.isLoading ? <Skeleton className="h-96" /> : orders.error ? (
-        <ErrorState message={(orders.error as Error).message} onRetry={() => orders.refetch()} />
+      {orders.isError && orders.data && <TryingAgain what="This list" />}
+      {!orders.data ? (
+        orders.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={orders.error?.message ?? "Unavailable"} onRetry={() => orders.refetch()} />
       ) : (
-        <DataTable rows={orders.data ?? []} rowKey={(o) => o.id} empty="No orders" onRowClick={(o) => router.push(`/orders/${o.id}`)} columns={[
+        <DataTable rows={orders.data} rowKey={(o) => o.id} empty="No orders" onRowClick={(o) => router.push(`/orders/${o.id}`)} columns={[
           { key: "code", header: "Order", render: (o) => (
             <Link href={`/orders/${o.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex min-h-11 items-center font-semibold text-primary-strong">#{o.short_code}</Link>
           ) },

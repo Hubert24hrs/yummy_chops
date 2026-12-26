@@ -1,6 +1,6 @@
 import { ApiError, type Application, type Business, type Restaurant } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +46,8 @@ const api = {
     restaurants: vi.fn(async () => shops),
     setRestaurantStatus: vi.fn(async (_id: string, _status: string, _reason: string): Promise<void> => undefined),
     businesses: vi.fn(async () => [BUSINESS]),
-    applications: vi.fn(async () => [APPLICATION]),
+    applications: vi.fn(async (_status?: string) => [APPLICATION]),
+    decideApplication: vi.fn(async (_id: string, _approve: boolean, _reason?: string) => ({})),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
@@ -56,7 +57,8 @@ const { default: ApplicationsPage } = await import("../applications/page");
 
 function show(page: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{page}</QueryClientProvider>);
+  render(<QueryClientProvider client={qc}>{page}</QueryClientProvider>);
+  return qc;
 }
 
 beforeEach(() => {
@@ -69,7 +71,7 @@ afterEach(cleanup);
 describe("a shop's own commission", () => {
   afterEach(() => { vi.restoreAllMocks(); permissions = ["restaurants:manage", "config:write"]; });
 
-  it("a super administrator types it in percent; empty goes back to the standard one", async () => {
+  it("an administrator types it in percent; empty goes back to the standard one", async () => {
     const answers = ["12.5", "Agreed for the first year"];
     const prompt = vi.spyOn(window, "prompt").mockImplementation(() => answers.shift() ?? null);
     show(<RestaurantsPage />);
@@ -170,5 +172,76 @@ describe("businesses in the Command Centre (ADR-0028)", () => {
     const branches = await screen.findByText(/5 Admiralty Way, Lekki Phase 1/);
     expect(branches.textContent).toBe("5 Admiralty Way, Lekki Phase 1\n12 Ogui Road, Enugu, +2348033333333");
     expect(screen.queryByText(/object Object/)).toBeNull();
+  });
+});
+
+describe("deciding about an application", () => {
+  afterEach(() => { vi.clearAllMocks(); });
+  const OTHER: Application = { ...APPLICATION, id: "app-2", type: "rider", data: { full_name: "Musa Bello", city: "Lagos" } };
+  const press = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+  it("is done once, for one at a time, with the reason next to it", async () => {
+    api.admin.applications.mockResolvedValueOnce([APPLICATION, OTHER]);
+    show(<ApplicationsPage />);
+    const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Approve: Ofada Hub" });
+    const all = [approve, press("Reject: Ofada Hub"), press("Approve: Musa Bello"), press("Reject: Musa Bello")];
+    fireEvent.change(screen.getAllByLabelText("Reason (the applicant can read it)")[0]!, { target: { value: "Welcome" } });
+    let done!: (answer: object) => void;
+    api.admin.decideApplication.mockImplementationOnce(() => new Promise((answer) => { done = answer; }));
+    api.admin.applications.mockResolvedValueOnce([OTHER]);
+    for (const button of all) fireEvent.click(button); // at the same moment: only the first one counts
+    await waitFor(() => expect(all.map((b) => b.disabled)).toEqual([true, true, true, true]));
+    expect(all.map((b) => b.getAttribute("aria-busy"))).toEqual(["true", null, null, null]); // the one that was pressed
+    done({});
+    await waitFor(() => expect(screen.queryByText("Ofada Hub")).toBeNull());
+    expect(api.admin.decideApplication.mock.calls).toEqual([["app-1", true, "Welcome"]]);
+    expect(press("Approve: Musa Bello").disabled).toBe(false);
+  });
+
+  it("shows the server's words and the new list when a colleague was faster", async () => {
+    show(<ApplicationsPage />);
+    const reject = await screen.findByRole("button", { name: "Reject: Ofada Hub" });
+    api.admin.decideApplication.mockRejectedValueOnce(new ApiError(422, "validation_failed", "This application is already approved"));
+    api.admin.applications.mockResolvedValueOnce([]);
+    fireEvent.click(reject);
+    expect(await screen.findByText("This application is already approved")).toBeTruthy();
+    expect(screen.getByText("Queue is clear")).toBeTruthy();
+  });
+
+  it("says why the list can't be read, not that nobody waits, and keeps it when a later look fails", async () => {
+    api.admin.applications.mockRejectedValueOnce(new ApiError(503, "unavailable", "The list is not there right now"));
+    const qc = show(<ApplicationsPage />);
+    expect(await screen.findByText("The list is not there right now")).toBeTruthy();
+    expect(screen.queryByText("Queue is clear")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Approve: Ofada Hub" })).toBeTruthy();
+    api.admin.applications.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    await act(() => qc.refetchQueries({ queryKey: ["applications"] }));
+    expect((await screen.findByRole("status")).textContent).toBe("This list can't be checked right now. Trying again…");
+    expect(press("Approve: Ofada Hub")).toBeTruthy();
+  });
+
+  it("speaks of documents only when some came with it, and says that nobody can open them here", async () => {
+    const speaks = () => screen.queryAllByText(/document/i).map((line) => line.textContent);
+    for (const [document_paths, words] of [
+      [[], []], [["a/1.pdf"], ["1 document came with it. It can't be opened here yet."]], [["a/1.pdf", "a/2.pdf"], ["2 documents came with it. They can't be opened here yet."]],
+    ] as const) {
+      api.admin.applications.mockResolvedValueOnce([{ ...APPLICATION, document_paths: [...document_paths] }]);
+      show(<ApplicationsPage />);
+      expect(await screen.findByText(/^Submitted .*[AP]M$/)).toBeTruthy(); // and nothing after the time
+      expect(speaks()).toEqual(words);
+      cleanup();
+    }
+  });
+
+  it("shows every answer whole, and in words what was decided", async () => {
+    const long = `${"Every day from seven in the morning until the last customer has gone ".repeat(3)}home`;
+    api.admin.applications.mockResolvedValueOnce([
+      { ...APPLICATION, data: { ...APPLICATION.data, about: long }, status: "rejected", decided_at: "2026-11-25T09:00:00Z", decision_reason: "The address is a private home" },
+    ]);
+    show(<ApplicationsPage />);
+    expect((await screen.findByText(long)).className).not.toContain("truncate"); // nobody can decide about what is cut off
+    expect([screen.getByText("Rejected", { selector: "span" }), screen.getByText("The address is a private home")]).toHaveLength(2);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

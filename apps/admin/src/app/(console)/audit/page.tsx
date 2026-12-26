@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDayLabel, formatNaira, formatTime, lagosDay, type AuditEvent } from "@gudmeal/api-client";
+import { formatDayLabel, formatNaira, formatPeriod, formatTime, lagosDay, type AuditEvent } from "@gudmeal/api-client";
 import { Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -41,24 +41,43 @@ const ABOUT: Record<string, { one: string; many: string; open?: [page: string, n
 const DID: Record<string, string> = {
   "account.closure_requested": "asked to close it", "account.deleted": "account deleted", "config.operations_published": "times and rules changed",
   "config.pricing_updated": "prices changed", "config.waybill_network_updated": "hubs and routes changed", "flag.set": "turned on or off",
-  "growth_config.saved": "points and invitations changed", "payout.paid": "paid", "payout.rejected": "turned down", "settlements.generated": "statements made",
+  "growth_config.saved": "points and invitations changed", "payout.paid": "paid", "payout.rejected": "turned down",
+  "payout.returned": "the bank sent the money back", "refund.part_made": "a part of it was given back by hand, and the rest is sent",
+  "restaurant.menu_imported": "menu changed with a spreadsheet",
+  "settlement.returned": "the bank sent the money back", "settlements.generated": "statements made",
   "ticket.passed_on": "passed on", "ticket.reopened": "opened again", "ticket.shop_answered": "the shop answered", "ticket.updated": "answered or changed",
   "user.roles_set": "roles changed", "waybills.departed": "packages sent on", "whatsapp.linked": "WhatsApp connected", "whatsapp.unlinked": "WhatsApp disconnected",
 };
-/** Details whose name on the server says little to people. */
+/** Details whose name on the server says little to people. Those of a shop are called as on its own pages. */
 const CALLED: Record<string, string> = {
-  account_last4: "Account ending", auto_approved: "Approved by itself", id_type: "Kind of ID", liability: "Who bears it", trip_reference: "Trip",
+  account_last4: "Account ending", auto_approved: "Approved by itself", avg_prep_minutes: "Average preparation time (minutes)", dietary: "Suitable for",
+  id_type: "Kind of ID", is_accepting_orders: "Open for orders", liability: "Who bears it", max_select: "They can choose up to", min_order_kobo: "Minimum order",
+  min_select: "They must choose", provider_refund_id: "Number at the payment provider", supports_delivery: "Delivery", supports_pickup: "Pickup",
+  trip_reference: "Trip", unit_label: "Size or measure",
 };
 const TYPED = ["reason", "note", "title"]; // by a person: shown as it is
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]; // the server counts them from Monday
+const FEW = 5; // new prices, before they have to be opened
 const LINK = "inline-flex min-h-11 items-center text-left font-semibold text-primary-strong";
+const OPENS = "flex min-h-11 cursor-pointer items-center font-semibold text-primary-strong";
 const EVERYTHING = { who: "", kind: "", id: "", from: "", to: "" };
 
 const words = (key: string) => key.replaceAll("restaurant", "shop").replace(/[._]/g, " ").trim();
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** The name of a detail. Amounts are written in naira, and rates in percent. */
+const plain = (key: string) => words(key.replace(/_(kobo|bps)$/, ""));
+const called = (key: string) => CALLED[key] ?? upper(plain(key));
+const clock = (time: string) => formatTime(`2000-01-01T${time}:00+01:00`);
 /** "25 Dec 2026, 1:00 PM": these records are kept for years. */
 const when = (iso: string) => { const day = lagosDay(new Date(iso)); return `${formatDayLabel(day)} ${day.slice(0, 4)}, ${formatTime(iso)}`; };
 /** The moment a day begins in Lagos, or some days after it. Nothing while no day is chosen, or while its year is still being typed. */
 const startOf = (day: string, days = 0) => (/^2\d{3}-/.test(day) ? new Date(Date.parse(`${day}T00:00:00+01:00`) + days * 864e5).toISOString() : "");
+/** Shops' statements are made for some days: their record has these instead of an id, and no first day when each shop's
+ * statement began where its last one ended. */
+function daysOf(id: string): string | undefined {
+  const [, from, to] = /^(\d{4}-.+)?\.\.(\d{4}-.+)$/.exec(id) ?? [];
+  return to && (from ? formatPeriod(from, to) : `Up to ${formatDayLabel(lagosDay(new Date(Date.parse(to) - 1)))}`); // it ends at midnight
+}
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const did = ({ action, resource_type }: AuditEvent) =>
   DID[action] ?? words(action.startsWith(`${resource_type}.`) ? action.slice(resource_type.length + 1) : action);
@@ -69,12 +88,33 @@ function inWords(key: string, value: unknown, nameOf: (uid: string) => string | 
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") return key.endsWith("_kobo") ? formatNaira(value) : key.endsWith("_bps") ? `${value / 100}%` : String(value);
   if (Array.isArray(value)) return value.map((one) => inWords(key, one, nameOf)).join(value.some(isRecord) ? "; " : ", ");
-  if (isRecord(value)) return Object.entries(value).map(([k, v]) => `${words(k)} ${inWords(k, v, nameOf)}`).join(", ");
+  if (isRecord(value)) return ofShop(value) ?? Object.entries(value).map(([k, v]) => `${plain(k)} ${inWords(k, v, nameOf)}`).join(", ");
   const text = String(value);
   if (TYPED.includes(key)) return text;
   if (isStaffRole(text)) return STAFF_ROLES[text].label;
   if (/^\d{4}-\d\d-\d\dT/.test(text)) return when(text);
   return nameOf(text) ?? (/^[a-z]+(_[a-z]+)*$/.test(text) ? words(text) : text); // "customer_unavailable"
+}
+
+/** As people say it: when a shop is open, a choice of its menu, and a price that came with a spreadsheet. */
+function ofShop(it: Record<string, unknown>): string | undefined {
+  if (typeof it.open === "string" && typeof it.close === "string") return `${clock(it.open)} to ${clock(it.close)}`;
+  if (typeof it.price_delta_kobo === "number") return `${it.name} ${formatNaira(it.price_delta_kobo)}${it.is_available === false ? " (sold out)" : ""}`;
+  if (typeof it.price_before_kobo === "number" && typeof it.price_kobo === "number") return `${it.item} ${formatNaira(it.price_kobo)} (before: ${formatNaira(it.price_before_kobo)})`;
+}
+
+const byDay = ({ weekly, ...others }: Record<string, unknown>) =>
+  (isRecord(weekly) ? { ...Object.fromEntries(DAYS.map((day, i) => [day, weekly[i]])), ...others } : others);
+
+/** What somebody changed: as it is now, and as it was before unless it is new. Of the opening hours only the days that are different. */
+function changes(now: Record<string, unknown>, before: Record<string, unknown> | undefined, nameOf: (uid: string) => string | undefined, of = ""): [what: string, text: string][] {
+  return Object.keys(now).flatMap((key): [string, string][] => {
+    const [is, was] = [now[key], before?.[key]];
+    if (JSON.stringify(is) === JSON.stringify(was)) return [];
+    if (isRecord(is) && isRecord(was)) return changes(byDay(is), byDay(was), nameOf, `${of}${called(key)}, `);
+    const say = (value: unknown) => inWords(key, value, nameOf) || (DAYS.includes(key) ? "closed" : "nothing");
+    return [[of + called(key), before ? `${say(is)} (before: ${say(was)})` : say(is)]];
+  });
 }
 
 /** Who did what, when and why: everything that may matter later. The database refuses to change or delete a record. */
@@ -171,7 +211,7 @@ export default function AuditPage() {
               const about = ABOUT[e.resource_type];
               const kind = about?.one ?? upper(words(e.resource_type));
               const code = e.resource_type === "order" && e.details?.code;
-              const name = code ? String(code) : nameOf(e.resource_id) ?? e.resource_id;
+              const name = code ? String(code) : nameOf(e.resource_id) ?? daysOf(e.resource_id) ?? e.resource_id;
               return (
                 <div className="min-w-44">
                   <p className="font-semibold">{kind}: {did(e)}</p>
@@ -206,25 +246,39 @@ export default function AuditPage() {
   );
 }
 
-/** Why, and with what. Whole settings are long: they open when somebody wants to read them. */
+/** Why, and with what. Whole settings and the prices of a spreadsheet are long: they open when somebody wants to read them. */
 function Details({ event, nameOf }: { event: AuditEvent; nameOf: (uid: string) => string | undefined }) {
-  const all = Object.entries(event.details ?? {}).filter(([key]) => !(key === "code" && event.resource_type === "order")); // that is its name
+  const { now, before, prices, prices_changed } = event.details ?? {};
+  const changed = isRecord(now) ? changes(now, isRecord(before) ? before : undefined, nameOf) : [];
+  const sheet: unknown[] = Array.isArray(prices) && prices.length > FEW ? prices : [];
+  const said = [ // in another place or in other words
+    ...(event.resource_type === "order" ? ["code"] : []), ...(sheet.length > 0 ? ["prices"] : []),
+    ...(changed.length > 0 ? ["now", "before", "changed", "price_kobo", "price_before_kobo"] : []),
+  ];
+  const all = Object.entries(event.details ?? {}).filter(([key]) => !said.includes(key));
   const long = all.filter(([, value]) => isRecord(value) && Object.keys(value).length > 0);
   const lines = all.filter(([, value]) => !isRecord(value)).map(([key, value]) => [key, inWords(key, value, nameOf)] as const).filter(([, text]) => text)
     .sort(([a], [b]) => Number(b === "reason") - Number(a === "reason")); // the database keeps them in an order of its own
   return (
     <div className="min-w-64 max-w-xl space-y-1">
       <dl className="space-y-1">
-        {lines.map(([key, text]) => (
-          <div key={key}>
-            <dt className="inline text-muted">{CALLED[key] ?? upper(words(key.replace(/_(kobo|bps)$/, "")))}: </dt>
+        {[...lines.map(([key, text]) => [called(key), text] as const), ...changed].map(([what, text], i) => (
+          <div key={i}>
+            <dt className="inline text-muted">{what}: </dt>
             <dd className="inline whitespace-pre-wrap break-words">{text}</dd>
           </div>
         ))}
       </dl>
+      {sheet.length > 0 && (
+        <details>
+          <summary className={OPENS}>Show the new prices</summary>
+          {Number(prices_changed) > sheet.length && <p>Only the first {sheet.length} of {String(prices_changed)} are on record.</p>}
+          <ul className="space-y-1 break-words text-xs">{sheet.map((price, i) => <li key={i}>{inWords("prices", price, nameOf)}</li>)}</ul>
+        </details>
+      )}
       {long.length > 0 && (
         <details>
-          <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-primary-strong">Show all of it</summary>
+          <summary className={OPENS}>Show all of it</summary>
           <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(Object.fromEntries(long), null, 2)}</pre>
         </details>
       )}

@@ -4,7 +4,9 @@ import { formatNaira, nairaToKobo, type GrowthConfig, type PlusPlanConfig } from
 import { Button, Card, DataTable, ErrorState, Field, Input, Skeleton, Stat, Toggle } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
+import { READ_ONCE } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { settingsError } from "@/lib/errors";
 import { useStep } from "@/lib/step";
@@ -15,7 +17,7 @@ const SOURCES: Record<string, string> = { points: "Yummy points", referral: "Fri
 export default function GrowthPage() {
   const api = useApi();
   const qc = useQueryClient();
-  const stats = useQuery({ queryKey: ["growth"], queryFn: () => api.admin.growth() });
+  const stats = useQuery({ queryKey: ["growth"], queryFn: () => api.admin.growth(), ...READ_ONCE });
   const pricing = useQuery({ queryKey: ["pricing"], queryFn: () => api.admin.pricing() });
   const config = useQuery({ queryKey: ["growth-config"], queryFn: () => api.admin.growthConfig() });
   const [plus, setPlus] = useState<PlusPlanConfig | null>(null);
@@ -31,6 +33,7 @@ export default function GrowthPage() {
   const naira = (k: number) => (k / 100).toString();
   const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
   const s = stats.data;
+  const unread = [pricing, config].filter((q) => q.isError);
 
   return (
     <div className="space-y-6">
@@ -41,7 +44,8 @@ export default function GrowthPage() {
         </p>
       </div>
 
-      {stats.isLoading ? <Skeleton className="h-28" /> : stats.error ? <ErrorState message={(stats.error as Error).message} /> : s && (
+      {stats.isError && s && <TryingAgain what="These figures" />}
+      {!s ? (stats.isFetching ? <Skeleton className="h-28" /> : <ErrorState message={stats.error?.message ?? "Unavailable"} onRetry={() => stats.refetch()} />) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Stat label="Plus members" value={s.plus.active_members.toLocaleString()} hint="In a period they paid for" />
@@ -85,7 +89,7 @@ export default function GrowthPage() {
           {savePlus.error && <ErrorState message={settingsError(savePlus.error)} />}
           {mayChange && <Button className="min-h-11" onClick={() => savePlus.run(plus)} loading={savePlus.busy}>Publish pricing v{pricing.data.version + 1}</Button>}
           <p className="text-xs text-muted">
-            The plan is part of pricing{mayChange ? ": changes apply to new quotes and new payments, and are audited." : ". Only a super admin can change it."}
+            The plan is part of pricing{mayChange ? ": changes apply to new quotes and new payments, and are audited." : ". Only an administrator can change it."}
           </p>
         </Card>
       )}
@@ -94,7 +98,7 @@ export default function GrowthPage() {
         <Card className="space-y-5 p-5">
           <div>
             <h2 className="font-semibold">Yummy points, referrals and group orders (v{cfg.version})</h2>
-            {!mayChange && <p className="text-sm text-muted">Only a super admin can change it.</p>}
+            {!mayChange && <p className="text-sm text-muted">Only an administrator can change it.</p>}
           </div>
           <fieldset disabled={!mayChange || saveGrowth.busy} className="min-w-0 space-y-5">
             <section className="space-y-3">
@@ -129,7 +133,7 @@ export default function GrowthPage() {
           {mayChange && <Button className="min-h-11" onClick={() => saveGrowth.run(cfg)} loading={saveGrowth.busy}>Save growth settings v{cfg.version + 1}</Button>}
         </Card>
       )}
-      {(pricing.error || config.error) && <ErrorState message={((pricing.error ?? config.error) as Error).message} />}
+      {unread[0]?.error && <ErrorState message={unread[0].error.message} onRetry={() => unread.forEach((q) => void q.refetch())} />}
     </div>
   );
 }

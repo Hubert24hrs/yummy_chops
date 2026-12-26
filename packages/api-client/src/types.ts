@@ -156,6 +156,8 @@ export interface Quote {
   if_unavailable?: IfUnavailable;
   /** Items that have, or may have, something the customer's profile says they are allergic to (in their own words). */
   allergy_warnings?: { item: string; allergies: string[] }[];
+  /** The order that was made from it. */
+  order_id?: string | null;
 }
 
 /** What the reader of an order may do with it now, decided by the server (ADR-0040): show a button only for what is
@@ -185,8 +187,8 @@ export interface OrderChange {
   note: string | null;
   state: "waiting" | "accepted" | "removed" | "order_cancelled" | "withdrawn";
   asked_at: string;
-  /** Without an answer until then it is left out and refunded. */
-  answer_by: string;
+  /** Without an answer until then it is left out and refunded. Null when nobody was asked: the customer's own rule decided. */
+  answer_by: string | null;
   answered_at: string | null; answered_by: "customer" | "shop" | "nobody" | "system" | "team" | "rule" | null;
   /** What came back, once it is decided. */
   refund_kobo: Kobo;
@@ -298,6 +300,8 @@ export interface Order {
   told_delivery_at?: string | null; wait_told_at?: string | null; near_told_at?: string | null;
   /** A group order whose members each pay their own part. */
   paid_by_shares?: boolean;
+  /** A rider's job for a waybill, between an address and a hub: the waybill's own order, which has the money. */
+  leg_of?: string | null;
   /** Left out of the shop's figures by the team, with the reason. */
   not_counted?: { reason: string; by: string; by_name: string | null; at: string } | null;
 }
@@ -673,6 +677,8 @@ export interface RefundPlan {
   shop_kobo: Kobo; rider_kobo: Kobo;
 }
 export interface RefundProposal {
+  /** Why nobody can ask for money back now, in words for our team: then nothing is left on any line. From older servers: missing. */
+  why_not?: string | null;
   reason_code: string;
   /** The order stops and everything goes back: no amount and no items to choose. */
   in_full: boolean;
@@ -819,6 +825,8 @@ export interface Settlement {
   id: string; restaurant_id: string; restaurant_name?: string | null; period_start: string; period_end: string; orders_count: number;
   gross_kobo: Kobo; bank?: { bank_name: string | null; account_name: string | null; account_last4: string } | null;
   commission_kobo: Kobo; adjustments_kobo: Kobo; net_kobo: Kobo; status: string; payout_reference: string | null;
+  /** What to transfer now, while it is unpaid: less than `net_kobo` when the shop has had to give something back since. */
+  payable_kobo?: Kobo | null;
 }
 
 export interface PricingConfig {
@@ -1008,6 +1016,9 @@ export interface RewardsOverview {
   earn: { points_per_100_naira: number; plus_multiplier: number; member: boolean };
   referral: {
     enabled: boolean; code: string; friend_gets_kobo: Kobo; you_get_kobo: Kobo; min_subtotal_kobo: Kobo;
+    /** What an invitation brings to both, with its limits, to show as it is; "" when it brings nothing. */
+    terms?: string;
+    /** Friends whose first order was delivered, also those for whom the month's limit gave nothing. */
     friends_rewarded: number; applied: boolean; can_apply: boolean; share_text: string;
   };
   vouchers: RewardVoucher[];

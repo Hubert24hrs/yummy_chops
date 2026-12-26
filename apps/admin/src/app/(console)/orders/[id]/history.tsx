@@ -9,6 +9,8 @@ const REPORTED: Record<string, string> = {
 const CONFIRMED: Record<string, string> = {
   code: "Confirmed with the customer's code", called_customer: "We called the customer", customer_message: "The customer wrote to us", photo: "There is a photo",
 };
+/** The ways a notice can take besides the app and the website (ADR-0044), as the server names them. */
+const WAY: Record<string, string> = { email: "e-mail", sms: "text message", whatsapp: "WhatsApp" };
 type Facts = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -29,6 +31,7 @@ function noteWords(note: string, facts: Facts, said: OrderEvent["text"]): string
     ready: "The shop marked it ready",
     instructions_changed: "The customer changed the delivery instructions",
     problem_reported: `${rider} reported a problem: ${REPORTED[text(facts.kind)] ?? "something else"}`,
+    charged_back: `The customer's bank took ${typeof facts.amount_kobo === "number" ? formatNaira(facts.amount_kobo) : "the money"} back`,
     ...(gone && {
       sold_out: `${gone} is sold out${instead ? `. The shop offers ${instead} instead` : ""}`,
       sold_out_found: `The shop has ${gone} after all`,
@@ -82,15 +85,19 @@ export function ToldCustomer({ notices }: { notices: OrderNotice[] }) {
       <h2 className="mb-3 font-semibold">What the customer was told</h2>
       {notices.length === 0 ? <p className="text-sm text-muted">Nothing yet.</p> : (
         <ul className="space-y-3 text-sm">
-          {notices.map((n) => (
-            <li key={n.id}>
-              <p className="flex flex-wrap items-center gap-2">
-                <span className="text-muted">{formatWhen(n.created_at)}</span> <strong className="min-w-0 break-words">{n.title}</strong>
-                {n.read_at ? <Badge tone="success">Read</Badge> : <Badge>{n.queued_at ? "Not read yet" : "Not sent yet"}</Badge>}
-              </p>
-              <p className="break-words">{n.body}</p>
-            </li>
-          ))}
+          {notices.map((n) => {
+            const ways = Object.entries(n.sent ?? {}).sort(([, a], [, b]) => Date.parse(a) - Date.parse(b));
+            return (
+              <li key={n.id}>
+                <p className="flex flex-wrap items-center gap-2">
+                  <span className="text-muted">{formatWhen(n.created_at)}</span> <strong className="min-w-0 break-words">{n.title}</strong>
+                  {n.read_at ? <Badge tone="success">Read</Badge> : <Badge>{n.queued_at ? "Not read yet" : "Not sent yet"}</Badge>}
+                </p>
+                <p className="break-words">{n.body}</p>
+                {ways.length > 0 && <p className="text-muted">Also by {ways.map(([way, at]) => `${WAY[way] ?? way} ${formatWhen(at)}`).join(" · ")}</p>}
+              </li>
+            );
+          })}
         </ul>
       )}
     </Card>

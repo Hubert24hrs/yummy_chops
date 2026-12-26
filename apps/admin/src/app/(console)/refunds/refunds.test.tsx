@@ -97,11 +97,16 @@ describe("the refunds", () => {
   it("can be looked at by status, also those that were called off or are from before the reasons", async () => {
     query.value = "status=";
     rows = [
-      refund({ status: "called_off", sent_to: "Access Bank ••••6789", sent_at: at("14:25") }),
+      refund({
+        status: "called_off", sent_to: "Access Bank ••••6789", sent_at: at("14:25"),
+        provider_note: "₦5,000 of it had gone back on the payment provider's own pages; the rest is a refund of its own",
+      }),
       { id: "old", order_id: null, payment_id: "p9", amount_kobo: 100_000, reason: "Paid twice", liability: "platform", stage: "before_completion", status: "succeeded", requested_by: "provider", decided_by: null, decision_note: null, created_at: at("10:00"), completed_at: at("10:05") },
     ];
     show();
-    expect((await row("₦5,500")).getByText("Called off: the bank had taken the money back")).toBeTruthy();
+    expect((await row("₦5,500")).getByText("Called off: the money had gone back another way")).toBeTruthy();
+    expect(screen.getByText("₦5,000 of it had gone back on the payment provider's own pages; the rest is a refund of its own")).toBeTruthy();
+    expect(within(screen.getByLabelText("Status")).getByRole("option", { name: "Called off" })).toBeTruthy();
     expect(screen.getByText("Sent to Access Bank ••••6789 on 24 Dec, 2:25 PM")).toBeTruthy();
     expect(api.admin.refunds.mock.calls).toEqual([[undefined]]);
     const old = await row("₦1,000");
@@ -247,7 +252,7 @@ describe("a decision about a refund", () => {
 });
 
 describe("a refund that did not go through", () => {
-  it.each([["succeeded", "was paid back"], ["called_off", "was called off: the bank had taken the money back"], ["failed", "did not go through"]])(
+  it.each([["succeeded", "was paid back"], ["called_off", "was called off: the money had gone back another way"], ["failed", "did not go through"]])(
     "can be tried again, and says when it is %s", async (status, words) => {
       api.admin.retryRefund.mockResolvedValueOnce({ ...FAILED, status });
       show();
@@ -272,7 +277,7 @@ describe("a refund that did not go through", () => {
     fill("What did you find?", " yes ");
     expect(save.disabled).toBe(true);
     fill("What did you find?", found);
-    const words = "Refund 4711 at the payment provider is about ₦5,000, not ₦8,100";
+    const words = "Refund 4711 at the payment provider is about ₦9,000, not ₦8,100";
     api.admin.refundOutcome.mockRejectedValueOnce(new ApiError(422, "validation_failed", words, { field: "provider_refund_id" }));
     fireEvent.click(save);
     expect((await box.findByRole("alert")).textContent).toBe(words);
@@ -283,6 +288,22 @@ describe("a refund that did not go through", () => {
     expect(await screen.findByText("The refund of ₦8,100 was paid back.")).toBeTruthy();
     expect(api.admin.refundOutcome.mock.calls).toEqual([["rf2", true, found, "4711"], ["rf2", true, found, "4712"]]);
     expect(api.admin.retryRefund).not.toHaveBeenCalled();
+  });
+
+  it("can have been made in part by hand: that part gets on our books, and the page speaks of the rest, which is sent", async () => {
+    show();
+    const box = await open("₦8,100", "It was made already");
+    expect(screen.getByRole("dialog").textContent).toContain("If only a part was given back there, give the number of that part: we put it on our books and send the rest.");
+    fill("What did you find?", "Ngozi gave ₦5,000 back there");
+    fill(NUMBER, "4711");
+    const rest = { ...FAILED, id: "rf5", amount_kobo: 310_000, parts: { food: 200_000, delivery: 110_000 }, status: "processing", provider_note: null, sent_at: at("15:10") };
+    api.admin.refundOutcome.mockResolvedValueOnce(rest); // another refund than the one that was clicked
+    rows = [rest, NEEDS, refund({})];
+    fireEvent.click(box.getByRole("button", { name: "Put it on our books" }));
+    expect((await screen.findByText("The refund of ₦3,100 is on its way.")).getAttribute("role")).toBe("status");
+    expect(screen.queryByText("₦8,100", { exact: false })).toBeNull();
+    expect((await row("₦3,100")).getByRole("button", { name: "Look it up" })).toBeTruthy();
+    expect(api.admin.refundOutcome.mock.calls).toEqual([["rf2", true, "Ngozi gave ₦5,000 back there", "4711"]]);
   });
 });
 

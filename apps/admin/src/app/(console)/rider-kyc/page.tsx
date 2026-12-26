@@ -80,7 +80,8 @@ function AllRiders() {
                 {(k.status === "draft" || k.status === "needs_changes") && k.missing > 0 ? ` · ${k.missing} still to do` : ""}
                 {k.submitted_at ? ` · submitted ${formatDateTime(k.submitted_at)}` : ""}
               </p>
-              <Button variant="outline" className="min-h-11" aria-label={`${open === k.uid ? "Close" : "Review"}: ${k.full_name || k.uid}`} onClick={() => setOpen(open === k.uid ? null : k.uid)}>
+              <Button variant="outline" className="min-h-11" aria-label={`${open === k.uid ? "Close" : "Review"}: ${k.full_name || k.uid}`}
+                onClick={() => { setOpen(open === k.uid ? null : k.uid); if (open === k.uid) void list.refetch(); }}>
                 {open === k.uid ? "Close" : "Review"}
               </Button>
               {open === k.uid && <div className="border-t border-border pt-3"><KycReview uid={k.uid} onDone={() => setOpen(null)} /></div>}
@@ -104,7 +105,7 @@ function KycReview({ uid, onDone }: { uid: string; onDone?: () => void }) {
     await readAgain();
     page?.focus(); // the button is gone now
     onDone?.();
-  });
+  }, () => void detail.refetch()); // often a colleague was faster
   if (!detail.data) return detail.isFetching ? <Skeleton className="h-64" /> : <ErrorState message={detail.error?.message ?? "Not found"} onRetry={() => detail.refetch()} />;
   const k: RiderKycReview = detail.data;
   const card = k.documents.id_card;
@@ -158,6 +159,7 @@ function KycReview({ uid, onDone }: { uid: string; onDone?: () => void }) {
         </>
       ) : (
         <div className="space-y-1 text-sm">
+          {decide.error && <p role="status" className="rounded-md bg-accent-soft p-3">Somebody has decided about it meanwhile. This is how it stands now:</p>}
           <Badge tone={STATUS_TONE[k.status] ?? "info"}>{STATUS_LABEL[k.status] ?? k.status}</Badge>
           {WAITS[k.status] && <p>{WAITS[k.status]}</p>}
         </div>

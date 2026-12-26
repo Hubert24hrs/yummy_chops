@@ -114,6 +114,16 @@ describe("a payment that is not what we asked for", () => {
     expect(references()).toEqual(["YC-1"]);
   });
 
+  it("is not said to go back when somebody gave it back on the provider's own pages long ago", async () => {
+    show();
+    fireEvent.click(await (await row("YC-2")).findByRole("button", { name: "Give it back" }));
+    fill("Ngozi gave it back there");
+    api.admin.resolvePayment.mockResolvedValueOnce({ ...FLAGGED, status: "failed", failure_reason: "It went back on the payment provider's own pages" });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Give it back" }));
+    expect((await screen.findByText("Payment YC-2: It went back on the payment provider's own pages. Nothing was sent again.")).getAttribute("role")).toBe("status");
+    expect(screen.queryByText(/goes back to whoever paid it/)).toBeNull();
+  });
+
   it("counts as paid only when the server agrees, and its words are shown when it does not", async () => {
     show();
     fireEvent.click(await (await row("YC-2")).findByRole("button", { name: "Take it as paid" }));

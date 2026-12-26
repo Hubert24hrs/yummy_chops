@@ -270,6 +270,18 @@ describe("money back for the customer", () => {
     expect(screen.getByText(/Refund of/).textContent).toBe("Refund of ₦5,000 Waits for a decision");
   });
 
+  it("tells customer care at once that they can't stop an order that still runs, and to pass it on", async () => {
+    refundProposal.mockResolvedValueOnce({ ...PROPOSAL, in_full: true });
+    await show();
+    press("Refund the customer");
+    const dialog = within(screen.getByRole("dialog", { name: "Refund the customer" }));
+    expect(await dialog.findByText(/^This order is not over yet\. .*pass it on to them\.$/)).toBeTruthy();
+    expect([dialog.queryByLabelText("Answer to the customer"), dialog.queryByRole("button", { name: "Answer, and ask for the refund" })]).toEqual([null, null]);
+    fireEvent.click(dialog.getAllByRole("button", { name: "Close" }).at(-1)!);
+    press("Pass on to…");
+    expect(await screen.findByRole("dialog", { name: "Pass it on" })).toBeTruthy();
+  });
+
   it("shows the server's no, and reads again how it is", async () => {
     await show();
     press("Refund the customer");

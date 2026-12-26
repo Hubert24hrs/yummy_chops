@@ -250,6 +250,10 @@ describe("reliable orders (ADR-0040)", () => {
     expect(await sent((api) => api.orders.cancel("o1"))).toEqual(["POST /v1/orders/o1/cancel", {}]);
   });
 
+  it("asks which order was made from a price, when the answer to ordering got lost", async () => {
+    expect(await sent((api) => api.orders.getQuote("q1"))).toEqual(["GET /v1/quotes/q1", undefined]);
+  });
+
   it("sends more time, ticked lines and what is sold out for a shop", async () => {
     const path = "/v1/partner/restaurants/r1/orders/o1";
     expect(await sent((api) => api.partner.moreTime("r1", "o1", 15))).toEqual([`POST ${path}/more-time`, { minutes: 15 }]);

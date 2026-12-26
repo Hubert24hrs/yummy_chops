@@ -148,6 +148,22 @@ describe("the team's page of a rider (ADR-0043)", () => {
     await waitFor(() => expect(document.activeElement).toBe(next.closest('[tabindex="-1"]'))); // the focus is where the button was
   });
 
+  it("shows what they are now when a colleague was faster and the server says no", async () => {
+    record = () => ({ ...RECORD, rider: { ...RECORD.rider, status: "suspended" } });
+    await show();
+    press("End the suspension: Chidi Okafor");
+    const end = within(screen.getByRole("dialog"));
+    fireEvent.change(end.getByLabelText("Reason (required)"), { target: { value: "It was a mistake" } });
+    api.admin.setRiderStatus.mockImplementationOnce(async () => {
+      record = () => ({ ...RECORD, rider: { ...RECORD.rider, status: "pending" } });
+      throw new ApiError(409, "conflict", "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online.");
+    });
+    fireEvent.click(end.getByRole("button", { name: "End it" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Their ID card is not verified yet, so they can't go online.");
+    expect([screen.queryByRole("dialog"), screen.queryByRole("button", { name: /^End the suspension/ })]).toEqual([null, null]);
+    expect(screen.getByRole("link", { name: "Check the ID card: Chidi Okafor" })).toBeTruthy();
+  });
+
   it("opens without the list of riders, and can be asked for again when there is nothing", async () => {
     api.admin.riders.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
     api.admin.riderRecord.mockRejectedValueOnce(new ApiError(404, "not_found", "Rider not found"));

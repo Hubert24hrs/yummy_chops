@@ -249,6 +249,7 @@ export function createApi(opts: ClientOptions) {
     },
     orders: {
       quote: (req: T.QuoteRequest) => post<T.Quote>("/v1/quotes", req),
+      getQuote: (id: string) => get<T.Quote>(`/v1/quotes/${id}`),
       create: (quoteId: string, key: string, channel: "web" | "app" = "web", contact_phone?: string) =>
         post<T.Order>("/v1/orders", { quote_id: quoteId, channel, contact_phone }, key),
       /** Starts the payment of an order: the customer pays on the secure page the answer names. */
@@ -548,10 +549,17 @@ export function createApi(opts: ClientOptions) {
         file(`/v1/admin/reports/transactions.csv?${new URLSearchParams({ from, to }).toString()}`),
       ledger: () => get<T.LedgerOverview>("/v1/admin/ledger"),
       settlements: () => get<T.Settlement[]>("/v1/admin/settlements"),
-      generateSettlements: (period_start: string, period_end: string) => post<unknown[]>("/v1/admin/settlements/generate", { period_start, period_end }),
-      markSettlementPaid: (id: string, bank_reference: string) => post(`/v1/admin/settlements/${id}/paid`, { bank_reference }),
+      /** Each shop's statement starts where its last one ended. */
+      generateSettlements: (period_end: string) => post<unknown[]>("/v1/admin/settlements/generate", { period_end }),
+      markSettlementPaid: (id: string, bank_reference: string, amount_kobo?: number) =>
+        post(`/v1/admin/settlements/${id}/paid`, { bank_reference, amount_kobo }),
+      /** The bank sent the money back: the shop is owed it again. `bank_reference`: of the transfer that is meant (409 when
+       * another one has been sent since). */
+      settlementCameBack: (id: string, note: string, bank_reference: string | null) =>
+        post(`/v1/admin/settlements/${id}/returned`, { note, bank_reference }),
       payouts: (status?: string) => get<T.RiderPayout[]>("/v1/admin/payouts", { status }),
       decidePayout: (id: string, approve: boolean, bank_reference?: string) => post(`/v1/admin/payouts/${id}/decision`, { approve, bank_reference }),
+      payoutCameBack: (id: string, note: string) => post(`/v1/admin/payouts/${id}/returned`, { note }),
       hubs: () => get<T.WaybillHub[]>("/v1/admin/hubs"),
       hubBoard: (hubId: string) => get<T.HubBoard>(`/v1/admin/hubs/${hubId}/board`),
       receiveWaybill: (hub_id: string, tracking_code: string) => post<T.HubItem>("/v1/admin/waybills/receive", { hub_id, tracking_code }),

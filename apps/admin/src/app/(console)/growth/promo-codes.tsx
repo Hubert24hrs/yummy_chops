@@ -4,7 +4,9 @@ import { formatDayLabel, formatNaira, lagosDay, nairaToKobo, type PromoCode } fr
 import { Badge, Button, Card, DataTable, ErrorState, Field, Input, Select, Skeleton, Toggle } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
+import { READ_ONCE } from "@/lib/asking";
 
 const EMPTY = {
   code: "", kind: "fixed" as PromoCode["kind"], value: "", most: "", target: "subtotal" as PromoCode["target"], from: "",
@@ -60,7 +62,7 @@ export function PromoCodes() {
   const qc = useQueryClient();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.me.get() });
   const mayManage = !!me.data?.permissions.includes("promotions:manage");
-  const codes = useQuery({ queryKey: ["promo-codes"], queryFn: () => api.admin.promoCodes(), enabled: mayManage });
+  const codes = useQuery({ queryKey: ["promo-codes"], queryFn: () => api.admin.promoCodes(), enabled: mayManage, ...READ_ONCE });
   const shops = useQuery({ queryKey: ["promo-code-shops"], queryFn: () => api.admin.promoCodeShops(), enabled: mayManage });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [changing, setChanging] = useState<PromoCode | null>(null);
@@ -136,8 +138,9 @@ export function PromoCodes() {
         </form>
       )}
 
-      {codes.isLoading ? <Skeleton className="h-24" /> : codes.error ? <ErrorState message={(codes.error as Error).message} /> : (
-        <DataTable rows={codes.data ?? []} rowKey={(p) => p.code} empty="No promo codes yet" columns={[
+      {codes.isError && codes.data && <TryingAgain what="This list" />}
+      {!codes.data ? (codes.isFetching ? <Skeleton className="h-24" /> : <ErrorState message={codes.error?.message ?? "Unavailable"} onRetry={() => codes.refetch()} />) : (
+        <DataTable rows={codes.data} rowKey={(p) => p.code} empty="No promo codes yet" columns={[
           { key: "c", header: "Code", render: (p) => <span className="font-mono text-xs font-bold">{p.code}</span> },
           { key: "g", header: "Gives", render: (p) => <>{inWords(p)}{p.restaurant_id && <span className="block text-xs text-muted">Only at {shopName(p.restaurant_id)}{p.funded_by === "restaurant" ? ", which pays for it" : ""}</span>}</> },
           { key: "u", header: "Used", render: (p) => `${p.used_count}${p.usage_limit ? ` of ${p.usage_limit}` : ""}` },
@@ -146,7 +149,7 @@ export function PromoCodes() {
             <div className="flex items-center justify-end gap-3">
               <Toggle checked={p.is_active} label={p.is_active ? "On" : "Off"} ariaLabel={`${p.code} on or off`} disabled={save.isPending}
                 onChange={(on) => { const { code, used_count: _, ...body } = p; save.mutate({ code, body: { ...body, is_active: on } }); }} />
-              <Button size="sm" variant="secondary" onClick={() => { save.reset(); setChanging(p); setDraft(toDraft(p)); }}>Change</Button>
+              <Button size="sm" variant="secondary" className="min-h-11" aria-label={`Change ${p.code}`} onClick={() => { save.reset(); setChanging(p); setDraft(toDraft(p)); }}>Change</Button>
             </div>
           ) },
         ]} />

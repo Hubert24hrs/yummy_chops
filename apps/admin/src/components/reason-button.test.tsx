@@ -1,5 +1,5 @@
 import { ApiError } from "@gudmeal/api-client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReasonButton } from "./reason-button";
@@ -17,16 +17,22 @@ function ask(reason?: string) {
   return { box, field, suspend: box.getByRole<HTMLButtonElement>("button", { name: "Suspend it" }) };
 }
 
+/** What the server says about the shop: whether it can be suspended. */
+let can = true;
+function Shop() {
+  const shop = useQuery({ queryKey: ["admin-restaurants"], queryFn: async () => can, initialData: true, staleTime: Infinity });
+  return (
+    <section tabIndex={-1}>
+      <ReasonButton label="Suspend" about="Suya Lane" offered={shop.data} title="Suspend Suya Lane?" action="Suspend it" danger send={send}><p>Nobody can order there.</p></ReasonButton>
+    </section>
+  );
+}
+
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <section tabIndex={-1}>
-        <ReasonButton label="Suspend" about="Suya Lane" title="Suspend Suya Lane?" action="Suspend it" danger send={send}><p>Nobody can order there.</p></ReasonButton>
-      </section>
-    </QueryClientProvider>,
-  );
+  can = true;
+  render(<QueryClientProvider client={new QueryClient()}><Shop /></QueryClientProvider>);
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -54,6 +60,21 @@ it("keeps the reason when the server says no, and forgets it when somebody goes 
   const again = ask();
   expect([again.field.value, again.box.queryByText("This shop is gone")]).toEqual(["", null]);
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("reads the page again after a no, and still says why when it can't be done any more", async () => {
+  send.mockImplementationOnce(async () => {
+    can = false; // a colleague was faster
+    throw new ApiError(409, "conflict", "This shop is gone");
+  });
+  button().focus();
+  const { box, suspend } = ask("Closed for good");
+  fireEvent.click(suspend);
+  expect(await box.findByText("This shop is gone")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Suspend: Suya Lane" })).toBeNull());
+  fireEvent.click(box.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.activeElement?.tagName).toBe("SECTION")); // the button is gone
 });
 
 it("says under the button what the server refused after the dialog was closed", async () => {

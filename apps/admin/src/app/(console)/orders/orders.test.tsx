@@ -1,6 +1,6 @@
 import { ApiError, type Order } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, configure, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
@@ -16,7 +16,11 @@ vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(asked) }));
 
 const { default: OrdersPage } = await import("./page");
-const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OrdersPage /></QueryClientProvider>);
+function show() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}><OrdersPage /></QueryClientProvider>);
+  return qc;
+}
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); asked = ""; });
 
@@ -41,4 +45,15 @@ it("shows those of one status, and can be asked for again when it can't be read"
   expect(api.admin.orders.mock.calls).toEqual([["preparing"], ["preparing"]]);
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
   expect(router.replace.mock.calls).toEqual([["/orders?status=completed"]]);
+});
+
+it("keeps the orders on the screen when a later look fails, and says that they may be old", async () => {
+  const qc = show();
+  expect(await screen.findByRole("link", { name: "#AP3YAH" })).toBeTruthy();
+  api.admin.orders.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+  await act(() => qc.refetchQueries({ queryKey: ["admin-orders"] }));
+  expect((await screen.findByRole("status")).textContent).toBe("This list can't be checked right now. Trying again…");
+  expect(screen.getByRole("link", { name: "#AP3YAH" })).toBeTruthy();
+  await act(() => qc.refetchQueries({ queryKey: ["admin-orders"] }));
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });

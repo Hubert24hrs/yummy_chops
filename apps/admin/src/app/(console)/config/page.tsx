@@ -76,7 +76,7 @@ export default function ConfigPage() {
       <div>
         <h1 className="font-display text-3xl">Configuration</h1>
         <p className="text-sm text-muted">
-          Pricing version {cfg.version}. {mayChange ? "Changes create a new version, apply to new quotes only, and are audited." : "Only a super admin can change it."}
+          Pricing version {cfg.version}. {mayChange ? "Changes create a new version, apply to new quotes only, and are audited." : "Only an administrator can change it."}
         </p>
       </div>
       <fieldset disabled={!mayChange || save.busy} className="min-w-0 space-y-6">
@@ -139,9 +139,10 @@ export default function ConfigPage() {
       <Card className="space-y-3 p-5">
         <div>
           <h2 className="font-semibold">Open or closed</h2>
-          <p className="text-sm text-muted">These work at once, for everybody.{!mayOpen && " Only a super admin can change them."}</p>
+          <p className="text-sm text-muted">These work at once, for everybody.{!mayOpen && " Only an administrator can change them."}</p>
         </div>
-        {(flags.error ?? flag.error) && <ErrorState message={settingsError(flags.error ?? flag.error)} />}
+        {flags.error && <ErrorState message={flags.error.message} onRetry={() => flags.refetch()} />}
+        {flag.error && <ErrorState message={settingsError(flag.error)} />}
         {Object.values(flags.data ?? {}).map((f) => (
           <div key={f.key} className="flex items-center justify-between gap-6 text-sm">
             <span><strong>{f.name}</strong><span className="block text-muted">{f.description}</span></span>

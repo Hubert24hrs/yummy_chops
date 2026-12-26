@@ -7,8 +7,10 @@ import { useReadAgain, useStep } from "@/lib/step";
 
 /** A button for something that is kept with a reason: a dialog says what happens then (the children) and asks why, and the
  * server gets it once. Why it refused is told in the dialog, or under the button when that was closed meanwhile. */
-export function ReasonButton({ label, about, variant = "outline", title, action, danger, why = "Reason (required)", most = 300, send, children }: {
+export function ReasonButton({ label, about, offered = true, variant = "outline", title, action, danger, why = "Reason (required)", most = 300, send, children }: {
   label: string;
+  /** Whether it can be done (still). When not, only a dialog that is open stays: it says why the server refused. */
+  offered?: boolean;
   /** What it is about, where a page has several of these: screen readers hear it after the label. */
   about?: string;
   variant?: ComponentProps<typeof Button>["variant"];
@@ -21,13 +23,16 @@ export function ReasonButton({ label, about, variant = "outline", title, action,
   const readAgain = useReadAgain();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const step = useStep(() => send(reason.trim()), async () => { await readAgain(); setOpen(false); });
+  // Read again after a "no" too: often a colleague was faster, and it is something else by now.
+  const step = useStep(() => send(reason.trim()), async () => { await readAgain(); setOpen(false); }, readAgain);
   return (
     <>
-      <Button variant={variant} className={LONG_LABEL} disabled={step.busy} aria-label={about && `${label}: ${about}`}
-        onClick={() => { step.clear(); setReason(""); setOpen(true); }}>
-        {label}
-      </Button>
+      {offered && (
+        <Button variant={variant} className={LONG_LABEL} disabled={step.busy} aria-label={about && `${label}: ${about}`}
+          onClick={() => { step.clear(); setReason(""); setOpen(true); }}>
+          {label}
+        </Button>
+      )}
       {!open && <Refused error={step.error} />}
       {open && (
         <Dialog title={title} onClose={() => setOpen(false)} footer={

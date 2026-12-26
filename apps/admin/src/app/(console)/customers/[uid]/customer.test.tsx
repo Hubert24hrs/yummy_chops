@@ -25,7 +25,7 @@ const ADA: Customer = {
     id: "r1", order_id: "o1", order_code: "5ZNHD8", payment_id: "p1", amount_kobo: 612_875, reason: "We have no more of it", reason_label: "The shop could not take it", liability: "platform",
     stage: "before_completion", status: "succeeded", requested_by: "restaurant", decided_by: "system", decision_note: null, created_at: T,
   }],
-  notices: [{ id: "n1", title: "Refund paid", body: "₦6,128.75 went back to your card.", created_at: T, queued_at: T, read_at: null }],
+  notices: [{ id: "n1", title: "Refund paid", body: "₦6,128.75 went back to your card.", created_at: T, queued_at: T, sent: { whatsapp: T }, read_at: null }],
 };
 const BLOCK = { reason: "Asked for the same refund five times", by: "s1", by_name: "Chidi Eze", at: T };
 const NOBODY: Customer = {
@@ -74,7 +74,7 @@ describe("one customer", () => {
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toEqual([
       "Something is missingHELP-6XMF9A, 20 Dec, 2:20 PMWaiting for our team", "Something elseRequest, 20 Dec, 2:20 PMSolved",
-      "₦6,128.75Paid back20 Dec, 2:20 PMThe shop could not take it, order #5ZNHD8", expect.stringContaining("₦6,128.75 went back to your card."),
+      "₦6,128.75Paid back20 Dec, 2:20 PMThe shop could not take it, order #5ZNHD8", expect.stringMatching(/₦6,128\.75 went back to your card\.Also by WhatsApp 20 Dec, 2:20 PM$/),
     ]);
     expect(hrefs()).toEqual(expect.arrayContaining(["/customers", "mailto:ada@example.com", "/orders/o1", "/orders/o2", "/support/t1", "/support/t2"]));
   });

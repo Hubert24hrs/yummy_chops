@@ -93,7 +93,7 @@ describe("what was sold out after the order (ADR-0046)", () => {
       change({ id: "c3", name: "Malt drink", quantity: 1, state: "removed", answered_at: at("14:18"), answered_by: "nobody", refund_kobo: 100_000, line: null, text: "Malt drink was sold out and is off the order. The customer did not answer in time." }),
       change({ id: "c4", name: "Moi Moi", quantity: 1, state: "withdrawn", answered_at: at("14:13"), answered_by: "shop", line: null, text: "Jollof Junction has Moi Moi after all." }),
       change({ id: "c5", name: "Fanta", quantity: 1, state: "withdrawn", answered_at: at("14:14"), line: null, text: "Fanta was sold out." }),
-      change({ id: "c6", name: "Coke", quantity: 1, state: "removed", answered_at: at("14:15"), answered_by: "rule", answer_by: null as unknown as string, line: null, text: "Coke was sold out and is off the order." }),
+      change({ id: "c6", name: "Coke", quantity: 1, state: "removed", answered_at: at("14:15"), answered_by: "rule", answer_by: null, line: null, text: "Coke was sold out and is off the order." }),
     ] });
     await show();
     const told = screen.getAllByRole("listitem").map((li) => li.textContent);

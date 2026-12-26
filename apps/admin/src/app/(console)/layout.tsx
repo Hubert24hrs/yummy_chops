@@ -1,6 +1,6 @@
 "use client";
 
-import { Logo, cn } from "@gudmeal/ui";
+import { Logo, Skeleton, cn } from "@gudmeal/ui";
 import {
   Bike, Bot, ClipboardCheck, FileSpreadsheet, Gauge, Gift, Landmark, LifeBuoy, ListChecks, ListOrdered, ReceiptText, ScrollText, Settings2, ShieldCheck, Store, Truck, Undo2,
   UserCog, Users, Warehouse,
@@ -38,7 +38,9 @@ function Shell({ children }: { children: ReactNode }) {
   const { signOut } = useAuth();
   const me = useMe();
   const isStaff = me.data?.permissions.length;
-  const nav = me.data ? NAV.filter(([, , , needs]) => me.data.permissions.includes(needs)) : NAV;
+  // Until that is known there is neither a menu nor a page: it would ask for what the server refuses. When it can't be
+  // found out there is all of it, and each page says what it can't read.
+  const nav = me.data ? NAV.filter(([, , , needs]) => me.data.permissions.includes(needs)) : me.isFetched ? NAV : [];
   // Someone who may not open the overview (a hub agent, say) starts on their own first page.
   const start = me.data && nav.length > 0 && !nav.some(([href]) => href === "/") ? nav[0]![0] : null;
   const elsewhere = path === "/" ? start : null;
@@ -74,7 +76,7 @@ function Shell({ children }: { children: ReactNode }) {
       </aside>
       <main className="min-w-0 p-4 sm:p-6">
         <EmergencyBanner />
-        {me.data && !isStaff ? (
+        {!me.isFetched ? <Skeleton className="h-96" /> : me.data && !isStaff ? (
           <p role="alert" className="rounded-md bg-accent-soft p-4 text-sm">This account has no Command Centre permissions. Ask an administrator to give it a role on the Team page.</p>
         ) : elsewhere ? null : children}
       </main>

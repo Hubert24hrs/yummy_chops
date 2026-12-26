@@ -7,7 +7,7 @@ import Link from "next/link";
 import { howLong, OpenAlerts, useAlerts } from "@/components/alerts";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
-import { SAYS_SO } from "@/lib/asking";
+import { READ_ONCE, SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 
 const AVERAGES = [
@@ -21,7 +21,8 @@ export default function Overview() {
   const api = useApi();
   const can = useCan();
   const o = useQuery({ queryKey: ["overview"], queryFn: () => api.admin.overview(), refetchInterval: 15_000, ...SAYS_SO });
-  const a = useQuery({ queryKey: ["analytics", 14], queryFn: () => api.admin.analytics(14) });
+  const statistics = can("analytics:read"); // customer care sees the day's orders, not these
+  const a = useQuery({ queryKey: ["analytics", 14], queryFn: () => api.admin.analytics(14), enabled: statistics, ...READ_ONCE });
   const alerts = useAlerts();
   if (!o.data) {
     return (
@@ -92,19 +93,25 @@ export default function Overview() {
         </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        {!a.error && ( // customer care agents see the day's orders, not the statistics
+        {statistics && (
           <Card className="p-5">
             <h2 className="mb-4 font-semibold">Completed orders · last 14 days</h2>
-            {a.data ? <BarChart label="Completed orders per day" data={a.data.series.map((s) => ({ label: formatDayLabel(s.date), value: s.orders }))} />
-              : <Skeleton className="h-40" />}
-            {a.data && <p className="mt-3 text-xs text-muted">Forecast next 7 days: <strong>{a.data.forecast_next_7_days_orders}</strong> orders</p>}
-            {a.data && <Sales of={a.data} />}
+            {a.isError && a.data && <TryingAgain what="These figures" />}
+            {!a.data ? (
+              a.isFetching ? <Skeleton className="h-40" /> : <ErrorState message={a.error?.message ?? "Unavailable"} onRetry={() => a.refetch()} />
+            ) : (
+              <>
+                <BarChart label="Completed orders per day" data={a.data.series.map((s) => ({ label: formatDayLabel(s.date), value: s.orders }))} />
+                <p className="mt-3 text-xs text-muted">Forecast next 7 days: <strong>{a.data.forecast_next_7_days_orders}</strong> orders</p>
+                <Sales of={a.data} />
+              </>
+            )}
           </Card>
         )}
         <Card className="space-y-3 p-5">
           <h2 className="font-semibold">Payments, refunds and requests</h2>
           {d.flagged_payments === 0 && failedRefunds === 0 && failedPayments === 0 && <p className="text-sm text-muted">No payment and no refund went wrong.</p>}
-          {d.flagged_payments > 0 && <Link href="/payments?status=flagged" className="flex min-h-11 items-center text-sm font-semibold text-danger">{d.flagged_payments} flagged payment(s) → review</Link>}
+          {d.flagged_payments > 0 && <ToPayments status="flagged" bad>{`${d.flagged_payments} flagged payment(s)`}</ToPayments>}
           {d.payments_last_hour && failedPayments > 0 && <FailedPayments of={d.payments_last_hour} />}
           {failedRefunds > 0 && (
             <p className="text-sm font-semibold text-danger">
@@ -131,12 +138,20 @@ export default function Overview() {
 
 /** Some payments always fail: a card without money, a code typed wrong. When half of several do, it may be the payment provider. */
 function FailedPayments({ of: { started, failed } }: { of: NonNullable<Numbers["payments_last_hour"]> }) {
-  const can = useCan();
   const trouble = failed >= 3 && failed * 2 >= started;
-  const text = `${failed} of ${started} payments started in the last hour failed${trouble ? ". A payment provider may be in trouble" : ""}`;
-  if (!can("payments:read")) return <p className={cn("text-sm font-semibold", trouble && "text-danger")}>{text}</p>;
   return (
-    <Link href="/payments?status=failed" className={cn("flex min-h-11 items-center text-sm font-semibold", trouble ? "text-danger" : "text-primary-strong")}>{text} → review</Link>
+    <ToPayments status="failed" bad={trouble}>
+      {`${failed} of ${started} payments started in the last hour failed${trouble ? ". A payment provider may be in trouble" : ""}`}
+    </ToPayments>
+  );
+}
+
+/** Something about payments, with a way to them for those who may open that page. */
+function ToPayments({ status, bad, children }: { status: string; bad: boolean; children: string }) {
+  const can = useCan();
+  if (!can("payments:read")) return <p className={cn("text-sm font-semibold", bad && "text-danger")}>{children}</p>;
+  return (
+    <Link href={`/payments?status=${status}`} className={cn("flex min-h-11 items-center text-sm font-semibold", bad ? "text-danger" : "text-primary-strong")}>{children} → review</Link>
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira, type PaymentView, type Tone } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, type PaymentView } from "@gudmeal/api-client";
 import { Badge, Button, DataTable, ErrorState, Field, Select, Skeleton, Textarea } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -11,14 +11,11 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
+import { PAYMENT_STATUS } from "@/lib/payments";
 import { useReadAgain, useStep } from "@/lib/step";
 
 /** What a payment without an order of its own was for. */
 const PURPOSE: Record<string, string> = { plus: "Yummy Chops Plus", basket: "Several orders", group_share: "Group order share" };
-const STATUS: Record<string, { label: string; tone: Tone }> = {
-  flagged: { label: "Flagged", tone: "danger" }, succeeded: { label: "Paid", tone: "success" }, pending: { label: "On its way", tone: "progress" },
-  initialized: { label: "Not paid yet", tone: "neutral" }, failed: { label: "Did not go through", tone: "warning" }, abandoned: { label: "Not paid", tone: "neutral" },
-};
 const CHANNEL: Record<string, string> = { ussd: "USSD" };
 /** Why a payment was flagged. Why one failed is said in the payment provider's own words. */
 const WRONG: Record<string, string> = {
@@ -38,6 +35,10 @@ const arrived = ({ received_kobo: received, amount_kobo, failure_reason }: Payme
 
 type Decision = "accept" | "refund";
 const DECISIONS: [action: Decision, label: string][] = [["accept", "Take it as paid"], ["refund", "Give it back"]];
+/** What came of a decision. When somebody gave a payment back on the provider's own pages before, nothing is sent: it ends as one that failed. */
+const cameOf = ({ reference, status, failure_reason }: PaymentView, action?: Decision) =>
+  status === "failed" ? `Payment ${reference}: ${failure_reason ?? "It went back already"}. Nothing was sent again.`
+    : action === "refund" ? `Everything that arrived for payment ${reference} goes back to whoever paid it.` : `Payment ${reference} counts as paid.`;
 
 export default function PaymentsPage() {
   return <Suspense><Payments /></Suspense>;
@@ -76,17 +77,14 @@ function Payments() {
         <div className="w-48">
           <Select value={status} onChange={(e) => router.replace(e.target.value ? `/payments?status=${e.target.value}` : "/payments")} aria-label="Status">
             <option value="">All</option>
-            {Object.entries(STATUS).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+            {Object.entries(PAYMENT_STATUS).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
           </Select>
         </div>
       </div>
       <p className="text-sm text-muted">
         A payment is flagged when the payment provider has the money, but it is not what we asked for. Its order waits until somebody who looks after the money decides about it.
       </p>
-      <p role="status" className="text-sm font-semibold">
-        {now && !open && (about?.action === "refund"
-          ? `Everything that arrived for payment ${now.reference} goes back to whoever paid it.` : `Payment ${now.reference} counts as paid.`)}
-      </p>
+      <p role="status" className="text-sm font-semibold">{now && !open && cameOf(now, about?.action)}</p>
       {!open && about && step.error && <ErrorState message={`Payment ${about.payment.reference}: ${step.error.message}`} />}
       {list.isError && list.data && <TryingAgain what="This list" />}
       {!list.data ? (
@@ -116,7 +114,7 @@ function Payments() {
           { key: "refunded", header: "Refunded", render: (p) => (p.refunded_kobo ? formatNaira(p.refunded_kobo) : "—") },
           { key: "status", header: "Status", render: (p) => (
             <div className="max-w-xs space-y-1 break-words">
-              <Badge tone={STATUS[p.status]?.tone}>{STATUS[p.status]?.label ?? inWords(p.status)}</Badge>
+              <Badge tone={PAYMENT_STATUS[p.status]?.tone}>{PAYMENT_STATUS[p.status]?.label ?? inWords(p.status)}</Badge>
               {whyNot(p).map((why) => <p key={why} className="text-xs first-letter:uppercase">{why}</p>)}
             </div>
           ) },

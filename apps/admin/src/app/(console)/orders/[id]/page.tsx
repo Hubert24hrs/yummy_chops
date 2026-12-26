@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira, formatWhen, type Order, type OrderMove } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatWhen, type Order, type OrderMove, type Tone } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, Skeleton, StatusBadge } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, TriangleAlert } from "lucide-react";
@@ -15,8 +15,10 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
+import { ORDER_PAYMENT, PAYMENT_STATUS } from "@/lib/payments";
 import { useReadAgain, useStep } from "@/lib/step";
 import { Timeline, ToldCustomer } from "./history";
+import { doorOf, Kind } from "./kind";
 import { MoveCard } from "./move-card";
 import { RefundsCard } from "./refunds";
 import { RiderCard } from "./rider-card";
@@ -43,6 +45,10 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   const steps = moves.filter((m) => m !== giveBack);
   const notRefunded = refunding ? null : refund.error; // while its dialog is open, that says it
   const fromShop = !o.parcel && !o.waybill;
+  const customer = o.customer_name ?? `customer ${o.customer_id.slice(0, 8)}`;
+  const to = fromShop ? o.delivery_address : null;
+  // Whom the rider calls: somebody else gets it, or the customer gave another number after the order.
+  const atTheDoor = to?.contact_phone && !sameNumber(to.contact_phone, o.customer_phone) ? to.contact_phone : null;
 
   return (
     <div tabIndex={-1} className="space-y-6 outline-none">
@@ -61,35 +67,37 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="space-y-2 break-words p-5 text-sm">
           <h2 className="font-semibold">Order</h2>
-          <p>{o.restaurant_name} → {o.customer_name ?? `customer ${o.customer_id.slice(0, 8)}`}</p>
+          {/* Whoever orders a package sends it: it goes to somebody else. */}
+          <p>{o.restaurant_name}{fromShop ? " → " : ", ordered by "}{customer}</p>
+          <Kind order={o} />
           <p className="flex flex-wrap gap-x-4 empty:hidden">
             {fromShop && can("restaurants:manage") && <About href={`/restaurants/${o.restaurant_id}`}>{o.restaurant_name}</About>}
             {can("users:read") && <About href={`/customers/${o.customer_id}`}>{o.customer_name ?? "the customer"}</About>}
             {o.rider_id && can("riders:manage") && <About href={`/riders/${o.rider_id}`}>{o.rider_name ?? "the rider"}</About>}
           </p>
-          {o.customer_phone && (
-            <a href={`tel:${o.customer_phone}`} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary-strong">
-              <Phone className="size-4 shrink-0" aria-hidden="true" /> Call the customer: {o.customer_phone}
-            </a>
-          )}
+          {o.customer_phone && <Call who="the customer" phone={o.customer_phone} />}
           {!!o.allergy_notes?.length && <p className="font-semibold text-danger">Allergies: {o.allergy_notes.join(" · ")}</p>}
           {o.lines.map((l, i) => <p key={i}>{l.quantity}× {l.name} <span className="text-muted">{formatNaira(l.line_total_kobo)}</span></p>)}
           <p className="pt-2">Total <strong>{formatNaira(o.breakdown.total_kobo)}</strong> · refunded {formatNaira(o.refund_total_kobo)}</p>
           {o.scheduled_for && (
             <p>Scheduled for {formatDateTime(o.scheduled_for)}{o.status === "paid" ? ": it waits, and goes out in time for that" : ""}</p>
           )}
-          {o.delivery_address && <p className="text-muted">{o.delivery_address.line1}, {o.delivery_address.area}</p>}
-          {o.delivery_address?.instructions && <p className="text-muted">“{o.delivery_address.instructions}”</p>}
+          {to && <p className="text-muted">{[to.line1, to.area].filter(Boolean).join(", ")}</p>}
+          {doorOf(to) && <p className="text-muted">{doorOf(to)}</p>}
+          {to?.instructions && <p className="text-muted">“{to.instructions}”</p>}
+          {atTheDoor && <Call who="whoever gets it" phone={atTheDoor} />}
         </Card>
         <Times order={o} />
         <Card className="space-y-2 p-5 text-sm">
           <h2 className="font-semibold">Money split</h2>
-          {s && <>
+          {s && fromShop && <>
             <p>Commission ({(s.commission_bps / 100).toFixed(1)}%): {formatNaira(s.commission_kobo)}</p>
             <p>Shop earning: {formatNaira(s.restaurant_earning_kobo)}</p>
-            <p>Rider pay: {formatNaira(s.rider_pay_kobo)}</p>
           </>}
-          {payments?.map((p) => <p key={p.id}>Payment {p.reference}: <Badge tone={p.status === "succeeded" ? "success" : "warning"}>{p.status}</Badge></p>)}
+          {s && <p>Rider pay: {formatNaira(s.rider_pay_kobo)}</p>}
+          {payments?.length
+            ? payments.map((p) => <Paid key={p.id} reference={p.reference} {...PAYMENT_STATUS[p.status] ?? { label: p.status }} />)
+            : !o.leg_of && <Paid reference={o.payment.reference} at={o.payment.paid_at} {...ORDER_PAYMENT[o.payment.status] ?? { label: o.payment.status }} />}
         </Card>
       </div>
 
@@ -138,6 +146,24 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
           words={{ label: "Reason (required)", hint: "Only our team reads it." }} onClose={() => setRefunding(null)} />
       )}
     </div>
+  );
+}
+
+/** Whether it is paid: a payment of it, or, for those who may not see its payments, what the order itself says. */
+function Paid({ reference, label, tone, at }: { reference: string | null; label: string; tone?: Tone; at?: string | null }) {
+  return <p>Payment{reference && ` ${reference}`}: <Badge tone={tone}>{label}</Badge>{at && ` ${formatWhen(at)}`}</p>;
+}
+
+/** The same number can be written in two ways: 0801 111 1111 and +2348011111111. */
+const sameNumber = (a: string, b: string | null | undefined) => a.replace(/\D/g, "").slice(-10) === b?.replace(/\D/g, "").slice(-10);
+
+function Call({ who, phone }: { who: string; phone: string }) {
+  return (
+    <p>
+      <a href={`tel:${phone}`} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary-strong">
+        <Phone className="size-4 shrink-0" aria-hidden="true" /> Call {who}: {phone}
+      </a>
+    </p>
   );
 }
 

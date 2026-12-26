@@ -112,10 +112,20 @@ describe("the overview", () => {
     expect(screen.queryByRole("heading", { name: "Shops with the most sales" })).toBeNull();
     cleanup();
 
-    api.admin.analytics.mockRejectedValueOnce(new ApiError(403, "forbidden", "You don't have permission to do this")); // customer care
+    api.admin.analytics.mockRejectedValueOnce(new ApiError(503, "unavailable", "The figures are not there right now"));
     show();
-    expect(await card("Averages today")).toBeTruthy();
-    expect(screen.queryByText("Our commission")).toBeNull();
+    expect(await screen.findByText("The figures are not there right now")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Our commission")).toBeTruthy();
+  });
+
+  it("does not ask for the sales when the role may not see them", async () => {
+    permissions = ["orders:read_all", "support:manage", "refunds:request", "users:read"]; // customer care
+    show();
+    expect(await card("Payments, refunds and requests")).toBeTruthy();
+    await screen.findByRole("link", { name: "0 open requests" }); // the page knows the role
+    expect(screen.queryByRole("heading", { name: "Completed orders · last 14 days" })).toBeNull();
+    expect(api.admin.analytics).not.toHaveBeenCalled();
   });
 
   it("says so when there is nothing to do", async () => {
@@ -131,18 +141,24 @@ describe("the overview", () => {
     overview = { ...NOW, open_tickets: 4, overdue_tickets: 2 };
     show();
     const links = async () => (await card("Payments, refunds and requests")).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
-    expect(await links()).toEqual([
-      ["2 flagged payment(s) → review", "/payments?status=flagged"], ["2 requests are not answered or solved in time → review", "/support?show=overdue"], ["4 open requests", "/support"],
-    ]);
+    await screen.findByRole("link", { name: "4 open requests" }); // the page knows the role
+    expect(await links()).toEqual([["2 requests are not answered or solved in time → review", "/support?show=overdue"], ["4 open requests", "/support"]]);
+    expect(screen.getByText("2 flagged payment(s)")).toBeTruthy(); // customer care reads it, and may not open the payments
     cleanup();
     permissions = ["orders:read_all", "refunds:request", "applications:review"];
     show();
-    expect((await links()).slice(1)).toEqual([["0 applications", "/applications"], ["1 refunds to review", "/refunds"]]);
+    await screen.findByRole("link", { name: "0 applications" });
+    expect(await links()).toEqual([["0 applications", "/applications"], ["1 refunds to review", "/refunds"]]);
     cleanup();
     overview = { ...BEFORE, open_tickets: 1 }; // an older server does not count the overdue ones
     permissions = ["orders:read_all", "support:manage"];
     show();
-    expect((await links()).slice(1)).toEqual([["1 open requests", "/support"]]);
+    await screen.findByRole("link", { name: "1 open requests" });
+    expect(await links()).toEqual([["1 open requests", "/support"]]);
+    cleanup();
+    permissions = ["orders:read_all", "payments:read"]; // finance
+    show();
+    expect((await screen.findByRole("link", { name: "2 flagged payment(s) → review" })).getAttribute("href")).toBe("/payments?status=flagged");
   });
 
   it("says how many payments of the last hour failed, and when it may be the payment provider", async () => {

@@ -84,7 +84,7 @@ const GROUPS: Group[] = [
   {
     part: "cancellations", title: "Cancelling", switches: [], limits: [
       { key: "free_minutes_after_accept", label: "Customers may cancel this long after the shop accepted", unit: "minutes", min: 0, max: 60, hint: "0: only until the shop accepts." },
-      { key: "dispute_hours", label: "How long customers can say that an order never arrived", unit: "hours", min: 1, max: 720 },
+      { key: "dispute_hours", label: "How long customers can say that an order never arrived", unit: "hours", min: 48, max: 720, hint: "Our refund policy promises 48 hours." },
     ],
   },
   {
@@ -188,7 +188,7 @@ export function OperationsCard() {
         <h2 className="font-semibold">Order watch, shops and riders</h2>
         <p className="text-sm text-muted">
           How long shops, riders and our own team may take, who hears when it takes longer, and what a shop&apos;s score is made of. Version {config.version}.
-          {mayChange ? " A change counts within half a minute and is written to the audit log." : " Only a super admin can change it."}
+          {mayChange ? " A change counts within half a minute and is written to the audit log." : " Only an administrator can change it."}
         </p>
       </div>
       {GROUPS.map(({ part, title, about, ...group }, i) => {

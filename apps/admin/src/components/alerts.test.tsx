@@ -184,8 +184,11 @@ describe("the open alerts", () => {
 describe("an incident", () => {
   it("is opened by the support team, once", async () => {
     show(<OpenAlerts />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open an incident" }));
-    const box = within(screen.getByRole("dialog"));
+    const opener = await screen.findByRole("button", { name: "Open an incident" });
+    opener.focus();
+    fireEvent.click(opener);
+    const box = within(screen.getByRole("dialog", { name: "Open an incident" }));
+    box.getByLabelText("What is wrong?").focus();
     const send = box.getByRole("button", { name: "Tell the team" });
     expect(send).toHaveProperty("disabled", true);
     fireEvent.change(box.getByLabelText("What is wrong?"), { target: { value: "Admiralty Way is flooded" } });
@@ -194,6 +197,7 @@ describe("an incident", () => {
     fireEvent.click(send);
     fireEvent.click(send);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(opener); // the focus goes back to where it came from
     expect(api.admin.openIncident.mock.calls).toEqual([[{
       title: "Admiralty Way is flooded", description: "Riders can't pass. Expect delays in Lekki.", priority: "urgent", order_id: undefined,
     }]]);

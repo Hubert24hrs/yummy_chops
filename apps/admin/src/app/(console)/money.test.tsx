@@ -1,6 +1,6 @@
 import { ApiError, type GrowthConfig } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +25,11 @@ const GROWTH: GrowthConfig = {
   referrals_enabled: true, referee_reward_kobo: 100_000, referee_min_subtotal_kobo: 300_000, referrer_reward_kobo: 100_000, referrer_monthly_cap: 10, referral_valid_days: 30,
   group_orders_enabled: true, group_max_members: 10, group_open_hours: 24,
 };
+const STATEMENT = {
+  id: "st1", restaurant_id: "r1", restaurant_name: "Ofada Hub", period_start: "2026-12-10T23:00:00Z", period_end: "2026-12-17T23:00:00Z",
+  orders_count: 3, net_kobo: 900_000, payable_kobo: 900_000 as number | null, status: "pending", payout_reference: null as string | null,
+  bank: { bank_name: "Zenith Bank", account_name: "OFADA HUB LTD", account_last4: "6789" },
+};
 let permissions: string[] = [];
 const api = {
   me: { get: vi.fn(async () => ({ permissions })) },
@@ -39,17 +44,13 @@ const api = {
       total_owed_kobo: 750_000,
     })),
     carrierPayout: vi.fn(async (_id: string, _amount: number, _ref: string, _key: string) => ({})),
-    ledger: vi.fn(async () => ({ trial_balance: { debits_kobo: 0, credits_kobo: 0 }, accounts: [] })),
-    settlements: vi.fn(async () => [
-      {
-        id: "st1", restaurant_id: "r1", restaurant_name: "Ofada Hub", period_start: "2026-12-10T23:00:00Z", period_end: "2026-12-17T23:00:00Z",
-        orders_count: 3, net_kobo: 900_000, status: "pending", payout_reference: null,
-        bank: { bank_name: "Zenith Bank", account_name: "OFADA HUB LTD", account_last4: "6789" },
-      },
-    ]),
-    generateSettlements: vi.fn(async (_from: string, _to: string) => []),
-    markSettlementPaid: vi.fn(async (_id: string, _ref: string) => ({})),
-    payouts: vi.fn(async () => [
+    ledger: vi.fn(async () => ({ trial_balance: { debits_kobo: 0, credits_kobo: 0 }, accounts: [] as { account: string; balance_kobo: number }[] })),
+    settlements: vi.fn(async () => [STATEMENT]),
+    generateSettlements: vi.fn(async (_to: string): Promise<object[]> => []),
+    markSettlementPaid: vi.fn(async (_id: string, _ref: string, _amount?: number) => ({})),
+    settlementCameBack: vi.fn(async (_id: string, _note: string, _reference: string | null) => ({})),
+    payoutCameBack: vi.fn(async (_id: string, _note: string) => ({})),
+    payouts: vi.fn(async (_status?: string): Promise<object[]> => [
       {
         id: "rp1", rider_id: "rider-1", rider_name: "Chidi Okafor", rider_phone: "+2348055555555", amount_kobo: 100_000, status: "requested",
         bank_name: "Zenith Bank", account_number: "0123456789", account_name: "CHIDI E OKAFOR", requested_at: "2026-11-24T10:00:00Z",
@@ -92,8 +93,11 @@ const { default: OverviewPage } = await import("./page");
 
 function show(page: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<QueryClientProvider client={qc}><Suspense fallback={<p>Loading</p>}>{page}</Suspense></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><Suspense fallback={<p>Loading</p>}>{page}</Suspense></QueryClientProvider>);
+  return qc;
 }
+const down = (words: string) => new ApiError(503, "unavailable", words);
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 /** What the staff member answers to the browser's questions, in order (null is Cancel). */
 function answers(...replies: (string | null)[]) {
   window.prompt = vi.fn(() => replies.shift() ?? null);
@@ -102,7 +106,12 @@ const settle = () => new Promise((done) => setTimeout(done, 30));
 /** Whether somebody can change this field: a switched off group switches off all that is in it. */
 const locked = (field: HTMLElement) => (field as HTMLInputElement).disabled || !!field.closest("fieldset[disabled]");
 
-beforeEach(() => { permissions = ["config:write", "flags:write"]; });
+beforeEach(() => {
+  permissions = ["config:write", "flags:write"];
+  // jsdom has no dialogs of its own
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -136,9 +145,26 @@ describe("money actions in the Command Centre", () => {
     expect(screen.queryByText("Nothing owed to carriers")).toBeNull();
   });
 
+  it("keeps what the carriers are owed when a later look fails, and reads it again after a refusal", async () => {
+    const qc = show(<CarriersPage />);
+    expect(await screen.findByText("₦7,500")).toBeTruthy();
+    api.admin.carrierBalances.mockRejectedValueOnce(down("Not now"));
+    await act(() => qc.refetchQueries({ queryKey: ["carrier-balances"] }));
+    expect((await screen.findByRole("status")).textContent).toBe("This list can't be checked right now. Trying again…");
+    expect(screen.getByText("₦7,500")).toBeTruthy();
+
+    // A colleague has recorded this transfer already.
+    api.admin.carrierPayout.mockRejectedValueOnce(new ApiError(422, "validation_failed", "That is more than we owe this carrier"));
+    api.admin.carrierBalances.mockResolvedValueOnce({ carriers: [{ carrier_id: "car2", name: "Peace Mass", owed_kobo: 250_000 }], total_owed_kobo: 250_000 });
+    answers("5000", "TRF-0001");
+    fireEvent.click(button("Record payout: ABC Transport"));
+    expect(await screen.findByText("That is more than we owe this carrier")).toBeTruthy();
+    expect(screen.queryByText("ABC Transport")).toBeNull();
+  });
+
   it("a carrier payout sent again after a network error is the same request, so it is recorded once", async () => {
     show(<CarriersPage />);
-    const record = within((await screen.findByText("ABC Transport")).closest("tr")!).getByRole("button", { name: "Record payout" });
+    const record = await screen.findByRole("button", { name: "Record payout: ABC Transport" });
     answers("5000", null); // cancelled at the bank reference
     fireEvent.click(record);
     await settle();
@@ -165,40 +191,183 @@ describe("money actions in the Command Centre", () => {
     for (const shown of ["+2348055555555", "Zenith Bank", "0123456789", "CHIDI E OKAFOR"]) expect(row.getByText(shown)).toBeTruthy();
     window.confirm = vi.fn(() => false);
     answers(null);
-    fireEvent.click(row.getByRole("button", { name: "Reject" }));
-    fireEvent.click(row.getByRole("button", { name: "Paid" }));
+    fireEvent.click(row.getByRole("button", { name: "Reject: Chidi Okafor, ₦1,000" }));
+    fireEvent.click(row.getByRole("button", { name: "Paid: Chidi Okafor, ₦1,000" }));
     await settle();
     expect(window.confirm).toHaveBeenCalledWith("Reject this withdrawal request?");
     expect(api.admin.decidePayout).not.toHaveBeenCalled();
 
     window.confirm = vi.fn(() => true);
-    fireEvent.click(row.getByRole("button", { name: "Reject" }));
+    fireEvent.click(row.getByRole("button", { name: "Reject: Chidi Okafor, ₦1,000" }));
     await waitFor(() => expect(api.admin.decidePayout).toHaveBeenCalledWith("rp1", false, undefined));
+  });
+
+  it("says what could not be read, and can ask for it again: never that nobody waits for money, or that the books are wrong", async () => {
+    api.admin.ledger.mockRejectedValueOnce(down("The books are not there right now"));
+    api.admin.settlements.mockRejectedValueOnce(down("The statements are not there right now"));
+    api.admin.payouts.mockRejectedValueOnce(down("The withdrawals are not there right now"));
+    show(<FinancePage />);
+    for (const what of ["books", "statements", "withdrawals"]) expect(await screen.findByText(`The ${what} are not there right now`)).toBeTruthy();
+    expect(screen.queryByText(/UNBALANCED|₦0|No statements yet|No pending withdrawals/)).toBeNull();
+    for (const again of screen.getAllByRole("button", { name: "Try again" })) fireEvent.click(again);
+    for (const shown of ["Balanced", "Ofada Hub", "Chidi Okafor"]) expect(await screen.findByText(shown)).toBeTruthy();
+    expect(screen.queryByText(/not there right now/)).toBeNull();
+    // Not only restaurants sell here.
+    for (const word of ["Owed to shops", "Shop settlements", "Not paid yet"]) expect(screen.getByText(word)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/restaurant/i);
+  });
+
+  it("reads who waits for money again every minute, and keeps the lists when that fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pass = (seconds: number) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000); });
+    try {
+      show(<FinancePage />);
+      expect(await screen.findByText("Chidi Okafor")).toBeTruthy();
+      api.admin.payouts.mockRejectedValueOnce(down("Not now"));
+      await pass(61);
+      expect((await screen.findByRole("status")).textContent).toBe("This list can't be checked right now. Trying again…");
+      expect(screen.getByText("Chidi Okafor")).toBeTruthy();
+      api.admin.payouts.mockResolvedValueOnce([]); // a colleague has paid him: nobody may do it twice
+      await pass(61);
+      expect(await screen.findByText("No pending withdrawals")).toBeTruthy();
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("changes one thing at a time, and after a refusal shows what a colleague did meanwhile", async () => {
+    show(<FinancePage />);
+    const paid = await screen.findByRole<HTMLButtonElement>("button", { name: "Paid: Chidi Okafor, ₦1,000" });
+    const reject = button("Reject: Chidi Okafor, ₦1,000");
+    const statement = await screen.findByRole<HTMLButtonElement>("button", { name: "Mark paid: Ofada Hub, 11 Dec – 17 Dec" });
+    let refuse!: (error: Error) => void;
+    api.admin.decidePayout.mockImplementationOnce(() => new Promise((_, no) => { refuse = no; }));
+    window.confirm = vi.fn(() => true);
+    answers("TRF-7788");
+    fireEvent.click(paid);
+    fireEvent.click(reject); // at the same moment: only the first one counts
+    await waitFor(() => expect([paid, reject, statement, button("Generate statements")].map((b) => b.disabled)).toEqual([true, true, true, true]));
+    expect(paid.getAttribute("aria-busy")).toBe("true");
+    api.admin.payouts.mockResolvedValueOnce([]);
+    refuse(new ApiError(422, "validation_failed", "This withdrawal is already paid, with the reference TRF-5566"));
+    expect(await screen.findByText("This withdrawal is already paid, with the reference TRF-5566")).toBeTruthy();
+    expect(screen.getByText("No pending withdrawals")).toBeTruthy();
+    expect(api.admin.decidePayout.mock.calls).toEqual([["rp1", true, "TRF-7788"]]);
+
+    api.admin.markSettlementPaid.mockRejectedValueOnce(new ApiError(409, "conflict", "This statement is already paid, with the reference TRF-0001. Don't send the money again"));
+    api.admin.settlements.mockResolvedValueOnce([{ ...STATEMENT, status: "paid", payout_reference: "TRF-0001" }]);
+    answers("TRF-0002");
+    fireEvent.click(statement);
+    expect(await screen.findByText(/^This statement is already paid, with the reference TRF-0001\./)).toBeTruthy();
+    const row = within(screen.getByText("Ofada Hub").closest("tr")!);
+    expect([row.getByText("Paid"), row.getByText("TRF-0001"), row.queryByRole("button", { name: /^Mark paid/ })].map(Boolean)).toEqual([true, true, false]);
+    expect(screen.queryByText(/^This withdrawal is already paid/)).toBeNull(); // that was the step before
   });
 
   it("a statement covers whole days that are over, names the shop and the account, and a cancelled reference pays nothing", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T23:30:00Z") }); // half past midnight on the 25th in Lagos
     try {
       show(<FinancePage />);
-      const to = screen.getByLabelText<HTMLInputElement>("To");
-      // Today is not over: what a shop still sells today would be in a period that has its statement already.
-      expect([screen.getByLabelText<HTMLInputElement>("From").value, to.value, to.max]).toEqual(["2026-12-18", "2026-12-24", "2026-12-24"]);
+      const to = screen.getByLabelText<HTMLInputElement>("Up to and including");
+      // Today is not over: what a shop still sells today would be in a period that has its statement already. Where the
+      // period starts is not asked for: a day that somebody typed wrong was on no statement, or on two.
+      expect([to.value, to.max]).toEqual(["2026-12-24", "2026-12-24"]);
+      api.admin.generateSettlements.mockResolvedValueOnce([{}, {}]);
       fireEvent.click(screen.getByRole("button", { name: "Generate statements" }));
       // Up to the midnight after the last day, which is where the next period starts.
-      await waitFor(() => expect(api.admin.generateSettlements).toHaveBeenCalledWith("2026-12-17T23:00:00.000Z", "2026-12-24T23:00:00.000Z"));
+      await waitFor(() => expect(api.admin.generateSettlements).toHaveBeenCalledWith("2026-12-24T23:00:00.000Z"));
+      expect(await screen.findByText("Statements made: 2")).toBeTruthy();
+      await waitFor(() => expect(button("Generate statements").disabled).toBe(false));
+      fireEvent.click(button("Generate statements"));
+      expect(await screen.findByText(/^Nothing new: no shop has earned/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
     const row = within((await screen.findByText("Ofada Hub")).closest("tr")!);
     for (const shown of ["11 Dec – 17 Dec", "Zenith Bank ••6789", "OFADA HUB LTD"]) expect(row.getByText(shown)).toBeTruthy();
     answers(null);
-    fireEvent.click(row.getByRole("button", { name: "Mark paid" }));
+    fireEvent.click(row.getByRole("button", { name: /^Mark paid/ }));
     await settle();
     expect(api.admin.markSettlementPaid).not.toHaveBeenCalled();
     expect(screen.queryByText("A bank reference is required")).toBeNull();
     answers("TRF-1234");
-    fireEvent.click(row.getByRole("button", { name: "Mark paid" }));
-    await waitFor(() => expect(api.admin.markSettlementPaid).toHaveBeenCalledWith("st1", "TRF-1234"));
+    fireEvent.click(row.getByRole("button", { name: /^Mark paid/ }));
+    await waitFor(() => expect(api.admin.markSettlementPaid).toHaveBeenCalledWith("st1", "TRF-1234", 900_000));
+  });
+
+  it("says what to transfer for a statement now, and shows the unpaid ones first", async () => {
+    const paid = { ...STATEMENT, id: "st0", restaurant_name: "Iya Basira", status: "paid", payout_reference: "TRF-0009", payable_kobo: null };
+    const nothing = { ...STATEMENT, id: "st2", restaurant_name: "Suya Lane", net_kobo: -20_000, payable_kobo: null };
+    const less = { ...STATEMENT, payable_kobo: 850_000 };
+    const none = { ...STATEMENT, id: "st3", restaurant_name: "Mama Put", payable_kobo: 0 };
+    api.admin.settlements.mockResolvedValue([paid, nothing, less, none]);
+    api.admin.ledger.mockResolvedValueOnce({
+      trial_balance: { debits_kobo: 0, credits_kobo: 0 },
+      accounts: [{ account: "liability:restaurant:r1", balance_kobo: 850_000 }, { account: "liability:restaurant:r2", balance_kobo: -20_000 }, { account: "liability:rider:u1", balance_kobo: 100_000 }],
+    });
+    try {
+      show(<FinancePage />);
+      // The debt of one shop does not make what we owe another one any less.
+      expect((await screen.findByText("Owed to shops")).parentElement!.textContent).toContain("₦8,500");
+      expect(screen.getByText("Riders ₦1,000 · shops have had ₦200 more than they earned")).toBeTruthy();
+      const row = (name: string) => within(screen.getByText(name).closest("tr")!);
+      await screen.findByText("Ofada Hub");
+      const names = screen.getAllByText(/^(Iya Basira|Suya Lane|Ofada Hub|Mama Put)$/).map((name) => name.textContent);
+      expect(names).toEqual(["Ofada Hub", "Mama Put", "Iya Basira", "Suya Lane"]);
+      expect(row("Ofada Hub").getByText("Pay ₦8,500 now: the shop has had to give something back since.")).toBeTruthy();
+      expect(row("Mama Put").getByText("Nothing to pay now: the shop has had to give something back since.")).toBeTruthy();
+      expect(row("Mama Put").getByRole<HTMLButtonElement>("button", { name: /^Mark paid/ }).disabled).toBe(true);
+      expect([row("Suya Lane").getByText("Nothing to pay out"), row("Suya Lane").queryByRole("button")].map(Boolean)).toEqual([true, false]);
+      answers("TRF-1234");
+      fireEvent.click(row("Ofada Hub").getByRole("button", { name: /^Mark paid/ }));
+      expect(window.prompt).toHaveBeenCalledWith("Reference of the bank transfer of ₦8,500");
+      await waitFor(() => expect(api.admin.markSettlementPaid).toHaveBeenCalledWith("st1", "TRF-1234", 850_000));
+    } finally {
+      api.admin.settlements.mockResolvedValue([STATEMENT]);
+    }
+  });
+
+  it("a transfer that the bank sent back is owed again, to a shop and to a rider", async () => {
+    api.admin.settlements.mockResolvedValueOnce([{ ...STATEMENT, status: "paid", payout_reference: "TRF-0001", payable_kobo: null }]);
+    show(<FinancePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "It came back: Ofada Hub, 11 Dec – 17 Dec" }));
+    let dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/^Only when the transfer of ₦9,000 with the reference TRF-0001 is on our own account again/)).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText("What the bank says (required)"), { target: { value: "Account closed" } });
+    fireEvent.click(dialog.getByRole("button", { name: "It came back" }));
+    await waitFor(() => expect(api.admin.settlementCameBack).toHaveBeenCalledWith("st1", "Account closed", "TRF-0001"));
+    expect(await screen.findByRole("button", { name: /^Mark paid: Ofada Hub/ })).toBeTruthy(); // read again: it waits to be paid
+
+    expect((await screen.findByText("Chidi Okafor")) && screen.queryByRole("button", { name: /^It came back/ })).toBeNull();
+    const [waiting] = await api.admin.payouts();
+    api.admin.payouts.mockResolvedValueOnce([{ ...waiting, status: "paid", reference: "TRF-7788" }]).mockResolvedValueOnce([]);
+    fireEvent.change(screen.getByLabelText("Withdrawals to show"), { target: { value: "paid" } });
+    fireEvent.click(await screen.findByRole("button", { name: "It came back: Chidi Okafor, ₦1,000" }));
+    expect(api.admin.payouts).toHaveBeenLastCalledWith("paid");
+    expect(screen.queryByRole("button", { name: /^(Paid|Reject):/ })).toBeNull();
+    dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("What the bank says (required)"), { target: { value: "Wrong number" } });
+    fireEvent.click(dialog.getByRole("button", { name: "It came back" }));
+    await waitFor(() => expect(api.admin.payoutCameBack).toHaveBeenCalledWith("rp1", "Wrong number"));
+    expect(await screen.findByText("None yet")).toBeTruthy();
+  });
+
+  it("asks about one transfer: the question is over when a colleague has sent another one", async () => {
+    const paid = (payout_reference: string) => [{ ...STATEMENT, status: "paid", payout_reference, payable_kobo: null }];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.admin.settlements.mockResolvedValueOnce(paid("TRF-0001"));
+      show(<FinancePage />);
+      fireEvent.click(await screen.findByRole("button", { name: /^It came back: Ofada Hub/ }));
+      expect(within(screen.getByRole("dialog")).getByText(/with the reference TRF-0001/)).toBeTruthy();
+      api.admin.settlements.mockResolvedValueOnce(paid("TRF-0002"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(await screen.findByText("TRF-0002")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says so when someone else changed the settings first", async () => {
@@ -255,6 +424,31 @@ describe("money actions in the Command Centre", () => {
     expect(api.admin.saveGrowthConfig.mock.calls).toEqual([[{ ...GROWTH, point_value_kobo: 200 }], [{ ...GROWTH, point_value_kobo: 200 }]]);
   });
 
+  it("can ask again for the growth figures and settings that could not be read", async () => {
+    api.admin.growth.mockRejectedValueOnce(down("The figures are not there right now"));
+    api.admin.pricing.mockRejectedValueOnce(down("The prices are not there right now"));
+    api.admin.growthConfig.mockRejectedValueOnce(down("The settings are not there right now"));
+    show(<GrowthPage />);
+    expect(await screen.findByText("The figures are not there right now")).toBeTruthy();
+    expect(await screen.findByText("The prices are not there right now")).toBeTruthy();
+    await waitFor(() => expect(api.admin.growthConfig).toHaveBeenCalledTimes(1));
+    await settle();
+    for (const again of screen.getAllByRole("button", { name: "Try again" })) fireEvent.click(again);
+    expect(await screen.findByText("Plus members")).toBeTruthy();
+    expect(await screen.findByLabelText("Reminder before the end (hours)")).toBeTruthy();
+    expect(await screen.findByLabelText("Points per ₦100 spent")).toBeTruthy(); // the same button is for both of the settings
+    expect(screen.queryByText(/not there right now/)).toBeNull();
+  });
+
+  it("can ask again for what is open or closed when that could not be read", async () => {
+    api.admin.flags.mockRejectedValueOnce(down("Not now"));
+    show(<ConfigPage />);
+    expect(await screen.findByText("Not now")).toBeTruthy();
+    fireEvent.click(button("Try again"));
+    expect(await screen.findByRole("switch", { name: "Pharmacies" })).toBeTruthy();
+    expect(screen.queryByText("Not now")).toBeNull();
+  });
+
   it("shows the growth settings to a role that may only read them, with nothing to press", async () => {
     permissions = ["analytics:read", "config:read"];
     show(<GrowthPage />);
@@ -264,7 +458,7 @@ describe("money actions in the Command Centre", () => {
     await settle();
     expect([reminder, points, ...screen.getAllByRole("switch")].map(locked)).toEqual([true, true, true, true, true, true]);
     expect(screen.queryAllByRole("button")).toEqual([]);
-    expect(screen.getAllByText(/Only a super admin can change it\./)).toHaveLength(2);
+    expect(screen.getAllByText(/Only an administrator can change it\./)).toHaveLength(2);
   });
 
   it("opens and closes a part of Yummy Chops by its plain name", async () => {
@@ -286,8 +480,8 @@ describe("money actions in the Command Centre", () => {
     await settle();
     expect([commission, screen.getByLabelText("Highest package price (₦)"), pharmacies].map(locked)).toEqual([true, true, true]);
     expect(screen.queryByRole("button", { name: /Publish/ })).toBeNull();
-    expect(screen.getByText("Pricing version 7. Only a super admin can change it.")).toBeTruthy();
-    expect(screen.getByText("These work at once, for everybody. Only a super admin can change them.")).toBeTruthy();
+    expect(screen.getByText("Pricing version 7. Only an administrator can change it.")).toBeTruthy();
+    expect(screen.getByText("These work at once, for everybody. Only an administrator can change them.")).toBeTruthy();
     fireEvent.click(pharmacies);
     expect(api.admin.setFlag).not.toHaveBeenCalled();
   });

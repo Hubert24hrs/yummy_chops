@@ -4,8 +4,9 @@ import { ApiError, type HubItem, type OrderStatus } from "@gudmeal/api-client";
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Select, Skeleton, cn } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hand, PackageCheck } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog";
+import { InView } from "@/components/in-view";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE, SAYS_SO } from "@/lib/asking";
@@ -199,13 +200,6 @@ export default function HubsPage() {
       {handing && <HandOver code={handing} step={scan} onClose={() => { if (!scan.busy) scan.clear(); setHanding(null); }} />}
     </div>
   );
-}
-
-/** What came of a step. Its button may be further down on the page, where nobody would see this. */
-function InView({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
-  return <div ref={box}>{children}</div>;
 }
 
 /** The server's words for where a package is now, and what to do with it. Large: whoever reads them has it in their hands.

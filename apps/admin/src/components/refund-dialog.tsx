@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
+import { useCan } from "@/lib/can";
 import { BEARER, inParts, paidAllTheSame } from "@/lib/refunds";
 
 /** What somebody asks for: their words, and what the server needs to know besides, by its own names. */
@@ -25,7 +26,8 @@ const NOW = { staleTime: 0, gcTime: 0, ...SAYS_SO } as const;
 
 /**
  * Money back for an order: why, for which things, how much and who bears it. The server works it out by the refund rules
- * after every change (`GET /v1/admin/orders/{id}/refund-proposal`); the amount and the bearer can be changed.
+ * after every change (`GET /v1/admin/orders/{id}/refund-proposal`); the amount and the bearer can be changed. When nothing can
+ * be asked for now, it says why (`why_not`) and there is no form: nobody writes an answer that can't be sent.
  *
  * - `send`: the page's own `useStep<RefundWish>`, so that the page can still say what went wrong when this was closed
  *   meanwhile. It sends `reason_code`, `lines`, `refund_amount_kobo` and `liability` on as they are.
@@ -41,6 +43,7 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
   words: { label: string; hint?: string; least?: number; most?: number };
 }) {
   const api = useApi();
+  const can = useCan();
   const [code, setCode] = useState(startWith?.reason_code ?? "");
   const [things, setThings] = useState(startWith?.lines ?? []);
   const [amount, setAmount] = useState<string | null>(null); // null: what the rules say
@@ -68,7 +71,10 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
   const kobo = amount === null ? plan?.amount_kobo ?? 0 : nairaToKobo(Number(amount));
   const wrong = kobo > most ? `At most ${formatNaira(most)} can still go back` : amount !== null && !(kobo > 0) ? "Enter an amount" : undefined;
   const who = plan && (bearer ?? plan.liability);
-  const nothingLeft = !!possible && !possible.in_full && most === 0;
+  const whyNot = !possible ? undefined
+    : possible.why_not ? possible.why_not
+      : possible.in_full && !can("orders:intervene") ? "This order is not over yet. A refund would stop it, and only Operations can do that: pass it on to them."
+        : !possible.in_full && most === 0 ? "Nothing is left to give back: all of it was refunded already, or a refund for it is waiting." : undefined;
   const complete = !!plan && words.length >= (ask.least ?? 3) && (possible!.in_full || (kobo > 0 && !wrong));
 
   const choose = (lineNo: number, quantity: number) => {
@@ -82,15 +88,15 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
 
   return (
     <Dialog title={title} onClose={onClose} footer={
-      <DialogButtons onClose={onClose} close={nothingLeft ? "Close" : undefined}>
-        {possible && !nothingLeft && (
+      <DialogButtons onClose={onClose} close={whyNot ? "Close" : undefined}>
+        {possible && !whyNot && (
           <Button variant={possible.in_full ? "danger" : "primary"} className={LONG_LABEL} loading={send.busy} disabled={!complete} onClick={submit}>{action}</Button>
         )}
       </DialogButtons>
     }>
       {!possible ? (
         order.isFetching ? <Skeleton className="h-72" /> : <ErrorState message={order.error?.message ?? "Unavailable"} onRetry={() => order.refetch()} />
-      ) : nothingLeft ? <p className="text-sm">Nothing is left to give back: all of it was refunded already, or a refund for it is waiting.</p> : (
+      ) : whyNot ? <p className="break-words text-sm">{whyNot}</p> : (
         <fieldset disabled={send.busy} className="min-w-0 space-y-4">
           <Field label="What happened?" htmlFor="refund-code">
             <Select id="refund-code" value={reason?.code ?? ""} onChange={(e) => { setCode(e.target.value); setAmount(null); setBearer(null); }}>
@@ -107,7 +113,7 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
             <>
               {possible.in_full ? (
                 <p className="rounded-md bg-surface-muted p-3 text-sm">
-                  The order stops. {plan.amount_kobo > 0 ? <>The customer gets everything back: <strong>{formatNaira(plan.amount_kobo)}</strong>.</> : "Nothing is left to give back."}
+                  The order stops. {plan.amount_kobo > 0 ? <>Everything goes back to whoever paid it: <strong>{formatNaira(plan.amount_kobo)}</strong>.</> : "Nothing is left to give back."}
                 </p>
               ) : (
                 <Field label="Amount (₦)" htmlFor="refund-amount" error={wrong} hint={

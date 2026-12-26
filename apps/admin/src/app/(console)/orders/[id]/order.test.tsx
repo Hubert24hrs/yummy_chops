@@ -24,6 +24,21 @@ const ORDER = {
   created_at: at("14:00"), submitted_at: at("14:01"), accepted_at: at("14:02"), prep_minutes: 35, prep_promised_minutes: 20, ready_by: at("14:37"),
   rider_assigned_at: at("14:07"), promised_delivery_at: at("14:37"), told_delivery_at: at("14:46"), estimated_delivery_at: at("14:47"),
   ready_at: null, picked_up_at: null, delivered_at: null, completed_at: null, late: true, cancellation: null, parcel: null, waybill: null, trip_id: null,
+  payment: { provider: "paystack", reference: "YC-1", status: "paid", paid_at: at("14:01") },
+};
+const PARCEL = {
+  pickup: { name: "Tunde Bello", phone: "+2348022222222", line1: "3 Allen Avenue", area: "Ikeja", city: "Lagos", location: { lat: 6.6, lng: 3.35 }, instructions: "Ask at the gate" },
+  dropoff: { name: "Ngozi Eze", phone: "+2348033333333", line1: "12 Admiralty Way", area: "Lekki Phase 1", city: "Lagos", location: { lat: 6.43, lng: 3.48 }, instructions: null },
+  size: "small", category: "documents", description: "Birth certificate", city: "Lagos",
+};
+/** To another city: a rider collects it, and it is brought to the door there. */
+const WAYBILL = {
+  tracking_code: "YCW22222222", carrier_name: "GIG Logistics", trip_reference: "LAG-7", origin_city_name: "Lagos", destination_city_name: "Abuja",
+  origin_hub_name: "Ojota hub", destination_hub_name: "Utako hub", destination_hub_address: "4 Okonjo Iweala Way", first_mile: "pickup", last_mile: "door",
+  sender: { name: "Tunde Bello", phone: "+2348022222222", line1: "3 Allen Avenue", area: "Ikeja", instructions: null },
+  recipient: { name: "Ngozi Eze", phone: "+2348033333333", line1: "9 Aminu Kano Crescent", area: "Wuse 2", instructions: "Call first" },
+  size: "medium", weight_kg: 4.5, category: "other", description: "", eta_from: "2026-12-28", eta_to: "2026-12-30", stage: "departed", milestones: [],
+  first_mile_order_id: "o7", last_mile_order_id: null,
 };
 const ANSWER = {
   order: ORDER as object,
@@ -37,7 +52,7 @@ const ANSWER = {
     event("e7", "rider_assigned", "rider_assigned", "rider", "14:25", { note: "problem_reported", kind: "shop_not_ready" }),
     event("e8", "rider_assigned", "rider_assigned", "system", "14:26", { note: "something_new" }),
     { ...event("e9", "rider_assigned", "rider_assigned", "restaurant", "14:27", { note: "sold_out" }), kind: "note", text: "Dodo is sold out. You get ₦1,500 back" },
-    { ...event("e10", "rider_assigned", "rider_assigned", "system", "14:28", { note: "charged_back" }), kind: "note", text: null }, // not for the customer
+    { ...event("e10", "rider_assigned", "rider_assigned", "system", "14:28", { note: "charged_back", amount_kobo: 770_938 }), kind: "note", text: null }, // not for the customer
   ],
   moves: [move("picked_up", "The rider has collected it"), move("refund_pending", "Cancel and refund the customer")],
   rider_actions: { choose: true, take_off: true },
@@ -50,11 +65,11 @@ const ANSWER = {
     created_at: at("14:47"), order_id: "o1", order_code: "AP3YAH", shop: null, rider: null, assigned_name: null, resolution: null, notes: [],
   }],
   notices: [
-    { id: "n1", title: "It takes longer", body: "It should now arrive at about 2:46 PM", created_at: at("14:11"), queued_at: at("14:11"), read_at: null },
-    { id: "n2", title: "Order accepted", body: "It should arrive at about 2:37 PM", created_at: at("14:02"), queued_at: at("14:02"), read_at: at("14:03") },
+    { id: "n1", title: "It takes longer", body: "It should now arrive at about 2:46 PM", created_at: at("14:11"), queued_at: at("14:11"), sent: {} as Record<string, string>, read_at: null },
+    { id: "n2", title: "Order accepted", body: "It should arrive at about 2:37 PM", created_at: at("14:02"), queued_at: at("14:02"), sent: {} as Record<string, string>, read_at: at("14:03") },
   ],
 };
-type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[]; refunds?: object[] };
+type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[]; refunds?: object[]; payments?: object[] };
 const rider = (uid: string, name: string, over: object = {}) => ({ uid, name, vehicle: "motorcycle", status: "active", is_online: true, active_order_ids: [], ...over });
 const RIDERS = [
   rider("u1", "Chidi Okafor"), rider("u2", "Tunde Ade", { is_online: false }), rider("u3", "Musa Bello", { active_order_ids: ["o9"] }),
@@ -107,6 +122,7 @@ const press = (name: string) => screen.getByRole<HTMLButtonElement>("button", { 
 /** With several of them, `which` one: the page is behind the dialog. */
 const fill = (label: string, value: string, which = 0) => fireEvent.change(screen.getAllByLabelText(label)[which]!, { target: { value } });
 const options = (label: string) => within(screen.getByLabelText(label)).getAllByRole("option").map((o) => o.textContent);
+const dialog = () => within(screen.getByRole("dialog"));
 
 beforeAll(() => {
   URL.createObjectURL = vi.fn(() => "blob:door");
@@ -135,7 +151,7 @@ describe("the team's page of an order", () => {
       expect.stringMatching(/2:26 PMsomething newby the system$/),
       // What this page has no words for is told as the customer reads it, if they do.
       expect.stringMatching(/2:27 PMDodo is sold out. You get ₦1,500 backby the shop \(restaurant\)$/),
-      expect.stringMatching(/2:28 PMcharged backby the system$/),
+      expect.stringMatching(/2:28 PMThe customer's bank took ₦7,709\.38 backby the system$/),
     ]);
   });
 
@@ -162,6 +178,18 @@ describe("the team's page of an order", () => {
     expect(screen.getByRole("article", { name: "An order is not ready in time" })).toBeTruthy();
     const told = within(screen.getByRole("heading", { name: "What the customer was told" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent);
     expect(told).toEqual(["2:11 PM It takes longerNot read yetIt should now arrive at about 2:46 PM", "2:02 PM Order acceptedReadIt should arrive at about 2:37 PM"]);
+  });
+
+  it("says by which other ways the customer heard of it, and when", async () => {
+    const [late, accepted] = ANSWER.notices;
+    answer = { ...ANSWER, notices: [
+      { ...late!, sent: { whatsapp: at("14:13"), email: at("14:11"), sms: at("14:12") } }, { ...accepted!, sent: { post: at("14:02") } }, // from a newer server
+      { ...accepted!, id: "n3", sent: undefined as never }, // and from an older one
+    ] };
+    await show();
+    expect(screen.getAllByText(/^Also by /).map((line) => line.textContent)).toEqual([
+      "Also by e-mail 2:11 PM · text message 2:12 PM · WhatsApp 2:13 PM", "Also by post 2:02 PM",
+    ]);
   });
 
   it("opens an answer from before the order watch", async () => {
@@ -225,9 +253,113 @@ describe("who and what an order is about", () => {
     await show();
     await waitFor(() => expect(about()).toEqual([["About Jollof Junction", "/restaurants/r1"], ["About Ada Obi", "/customers/c1"], ["About Chidi Okafor", "/riders/u1"]]));
     cleanup();
-    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: { size: "small" } } }; // a package has no shop
+    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: PARCEL } }; // a package has no shop
     await show();
     await waitFor(() => expect(about()).toEqual([["About Ada Obi", "/customers/c1"], ["About Chidi Okafor", "/riders/u1"]]));
+  });
+
+  const card = (name = "Order") => screen.getByRole("heading", { name }).parentElement!;
+  const calls = () => within(card()).getAllByRole("link").filter((a) => a.getAttribute("href")!.startsWith("tel:")).map((a) => [a.textContent!.trim(), a.getAttribute("href")]);
+
+  it("is an order from a shop that a rider brings: nothing more to say about its kind", async () => {
+    answer = { ...ANSWER, order: { ...ORDER, delivery_address: { line1: "5 Bourdillon Road", area: "Ikoyi", instructions: "Blue gate" } } };
+    await show();
+    expect(card().textContent).toMatch(/^OrderJollof Junction → Ada Obi/);
+    expect(card().textContent).toContain("5 Bourdillon Road, Ikoyi“Blue gate”");
+    expect(card().textContent).not.toMatch(/package|waybill|group|collects|gets it|trip/i);
+  });
+
+  it("says which door it is, and whom the rider calls when that is not the customer's own number", async () => {
+    const to = { line1: "5 Bourdillon Road", area: "Ikoyi", building: "Flat 3", estate: "Chevron Estate", gate: "the second one", instructions: "Ask for Mummy", contact_phone: "+2348044444444" };
+    answer = { ...ANSWER, order: { ...ORDER, delivery_address: to } };
+    const again = await show();
+    expect(card().textContent).toContain("5 Bourdillon Road, IkoyiFlat 3, Chevron Estate, Gate: the second one“Ask for Mummy”");
+    const customer = ["Call the customer: +2348011111111", "tel:+2348011111111"];
+    expect(calls()).toEqual([customer, ["Call whoever gets it: +2348044444444", "tel:+2348044444444"]]);
+    answer = { ...ANSWER, order: { ...ORDER, delivery_address: { line1: "5 Bourdillon Road", area: null, contact_phone: "0801 111 1111" } } }; // their own, written in another way
+    await again();
+    await waitFor(() => expect(calls()).toEqual([customer]));
+    expect(within(card()).getByText("5 Bourdillon Road")).toBeTruthy();
+  });
+
+  it("says that friends pay their own parts, that the customer collects it, and that it comes with others", async () => {
+    for (const [over, words] of [
+      [{ group_order_id: "g1", paid_by_shares: true }, "A group order: each friend pays their own part."], [{ group_order_id: "g1" }, "A group order."],
+      [{ fulfillment: "pickup" }, "The customer collects it at the shop."], [{ trip_id: "t1" }, "Part of a trip: one rider brings several orders of this customer together."],
+      [{ group_order_id: "g1", paid_by_shares: true, fulfillment: "pickup" }, "A group order: each friend pays their own part. The customer collects it at the shop."],
+    ] as const) {
+      answer = { ...ANSWER, order: { ...ORDER, ...over } };
+      await show();
+      expect(within(card()).getByText(words)).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("says of a package who hands it over and who gets it, where, and how to call them", async () => {
+    answer = { ...ANSWER, order: {
+      ...ORDER, vertical: "parcel", restaurant_name: "Package from Tunde Bello", lines: [], parcel: PARCEL,
+      delivery_address: { line1: "12 Admiralty Way", area: "Lekki Phase 1", building: "House 5", gate: "the blue one", instructions: null, contact_phone: "+2348033333333" },
+    } };
+    await show();
+    const { textContent: said } = card();
+    expect(said).toMatch(/^OrderPackage from Tunde Bello, ordered by Ada Obi/); // it does not go to them
+    expect(said).toContain("A packageWhat it is: small, documents, “Birth certificate”");
+    expect(said).toContain("Handed over by: Tunde Bello3 Allen Avenue, Ikeja, Lagos“Ask at the gate”");
+    expect(said).toContain("Who gets it: Ngozi Eze12 Admiralty Way, Lekki Phase 1, LagosHouse 5, Gate: the blue one");
+    expect(["12 Admiralty Way", "House 5"].map((once) => said!.split(once).length)).toEqual([2, 2]);
+    expect(calls()).toEqual([
+      ["Call Tunde Bello: +2348022222222", "tel:+2348022222222"], ["Call Ngozi Eze: +2348033333333", "tel:+2348033333333"], ["Call the customer: +2348011111111", "tel:+2348011111111"],
+    ]);
+  });
+
+  it("says of a waybill where it is, who carries it and who gets it, and leads to its riders", async () => {
+    const order = { ...ORDER, vertical: "waybill", restaurant_name: "Waybill to Abuja", lines: [], rider_id: null, progress: { step: 2, total_steps: 5, label: "On the way to Abuja" } };
+    answer = { ...ANSWER, order: { ...order, waybill: WAYBILL } };
+    await show();
+    const { textContent: said } = card();
+    expect(said).toContain("A waybill: a package to another cityTracking number: YCW22222222Now: On the way to AbujaWhat it is: medium, 4.5 kgCarrier: GIG Logistics, trip LAG-7");
+    expect(said).toContain("Hubs: Ojota hub → Utako hubShould arrive: 28 Dec to 30 Dec");
+    expect(said).toContain("Handed over by: Tunde Bello3 Allen Avenue, Ikeja, Lagos");
+    expect(said).toContain("Who gets it: Ngozi Eze9 Aminu Kano Crescent, Wuse 2, Abuja“Call first”");
+    expect(calls()).toHaveLength(3);
+    expect(screen.getByRole("link", { name: "The rider who collects it" }).getAttribute("href")).toBe("/orders/o7");
+    expect(screen.queryByRole("link", { name: "The rider who brings it" })).toBeNull(); // not yet
+    cleanup();
+    answer = { ...ANSWER, order: { ...order, fulfillment: "pickup", waybill: { ...WAYBILL, first_mile: "dropoff", last_mile: "collect", first_mile_order_id: null, eta_to: "2026-12-28" } } };
+    await show();
+    expect(card().textContent).toContain("Handed over by: Tunde BelloAt the hub: Ojota hub");
+    expect(card().textContent).toContain("Who gets it: Ngozi EzeAt the hub: Utako hub, 4 Okonjo Iweala Way");
+    expect(card().textContent).toContain("Should arrive: 28 DecHanded");
+    expect(card().textContent).not.toContain("at the shop"); // nobody collects a waybill there
+  });
+
+  it("leads from a rider's job for a waybill to the waybill, which has the money", async () => {
+    answer = { ...ANSWER, order: {
+      ...ORDER, vertical: "parcel", restaurant_name: "Waybill YCW22222222 (to the hub)", lines: [], parcel: PARCEL, leg_of: "o6",
+      payment: { provider: "internal", reference: null, status: "unpaid", paid_at: null }, settlement: { commission_bps: 0, commission_kobo: 0, restaurant_earning_kobo: 0, rider_pay_kobo: 120_000 },
+    } };
+    await show();
+    expect(within(card()).getByText("A rider's job for a waybill")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "The waybill itself, with its money" }).getAttribute("href")).toBe("/orders/o6");
+    expect(card("Money split").textContent).toBe("Money splitRider pay: ₦1,200"); // and it is not "not paid yet"
+  });
+
+  it("says whether it is paid, also to those who may not see its payments", async () => {
+    const settlement = { commission_bps: 1500, commission_kobo: 97_500, restaurant_earning_kobo: 552_500, rider_pay_kobo: 80_000 };
+    answer = { ...ANSWER, order: { ...ORDER, settlement } };
+    await show();
+    expect(card("Money split").textContent).toBe("Money splitCommission (15.0%): ₦975Shop earning: ₦5,525Rider pay: ₦800Payment YC-1: Paid 2:01 PM");
+    cleanup();
+    for (const [status, words] of [["unpaid", "Not paid yet"], ["pending", "Not paid yet"], ["failed", "Did not go through"], ["refunded", "Paid back"], ["partially_refunded", "Paid back in part"]] as const) {
+      answer = { ...ANSWER, order: { ...ORDER, payment: { ...ORDER.payment, status, paid_at: null } }, payments: [] };
+      await show();
+      expect(card("Money split").textContent).toBe(`Money splitPayment YC-1: ${words}`);
+      cleanup();
+    }
+    // Whoever may see them reads each one, in the words of the Payments page.
+    answer = { ...ANSWER, payments: [{ id: "p1", reference: "YC-1", status: "abandoned" }, { id: "p2", reference: "YC-2", status: "succeeded" }, { id: "p3", reference: "YC-3", status: "flagged" }] };
+    await show();
+    expect(card("Money split").textContent).toBe("Money splitPayment YC-1: Not paidPayment YC-2: PaidPayment YC-3: Flagged");
   });
 
   it("has the rider's photo of what they handed over, which is fetched once and with our sign-in", async () => {
@@ -312,7 +444,7 @@ describe("whether an order counts in its shop's figures", () => {
 
   it("is only there for those who look after the shops, and for an order that a shop got", async () => {
     for (const [allowed, over] of [
-      [OPERATIONS, {}], [["restaurants:manage"], { vertical: "parcel", parcel: { size: "small" } }], [["restaurants:manage"], { submitted_at: null, accepted_at: null }],
+      [OPERATIONS, {}], [["restaurants:manage"], { vertical: "parcel", parcel: PARCEL }], [["restaurants:manage"], { submitted_at: null, accepted_at: null }],
     ] as const) {
       permissions = [...allowed];
       answer = { ...ANSWER, order: { ...ORDER, ...over } };
@@ -410,7 +542,6 @@ describe("a step for somebody else", () => {
 
 describe("money back for the customer", () => {
   const COMPLETED = { ...ANSWER, order: { ...ORDER, status: "completed", completed_at: at("15:00") }, moves: [move("refund_pending", "Refund the customer", { needs_refund_amount: true })] };
-  const dialog = () => within(screen.getByRole("dialog"));
 
   it("is asked for with the server's proposal, once, and the order is read again", async () => {
     answer = COMPLETED;
@@ -436,7 +567,7 @@ describe("money back for the customer", () => {
   it("stops an order that is not completed, and everything goes back", async () => {
     await show();
     fireEvent.click(press("Cancel and refund the customer"));
-    expect((await screen.findByText(/The order stops/)).textContent).toBe("The order stops. The customer gets everything back: ₦7,709.38.");
+    expect((await screen.findByText(/The order stops/)).textContent).toBe("The order stops. Everything goes back to whoever paid it: ₦7,709.38.");
     fill("What happened?", "no_rider");
     await screen.findByText(/The order stops/);
     fill("Reason (required)", "All riders are stuck in the flood", 1);
@@ -447,7 +578,7 @@ describe("money back for the customer", () => {
   });
 
   it("has no shop to pay for a package", async () => {
-    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: { size: "small" } } };
+    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: PARCEL } };
     await show();
     fireEvent.click(press("Cancel and refund the customer"));
     await screen.findByText(/The order stops/);
@@ -559,6 +690,39 @@ describe("the rider of an order", () => {
     api.admin.assignRider.mockRejectedValueOnce(new ApiError(409, "invalid_transition", "The order was collected just now"));
     fireEvent.click(press("Yes, assign them"));
     expect(await within(screen.getByRole("dialog")).findByText("The order was collected just now")).toBeTruthy();
+  });
+
+  it("can't be taken off once the order is collected: the page shows that, and the dialog says why", async () => {
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: "Take rider off" }));
+    fill("Reason (required)", "His bike broke down", 1);
+    expect(dialog().getByText(/We tell the shop and the customer, and look for another rider\.$/)).toBeTruthy();
+    api.admin.unassignRider.mockImplementationOnce(async () => {
+      answer = { ...ANSWER, order: { ...ORDER, status: "picked_up" }, rider_actions: { choose: false, take_off: false } };
+      throw new ApiError(409, "invalid_transition", "Order has no rider to unassign before pickup");
+    });
+    fireEvent.click(dialog().getByRole("button", { name: "Take rider off" }));
+    expect(await dialog().findByText("Order has no rider to unassign before pickup")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Rider" })).toBeNull()); // nobody can be chosen any more
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Take rider off" })).toBeNull();
+  });
+
+  it("has no shop to tell when it is a package", async () => {
+    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: PARCEL } };
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: "Take rider off" }));
+    expect(dialog().getByText(/We tell the customer, and look for another rider\.$/)).toBeTruthy();
+  });
+
+  it("is not taken off by a question about the rider before them", async () => {
+    const again = await show();
+    fireEvent.click(await screen.findByRole("button", { name: "Take rider off" }));
+    expect(screen.getByRole("dialog", { name: "Take Chidi Okafor off?" })).toBeTruthy();
+    answer = { ...ANSWER, order: { ...ORDER, rider_id: "u2", rider_name: "Tunde Ade" } }; // a colleague chose them
+    await again();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(press("Take rider off")).toBeTruthy();
   });
 
   it("is looked for: says since when, and that nobody was found", async () => {

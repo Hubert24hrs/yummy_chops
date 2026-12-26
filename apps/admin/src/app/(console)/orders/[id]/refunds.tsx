@@ -21,6 +21,7 @@ export function RefundsCard({ refunds }: { refunds: Refund[] }) {
               <Badge tone={REFUND_STATUS[r.status]?.tone}>{REFUND_STATUS[r.status]?.label ?? r.status.replaceAll("_", " ")}</Badge>
               {r.status === "succeeded" && r.completed_at && <span className="text-xs text-muted">{formatWhen(r.completed_at)}</span>}
             </p>
+            {r.status === "called_off" && r.provider_note && <p className="text-xs first-letter:uppercase">{r.provider_note}</p>}
             <p>{r.reason_label ?? r.reason}</p>
             <p className="text-xs text-muted">Asked for by {byWhom(r.requested_by, r.requested_by_name, me)}, {formatWhen(r.created_at)}</p>
             {r.decided_by && <p className="text-xs text-muted">Decided by {byWhom(r.decided_by, r.decided_by_name, me)}{r.decided_at && `, ${formatWhen(r.decided_at)}`}</p>}

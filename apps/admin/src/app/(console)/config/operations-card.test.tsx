@@ -185,6 +185,19 @@ describe("the settings for running orders", () => {
     await waitFor(() => expect(api.admin.saveOperationsConfig).toHaveBeenCalledWith(expect.objectContaining({ delivery: { ...LIMITS.delivery, not_collected_minutes: 90 } })));
   });
 
+  it("can't give customers less time than our refund policy promises, and say why", async () => {
+    await show();
+    const label = "How long customers can say that an order never arrived (hours)";
+    await waitFor(() => expect(field(label).matches(":disabled")).toBe(false));
+    expect(screen.getByText("Our refund policy promises 48 hours.")).toBeTruthy();
+    type(label, "47");
+    expect(screen.getByText("Enter a whole number from 48 to 720.")).toBeTruthy();
+    expect(save().disabled).toBe(true);
+    type(label, "72");
+    fireEvent.click(save());
+    await waitFor(() => expect(api.admin.saveOperationsConfig).toHaveBeenCalledWith(expect.objectContaining({ cancellations: { free_minutes_after_accept: 0, dispute_hours: 72 } })));
+  });
+
   it("can't be saved with a number the server would refuse, or without one it needs", async () => {
     await show();
     await waitFor(() => expect(field(LATE).matches(":disabled")).toBe(false));
@@ -248,7 +261,7 @@ describe("the settings for running orders", () => {
   it("can only be read by a role that may not change them", async () => {
     permissions = ["config:read"];
     await show();
-    await waitFor(() => expect(screen.getByText(/Only a super admin can change it\./)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Only an administrator can change it\./)).toBeTruthy());
     expect(screen.getAllByRole("spinbutton").every((input) => input.matches(":disabled"))).toBe(true);
     expect(screen.getAllByRole("switch").every((input) => input.matches(":disabled"))).toBe(true);
     expect(screen.queryByRole("button", { name: "Save these settings" })).toBeNull();
