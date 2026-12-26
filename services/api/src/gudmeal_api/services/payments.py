@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import StringConstraints
-from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -63,6 +63,7 @@ from ..payments.base import (
     RefundStatus,
     SplitInstruction,
     WebhookEvent,
+    has_none,
 )
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
@@ -74,6 +75,8 @@ REUSE_WINDOW = timedelta(minutes=25)
 GIVE_UP_AFTER = timedelta(days=1)
 # Paystack calls a checkout "abandoned" as long as nobody has paid, and a bank transfer can arrive later.
 ASK_AGAIN_AFTER = timedelta(hours=1)
+# So these pages can still bring money: only one that was paid, or whose money finance has to look at, is over.
+MAY_STILL_BE_PAID = ("initialized", "pending", "abandoned", "failed")
 # Refunds that stopped on the way: one that was approved but never sent, and one the provider has not settled.
 RESUME_REFUNDS_AFTER = timedelta(minutes=5)
 ASK_ABOUT_REFUNDS_AFTER = timedelta(hours=1)
@@ -135,6 +138,15 @@ def payment_view(rec: PaymentRecord) -> dict[str, Any]:
         "created_at": rec.created_at,
         "failure_reason": rec.failure_reason,
     }
+
+
+@dataclass(frozen=True)
+class Arrived:
+    """A payment for an order that is on our books."""
+
+    topic: str  # the event that says so
+    payload: dict[str, Any]
+    kobo: int  # what of it no refund gave back or holds
 
 
 @dataclass(frozen=True)
@@ -640,19 +652,7 @@ class PaymentService:
                 order_id=share.order_id,
                 description=f"Paid for order {short} (one payment for several orders)",
             )
-            add_outbox_event(
-                s,
-                "payment.succeeded",
-                {
-                    "order_id": share.order_id,
-                    "payment_id": share.id,
-                    "provider": share.provider,
-                    "reference": share.reference,
-                    "amount_kobo": amount,
-                    "split_amount_kobo": 0,
-                    "paid_at": paid_at.isoformat(),
-                },
-            )
+            add_outbox_event(s, *_paid_news(share))
 
     # ============================================================================ verification
     async def get_payment(self, reference: str) -> PaymentRecord:
@@ -750,19 +750,7 @@ class PaymentService:
                 order_id=row.order_id,
                 description=f"Group order share {row.reference} captured",
             )
-            add_outbox_event(
-                s,
-                "group_share.paid",
-                {
-                    "order_id": row.order_id,
-                    "customer_id": row.customer_id,
-                    "payment_id": row.id,
-                    "provider": row.provider,
-                    "reference": row.reference,
-                    "amount_kobo": row.amount_kobo,
-                    "paid_at": (row.paid_at or now).isoformat(),
-                },
-            )
+            add_outbox_event(s, *_paid_news(row))
         elif row.purpose == "basket":
             await self._pay_basket_shares(s, row, source=source)
         elif row.purpose == "plus":
@@ -816,19 +804,46 @@ class PaymentService:
                         order_id=row.order_id,
                         description=f"Payment {row.reference}: the business's share paid by split",
                     )
-            add_outbox_event(
-                s,
-                "payment.succeeded",
-                {
-                    "order_id": row.order_id,
-                    "payment_id": row.id,
-                    "provider": row.provider,
-                    "reference": row.reference,
-                    "amount_kobo": row.amount_kobo,
-                    "split_amount_kobo": row.split_amount_kobo,
-                    "paid_at": (row.paid_at or now).isoformat(),
-                },
+            add_outbox_event(s, *_paid_news(row))
+
+    async def arrived_for(self, order: Order) -> list[Arrived]:
+        """What was paid for an order that still looks unpaid. The provider is asked about every page that was opened for it:
+        the customer may have paid on an earlier one, and a message can get lost, or come a moment after our timer. A payment
+        that goes back already is not among them. When nothing is found and a provider gave no answer, that is an error."""
+        async with self.db.session() as s:
+            pages = await s.execute(
+                select(PaymentRecord.reference, PaymentRecord.covers)
+                .where(
+                    or_(
+                        PaymentRecord.order_id == order.id,
+                        and_(
+                            PaymentRecord.customer_id == order.customer_id, PaymentRecord.purpose == "basket"
+                        ),
+                    ),
+                    PaymentRecord.status.in_(MAY_STILL_BE_PAID),
+                    PaymentRecord.authorization_url.is_not(None),  # else nobody ever saw the page
+                )
+                .order_by(PaymentRecord.created_at.desc())
             )
+            asked = [ref for ref, covers in pages if covers is None or order.id in _covered(covers)]
+        no_answer: Exception | None = None
+        for reference in asked:
+            try:
+                await self.verify_reference(reference, source="reconcile")
+            except Exception as exc:
+                if not (isinstance(exc, PaymentProviderError) and has_none(exc)):  # nobody has used that page
+                    no_answer = exc
+        async with self.db.session() as s:
+            rows = await s.scalars(
+                select(PaymentRecord)
+                .where(PaymentRecord.order_id == order.id, PaymentRecord.status == "succeeded")
+                .order_by(PaymentRecord.created_at)
+            )
+            arrived = [Arrived(*_paid_news(row), kobo=await self._refundable(s, row)) for row in rows]
+        arrived = [each for each in arrived if each.kobo > 0]
+        if no_answer is not None and not arrived:
+            raise no_answer
+        return arrived
 
     async def handle_webhook(
         self, provider_name: str, raw_body: bytes, headers: Mapping[str, str], client_ip: str | None
@@ -1655,7 +1670,7 @@ class PaymentService:
         try:
             result = await self.provider(payment.provider).refund_status(number)
         except PaymentProviderError as exc:
-            if by_hand and exc.details.get("status") in (400, 404, 422):
+            if by_hand and has_none(exc):
                 raise ValidationFailed(
                     "The payment provider has no refund with that number", details=field
                 ) from exc
@@ -2121,7 +2136,7 @@ class PaymentService:
                 "payment.disputed",
                 {
                     "payment_id": payment.id,
-                    "order_id": payment.order_id or next(iter(_covered(payment)), None),
+                    "order_id": payment.order_id or next(iter(_covered(payment.covers)), None),
                     "customer_id": payment.customer_id,
                     "reference": payment.reference,
                     "amount_kobo": amount,
@@ -2673,8 +2688,24 @@ def _sent(rec: RefundRecord) -> datetime:
     return _aware(rec.sent_at or rec.decided_at or rec.created_at)
 
 
-def _covered(payment: PaymentRecord) -> list[str]:
-    return [str(cover["order_id"]) for cover in payment.covers or []]
+def _covered(covers: Sequence[Mapping[str, Any]] | None) -> list[str]:
+    """The orders that a mixed cart was paid for."""
+    return [str(cover["order_id"]) for cover in covers or ()]
+
+
+def _paid_news(payment: PaymentRecord) -> tuple[str, dict[str, Any]]:
+    """The event that a payment for an order, or for a share of a group's order, is on the books."""
+    news = {
+        "order_id": payment.order_id,
+        "payment_id": payment.id,
+        "provider": payment.provider,
+        "reference": payment.reference,
+        "amount_kobo": payment.amount_kobo,
+        "paid_at": (payment.paid_at or utcnow()).isoformat(),
+    }
+    if payment.purpose == "group_share":
+        return "group_share.paid", {**news, "customer_id": payment.customer_id}
+    return "payment.succeeded", {**news, "split_amount_kobo": payment.split_amount_kobo}
 
 
 def _whole(value: Any) -> int | None:

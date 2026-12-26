@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import math
 import secrets
+import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,7 @@ from ..domain.notices import Notice, Way
 from ..domain.order_rules import (
     AT_THE_SHOP,
     MOVING,
+    NOT_PAID,
     WITH_THE_SENDER,
     customer_may_cancel,
     dispute_deadline,
@@ -114,6 +116,8 @@ MAX_ORDERS_PER_CHECKOUT = 10  # a mixed cart: one order per shop, paid at once (
 REPAIR_WINDOW = timedelta(days=3)  # how far back the sweep looks for money paid on cancelled orders
 #: The payment company is asked about an unpaid order this long; then it ends without an answer.
 ASK_ABOUT_PAYMENT_FOR = timedelta(days=1)
+#: Seconds for one round of the sweep through them: the company may not answer, and other steps wait for theirs.
+UNPAID_ROUND = 45.0
 #: A rider's tap that could not be sent at once counts from when it was made, but not from longer ago than this.
 ASK_CUSTOMER = "Ask the customer to read it out again"  # after a wrong code
 ASK_RECIPIENT = "Ask the person who receives it to read it out again"
@@ -1198,21 +1202,31 @@ class OrderService:
         )
 
     async def expire_unpaid(self, payload: dict[str, Any]) -> None:
+        """The time to pay is over. An order that was paid goes on, also when we only find out now, or its event is still on
+        the way. The others end. After a day every one does: money that still comes goes back by itself."""
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None or order.status not in (S.DRAFT, S.PENDING_PAYMENT):
+        if order is None or order.status not in NOT_PAID:
             return
-        if order.payment.reference:
-            try:
-                await self.payments.verify_reference(order.payment.reference, source="reconcile")
-            except Exception:
-                # The payment company does not say whether it was paid: we ask again. A day later the order ends all the
-                # same; money that still comes goes back by itself.
-                if order.created_at > utcnow() - ASK_ABOUT_PAYMENT_FOR:
-                    raise
-                logger.exception("payment not checked", extra={"extra_fields": {"order_id": order.id}})
-            order = await self.get(order.id)
-            if order.status not in (S.DRAFT, S.PENDING_PAYMENT):
-                return
+        wait = order.created_at > utcnow() - ASK_ABOUT_PAYMENT_FOR
+        try:
+            paid = await self.payments.arrived_for(order)
+        except Exception:
+            if wait:  # the payment company does not say whether it was paid: we ask again
+                raise
+            logger.exception("payment not checked", extra={"extra_fields": {"order_id": order.id}})
+            paid = []
+        shares = [p for p in paid if p.topic == "group_share.paid"]
+        if wait and shares and sum(p.kobo for p in shares) >= order.breakdown.total_kobo:
+            for (
+                share
+            ) in shares:  # the group sees for itself whose they are; the sweep looks whether that was enough
+                await self.emitter.emit(share.topic, share.payload)
+            return
+        if paid and not shares:
+            await self.on_payment_succeeded(paid[0].payload)
+        order = await self.get(order.id)
+        if order.status not in NOT_PAID:
+            return
         await self.transition(
             order.id,
             S.CANCELLED,
@@ -2073,9 +2087,13 @@ class OrderService:
             order_by=[("created_at", "desc")],
             limit=200,
         )
+        until = time.monotonic() + UNPAID_ROUND
         for order in unpaid:
-            if not order.is_leg:  # a rider job of a waybill starts without a payment
-                done["unpaid"] += await self._try(self.expire_unpaid, order)
+            if order.is_leg:  # a rider job of a waybill starts without a payment
+                continue
+            if time.monotonic() > until:
+                break
+            done["unpaid"] += await self._try(self.expire_unpaid, order)
         return done
 
     @staticmethod

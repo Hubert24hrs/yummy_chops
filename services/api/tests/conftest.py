@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -153,6 +154,37 @@ async def container() -> AsyncIterator[Container]:
     c = await make_container(url or "sqlite+aiosqlite:///:memory:", db=db)
     yield c
     await c.close()
+
+
+class PubSub:
+    """The event bus as it is online: publishing only hands an event over, and its handlers run later, in another request. The
+    tests' own bus runs them inside publish(), which hides what goes wrong in between."""
+
+    def __init__(self, container: Container) -> None:
+        self.c = container
+        self.waiting: list[tuple[str, dict[str, Any]]] = []
+        self.lost: set[str] = set()  # topics whose events never arrive
+
+    async def publish(self, topic: str, payload: dict[str, Any]) -> None:
+        if topic not in self.lost:
+            self.waiting.append((topic, json.loads(json.dumps(payload, default=str))))
+
+    async def deliver(self, *only: str) -> int:
+        """Brings what is waiting (of these topics, when some are named), and what that leads to."""
+        done = 0
+        while (
+            at := next((i for i, (t, _) in enumerate(self.waiting) if not only or t in only), None)
+        ) is not None:
+            await self.c.handlers.dispatch(*self.waiting.pop(at))
+            done += 1
+        return done
+
+
+@pytest.fixture
+def pubsub(container: Container, monkeypatch: pytest.MonkeyPatch) -> PubSub:
+    bus = PubSub(container)
+    monkeypatch.setattr(container.bus, "publish", bus.publish)
+    return bus
 
 
 @pytest.fixture

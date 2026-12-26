@@ -20,7 +20,7 @@ from ..ledger import ledger as postings
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..ledger.tables import CheckRun, PaymentRecord, RefundRecord, new_id
-from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund
+from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund, has_none
 from ..security.rbac import Permission, Principal, require
 from .payments import PaymentService
 from .watch import OrderWatch
@@ -472,7 +472,7 @@ class MoneyChecks:
         try:
             said = await provider.verify(rec.reference)
         except PaymentProviderError as exc:
-            if exc.details.get("status") in (400, 404, 422):
+            if has_none(exc):
                 return False
             raise
         return said.status in ("success", "reversed") and said.amount_kobo == rec.amount_kobo
@@ -485,7 +485,7 @@ class MoneyChecks:
         try:
             return (await provider.refund_status(rec.provider_refund_id)).status != "failed"
         except PaymentProviderError as exc:
-            if exc.details.get("status") in (400, 404, 422):
+            if has_none(exc):
                 return False
             raise
 

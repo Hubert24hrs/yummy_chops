@@ -19,6 +19,12 @@ class ProviderOutcomeUnknown(PaymentProviderError):
     server error): what was asked may or may not have happened, so the caller must not treat it as refused."""
 
 
+def has_none(exc: PaymentProviderError) -> bool:
+    """The provider answered, and knows of nothing by this reference or number. (No answer at all, or an error of its own,
+    says nothing.)"""
+    return exc.details.get("status") in (400, 404, 422)
+
+
 @dataclass(frozen=True)
 class InitializeResult:
     reference: str
