@@ -75,7 +75,7 @@ from .orders import (
     TASK_UNPAID_EXPIRY,
     OrderService,
     new_code,
-    short_code,
+    unused_code,
 )
 from .parcels import refuse_cash_on_delivery
 
@@ -503,7 +503,7 @@ class WaybillService:
             recipient = details.recipient
             order = Order(
                 id=order_id,
-                short_code=short_code(),
+                short_code=await unused_code(self.repos.orders, "short_code"),
                 vertical=Vertical.WAYBILL,
                 customer_id=principal.uid,
                 customer_name=principal.name,
@@ -1384,7 +1384,7 @@ class WaybillService:
         now = utcnow()
         leg = Order(
             id=leg_id,
-            short_code=short_code(),
+            short_code=await unused_code(self.repos.orders, "short_code"),
             vertical=Vertical.PARCEL,
             customer_id=parent.customer_id,
             customer_name=parent.customer_name,

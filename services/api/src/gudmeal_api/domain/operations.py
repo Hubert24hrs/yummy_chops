@@ -55,7 +55,9 @@ class DeliveryLimits(BaseModel):
 class CancellationLimits(BaseModel):
     #: Customers may still cancel for free this long after the shop accepted (0: only before).
     free_minutes_after_accept: int = Field(default=0, ge=0, le=60)
-    dispute_hours: int = Field(default=48, ge=1, le=720)
+    #: So long they can say that an order never arrived. Our refund policy, the help pages, the app and Yummy promise 48 hours:
+    #: less would refuse people who go by them.
+    dispute_hours: int = Field(default=48, ge=48, le=720)
 
 
 class ChangeLimits(BaseModel):

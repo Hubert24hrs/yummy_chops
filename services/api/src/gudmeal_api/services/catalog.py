@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -28,6 +28,7 @@ from ..domain.models import (
 from ..domain.pricing import PricingConfig, delivery_fee, estimate_minutes
 from ..domain.search import WORDS_VERSION, query_tokens, search_keywords, shop_matches, words_of
 from ..errors import NotFound, PermissionDenied, ValidationFailed
+from ..ledger.audit import AuditLog
 from ..maps.models import CITY_RADIUS_KM as CITY_WIDE_KM
 from ..maps.models import shop_delivers_to
 from ..repositories import Repositories, Transaction, to_doc
@@ -167,10 +168,13 @@ class RestaurantSettingsInput(BaseModel):
 
 
 class CatalogService:
-    def __init__(self, repos: Repositories, switches: Switches, limits: OperationsLimits) -> None:
+    def __init__(
+        self, repos: Repositories, switches: Switches, limits: OperationsLimits, audit: AuditLog
+    ) -> None:
         self.repos = repos
         self.switches = switches
         self.limits = limits
+        self.audit = audit
 
     # ---------------------------------------------------------------- discovery ----------------
     async def _active_promotions(
@@ -559,6 +563,18 @@ class CatalogService:
         ]
 
     # ---------------------------------------------------------------- partner management -------
+    async def on_record(self, principal: Principal, restaurant_id: str, what: str, **facts: Any) -> None:
+        """Prices and opening hours are argued about later: who changed them and when, also when it was one of our own team.
+        What is sold out for today is not kept here, it changes all day long."""
+        await self.audit.record(
+            actor_id=principal.uid,
+            actor_roles=principal.audit_roles(),
+            action=f"restaurant.{what}",
+            resource_type="restaurant",
+            resource_id=restaurant_id,
+            details=facts,
+        )
+
     async def update_settings(
         self, principal: Principal, restaurant_id: str, data: RestaurantSettingsInput
     ) -> Restaurant:
@@ -571,6 +587,8 @@ class CatalogService:
             changes["paused_until"] = None  # closed here means until they open again
         updated = Restaurant.model_validate({**r.model_dump(), **changes})
         await self.repos.restaurants.save(updated)
+        if facts := _changed(r, updated, changes.keys() - {"paused_until"}):
+            await self.on_record(principal, restaurant_id, "settings_changed", **facts)
         return updated
 
     async def set_accepting_orders(
@@ -607,6 +625,11 @@ class CatalogService:
                 )
             changes["status"] = RestaurantStatus.ACTIVE.value
         await self.repos.restaurants.update(restaurant_id, changes)
+        before = restaurant.is_accepting_orders, restaurant.paused_until
+        if before != (accepting, changes["paused_until"]):
+            paused = not accepting and minutes is not None
+            what = "opened_for_orders" if accepting else "paused" if paused else "closed_for_orders"
+            await self.on_record(principal, restaurant_id, what, **({"minutes": minutes} if paused else {}))
         return await self.get_restaurant(restaurant_id, include_inactive=True)
 
     async def set_categories(
@@ -616,7 +639,8 @@ class CatalogService:
         if not 1 <= len(names) <= 40:
             raise ValidationFailed("Provide between 1 and 40 categories")
         menu = await self._menu_of(restaurant_id)
-        existing = {c.name.lower(): c for c in await self.repos.get_menu_categories(menu)}
+        before = await self.repos.get_menu_categories(menu)
+        existing = {c.name.lower(): c for c in before}
         cats = [
             MenuCategory(
                 id=existing[n.lower()].id if n.lower() in existing else uuid.uuid4().hex[:12],
@@ -626,6 +650,8 @@ class CatalogService:
             for i, n in enumerate(names)
         ]
         await self.repos.set_menu_categories(menu, cats)
+        if [c.name for c in before] != names:
+            await self.on_record(principal, restaurant_id, "menu_categories_changed", categories=names)
         return cats
 
     async def _validate_item_refs(self, restaurant_id: str, data: ItemInput) -> None:
@@ -642,6 +668,12 @@ class CatalogService:
 
     async def create_item(self, principal: Principal, restaurant_id: str, data: ItemInput) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu")
+        item = await self.add_item(restaurant_id, data)
+        facts = {"item": item.name, "price_kobo": item.price_kobo}
+        await self.on_record(principal, restaurant_id, "menu_item_added", **facts)
+        return item
+
+    async def add_item(self, restaurant_id: str, data: ItemInput) -> MenuItem:
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         await self._validate_item_refs(r.menu_id, data)
         item = MenuItem(
@@ -668,6 +700,17 @@ class CatalogService:
         self, principal: Principal, restaurant_id: str, item_id: str, data: ItemInput
     ) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu")
+        before, item = await self.change_item(restaurant_id, item_id, data)
+        if facts := _changed(before, item, data.model_fields_set):
+            prices = {"price_before_kobo": before.price_kobo, "price_kobo": item.price_kobo}
+            facts |= prices if before.price_kobo != item.price_kobo else {}
+            await self.on_record(principal, restaurant_id, "menu_item_changed", item=item.name, **facts)
+        return item
+
+    async def change_item(
+        self, restaurant_id: str, item_id: str, data: ItemInput
+    ) -> tuple[MenuItem, MenuItem]:
+        """As it was, and as it is now."""
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         current = await self._owned_item(restaurant_id, item_id)
         await self._validate_item_refs(r.menu_id, data)
@@ -679,7 +722,7 @@ class CatalogService:
         item = MenuItem.model_validate({**current.model_dump(), **changes})
         # Not the whole item: an order that comes in meanwhile lowers what is left of it.
         await self.repos.items.update(item_id, {key: getattr(item, key) for key in changes})
-        return item
+        return current, item
 
     async def set_stock(
         self, principal: Principal, restaurant_id: str, item_id: str, left: int | None
@@ -739,20 +782,30 @@ class CatalogService:
 
     async def delete_item(self, principal: Principal, restaurant_id: str, item_id: str) -> None:
         require_restaurant(principal, restaurant_id, "menu")
-        await self._owned_item(restaurant_id, item_id)
+        item = await self._owned_item(restaurant_id, item_id)
         await self.repos.items.update(item_id, {"is_active": False, "is_available": False})
+        facts = {"item": item.name, "price_kobo": item.price_kobo}
+        await self.on_record(principal, restaurant_id, "menu_item_removed", **facts)
 
     async def upsert_option_group(
         self, principal: Principal, restaurant_id: str, data: OptionGroupInput, group_id: str | None = None
     ) -> OptionGroup:
         require_restaurant(principal, restaurant_id, "menu")
         menu = await self._menu_of(restaurant_id)
-        if group_id:
-            existing = await self.repos.option_groups.get(group_id)
-            if existing is None or existing.restaurant_id != menu:
-                raise NotFound("Option group not found")
+        existing = await self.repos.option_groups.get(group_id) if group_id else None
+        if group_id and (existing is None or existing.restaurant_id != menu):
+            raise NotFound("Option group not found")
         group = OptionGroup(id=group_id or uuid.uuid4().hex, restaurant_id=menu, **data.model_dump())
         await self.repos.option_groups.save(group)
+        if existing is None:
+            now = group.model_dump(mode="json", exclude={"id", "restaurant_id"})
+            await self.on_record(
+                principal, restaurant_id, "menu_choices_added", choices_of=group.name, now=now
+            )
+        elif facts := _changed(existing, group, data.model_dump()):
+            await self.on_record(
+                principal, restaurant_id, "menu_choices_changed", choices_of=group.name, **facts
+            )
         return group
 
     async def menu_for_partner(self, principal: Principal, restaurant_id: str) -> dict[str, Any]:
@@ -768,6 +821,19 @@ class CatalogService:
 
 FEW = 10
 WORDS_DONE = "platform_configuration/search_words"
+
+
+def _changed(before: BaseModel, after: BaseModel, fields: Iterable[str]) -> dict[str, Any]:
+    """For the record: which of these are different now, what they were and what they are. Empty when nothing is."""
+    old, new = before.model_dump(mode="json"), after.model_dump(mode="json")
+    names = sorted(name for name in fields if old.get(name) != new.get(name))
+    if not names:
+        return {}
+    return {
+        "changed": [name.removesuffix("_kobo") for name in names],
+        "before": {name: old.get(name) for name in names},
+        "now": {name: new.get(name) for name in names},
+    }
 
 
 def item_words(item: MenuItem, cuisines: list[str]) -> list[str]:

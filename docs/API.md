@@ -362,7 +362,8 @@ still to be paid.
 
 **A payment that the bank sent back** (a wrong or a closed account) after Finance had marked it as paid:
 `POST /v1/admin/settlements/{settlement_id}/returned` for a shop, `POST /v1/admin/payouts/{payout_id}/returned` for a rider
-(`payouts:approve`; body `{note}`). The money is owed again, by a posting of its own, and the owner or the rider is told to check
+(`payouts:approve`; body `{note}`, for a shop also `bank_reference`: the transfer that came back, 409 when another one has been
+sent since). The money is owed again, by a posting of its own, and the owner or the rider is told to check
 the bank account. A shop's statement is `pending` again and is paid with the reference of the new transfer (the old one is
 refused, 409); a rider's withdrawal ends as `failed`, and the rider asks for it again. Money that was never sent can't come back
 (409); pressed twice, it came back once.

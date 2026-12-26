@@ -106,6 +106,8 @@ class PaidInput(BaseModel):
 
 class CameBackInput(BaseModel):
     note: str = Field(min_length=3, max_length=300)
+    #: Of the transfer that came back: somebody else may have sent another one meanwhile.
+    bank_reference: str | None = Field(default=None, max_length=120)
 
 
 class PayoutDecisionInput(BaseModel):
@@ -478,7 +480,7 @@ async def settlement_returned(
     settlement_id: str, data: CameBackInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
     """The bank sent the money back: the shop is owed it again."""
-    return await c.admin.settlement_returned(principal, settlement_id, data.note)
+    return await c.admin.settlement_returned(principal, settlement_id, data.note, data.bank_reference)
 
 
 @router.get("/payouts")

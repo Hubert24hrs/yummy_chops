@@ -345,7 +345,7 @@ async def build_container(
         call_lead_minutes=settings.dispatch_call_lead_minutes,
         keep_seconds=0 if settings.environment == "test" else 30,
     )
-    catalog = CatalogService(repos, switches, limits)
+    catalog = CatalogService(repos, switches, limits, audit)
     quotes = QuoteService(repos, switches, ttl_seconds=settings.quote_ttl_seconds, maps=maps)
     blocks = Blocks(repos, settings.code_pepper.get_secret_value())
     payments = PaymentService(

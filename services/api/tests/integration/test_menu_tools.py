@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 
-from conftest import auth
+from conftest import PRINCIPALS, auth
 
 SHOP = "r-jollof-junction"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -173,3 +173,111 @@ async def test_a_restaurants_sheet_says_what_kind_of_dish_it_is_and_who_can_eat_
     result = (await client.post(url, json={"csv": wrong}, headers=auth("owner"))).json()
     assert [r["action"] for r in result["rows"]] == ["error", "error"]
     assert "main, combo" in result["rows"][0]["error"] and "serves" in result["rows"][1]["error"].lower()
+
+
+# ================================================================================================ who changed what
+async def on_record(client, action: str) -> list[dict]:
+    """What the audit log says about our shop, the oldest first."""
+    params = {"resource_type": "restaurant", "resource_id": SHOP}
+    r = await client.get("/v1/admin/audit", params=params, headers=auth("ops"))
+    assert r.status_code == 200, r.text
+    return [row for row in reversed(r.json()) if row["action"] == f"restaurant.{action}"]
+
+
+async def test_who_changed_a_price_is_on_record(client):
+    item = await first_item(client)
+    url = f"/v1/partner/restaurants/{SHOP}/items/{item['id']}"
+    body = {"category_id": item["category_id"], "name": item["name"], "price_kobo": item["price_kobo"]}
+    assert (await client.put(url, json=body, headers=auth("owner"))).status_code == 200
+    assert await on_record(client, "menu_item_changed") == [], "saved without a change"
+
+    dearer = item["price_kobo"] + 50_000
+    # Also when it is one of our own team, who may work in every shop.
+    for who, price in (("owner", dearer), ("ops", dearer + 10_000)):
+        r = await client.put(url, json=body | {"price_kobo": price}, headers=auth(who))
+        assert r.status_code == 200, r.text
+    first, second = await on_record(client, "menu_item_changed")
+    assert [first["actor_id"], second["actor_id"]] == [PRINCIPALS["owner"].uid, PRINCIPALS["ops"].uid]
+    assert first["details"]["item"] == item["name"] and first["details"]["changed"] == ["price"]
+    assert (first["details"]["price_before_kobo"], first["details"]["price_kobo"]) == (
+        item["price_kobo"],
+        dearer,
+    )
+
+    new = body | {"name": "Zobo of the day", "price_kobo": 80_000}
+    made = (
+        await client.post(f"/v1/partner/restaurants/{SHOP}/items", json=new, headers=auth("owner"))
+    ).json()
+    r = await client.delete(f"/v1/partner/restaurants/{SHOP}/items/{made['id']}", headers=auth("owner"))
+    assert r.status_code in (200, 204), r.text
+    for action in ("menu_item_added", "menu_item_removed"):
+        [row] = await on_record(client, action)
+        assert row["details"] == {"item": "Zobo of the day", "price_kobo": 80_000}
+
+
+async def test_a_whole_sheet_is_one_record_with_its_new_prices(client):
+    url = f"/v1/partner/restaurants/{SHOP}/menu/import"
+    await client.post(url, json={"csv": SHEET}, headers=auth("owner"))
+    assert await on_record(client, "menu_imported") == [], "only a preview"
+    await client.post(url, json={"csv": SHEET, "apply": True}, headers=auth("owner"))
+    again = SHEET.replace("18500", "19000")
+    for _ in range(2):  # the second time nothing is different any more
+        await client.post(url, json={"csv": again, "apply": True}, headers=auth("owner"))
+    first, second = await on_record(client, "menu_imported")
+    assert first["details"] == {"items_added": 3, "items_changed": 0, "prices_changed": 0}
+    rice = {"item": "Long grain rice", "price_before_kobo": 1_850_000, "price_kobo": 1_900_000}
+    assert second["details"] == {
+        "items_added": 0,
+        "items_changed": 1,
+        "prices_changed": 1,
+        "prices": [rice],
+    }
+    assert await on_record(client, "menu_item_added") == [] == await on_record(client, "menu_item_changed")
+
+
+async def test_who_closed_the_shop_or_changed_its_hours_is_on_record(client):
+    shop = f"/v1/partner/restaurants/{SHOP}"
+
+    async def accepting(who: str, **body) -> None:
+        r = await client.put(f"{shop}/accepting", json=body, headers=auth(who))
+        assert r.status_code == 200, r.text
+
+    await accepting("owner", accepting=True)
+    assert await on_record(client, "opened_for_orders") == [], "it was open"
+    await accepting("kitchen", accepting=False, minutes=30)
+    await accepting("kitchen", accepting=True)
+    await accepting("ops", accepting=False)
+    [paused] = await on_record(client, "paused")
+    assert (paused["actor_id"], paused["details"]) == (PRINCIPALS["kitchen"].uid, {"minutes": 30})
+    [opened] = await on_record(client, "opened_for_orders")
+    [closed] = await on_record(client, "closed_for_orders")
+    assert (opened["actor_id"], closed["actor_id"]) == (PRINCIPALS["kitchen"].uid, PRINCIPALS["ops"].uid)
+
+    for minutes in (25, 25):
+        r = await client.patch(
+            f"{shop}/settings",
+            json={"avg_prep_minutes": minutes, "min_order_kobo": 200_000},
+            headers=auth("owner"),
+        )
+        assert r.status_code == 200, r.text
+    [row] = await on_record(client, "settings_changed")
+    assert row["details"]["changed"] == ["avg_prep_minutes", "min_order"]
+    assert row["details"]["now"] == {"avg_prep_minutes": 25, "min_order_kobo": 200_000}
+    assert row["details"]["before"]["avg_prep_minutes"] != 25
+
+
+async def test_choices_with_a_price_are_on_record_too(client):
+    url = f"/v1/partner/restaurants/{SHOP}/option-groups"
+    extra = {"id": "plantain", "name": "Plantain", "price_delta_kobo": 30_000}
+    group = {"name": "Extras of the day", "min_select": 0, "max_select": 1, "choices": [extra]}
+    r = await client.post(url, json=group, headers=auth("owner"))
+    assert r.status_code in (200, 201), r.text
+    changed = group | {"choices": [extra | {"price_delta_kobo": 40_000}]}
+    for _ in range(2):
+        r = await client.put(f"{url}/{r.json()['id']}", json=changed, headers=auth("owner"))
+        assert r.status_code == 200, r.text
+    [added] = await on_record(client, "menu_choices_added")
+    [row] = await on_record(client, "menu_choices_changed")
+    assert added["details"]["choices_of"] == row["details"]["choices_of"] == "Extras of the day"
+    before, now = [row["details"][which]["choices"][0]["price_delta_kobo"] for which in ("before", "now")]
+    assert (before, now) == (30_000, 40_000)

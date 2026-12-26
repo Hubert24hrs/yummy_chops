@@ -308,6 +308,35 @@ async def test_a_payment_that_the_bank_sent_back_is_owed_again(flow, client, con
     assert report["received_kobo"] - went == kept
 
 
+async def test_the_transfer_that_came_back_is_the_one_they_mean(flow, client, container):
+    """A colleague wrote down that the first one came back, and paid again. Whoever still had the question about the first
+    one open took the second one back, although that money had arrived: the shop would have been paid once more."""
+    start = datetime.now(UTC) - timedelta(hours=1)
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    await connect_bank(client)
+    [statement] = await generate(client, start, datetime.now(UTC))
+    url = f"/v1/admin/settlements/{statement['id']}"
+
+    async def paid(reference: str) -> None:
+        r = await client.post(f"{url}/paid", json={"bank_reference": reference}, headers=auth("finance"))
+        assert r.status_code == 200, r.text
+
+    async def came_back(reference: str):
+        body = {"note": "Account closed", "bank_reference": reference}
+        return await client.post(f"{url}/returned", json=body, headers=auth("finance"))
+
+    await paid("BANK-1")
+    for _ in range(2):  # pressed twice
+        assert (await came_back("BANK-1")).status_code == 200
+    await paid("BANK-2")
+    r = await came_back("BANK-1")
+    assert r.status_code == 409 and "with the reference BANK-2" in r.json()["error"]["message"], r.text
+    [row] = await statements(client)
+    assert (row["status"], row["payout_reference"]) == ("paid", "BANK-2") and await owed(container) == 0
+    assert (await came_back("BANK-2")).status_code == 200
+
+
 async def test_statements_start_where_the_last_one_ended(flow, client, container):
     """Finance says only up to which day: no day is left out between two statements, and none is on both."""
 

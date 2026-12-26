@@ -53,3 +53,8 @@ async def test_a_limit_that_makes_no_sense_is_refused(client):
     doc = (await client.get(URL, headers=auth("admin"))).json()
     doc["shops"]["accept_seconds"] = 5  # nobody can answer in five seconds
     assert (await client.put(URL, json=doc, headers=auth("admin"))).status_code == 422
+    doc["shops"]["accept_seconds"] = None
+    # The refund policy, the help pages and the app say 48 hours: less would refuse people who go by them.
+    for hours, answer in ((24, 422), (48, 200)):
+        doc["cancellations"]["dispute_hours"] = hours
+        assert (await client.put(URL, json=doc, headers=auth("admin"))).status_code == answer, hours

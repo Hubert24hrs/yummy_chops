@@ -103,6 +103,11 @@ async def test_a_new_rider_is_verified_with_one_id_card(client, container):
         photo.status_code == 200 and photo.content == JPEG and photo.headers["content-type"] == "image/jpeg"
     )
     assert photo.headers["cache-control"] == "private, no-store"
+    # Who of us looked at it is on record. The riders themselves are not.
+    assert (await client.get(PHOTO, headers=auth("new_rider"))).status_code == 200
+    log = await client.get("/v1/admin/audit", params={"resource_id": "cust-2"}, headers=auth("admin"))
+    opened = [r for r in log.json() if r["action"] == "rider_kyc.document_opened"]
+    assert [(r["actor_id"], r["details"]) for r in opened] == [("admin-1", {"document": "id_card"})]
 
     r = await client.post(
         "/v1/admin/rider-kyc/cust-2/decision", json={"approve": True}, headers=auth("admin")

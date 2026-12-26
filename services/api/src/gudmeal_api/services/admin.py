@@ -934,10 +934,10 @@ class AdminService:
         return list(rows)
 
     async def settlement_returned(
-        self, principal: Principal, settlement_id: str, note: str
+        self, principal: Principal, settlement_id: str, note: str, bank_reference: str | None = None
     ) -> dict[str, Any]:
         """The bank sent the money of a statement back that is marked as paid (a wrong or a closed account): the shop is
-        owed it again, and the statement waits to be paid again."""
+        owed it again, and the statement waits to be paid again. `bank_reference`: the transfer that they mean."""
         require(principal, Permission.PAYOUTS_APPROVE)
         async with self.db.transaction() as s:
             row = await s.get(RestaurantSettlement, settlement_id, with_for_update=True)
@@ -948,6 +948,11 @@ class AdminService:
                 return {"id": row.id, "status": row.status}
             if row.status != "paid" or row.net_kobo <= 0:
                 raise Conflict("No money was sent for this statement, so none can come back")
+            if bank_reference and bank_reference != row.payout_reference:
+                raise Conflict(
+                    f"This statement was paid again since then, with the reference {row.payout_reference}. "
+                    f"That {bank_reference} came back is on our books already."
+                )
             await self.ledger.post(
                 s,
                 kind="payout_returned",

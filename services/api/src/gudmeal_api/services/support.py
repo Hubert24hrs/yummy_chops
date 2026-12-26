@@ -70,7 +70,7 @@ from .files import EXTENSIONS, FileStore, check_upload, read_upload
 from .infra import IdentityAdmin
 from .limits import OperationsLimits
 from .notices import Notifier
-from .orders import OrderService, off, short_code
+from .orders import OrderService, off, short_code, unused_code
 from .payments import ENDED_REFUNDS, PaymentService
 
 logger = logging.getLogger(__name__)
@@ -312,9 +312,15 @@ class SupportService:
         await self._confirm(asked)
         return await self._own_view(asked)
 
+    async def _numbered(self, asked: SupportTicket) -> SupportTicket:
+        """With a number that no other request has. (A rider's emergency does not wait for this look.)"""
+        number = await unused_code(self.repos.tickets, "reference", "HELP-")
+        return asked.model_copy(update={"reference": number})
+
     async def _keep(self, asked: SupportTicket) -> SupportTicket:
         """A new request, or the very same one from some minutes ago: a phone that got no answer sends it again, and a
         double tap sends it twice at the same moment. Both would be one more complaint about the shop."""
+        asked = await self._numbered(asked)
         same = json.dumps(
             [
                 *(asked.opened_by, asked.opened_by_role, asked.order_id, asked.restaurant_id),
@@ -818,7 +824,7 @@ class SupportService:
             priority=priority_of("not_received"),
         )
         try:
-            await self.repos.tickets.create(ticket)
+            await self.repos.tickets.create(await self._numbered(ticket))
         except Conflict:
             return
 

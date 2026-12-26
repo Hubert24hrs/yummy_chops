@@ -389,6 +389,51 @@ async def test_one_alert_for_all_requests_that_went_up(flow, client, container):
     assert alert["text"].startswith("A request needs") and second["reference"] in alert["text"]
 
 
+async def test_one_more_request_that_goes_up_stands_out_again(flow, client, container):
+    """There is one alert for all of them. When somebody was on it, or had solved it, the next one changed only its text:
+    no banner and no sound."""
+
+    async def goes_up(words: str, hours: int) -> dict:
+        ticket = await ask(client, category="other", description=words)
+        await later(container, ticket, hours=hours)
+        await flow.sweep()
+        return ticket
+
+    async def does(status: str) -> None:
+        url = "/v1/admin/alerts/watch-requests_waiting"
+        r = await client.post(url, json={"status": status}, headers=auth("support"))
+        assert r.status_code == 200, r.text
+
+    async def alert() -> dict | None:
+        return (await flow.alerts()).get("requests_waiting")
+
+    first = await goes_up("My address", 30)
+    await does("in_progress")
+    await flow.sweep()
+    assert (await alert())["status"] == "in_progress", "nothing new"
+    await goes_up("My points", 28)
+    shown = await alert()
+    assert shown["status"] == "open" and shown["text"].startswith("2 requests need")
+    assert first["reference"] in shown["text"], "the oldest is named, and how long it waits counts"
+
+    await does("resolved")  # although nobody has answered the two
+    await flow.sweep()
+    assert await alert() is None
+    await goes_up("My receipt", 26)
+    shown = await alert()
+    assert shown["status"] == "open" and shown["text"].startswith("3 requests need")
+
+
+async def test_no_two_requests_have_the_same_number(client, container, monkeypatch):
+    from gudmeal_api.services import orders
+
+    drawn = iter(["AAAAAA", "AAAAAA", "AAAAAA", "BBBBBB"])
+    monkeypatch.setattr(orders, "short_code", lambda: next(drawn))
+    first = await ask(client, category="other", description="About my address")
+    second = await ask(client, category="other", description="About my points", who="customer2")
+    assert (first["reference"], second["reference"]) == ("HELP-AAAAAA", "HELP-BBBBBB")
+
+
 async def test_not_solved_after_all(flow, client, container):
     ticket = await ask(client, category="quality", description="The fish was not fresh")
     assert (await do(client, ticket, "rating", stars=5)).status_code == 409, "not solved yet"

@@ -92,7 +92,7 @@ from ..errors import (
 )
 from ..ledger.audit import AuditLog
 from ..maps import RouteEstimate
-from ..repositories import Repositories, Transaction, to_doc
+from ..repositories import Repositories, Transaction, TypedCollection, to_doc
 from ..security.compare import same_code
 from ..security.rbac import Permission, Principal, require, require_restaurant
 from .arrivals import Arrivals
@@ -135,6 +135,14 @@ def utcnow() -> datetime:
 
 def short_code() -> str:
     return "".join(secrets.choice(_SHORT_ALPHABET) for _ in range(6))
+
+
+async def unused_code(where: TypedCollection[Any], field: str, start: str = "") -> str:
+    """A code by which somebody finds an order or a request on the phone: nothing else has it."""
+    code = start + short_code()
+    while await where.find(where=[(field, "==", code)], limit=1):
+        code = start + short_code()
+    return code
 
 
 def new_code() -> str:
@@ -503,7 +511,7 @@ class OrderService:
             address = address.model_copy(update={"contact_phone": contact_phone})
         order = Order(
             id=order_id,
-            short_code=short_code(),
+            short_code=await unused_code(self.repos.orders, "short_code"),
             customer_id=principal.uid,
             customer_name=principal.name,
             customer_phone=contact_phone or principal.phone,
@@ -1328,7 +1336,7 @@ class OrderService:
         pickup, dropoff = d.pickup, d.dropoff
         order = Order(
             id=order_id,
-            short_code=short_code(),
+            short_code=await unused_code(self.repos.orders, "short_code"),
             vertical=Vertical.PARCEL,
             customer_id=principal.uid,
             customer_name=principal.name,

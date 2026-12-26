@@ -206,7 +206,7 @@ class RiderKycService:
         return await self.mine(principal)
 
     async def document(self, principal: Principal, uid: str, kind: str) -> tuple[bytes, str]:
-        """A file, for the rider who uploaded it or the reviewing team."""
+        """A file, for the rider who uploaded it or the reviewing team. Who of the team looked at it is kept."""
         if principal.uid == uid:
             require_rider(principal)
         else:
@@ -215,6 +215,15 @@ class RiderKycService:
         found = kyc.documents.get(kind)
         if found is None:
             raise NotFound("Not uploaded yet")
+        if principal.uid != uid:
+            await self.audit.record(
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="rider_kyc.document_opened",
+                resource_type="rider_kyc",
+                resource_id=uid,
+                details={"document": kind},
+            )
         return await self.files.get(found.path)
 
     async def submit(self, principal: Principal) -> dict[str, Any]:

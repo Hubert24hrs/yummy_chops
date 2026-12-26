@@ -25,6 +25,7 @@
 | Restaurant ↔ restaurant | `restaurant_roles` claim must contain the order's `restaurant_id`; a shop sees the delivery area, never the customer's address, phone or live pin |
 | Rider ↔ rider | `order.rider_id == uid`; the live map and drop-off pin are for the order's customer, its rider and staff only |
 | Staff | permission-based; every privileged mutation writes an `audit_events` row. The Command Centre's menu shows each person the pages of their own role (the API checks every call whatever the menu shows). Marketing picks a shop for a promo code from a list of names and areas only. A shop's own commission is set by a super administrator |
+| Shops' own changes | who changed a menu, a price (the old and the new one), the opening hours, other settings or the switch for orders is in `audit_events` too, whether it was the shop or one of our team; a whole spreadsheet is one record with its new prices. What is sold out for today is not kept: it changes all day long |
 | AI threads | thread ownership table checked on every call; memory never shared across users |
 | Group orders | only members can read a group (others get 404); members change only their own items; the host alone locks, checks out, cancels or removes people; joining by code is rate-limited per user and groups expire |
 | Personal vouchers | a reward voucher carries `customer_id`; anyone else's quote reports an unknown code |
@@ -35,11 +36,12 @@
 
 - **Firestore and Storage rules**: closed to every client (`allow read, write: if false`). Every read and write
   goes through the API (Admin SDK), which gives each person their own view; riders' KYC documents are uploaded
-  and opened through the API only. Opening a collection for live listeners needs a purpose-made collection
+  and opened through the API only, and who of our team opened one is in the audit log. Opening a collection for live listeners needs a purpose-made collection
   and a rules test (`firebase/tests`).
 - **App Check**: the API verifies App Check tokens (`X-Firebase-AppCheck`) when `APP_CHECK_ENFORCED=true`
   (required in production), and so does Yummy for chats. The websites send tokens from reCAPTCHA Enterprise once
-  `APP_CHECK_SITE_KEY` is set; the mobile apps do not send them yet, which blocks production for them.
+  `APP_CHECK_SITE_KEY` is set, the mobile apps from Play Integrity when they were built with `APP_CHECK=play` (the bundles
+  for Google Play). Neither has been tried with the real services yet.
   Yummy Chops' own agents service proves itself instead with a Google-signed OIDC
   token (`X-Service-Authorization`, audience and service account checked; the shared internal secret locally),
   and still needs the user's own token on every call.

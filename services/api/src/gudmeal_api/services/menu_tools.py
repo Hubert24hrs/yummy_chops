@@ -37,6 +37,8 @@ PUBLIC_PREFIX = "public/restaurants/"
 MAX_CSV_BYTES = 1_000_000
 MAX_ROWS = 2_000
 MAX_CATEGORIES = 40
+#: So many new prices of one sheet are named in the audit log.
+PRICES_ON_RECORD = 300
 
 #: Column headings a shop may use (lower case, spaces and dashes as underscores) and the field each one fills.
 COLUMNS: dict[str, str] = {
@@ -279,12 +281,14 @@ class MenuToolsService:
         await self.files.put(path, raw, content_type)
         url = f"{self.public_base_url}/v1/media/{path}"
         await self.repos.items.update(item.id, {"image_url": url})
+        await self.catalog.on_record(principal, restaurant_id, "menu_photo_changed", item=item.name)
         return item.model_copy(update={"image_url": url})
 
     async def remove_photo(self, principal: Principal, restaurant_id: str, item_id: str) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu")
         item = await self.catalog._owned_item(restaurant_id, item_id)
         await self.repos.items.update(item.id, {"image_url": None})
+        await self.catalog.on_record(principal, restaurant_id, "menu_photo_removed", item=item.name)
         return item.model_copy(update={"image_url": None})
 
     async def media(self, path: str) -> tuple[bytes, str]:
@@ -446,6 +450,11 @@ class MenuToolsService:
                 c.name.strip().lower(): c.id for c in await self.repos.get_menu_categories(restaurant.menu_id)
             }
             position = max((i.position for i in existing.values()), default=0)
+            prices = [
+                {"item": now.name, "price_before_kobo": now.price_kobo, "price_kobo": row.price_kobo}
+                for row, _, now in plans
+                if now is not None and "price" in row.changes
+            ]
             for result, given, current in plans:
                 if result.action not in ("create", "update"):
                     continue
@@ -455,14 +464,26 @@ class MenuToolsService:
                     position += 1
                     body.setdefault("kind", ItemKind.PRODUCT if shop else _kind_of(given["category"]))
                     body["position"] = position
-                    await self.catalog.create_item(principal, restaurant_id, ItemInput(**body))
+                    await self.catalog.add_item(restaurant_id, ItemInput(**body))
                 else:
                     body["name"] = current.name  # keep the shop's own spelling and capitals
-                    await self.catalog.update_item(principal, restaurant_id, current.id, ItemInput(**body))
+                    await self.catalog.change_item(restaurant_id, current.id, ItemInput(**body))
+        created = sum(1 for r, _, _ in plans if r.action == "create")
+        updated = sum(1 for r, _, _ in plans if r.action == "update")
+        if apply and created + updated:  # one record for the whole sheet
+            await self.catalog.on_record(
+                principal,
+                restaurant_id,
+                "menu_imported",
+                items_added=created,
+                items_changed=updated,
+                prices_changed=len(prices),
+                **({"prices": prices[:PRICES_ON_RECORD]} if prices else {}),
+            )
         return ImportResult(
             applied=apply,
-            created=sum(1 for r, _, _ in plans if r.action == "create"),
-            updated=sum(1 for r, _, _ in plans if r.action == "update"),
+            created=created,
+            updated=updated,
             unchanged=sum(1 for r, _, _ in plans if r.action == "unchanged"),
             errors=errors,
             new_categories=new_categories,

@@ -277,6 +277,7 @@ class OrderWatch:
             f"{many} somebody senior: not answered or solved in time, or passed on by one of us. "
             f"{'The oldest is' if len(waiting) > 1 else 'It is'}{name or ' on the Support page'}.",
             since=oldest.escalated_at or oldest.updated_at,
+            newest=max(t.escalated_at or t.updated_at for t in waiting),
             now=now,
             priority="high",
         )
@@ -889,12 +890,15 @@ class OrderWatch:
         rider_id: str | None = None,
         priority: Priority | None = None,
         stays: bool = False,
+        newest: datetime | None = None,
     ) -> bool:
         """Open the alert, or open it again when it comes back later on. Whether it is news. One that somebody has solved
         stays solved for as long as its reason is still the same one. `stays`: until somebody closes it, although its
-        order is over."""
+        order is over. `newest`: of an alert for several people, when the last of them came. One more of them stands out
+        again, also when somebody is on the alert or has solved it."""
         level = priority or priority_after(now - since)
         facts: dict[str, Any] = {"since": since.isoformat(), **({"stays": True} if stays else {})}
+        facts |= {"newest": newest.isoformat()} if newest else {}
         path = self.repos.tickets.path(alert_id)
         shop = restaurant_id or (order.restaurant_id if order and not order.is_parcel else None)
         rider = rider_id or (order.rider_id if order else None)
@@ -923,11 +927,14 @@ class OrderWatch:
             alert = self.repos.tickets.parse(doc)
             # Of a trip: the order that it was about is over, and the same is true of the next one.
             next_one = order is not None and alert.order_id != order.id
-            if alert.status in ACTIVE:
+            known = alert.facts.get("newest") or alert.facts.get("since")
+            before = datetime.fromisoformat(known) if known else None
+            more = newest is not None and before is not None and newest > before
+            if alert.status in ACTIVE and not (more and alert.status != "open"):
                 same = (alert.title, alert.rider_id) == (title, rider)
                 if rule == "rider_report" and same and alert.description.startswith(text):
                     return False  # the same once more, without what they wrote the first time
-                if rule in WORDS_FOLLOW and (not same or alert.description != text):
+                if rule in WORDS_FOLLOW and (not same or alert.description != text or more):
                     says = {**about, "title": title, "description": text, "facts": {**alert.facts, **facts}}
                     says["priority"] = min(alert.priority, level, key=RANK.__getitem__)  # never less urgent
                     if rule == "rider_report":  # what was said before stays, and so does how long they wait
@@ -937,10 +944,9 @@ class OrderWatch:
                 elif next_one or (order is not None and alert.rider_id != rider):  # another rider has it now
                     tx.update(path, {**about, "description": text, "updated_at": now})
                 return False
-            before = datetime.fromisoformat(alert.facts["since"]) if "since" in alert.facts else None
-            if before is not None and since <= before and not next_one:
+            if before is not None and (newest or since) <= before and not next_one:
                 return False
-            again = {"at": now, "by": WATCH, "text": "It came back"}
+            again = {"at": now, "by": WATCH, "text": "One more waits" if more else "It came back"}
             changes = {
                 **about,
                 "status": "open",

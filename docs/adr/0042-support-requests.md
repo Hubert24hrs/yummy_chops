@@ -16,7 +16,7 @@ customer up, and staff roles needed a script.
 ## Decision
 
 **1. One request, one conversation** (`domain/support.py`, `services/support.py`). A request has a reference people can read out
-(`HELP-7K2M9Q`), what it is about, the things of the order it is about, up to four photos, and messages both ways. Whoever asked can
+(`HELP-7K2M9Q`; like the code of an order, one that nothing else has), what it is about, the things of the order it is about, up to four photos, and messages both ways. Whoever asked can
 write more, add a photo, pass it on, open it again (three times, within `support.reopen_days`) and rate how it went. The answer says what
 is possible now (`can`), so clients do not repeat the rules. The same words about the same things of the same order within ten minutes are
 one request: the phone sent them twice, perhaps at the same moment. The same words about another dish are another one.
@@ -28,7 +28,8 @@ That it has arrived is told like an answer, with its number and when they hear f
 
 **3. In time means something.** The owner's settings say how soon each priority is answered and solved (`support` in the operations
 document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log, and
-our team gets one alert for all that wait for somebody senior (`requests_waiting`, ADR-0040). The person who asked is told honestly when
+our team gets one alert for all that wait for somebody senior (`requests_waiting`, ADR-0040). One more of them makes it stand out
+again, also when a colleague is on the alert or has closed it. The person who asked is told honestly when
 it takes longer. `GET /v1/admin/support/stats` shows how the desk is doing.
 
 **4. Who sees what.** Whoever asked sees their messages and our answers, not our notes or how urgent we find it. The shop sees complaints
@@ -40,7 +41,8 @@ finance does not agree, the request opens again with a note, so nobody was promi
 back that could not be saved can be sent again: the request knows which step of the order asked for its money, and asks once.
 
 **6. "I did not receive it" is a request too.** When a customer says so on the order page, the order goes under review and a request
-with their words is opened by itself, high up on our team's list; the customer follows it like any other. The money moves only when our
+with their words is opened by itself, high up on our team's list; the customer follows it like any other. They have at least 48 hours
+to say so (`cancellations.dispute_hours`): the refund policy promises that, so the owner can set more but not less. The money moves only when our
 team has decided: everything goes back, or the order stands. An order that is under review for four hours without a decision becomes an
 alert (`under_review`, ADR-0040), whoever stopped it.
 
