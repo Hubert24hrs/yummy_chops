@@ -12,6 +12,7 @@ from gudmeal_api.domain.growth import (
     REFERRAL_PATTERN,
     GrowthConfig,
     PlusConfig,
+    invitation_terms,
     new_code,
     normalise_code,
     points_for,
@@ -171,3 +172,28 @@ class TestPointsAndCodes:
         assert referral_code_for("李").startswith("YUM")
         assert re.match(GROUP_CODE_PATTERN, new_code(6))
         assert normalise_code(" ada-7k2p ") == "ADA7K2P"
+
+
+@pytest.mark.parametrize(
+    ("friend", "you", "most", "says"),
+    [
+        (
+            100_000,
+            50_000,
+            10,
+            "Friends get ₦1,000 off their first order; you get ₦500 off when it's delivered, for up to 10 friends a month.",
+        ),
+        (
+            0,
+            50_000,
+            1,
+            "You get ₦500 off when a friend's first order is delivered, for up to 1 friend a month.",
+        ),
+        (100_000, 50_000, 0, "Friends get ₦1,000 off their first order."),
+        (100_000, 0, 10, "Friends get ₦1,000 off their first order."),
+        (0, 0, 10, ""),
+    ],
+)
+def test_an_invitation_promises_what_it_brings(friend, you, most, says):
+    cfg = GrowthConfig(referee_reward_kobo=friend, referrer_reward_kobo=you, referrer_monthly_cap=most)
+    assert invitation_terms(cfg) == says

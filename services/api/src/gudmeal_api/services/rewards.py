@@ -21,6 +21,8 @@ from ..domain.growth import (
     GrowthConfig,
     PointsEntry,
     RewardsAccount,
+    friends_a_month,
+    invitation_terms,
     membership_active,
     new_code,
     normalise_code,
@@ -109,6 +111,7 @@ class RewardsService:
                 "friend_gets_kobo": cfg.referee_reward_kobo,
                 "you_get_kobo": cfg.referrer_reward_kobo,
                 "min_subtotal_kobo": cfg.referee_min_subtotal_kobo,
+                "terms": invitation_terms(cfg),
                 "friends_rewarded": account.referrals_rewarded,
                 "applied": account.referred_by is not None,
                 "can_apply": cfg.referrals_enabled
@@ -214,7 +217,10 @@ class RewardsService:
         await self.notifier.notify_user(
             friend,
             "Someone used your referral code",
-            f"You'll get {format_naira(cfg.referrer_reward_kobo)} off when they complete their first order.",
+            f"You'll get {format_naira(cfg.referrer_reward_kobo)} off when they complete their first order. "
+            f"You can have this for up to {friends_a_month(cfg)} a month."
+            if cfg.pays_for_inviting
+            else "Thanks for sharing Yummy Chops!",
             kind=Notice.REWARDS,
         )
         return {
@@ -284,6 +290,14 @@ class RewardsService:
                 friend_uid,
                 "Your friend's first order is done",
                 f"Here's {format_naira(cfg.referrer_reward_kobo)} off your next order. Thanks for sharing Yummy Chops!",
+                kind=Notice.REWARDS,
+            )
+        elif cfg.pays_for_inviting:  # they were told that this one counts, so they hear why it brings nothing
+            await self.notifier.notify_user(
+                friend_uid,
+                "Your friend's first order is done",
+                f"You've had your reward for {friends_a_month(cfg)} this month, which is the most, so there is none for "
+                "this one. Thanks for sharing Yummy Chops!",
                 kind=Notice.REWARDS,
             )
 

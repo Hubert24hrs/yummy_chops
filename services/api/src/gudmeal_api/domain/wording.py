@@ -11,7 +11,7 @@ from .hours import LAGOS
 from .logistics import Hub
 from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Vertical, WaybillDetails
 from .money import format_naira
-from .order_rules import AT_THE_SHOP, WAITING, free_window, needs_ready, open_changes
+from .order_rules import AT_THE_SHOP, WAITING, customer_may_cancel, free_window, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
 from .refunds import SMALLER_ORDER
 
@@ -664,8 +664,13 @@ def paid_all_the_same(order: Order, kobo: int, reader: Literal["shop", "rider"])
 
 def cancel_note(order: Order, now: datetime) -> str | None:
     """Until when cancelling is free, or why it is not possible any more (domain/order_rules.py decides)."""
-    if order.is_leg or order.is_waybill:
+    if order.is_leg:
         return None
+    if order.waybill is not None:
+        if order.status != S.PAID or not customer_may_cancel(order, now):
+            return None
+        fetched = order.waybill.first_mile == "pickup"
+        return f"Free until {'a rider takes your package' if fetched else 'you hand your package in at the hub'}."
     word = SHOP_WORD.get(order.vertical, "shop")
     if order.is_parcel:
         return (

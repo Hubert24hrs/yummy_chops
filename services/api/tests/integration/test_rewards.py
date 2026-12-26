@@ -155,8 +155,10 @@ async def test_referrals(flow, client, container):
     assert r.status_code == 422 and "already used" in r.json()["error"]["message"]
     bayo = await rewards(client, "customer2")
     assert bayo["referral"]["applied"] is True and bayo["referral"]["can_apply"] is False
-    notes = await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-1")], limit=20)
-    assert "Someone used your referral code" in [n.title for n in notes]
+    assert "for up to 10 friends a month" in (await rewards(client))["referral"]["terms"]
+    assert await about(container, "Someone used your referral code") == [
+        "You'll get ₦1,000 off when they complete their first order. You can have this for up to 10 friends a month."
+    ]
 
     # Bayo's first completed order (with the gift) rewards Ada once.
     order = await flow.paid_order("customer2", voucher=gift["code"])
@@ -175,6 +177,12 @@ async def test_referrals(flow, client, container):
     r = await client.post("/v1/rewards/referral", json={"code": code}, headers=auth("customer3"))
     assert r.status_code == 422 and "new customers" in r.json()["error"]["message"]
     assert chika["referral"]["can_apply"] is True
+
+
+async def about(container, title: str) -> list[str]:
+    """What the notices with this title said to the one who invited."""
+    notes = await container.repos.notifications.find(where=[("recipient_uid", "==", "cust-1")], limit=50)
+    return [n.body for n in notes if n.title == title]
 
 
 async def test_monthly_cap_settings_and_staff_view(flow, client, container):
@@ -199,6 +207,13 @@ async def test_monthly_cap_settings_and_staff_view(flow, client, container):
     assert ada["referral"]["friends_rewarded"] == 2 and len(ada["vouchers"]) == 1  # capped at 1 a month
     account = await container.repos.rewards.get("cust-1")
     assert account.month_key == datetime.now(UTC).strftime("%Y-%m") and account.month_rewards == 1
+    # They were told of both friends that they count, so they hear about both what came of it.
+    told = await about(container, "Your friend's first order is done")
+    assert sorted(body[:30] for body in told) == [
+        "Here's ₦1,000 off your next or",
+        "You've had your reward for 1 f",
+    ]
+    assert "none for this one" in " ".join(told)
 
     assert (await client.get("/v1/admin/growth", headers=auth("customer"))).status_code == 403
     stats = (await client.get("/v1/admin/growth", headers=auth("finance"))).json()["rewards"]

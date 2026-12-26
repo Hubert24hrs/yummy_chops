@@ -375,8 +375,10 @@ async def test_the_cancel_button_goes_when_a_rider_is_on_the_way(client, contain
     leg_id = f"{order['id']}-fm"
 
     async def button() -> bool:
-        r = await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))
-        return r.json()["actions"]["cancel"]
+        page = (await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))).json()
+        can = page["actions"]["cancel"]
+        assert page["cancel_note"] == ("Free until a rider takes your package." if can else None)
+        return can
 
     assert await button()
     rider = await accept_leg(client, container, leg_id)
@@ -392,8 +394,14 @@ async def test_the_cancel_button_goes_when_a_rider_is_on_the_way(client, contain
 
 async def test_dropoff_waybill_cannot_be_cancelled_once_at_the_hub(client, container):
     order = await book_and_pay(client, await quote(client, first_mile="dropoff"))
+    page = (await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))).json()
+    assert (
+        page["actions"]["cancel"] and page["cancel_note"] == "Free until you hand your package in at the hub."
+    )
     code = order["waybill"]["tracking_code"]
     await hub(client, "receive", {"hub_id": order["waybill"]["origin_hub_id"], "tracking_code": code})
+    page = (await client.get(f"/v1/orders/{order['id']}", headers=auth("customer"))).json()
+    assert not page["actions"]["cancel"] and page["cancel_note"] is None
     r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
     assert r.status_code == 409
 

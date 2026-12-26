@@ -207,7 +207,7 @@ Waybill fields in other responses:
 |---|---|---|
 | `GET /v1/plus` | customer | The plan (price, benefits) and my membership (until when, savings, `can_renew`) |
 | `POST /v1/plus/subscribe` (Idempotency-Key) | customer | Join or renew: returns the payment page. Paying again works only in the last 7 days of a period. Nothing renews by itself |
-| `GET /v1/rewards` · `GET /v1/rewards/vouchers` | customer | Yummy points, redeem steps, personal vouchers, referral code, history |
+| `GET /v1/rewards` · `GET /v1/rewards/vouchers` | customer | Yummy points, redeem steps, personal vouchers, referral code, history. `referral.terms` says in one sentence what an invitation brings, with the limit for a month |
 | `POST /v1/rewards/redeem` (Idempotency-Key) `{"points"}` | customer | Turn points into a personal voucher (in steps, e.g. 500 points = ₦500) |
 | `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
 | `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`) |
