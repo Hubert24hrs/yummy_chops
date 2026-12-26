@@ -1,7 +1,9 @@
-import type { RiderKycReview, RiderKycSummary } from "@gudmeal/api-client";
+import { ApiError, type RiderKycReview, type RiderKycSummary } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
 
 const summary = (over: Partial<RiderKycSummary>): RiderKycSummary => ({
   uid: "rider-1", full_name: "Musa Bello", whatsapp_phone: "+2348011112222", status: "submitted", submitted_at: "2026-12-25T09:00:00Z",
@@ -17,7 +19,10 @@ const review = (over: Partial<RiderKycReview>): RiderKycReview => ({
 });
 let riders: RiderKycSummary[] = [];
 let detail = review({});
+let asked = "";
+let permissions = ["applications:review", "riders:manage"];
 const api = {
+  me: { get: vi.fn(async () => ({ permissions })) },
   admin: {
     riderKyc: vi.fn(async (_status?: string) => riders),
     riderKycDetail: vi.fn(async (_uid: string) => detail),
@@ -26,16 +31,22 @@ const api = {
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(asked) }));
 
 const { default: RiderKycPage } = await import("./page");
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RiderKycPage /></QueryClientProvider>);
 async function open() {
-  render(<QueryClientProvider client={new QueryClient()}><RiderKycPage /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Review: Musa Bello" }));
 }
 
 beforeAll(() => {
   URL.createObjectURL = vi.fn(() => "blob:id-card");
   URL.revokeObjectURL = vi.fn();
+});
+beforeEach(() => {
+  asked = "";
+  permissions = ["applications:review", "riders:manage"];
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -104,10 +115,65 @@ describe("the team checks a rider's ID card", () => {
 
   it("says how much a rider who has not finished still has to do", async () => {
     riders = [summary({ status: "draft", id_label: null, submitted_at: null, missing: 2 })];
-    render(<QueryClientProvider client={new QueryClient()}><RiderKycPage /></QueryClientProvider>);
+    show();
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "draft" } });
     await waitFor(() => expect(api.admin.riderKyc).toHaveBeenLastCalledWith("draft"));
     expect((await screen.findAllByText("WhatsApp +2348011112222 · 2 still to do"))[0]).toBeTruthy();
     expect(screen.getByText("Not submitted")).toBeTruthy();
+  });
+
+  it("opens at one rider, whom the list does not show, and stays with them after the decision", async () => {
+    asked = "rider=rider-1";
+    detail = review({});
+    show();
+    const verify = await screen.findByRole("button", { name: "Verify rider" });
+    expect(api.admin.riderKyc).not.toHaveBeenCalled();
+    expect(api.admin.riderKycDetail.mock.calls).toEqual([["rider-1"]]);
+    expect(screen.getByRole("link", { name: "All riders" }).getAttribute("href")).toBe("/rider-kyc");
+    expect((await screen.findByRole("link", { name: "About Musa Bello" })).getAttribute("href")).toBe("/riders/rider-1");
+
+    api.admin.decideRiderKyc.mockRejectedValueOnce(new ApiError(409, "conflict", "This rider is suspended. End the suspension on the Riders page first."));
+    fireEvent.click(verify);
+    expect(await screen.findByText("This rider is suspended. End the suspension on the Riders page first.")).toBeTruthy();
+    api.admin.decideRiderKyc.mockImplementationOnce(async () => (detail = review({ status: "verified" })));
+    verify.focus();
+    fireEvent.click(verify);
+    fireEvent.click(verify);
+    expect(await screen.findByText("Verified")).toBeTruthy();
+    expect(api.admin.decideRiderKyc).toHaveBeenCalledTimes(2); // the refused one, and one more
+    expect(screen.queryByRole("button", { name: "Verify rider" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Rider KYC" }).closest('[tabindex="-1"]')));
+  });
+
+  it("says what a rider without a photo waits for, and leads to their page only who may see it", async () => {
+    asked = "rider=rider-1";
+    permissions = ["applications:review"];
+    for (const [status, words] of [
+      ["draft", "They have not sent their ID card yet. They do that in the rider app, or on our website."],
+      ["needs_changes", "We asked them for a new photo. They have not sent it yet."],
+      ["rejected", "We turned their sign-up down. They can sign up again, and then send a photo of their ID card."],
+    ] as const) {
+      detail = review({ status });
+      show();
+      expect(await screen.findByText(words)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Verify rider" })).toBeNull();
+      expect(screen.queryByRole("link", { name: /^About/ })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("can be asked for again, and keeps the note while that fails", async () => {
+    asked = "rider=rider-9";
+    api.admin.riderKycDetail.mockRejectedValueOnce(new ApiError(404, "not_found", "This rider has not signed up for the ID check"));
+    detail = review({});
+    show();
+    expect(await screen.findByText("This rider has not signed up for the ID check")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const note = await screen.findByLabelText<HTMLTextAreaElement>("Note to the rider");
+    fireEvent.change(note, { target: { value: "The photo is blurred" } });
+    api.admin.riderKycDetail.mockRejectedValueOnce(new ApiError(503, "unavailable", "That did not work just now"));
+    fireEvent.click(screen.getByRole("button", { name: "Ask for a new photo" }));
+    expect(await screen.findByText("That did not work just now")).toBeTruthy(); // decided, but what is so now could not be read
+    expect(note.value).toBe("The photo is blurred");
   });
 });

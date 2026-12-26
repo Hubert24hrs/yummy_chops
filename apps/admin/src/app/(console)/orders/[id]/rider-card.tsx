@@ -1,10 +1,13 @@
 "use client";
 
 import { ApiError, formatWhen, type AdminOrder, type Order, type OrderOffer } from "@gudmeal/api-client";
-import { Badge, Button, Card, Dialog, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
+import { Button, Card, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
 import { useState } from "react";
+import { Dialog, DialogButtons, LONG_LABEL } from "@/components/dialog";
+import { JobBadge } from "@/components/job-badge";
+import { ReasonButton } from "@/components/reason-button";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
@@ -13,17 +16,10 @@ import { useReadAgain, useStep } from "@/lib/step";
 /** Until it is collected we look for a rider. What the team can do about it now is in `rider_actions`. */
 const BEFORE_PICKUP = ["restaurant_accepted", "preparing", "ready_for_pickup", "rider_assigned"];
 
-const ANSWER: Record<OrderOffer["status"], string> = {
-  offered: "Asked, no answer yet", accepted: "Took it", declined: "Said no", expired: "Did not answer", cancelled: "Not needed any more", completed: "Delivered it",
-};
-const ENDED: Record<NonNullable<OrderOffer["by"]>, string> = {
-  rider: "Gave it back", staff: "Taken off by our team", watch: "Taken off: they did not come", system: "Not needed any more",
-};
-
 /** Who brings it, who was asked, and what the team can do about it until it is collected. */
 export function RiderCard({ order, offers = [], actions }: { order: Order; offers?: OrderOffer[]; actions?: AdminOrder["rider_actions"] }) {
+  const api = useApi();
   const can = useCan();
-  const [taking, setTaking] = useState(false);
   const searching = BEFORE_PICKUP.includes(order.status);
   const { choose = false, take_off: takeOff = false } = actions ?? {};
   const { rider_changes: changes = 0, dispatch_attempts: searches = 0 } = order;
@@ -47,7 +43,12 @@ export function RiderCard({ order, offers = [], actions }: { order: Order; offer
       ) : <p className="text-muted">No rider.</p>}
       {changes > 0 && <p>{changes === 1 ? "1 rider had it before" : `${changes} riders had it before`} and did not collect it.</p>}
       {(choose || takeOff) && order.trip_id && <p className="text-muted">This order is part of a trip: a change counts for every order of it that is still at its shop.</p>}
-      {takeOff && <Button variant="outline" className="min-h-11" onClick={() => setTaking(true)}>Take rider off</Button>}
+      {takeOff && (
+        <ReasonButton label="Take rider off" title={`Take ${order.rider_name ?? "the rider"} off?`} action="Take rider off" danger
+          send={(reason) => api.admin.unassignRider(order.id, reason)}>
+          <p>They hear that they do not need to collect order #{order.short_code} any more. We tell the shop and the customer, and look for another rider.</p>
+        </ReasonButton>
+      )}
       {choose && can("riders:manage") && <ChooseRider order={order} />}
       {offers.length > 0 && (
         <div className="space-y-2 border-t border-border pt-4">
@@ -57,9 +58,7 @@ export function RiderCard({ order, offers = [], actions }: { order: Order; offer
               <li key={offer.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-muted">{formatWhen(offer.offered_at)}</span>
                 <strong className="min-w-0 break-words">{offer.rider_name ?? "A rider"}</strong>
-                <Badge tone={["accepted", "completed"].includes(offer.status) ? "success" : "neutral"}>
-                  {(offer.status === "cancelled" && offer.by && ENDED[offer.by]) || ANSWER[offer.status] || offer.status}
-                </Badge>
+                <JobBadge status={offer.status} by={offer.by} />
                 {!!offer.distance_km && <span className="text-muted">{offer.distance_km.toFixed(1)} km from the pickup</span>}
                 {offer.reason && <span className="w-full break-words text-muted">“{offer.reason}”</span>}
               </li>
@@ -67,31 +66,7 @@ export function RiderCard({ order, offers = [], actions }: { order: Order; offer
           </ul>
         </div>
       )}
-      {taking && <TakeOffDialog order={order} onClose={() => setTaking(false)} />}
     </Card>
-  );
-}
-
-function TakeOffDialog({ order, onClose }: { order: Order; onClose: () => void }) {
-  const api = useApi();
-  const readAgain = useReadAgain();
-  const [reason, setReason] = useState("");
-  const take = useStep(() => api.admin.unassignRider(order.id, reason.trim()), () => { onClose(); return readAgain(); });
-  return (
-    <Dialog open onClose={onClose} title={`Take ${order.rider_name ?? "the rider"} off?`} footer={
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
-        <Button variant="danger" className="min-h-11" loading={take.busy} disabled={reason.trim().length < 3} onClick={() => take.run()}>Take rider off</Button>
-      </div>
-    }>
-      <div className="space-y-4">
-        <p className="text-sm">
-          They hear that they do not need to collect order #{order.short_code} any more. We tell the shop and the customer, and look for another rider.
-        </p>
-        <Field label="Reason (required)" htmlFor="off-why"><Textarea id="off-why" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></Field>
-        {take.error && <ErrorState message={take.error.message} />}
-      </div>
-    </Dialog>
   );
 }
 
@@ -144,11 +119,10 @@ function ChooseRider({ order }: { order: Order }) {
         </>
       )}
       {sure && rider && (
-        <Dialog open onClose={() => setSure(false)} title={`Give it to ${rider.name} anyway?`} footer={
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" className="min-h-11" onClick={() => setSure(false)}>Go back</Button>
-            <Button variant="danger" className="min-h-11" loading={assign.busy} disabled={wrong} onClick={() => assign.run(true)}>Yes, assign them</Button>
-          </div>
+        <Dialog onClose={() => setSure(false)} title={`Give it to ${rider.name} anyway?`} footer={
+          <DialogButtons onClose={() => setSure(false)} close="Go back">
+            <Button variant="danger" className={LONG_LABEL} loading={assign.busy} disabled={wrong} onClick={() => assign.run(true)}>Yes, assign them</Button>
+          </DialogButtons>
         }>
           <div className="space-y-3 text-sm">
             {problems.length > 0 && <ul className="list-disc pl-5">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}

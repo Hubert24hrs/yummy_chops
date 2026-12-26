@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
 
-/** `GET /v1/admin/config/operations` (ADR-0040), also with sections that this card does not show. */
+/** `GET /v1/admin/config/operations` (ADR-0040): the parts that every server has, then those of the later ones. */
 const LIMITS = {
   shops: { accept_seconds: null as number | null, accept_alert_percent: 50, prep_late_minutes: 10, more_time_max_minutes: 60, rejections_per_day: 3, late_orders_per_week: 5 },
   riders: {
@@ -15,9 +15,19 @@ const LIMITS = {
   delivery: { late_minutes: 15, tell_customer_minutes: 10, almost_there_minutes: 3, no_rider_choice_minutes: 30 },
   cancellations: { free_minutes_after_accept: 0, dispute_hours: 48 },
 };
-const LATER = { support: { reopen_days: 7 }, reliability: { days: 30, weights: { accepting: 30 } } };
-const DOCUMENT = { version: 2, ...LIMITS, ...LATER, defaults: { ...LIMITS, shops: { ...LIMITS.shops, accept_seconds: 480 } } };
-let stored: typeof DOCUMENT = DOCUMENT;
+const LATER = {
+  changes: { answer_minutes: 8 },
+  support: {
+    first_answer_minutes: { urgent: 15, high: 120, normal: 1440, low: 2880 }, solve_hours: { urgent: 4, high: 24, normal: 72, low: 120 }, reopen_days: 7,
+  },
+  reliability: {
+    days: 30, min_orders: 10, late_tolerance_minutes: 5, weights: { accepting: 30, keeping: 20, on_time: 20, correct: 20, rating: 10 }, affects_listing: false, low_score: 60,
+  },
+};
+const defaults = { ...LIMITS, shops: { ...LIMITS.shops, accept_seconds: 480 } };
+/** What this card does not know goes back as it came. */
+const DOCUMENT = { version: 2, ...LIMITS, ...LATER, later_still: { some_minutes: 4 }, defaults: { ...defaults, ...LATER } };
+let stored: object = DOCUMENT;
 let permissions: string[] = [];
 const api = {
   me: { get: vi.fn(async () => ({ permissions })) },
@@ -52,15 +62,24 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("the settings for running orders", () => {
   it("show every limit with its unit, and which value of the server counts where none is saved", async () => {
     await show();
-    expect(screen.getAllByRole("spinbutton")).toHaveLength(18);
-    expect(screen.getAllByRole("switch")).toHaveLength(3);
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(37);
+    expect(screen.getAllByRole("switch")).toHaveLength(4);
+    expect(screen.getAllByRole("group").map((group) => group.querySelector("legend")?.textContent)).toEqual([
+      "Shops", "Riders", "Delivery", "Cancelling", "Something is sold out", "Support", "How shops are doing",
+    ]);
     expect(field(ACCEPT).value).toBe("");
     expect(screen.getByText("Empty: the server's own value counts, now 8 minutes.")).toBeTruthy();
     expect(field("Call a rider this long before the order is ready (minutes)").value).toBe("15");
     expect(screen.getByText("Leave it empty to use the server's own value. 999: as soon as the shop accepts.")).toBeTruthy();
     expect(field("Tell the team when this much of that time is over (%)").value).toBe("50");
     expect(field("How long customers can say that an order never arrived (hours)").value).toBe("48");
-    expect(screen.getAllByRole<HTMLInputElement>("switch").map((s) => s.checked)).toEqual([true, true, false]);
+    expect(field("Time for the customer to choose what we do (minutes)").value).toBe("8");
+    expect(field("Answer a request of high priority within (minutes)").value).toBe("120");
+    expect(field("Solve a request of high priority within (hours)").value).toBe("24");
+    expect(field("How long people can open a solved request again (days)").value).toBe("7");
+    expect(field("Orders a shop needs before it has a score").value).toBe("10");
+    expect(field("Weight: it does not call them off later").value).toBe("20");
+    expect(screen.getAllByRole<HTMLInputElement>("switch").map((s) => s.checked)).toEqual([true, true, false, false]);
     expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Save these settings" })).disabled).toBe(true); // nothing was changed
   });
 
@@ -85,6 +104,72 @@ describe("the settings for running orders", () => {
     expect(save().disabled).toBe(true);
     type(LATE, "25");
     expect(screen.queryByText("Saved as version 3.")).toBeNull();
+  });
+
+  it("keep what stands next to a change: the server would put its own value there again", async () => {
+    stored = { ...DOCUMENT, support: { ...LATER.support, solve_hours: { urgent: 2, high: 12, normal: 48, low: 96 } } };
+    await show();
+    await waitFor(() => expect(field(LATE).matches(":disabled")).toBe(false));
+    type("Solve a normal request within (hours)", "36");
+    type("Weight: the stars from customers", "0");
+    fireEvent.click(screen.getByRole("switch", { name: "Shops with a low score come after others that are as near" }));
+    type("Time for the customer to choose what we do (minutes)", "5");
+    fireEvent.click(save());
+    expect(await screen.findByText("Saved as version 3.")).toBeTruthy();
+    expect(api.admin.saveOperationsConfig.mock.calls[0]![0]).toEqual({
+      ...DOCUMENT, changes: { answer_minutes: 5 },
+      support: { ...LATER.support, solve_hours: { urgent: 2, high: 12, normal: 36, low: 96 } },
+      reliability: { ...LATER.reliability, weights: { ...LATER.reliability.weights, rating: 0 }, affects_listing: true },
+    });
+  });
+
+  it("can't give more time to what is more urgent, and say which times they mean", async () => {
+    await show();
+    await waitFor(() => expect(field(LATE).matches(":disabled")).toBe(false));
+    const [answered, solved] = ["What is more urgent can't have more time for our answer.", "What is more urgent can't have more time to be solved."];
+    type("Answer an urgent request within (minutes)", "121");
+    expect(screen.getByText(answered).getAttribute("role")).toBe("alert");
+    expect(save().disabled).toBe(true);
+    type("Answer a request of high priority within (minutes)", "121"); // the same time is fine
+    expect(screen.queryByText(answered)).toBeNull();
+    expect(save().disabled).toBe(false);
+    type("Solve a request of low priority within (hours)", "71");
+    expect(screen.getByText(solved)).toBeTruthy();
+    expect(save().disabled).toBe(true);
+    type("Solve a request of low priority within (hours)", ""); // one that is empty is wrong by itself
+    expect(screen.queryByText(solved)).toBeNull();
+    expect(screen.getByText("Enter a whole number from 1 to 20160.")).toBeTruthy();
+    expect(save().disabled).toBe(true);
+    expect(api.admin.saveOperationsConfig).not.toHaveBeenCalled();
+  });
+
+  it("need one part of the score that counts", async () => {
+    await show();
+    await waitFor(() => expect(field(LATE).matches(":disabled")).toBe(false));
+    const weights = ["it takes the orders it gets", "it does not call them off later", "it is ready in time", "nothing is missing or wrong", "the stars from customers"];
+    const none = "At least one weight has to be more than 0.";
+    for (const what of weights) {
+      expect(screen.queryByText(none)).toBeNull();
+      type(`Weight: ${what}`, "0");
+    }
+    expect(screen.getByText(none).getAttribute("role")).toBe("alert");
+    expect(save().disabled).toBe(true);
+    type("Weight: it is ready in time", "1");
+    expect(screen.queryByText(none)).toBeNull();
+    expect(save().disabled).toBe(false);
+  });
+
+  it("show only what an older server knows, and send it nothing else", async () => {
+    stored = { version: 2, ...LIMITS, support: { reopen_days: 7 }, reliability: { days: 30, weights: { accepting: 30 } }, defaults };
+    await show();
+    await waitFor(() => expect(field(LATE).matches(":disabled")).toBe(false));
+    expect(screen.queryByText("Something is sold out")).toBeNull();
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(21);
+    expect(screen.getAllByRole("switch")).toHaveLength(3);
+    type("How long people can open a solved request again (days)", "14");
+    fireEvent.click(save());
+    expect(await screen.findByText("Saved as version 3.")).toBeTruthy();
+    expect(api.admin.saveOperationsConfig.mock.calls[0]![0]).toEqual({ ...stored, support: { reopen_days: 14 } });
   });
 
   it("have the limit for orders that nobody collects, where the server knows it", async () => {

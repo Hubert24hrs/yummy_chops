@@ -1,6 +1,6 @@
 "use client";
 
-import { formatWhen, type AlertPriority, type Tone, type WatchAlert } from "@gudmeal/api-client";
+import { formatWhen, type AlertPriority, type WatchAlert } from "@gudmeal/api-client";
 import { Badge, Button, Card, Dialog, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
@@ -10,16 +10,16 @@ import { useApi } from "@/lib/api";
 import { KEEPS_ASKING } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { useReadAgain, useStep } from "@/lib/step";
+import { PRIORITY } from "@/lib/tickets";
 
 const EVERY_MS = 10_000;
 const FIRST = 6;
 
-const PRIORITY: Record<AlertPriority, { label: string; tone: Tone }> = {
-  urgent: { label: "Urgent", tone: "danger" }, high: { label: "High", tone: "warning" }, normal: { label: "Normal", tone: "info" },
-};
-/** Where an alert about money is dealt with. */
+/** Where an alert that is not about the steps of one order is dealt with. */
 const PLACES: Record<string, [href: string, name: string]> = {
-  refund_waiting: ["/refunds?status=", "Refunds"], payment_check: ["/payments?status=flagged", "Payments"],
+  requests_waiting: ["/support?show=senior", "Support"],
+  refund_waiting: ["/refunds", "Refunds"], payment_check: ["/payments?status=flagged", "Payments"], chargeback: ["/payments", "Payments"],
+  books_differ: ["/checks", "Checks"],
 };
 
 /** "21 min", "1 h 5 min", "3 days". */
@@ -41,6 +41,7 @@ export function useAlerts() {
 
 export function AlertCard({ alert }: { alert: WatchAlert }) {
   const api = useApi();
+  const can = useCan();
   const readAgain = useReadAgain();
   const id = useId();
   const [solving, setSolving] = useState(false);
@@ -66,6 +67,8 @@ export function AlertCard({ alert }: { alert: WatchAlert }) {
       <p className="flex flex-wrap items-center gap-x-4 font-semibold text-primary-strong">
         {alert.order_id && <Link href={`/orders/${alert.order_id}`} className="inline-flex min-h-11 items-center">Order {alert.order_code ? `#${alert.order_code}` : "page"}</Link>}
         {place && <Link href={place[0]} className="inline-flex min-h-11 items-center">{place[1]}</Link>}
+        {alert.shop && can("restaurants:manage") && <Link href={`/restaurants/${alert.shop.id}`} className="inline-flex min-h-11 items-center">About {alert.shop.name}</Link>}
+        {alert.rider && can("riders:manage") && <Link href={`/riders/${alert.rider.id}`} className="inline-flex min-h-11 items-center">About {alert.rider.name}</Link>}
         {[alert.shop, alert.rider].map((who) => who?.phone && (
           <a key={who.id} href={`tel:${who.phone}`} className="inline-flex min-h-11 max-w-full items-center gap-1">
             <Phone className="size-4 shrink-0" aria-hidden="true" /> <span className="min-w-0">Call {who.name}</span>

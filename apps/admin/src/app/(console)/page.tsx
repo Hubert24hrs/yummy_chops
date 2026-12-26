@@ -1,22 +1,25 @@
 "use client";
 
-import { formatDayLabel, formatNaira, ORDER_STATUS, type OrderStatus, type Overview as Numbers } from "@gudmeal/api-client";
-import { Badge, BarChart, Card, ErrorState, Skeleton, Stat } from "@gudmeal/ui";
+import { type Analytics, formatDayLabel, formatNaira, ORDER_STATUS, type OrderStatus, type Overview as Numbers } from "@gudmeal/api-client";
+import { Badge, BarChart, Card, ErrorState, Skeleton, Stat, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { howLong, OpenAlerts, useAlerts } from "@/components/alerts";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
+import { useCan } from "@/lib/can";
 
 const AVERAGES = [
   ["accept_minutes", "Shop answers after"], ["prep_minutes", "Order is ready after"], ["find_rider_minutes", "Rider is found after"],
   ["delivery_minutes", "Order is at the door after"],
 ] as const;
+const SALES = [["gross_sales_kobo", "Sales of the shops"], ["commission_kobo", "Our commission"], ["average_order_kobo", "Average of a completed order"]] as const;
 const LIFE = Object.keys(ORDER_STATUS);
 
 export default function Overview() {
   const api = useApi();
+  const can = useCan();
   const o = useQuery({ queryKey: ["overview"], queryFn: () => api.admin.overview(), refetchInterval: 15_000, ...SAYS_SO });
   const a = useQuery({ queryKey: ["analytics", 14], queryFn: () => api.admin.analytics(14) });
   const alerts = useAlerts();
@@ -31,6 +34,12 @@ export default function Overview() {
   }
   const d = o.data;
   const failedRefunds = d.failed_refunds ?? 0;
+  const failedPayments = d.payments_last_hour?.failed ?? 0;
+  const overdue = d.overdue_tickets ?? 0;
+  const lists = ([
+    ["/applications", `${d.pending_applications} applications`, "applications:review"], ["/support", `${d.open_tickets} open requests`, "support:manage"],
+    ["/refunds", `${d.pending_refunds} refunds to review`, "refunds:request"],
+  ] as const).filter(([, , needs]) => can(needs));
   const { urgent, high, normal } = alerts.data?.counts ?? { urgent: 0, high: 0, normal: 0 };
   return (
     <div className="space-y-6">
@@ -89,12 +98,14 @@ export default function Overview() {
             {a.data ? <BarChart label="Completed orders per day" data={a.data.series.map((s) => ({ label: formatDayLabel(s.date), value: s.orders }))} />
               : <Skeleton className="h-40" />}
             {a.data && <p className="mt-3 text-xs text-muted">Forecast next 7 days: <strong>{a.data.forecast_next_7_days_orders}</strong> orders</p>}
+            {a.data && <Sales of={a.data} />}
           </Card>
         )}
         <Card className="space-y-3 p-5">
           <h2 className="font-semibold">Payments, refunds and requests</h2>
-          {d.flagged_payments === 0 && failedRefunds === 0 && <p className="text-sm text-muted">No payment and no refund went wrong.</p>}
+          {d.flagged_payments === 0 && failedRefunds === 0 && failedPayments === 0 && <p className="text-sm text-muted">No payment and no refund went wrong.</p>}
           {d.flagged_payments > 0 && <Link href="/payments?status=flagged" className="flex min-h-11 items-center text-sm font-semibold text-danger">{d.flagged_payments} flagged payment(s) → review</Link>}
+          {d.payments_last_hour && failedPayments > 0 && <FailedPayments of={d.payments_last_hour} />}
           {failedRefunds > 0 && (
             <p className="text-sm font-semibold text-danger">
               {failedRefunds === 1 ? "1 refund did not go through: the customer is still waiting for it" : `${failedRefunds} refunds did not go through: the customers are still waiting for them`} →{" "}
@@ -102,10 +113,11 @@ export default function Overview() {
               <Link href="/refunds?status=needs_attention" className="underline">needs attention</Link>
             </p>
           )}
+          {overdue > 0 && can("support:manage") && (
+            <Link href="/support?show=overdue" className="flex min-h-11 items-center text-sm font-semibold text-danger">{overdue === 1 ? "1 request is" : `${overdue} requests are`} not answered or solved in time → review</Link>
+          )}
           <div className="flex flex-wrap gap-2 pt-2 text-sm">
-            <Link href="/applications" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.pending_applications} applications</Link>
-            <Link href="/support" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.open_tickets} open tickets</Link>
-            <Link href="/refunds" className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{d.pending_refunds} refunds to review</Link>
+            {lists.map(([href, name]) => <Link key={href} href={href} className="inline-flex min-h-11 items-center rounded-full bg-surface-muted px-4">{name}</Link>)}
           </div>
         </Card>
       </div>
@@ -113,6 +125,44 @@ export default function Overview() {
         <h2 className="mb-3 font-semibold">Today by status</h2>
         <ByStatus orders={d.orders_by_status} empty="No orders yet today." />
       </Card>
+    </div>
+  );
+}
+
+/** Some payments always fail: a card without money, a code typed wrong. When half of several do, it may be the payment provider. */
+function FailedPayments({ of: { started, failed } }: { of: NonNullable<Numbers["payments_last_hour"]> }) {
+  const can = useCan();
+  const trouble = failed >= 3 && failed * 2 >= started;
+  const text = `${failed} of ${started} payments started in the last hour failed${trouble ? ". A payment provider may be in trouble" : ""}`;
+  if (!can("payments:read")) return <p className={cn("text-sm font-semibold", trouble && "text-danger")}>{text}</p>;
+  return (
+    <Link href="/payments?status=failed" className={cn("flex min-h-11 items-center text-sm font-semibold", trouble ? "text-danger" : "text-primary-strong")}>{text} → review</Link>
+  );
+}
+
+/** What the shops sold in that time, and which of them sold the most. */
+function Sales({ of }: { of: Analytics }) {
+  const most = of.top_restaurants?.filter((shop) => shop.gross_kobo > 0) ?? []; // the server lists packages too
+  return (
+    <div className="mt-4 space-y-3 border-t border-border pt-4 text-sm">
+      <dl className="space-y-1">
+        {SALES.map(([key, label]) => (
+          <div key={key} className="flex justify-between gap-3">
+            <dt>{label}</dt><dd className="whitespace-nowrap font-semibold tabular-nums">{formatNaira(of[key])}</dd>
+          </div>
+        ))}
+      </dl>
+      {most.length > 0 && <>
+        <h3 className="font-semibold">Shops with the most sales</h3>
+        <ol className="space-y-1">
+          {most.map((shop) => (
+            <li key={shop.name} className="flex justify-between gap-3">
+              <span className="min-w-0 break-words">{shop.name}</span><span className="whitespace-nowrap font-semibold tabular-nums">{formatNaira(shop.gross_kobo)}</span>
+            </li>
+          ))}
+        </ol>
+      </>}
+      <p className="text-xs text-muted">Sales are the things that were sold, without delivery and fees. Packages are not part of the sales or the average.</p>
     </div>
   );
 }

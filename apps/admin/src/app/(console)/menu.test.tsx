@@ -32,20 +32,32 @@ describe("the Command Centre's menu", () => {
     expect(alerts).not.toHaveBeenCalled();
   });
 
-  it("shows customer care the orders, refunds and support, on the overview", async () => {
+  it("shows customer care the orders, customers, refunds and support, on the overview", async () => {
     signIn("support_agent", ["orders:read_all", "refunds:request", "support:manage", "users:read"]);
-    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Refunds", "Support"]));
+    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Customers", "Refunds", "Support"]));
+    expect(screen.getByRole("link", { name: "Customers" }).getAttribute("href")).toBe("/customers");
+    expect(screen.getByText("Customer care")).toBeTruthy();
     expect(screen.getByText("the page")).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
     await waitFor(() => expect([emergencies.mock.calls.length, alerts.mock.calls.length]).toEqual([1, 1]));
   });
 
-  it("shows finance what transport companies are owed", async () => {
+  it("shows finance all about the money, also the checks and the report", async () => {
     signIn("finance_manager", ["orders:read_all", "payments:read", "ledger:read", "payouts:approve"]);
-    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Payments", "Finance", "Carrier payouts"]));
-    expect(screen.getByRole("link", { name: "Carrier payouts" }).getAttribute("href")).toBe("/carriers");
+    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Payments", "Finance", "Carrier payouts", "Checks", "Report"]));
+    expect(["Carrier payouts", "Checks", "Report"].map((name) => screen.getByRole("link", { name }).getAttribute("href"))).toEqual(["/carriers", "/checks", "/report"]);
     await waitFor(() => expect(alerts).toHaveBeenCalled()); // about refunds and payments
     expect(emergencies).not.toHaveBeenCalled(); // riders in need are for the support team
+  });
+
+  it("shows only administrators who is on our team", async () => {
+    signIn("super_admin", ["orders:read_all", "users:manage_roles"]);
+    expect(await screen.findByText("Administrator")).toBeTruthy(); // their role, in words
+    expect(menu()).toEqual(["Overview", "Orders", "Team"]);
+    expect(screen.getByRole("link", { name: "Team" }).getAttribute("href")).toBe("/team");
+    cleanup();
+    signIn("operations_manager", ["orders:read_all", "users:read", "audit:read"]);
+    await waitFor(() => expect(menu()).toEqual(["Overview", "Orders", "Customers", "Audit log"]));
   });
 
   it("does not take a hub agent away from the hub's own page", async () => {

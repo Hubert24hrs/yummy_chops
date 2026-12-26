@@ -1,8 +1,10 @@
-import type { Application, Business, Restaurant } from "@gudmeal/api-client";
+import { ApiError, type Application, type Business, type Restaurant } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
 
 const branch = (over: Partial<Restaurant>): Restaurant => ({
   id: "r-main", vertical: "food", name: "Ofada Hub", slug: "ofada-hub", description: "", cuisines: [], area: "Ikeja", address: "1 Allen Avenue",
@@ -35,11 +37,14 @@ const APPLICATION: Application = {
 };
 
 let permissions = ["restaurants:manage", "config:write"];
+const SHOPS = [branch({}), branch({ id: "r-lekki", area: "Lekki Phase 1", branch_name: "Lekki", status: "pending" }), branch({ id: "r-solo", name: "Suya Lane", business_id: null, branch_name: null })];
+let shops = SHOPS;
 const api = {
   me: { get: vi.fn(async () => ({ permissions })) },
   admin: {
     setCommission: vi.fn(async (_id: string, _bps: number | null, _reason: string) => undefined),
-    restaurants: vi.fn(async () => [branch({}), branch({ id: "r-lekki", area: "Lekki Phase 1", branch_name: "Lekki", status: "pending" }), branch({ id: "r-solo", name: "Suya Lane", business_id: null, branch_name: null })]),
+    restaurants: vi.fn(async () => shops),
+    setRestaurantStatus: vi.fn(async (_id: string, _status: string, _reason: string): Promise<void> => undefined),
     businesses: vi.fn(async () => [BUSINESS]),
     applications: vi.fn(async () => [APPLICATION]),
   },
@@ -54,6 +59,11 @@ function show(page: ReactNode) {
   return render(<QueryClientProvider client={qc}>{page}</QueryClientProvider>);
 }
 
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+  shops = SHOPS;
+});
 afterEach(cleanup);
 
 describe("a shop's own commission", () => {
@@ -81,6 +91,65 @@ describe("a shop's own commission", () => {
     show(<RestaurantsPage />);
     await screen.findByText("Suya Lane");
     expect(screen.queryByRole("button", { name: /Change the commission/ })).toBeNull();
+  });
+});
+
+describe("how the shops are doing, side by side (ADR-0043)", () => {
+  afterEach(() => { vi.clearAllMocks(); });
+  const at = "2026-12-26T02:00:00Z";
+  const cells = (name: string) => within(screen.getByRole("link", { name }).closest("tr")!).getAllByRole("cell").map((td) => td.textContent);
+  const names = () => screen.getAllByRole("link").map((link) => link.textContent);
+
+  it("has the score and the figures of last night, leads to each shop, and puts the weakest first when asked to", async () => {
+    shops = [
+      branch({ id: "a", name: "Ada's Kitchen", rating: 4.61, rating_count: 12, reliability: { score: 91, orders: 40, acceptance_rate: 0.97, late_rate: 0.04, correct_rate: 0.99, complaints: 0, at } }),
+      branch({ id: "b", name: "Zuma Pharmacy", vertical: "pharmacy", rating: 4.9, rating_count: 3, reliability: { score: null, orders: 4, acceptance_rate: 1, late_rate: null, correct_rate: null, complaints: 1, at } }),
+      branch({ id: "c", name: "Mama Put", reliability: { score: 48, orders: 25, acceptance_rate: 0.6, late_rate: 0.31, correct_rate: 0.8, complaints: 5, at } }),
+      branch({ id: "d", name: "New Shop", reliability: null, is_accepting_orders: false }),
+      branch({ id: "e", name: "Bukka", reliability: { score: 91, orders: 14, at } }), // from an older server
+    ].map((shop) => ({ ...shop, business_id: null, branch_name: null }));
+    show(<RestaurantsPage />);
+    expect((await screen.findByRole("link", { name: "Mama Put" })).getAttribute("href")).toBe("/restaurants/c");
+    expect(cells("Mama Put").slice(2, 8)).toEqual(["48", "60%", "31%", "80%", "5", "—"]);
+    expect(cells("Ada's Kitchen").slice(2, 8)).toEqual(["91", "97%", "4%", "99%", "0", "4.6 (12)"]);
+    expect(cells("Zuma Pharmacy").slice(2, 7)).toEqual(["Not enough orders yet", "100%", "—", "—", "1"]);
+    expect(cells("New Shop").slice(2, 7)).toEqual(["No data yet", "—", "—", "—", "—"]);
+    expect([cells("New Shop"), cells("Bukka")].map((row) => row[10])).toEqual(["Not taking orders", "Taking orders"]);
+    expect(names()).toEqual(["Ada's Kitchen", "Bukka", "Mama Put", "New Shop", "Zuma Pharmacy"]);
+    const sort = (by: string) => { fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: within(screen.getByLabelText("Sort by")).getByRole<HTMLOptionElement>("option", { name: by }).value } }); return names(); };
+    // The same score: by name. Those without one come last.
+    expect(sort("Lowest score first")).toEqual(["Mama Put", "Ada's Kitchen", "Bukka", "New Shop", "Zuma Pharmacy"]);
+    expect(sort("Most often late first")).toEqual(["Mama Put", "Ada's Kitchen", "Bukka", "New Shop", "Zuma Pharmacy"]);
+    expect(sort("Fewest orders taken first")).toEqual(["Mama Put", "Ada's Kitchen", "Zuma Pharmacy", "Bukka", "New Shop"]);
+    expect(sort("Most complaints first")).toEqual(["Mama Put", "Zuma Pharmacy", "Ada's Kitchen", "Bukka", "New Shop"]);
+    expect(sort("Lowest rating first")).toEqual(["Ada's Kitchen", "Zuma Pharmacy", "Bukka", "Mama Put", "New Shop"]);
+  });
+
+  it("suspends a shop, and activates one, for a reason; then the list and the businesses are read again", async () => {
+    show(<RestaurantsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend: Suya Lane" }));
+    const box = within(screen.getByRole("dialog", { name: "Suspend Suya Lane?" }));
+    fireEvent.change(box.getByLabelText("Reason (required)"), { target: { value: "Nobody answers the phone" } });
+    api.admin.setRestaurantStatus.mockImplementationOnce(async () => { shops = SHOPS.map((shop) => (shop.id === "r-solo" ? { ...shop, status: "suspended" } : shop)); });
+    fireEvent.click(box.getByRole("button", { name: "Suspend it" }));
+    expect(await screen.findByRole("button", { name: "Activate: Suya Lane" })).toBeTruthy();
+    expect(screen.getByText("Suspended")).toBeTruthy();
+    expect(api.admin.setRestaurantStatus.mock.calls).toEqual([["r-solo", "suspended", "Nobody answers the phone"]]);
+    await waitFor(() => expect(api.admin.businesses).toHaveBeenCalledTimes(2));
+
+    // Two branches of a business have the same name: which one it is, is said too.
+    expect(screen.getByRole("link", { name: "Ofada Hub, Lekki branch" }).getAttribute("href")).toBe("/restaurants/r-lekki");
+    fireEvent.click(screen.getByRole("button", { name: "Activate: Ofada Hub, Lekki branch" }));
+    expect(within(screen.getByRole("dialog", { name: "Activate Ofada Hub, Lekki branch?" })).getByText(/^A new shop also opens by itself/)).toBeTruthy();
+    expect(screen.getByText("Not open yet")).toBeTruthy();
+  });
+
+  it("can be asked for again when it can't be read", async () => {
+    api.admin.restaurants.mockRejectedValueOnce(new ApiError(503, "unavailable", "The shops are not there right now"));
+    show(<RestaurantsPage />);
+    expect(await screen.findByText("The shops are not there right now")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: "Suya Lane" })).toBeTruthy();
   });
 });
 

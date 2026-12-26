@@ -186,7 +186,7 @@ describe("high and urgent alerts", () => {
     show();
     await pass(0.1);
     expect(screen.getByText("A refund is waiting")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Refunds" }).getAttribute("href")).toBe("/refunds?status=");
+    expect(screen.getByRole("link", { name: "Refunds" }).getAttribute("href")).toBe("/refunds");
     expect(api.admin.emergencies).not.toHaveBeenCalled();
   });
 

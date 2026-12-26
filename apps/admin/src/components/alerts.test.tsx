@@ -135,8 +135,47 @@ describe("the open alerts", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
+  it.each([
+    ["refund_waiting", "A refund is waiting", "The refund of ₦5,500 for order MX8DDT has waited for a decision for more than a day. Decide about it on the Refunds page.", "Refunds", "/refunds"],
+    ["payment_check", "A payment does not fit", "₦17,720 was to be paid for order MX8DDT, and the payment YC-2 is not that. ₦17,670 arrived. Decide about it on the Payments page.", "Payments", "/payments?status=flagged"],
+    ["chargeback", "A customer's bank wants the money back", "The payment YC-3 for order MX8DDT is disputed: ₦17,720. Answer by 1:00 AM on 28 December. Answer on the payment provider's Disputes page, with what the order's page says about the delivery.", "Payments", "/payments"],
+    ["books_differ", "The books don't match the payment provider", "The payment provider refunded ₦500 of the payment YC-4, and we know nothing about it.", "Checks", "/checks"],
+  ])("about money (%s) lead to where it is dealt with, and to the order", (rule, title, text, place, href) => {
+    const { rerender } = show(<AlertCard alert={alert({ rule, title, text, shop: null, rider: null })} />);
+    const card = within(screen.getByRole("article", { name: title }));
+    expect(card.getByText(text)).toBeTruthy(); // as it is: the last day to answer a bank is in it
+    const links = () => screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(links()).toEqual([["Order #MX8DDT", "/orders/o1"], [place, href]]);
+    rerender(<QueryClientProvider client={new QueryClient()}><AlertCard alert={alert({ rule, title, text, shop: null, rider: null, order_id: null, order_code: null })} /></QueryClientProvider>);
+    expect(links()).toEqual([[place, href]]); // a payment for Plus, or a whole day of the books
+  });
+
+  it("about an order that waits for a decision lead to its page, where somebody can decide", () => {
+    show(<AlertCard alert={alert({ rule: "under_review", title: "An order waits for a decision", text: "Order MX8DDT is under review, and nobody has decided about it for hours. Refund the customer or complete the order on its page.", shop: null, rider: null })} />);
+    expect(screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Order #MX8DDT", "/orders/o1"]]);
+  });
+
+  it("about requests that wait for somebody senior lead to the list of these", () => {
+    const text = "2 requests need somebody senior: not answered or solved in time, or passed on by one of us. The oldest is HELP-6XMF9A.";
+    show(<AlertCard alert={alert({ rule: "requests_waiting", title: "Requests wait for somebody senior", text, order_id: null, order_code: null, shop: null, rider: null })} />);
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Support", "/support?show=senior"]]);
+  });
+
+  it("about a shop or a rider lead to their figures, for those who look after them", async () => {
+    const often = alert({ rule: "shop_rejections", title: "A shop turns many orders down", order_id: null, order_code: null });
+    show(<AlertCard alert={often} />);
+    await waitFor(() => expect(api.me.get).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: /^About/ })).toBeNull();
+    cleanup();
+    permissions = ["support:manage", "restaurants:manage", "riders:manage"];
+    show(<AlertCard alert={often} />);
+    expect((await screen.findByRole("link", { name: "About Jollof Junction" })).getAttribute("href")).toBe("/restaurants/r1");
+    expect(screen.getByRole("link", { name: "About Chidi Okafor" }).getAttribute("href")).toBe("/riders/u1");
+  });
+
   it("do not trip over a rule or a priority this page does not know", () => {
-    show(<AlertCard alert={{ ...alert(), rule: "books_differ", priority: "low" as never, order_id: null, shop: null, rider: null, notes: undefined as never }} />);
+    show(<AlertCard alert={{ ...alert(), rule: "from_next_year", priority: "some_day" as never, order_id: null, shop: null, rider: null, notes: undefined as never }} />);
     expect(screen.getByText("Normal")).toBeTruthy();
     expect(screen.queryAllByRole("link")).toEqual([]);
   });

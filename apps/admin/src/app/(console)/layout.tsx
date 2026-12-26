@@ -1,7 +1,10 @@
 "use client";
 
 import { Logo, cn } from "@gudmeal/ui";
-import { Bike, Bot, ClipboardCheck, Gauge, Gift, Landmark, LifeBuoy, ListOrdered, ReceiptText, ScrollText, Settings2, ShieldCheck, Store, Truck, Undo2, Warehouse } from "lucide-react";
+import {
+  Bike, Bot, ClipboardCheck, FileSpreadsheet, Gauge, Gift, Landmark, LifeBuoy, ListChecks, ListOrdered, ReceiptText, ScrollText, Settings2, ShieldCheck, Store, Truck, Undo2,
+  UserCog, Users, Warehouse,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
@@ -9,17 +12,20 @@ import { EmergencyBanner } from "@/components/emergency-banner";
 import { Gate } from "@/components/gate";
 import { useAuth } from "@/lib/auth";
 import { useMe } from "@/lib/can";
+import { roleNames } from "@/lib/roles";
 
 /** Each page with the permission it needs (`ROLE_PERMISSIONS` in the API's security/rbac.py): staff see only their own. */
 const NAV = [
   ["/", "Overview", Gauge, "orders:read_all"], ["/orders", "Orders", ListOrdered, "orders:read_all"],
   ["/applications", "Verification", ClipboardCheck, "applications:review"], ["/rider-kyc", "Rider KYC", ShieldCheck, "applications:review"],
-  ["/restaurants", "Restaurants", Store, "restaurants:manage"], ["/riders", "Riders", Bike, "riders:manage"],
+  ["/restaurants", "Restaurants and shops", Store, "restaurants:manage"], ["/riders", "Riders", Bike, "riders:manage"],
+  ["/customers", "Customers", Users, "users:read"],
   ["/refunds", "Refunds", Undo2, "refunds:request"], ["/payments", "Payments", ReceiptText, "payments:read"],
   ["/finance", "Finance", Landmark, "ledger:read"], ["/carriers", "Carrier payouts", Truck, "payouts:approve"],
+  ["/checks", "Checks", ListChecks, "ledger:read"], ["/report", "Report", FileSpreadsheet, "ledger:read"],
   ["/hubs", "Hubs", Warehouse, "hubs:operate"], ["/growth", "Growth", Gift, "analytics:read"],
   ["/support", "Support", LifeBuoy, "support:manage"], ["/ai", "AI agents", Bot, "ai:monitor"],
-  ["/config", "Configuration", Settings2, "config:read"], ["/audit", "Audit log", ScrollText, "audit:read"],
+  ["/config", "Configuration", Settings2, "config:read"], ["/team", "Team", UserCog, "users:manage_roles"], ["/audit", "Audit log", ScrollText, "audit:read"],
 ] as const;
 
 export default function ConsoleLayout({ children }: { children: ReactNode }) {
@@ -62,14 +68,14 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="hidden px-4 pb-4 text-xs text-background/60 lg:block">
           <p className="truncate">{me.data?.email}</p>
-          <p>{me.data?.roles.filter((r) => r !== "customer").join(", ")}</p>
+          <p>{me.data && roleNames(me.data.roles)}</p>
           <button className="mt-2 font-semibold text-accent" onClick={() => signOut()}>Sign out</button>
         </div>
       </aside>
       <main className="min-w-0 p-4 sm:p-6">
         <EmergencyBanner />
         {me.data && !isStaff ? (
-          <p role="alert" className="rounded-md bg-accent-soft p-4 text-sm">This account has no Command Centre permissions. Ask a super admin to assign a staff role.</p>
+          <p role="alert" className="rounded-md bg-accent-soft p-4 text-sm">This account has no Command Centre permissions. Ask an administrator to give it a role on the Team page.</p>
         ) : elsewhere ? null : children}
       </main>
     </div>

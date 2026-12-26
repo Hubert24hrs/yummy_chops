@@ -1,0 +1,44 @@
+import { ApiError, type Order } from "@gudmeal/api-client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, configure, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
+
+const order = (id: string, over: object) => ({
+  id, short_code: id.toUpperCase(), vertical: "food", status: "preparing", restaurant_name: "Jollof Junction", customer_name: "Ada Obi", customer_id: "c1", channel: "web",
+  created_at: "2026-12-26T12:00:00Z", breakdown: { total_kobo: 650_000 }, ...over,
+}) as unknown as Order;
+const router = { push: vi.fn(), replace: vi.fn() };
+let asked = "";
+const api = { admin: { orders: vi.fn(async (_status?: string) => [order("ap3yah", {}), order("pk9qwe", { vertical: "parcel", restaurant_name: "Tunde Bello" })]) } };
+vi.mock("@/lib/api", () => ({ useApi: () => api }));
+vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(asked) }));
+
+const { default: OrdersPage } = await import("./page");
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OrdersPage /></QueryClientProvider>);
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); asked = ""; });
+
+it("lists orders and packages with who they are from, each with a link that a keyboard reaches too", async () => {
+  show();
+  const link = await screen.findByRole("link", { name: "#AP3YAH" });
+  expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Order", "Placed", "From", "Customer", "Channel", "Total", "Status"]);
+  expect(link.getAttribute("href")).toBe("/orders/ap3yah");
+  fireEvent.click(link); // the link goes there by itself: the row must not do it a second time
+  expect(router.push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Tunde Bello"));
+  expect(router.push.mock.calls).toEqual([["/orders/pk9qwe"]]);
+});
+
+it("shows those of one status, and can be asked for again when it can't be read", async () => {
+  asked = "status=preparing";
+  api.admin.orders.mockRejectedValueOnce(new ApiError(503, "unavailable", "The orders are not there right now"));
+  show();
+  expect(await screen.findByText("The orders are not there right now")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("link", { name: "#AP3YAH" })).toBeTruthy();
+  expect(api.admin.orders.mock.calls).toEqual([["preparing"], ["preparing"]]);
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "completed" } });
+  expect(router.replace.mock.calls).toEqual([["/orders?status=completed"]]);
+});

@@ -1,32 +1,232 @@
 "use client";
 
-import { formatDateTime } from "@gudmeal/api-client";
-import { DataTable, ErrorState, Input, Skeleton } from "@gudmeal/ui";
+import { formatDayLabel, formatNaira, formatTime, lagosDay, type AuditEvent } from "@gudmeal/api-client";
+import { Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
+import Link from "next/link";
+import { useRef, useState } from "react";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
+import { READ_ONCE, SAYS_SO } from "@/lib/asking";
+import { useCan, useMe } from "@/lib/can";
+import { STAFF_ROLES, isStaffRole, roleNames } from "@/lib/roles";
 
+/** The server gives the newest ones of the chosen days, and no more than this at once. */
+const MOST = 500;
+const AT_ONCE = 100; // rows, until somebody asks for more
+
+/** What a record can be about (`resource_type` on the server), and where that is shown: the page and the permission it needs. */
+const ABOUT: Record<string, { one: string; many: string; open?: [page: string, needs: string] }> = {
+  order: { one: "Order", many: "Orders", open: ["/orders/", "orders:read_all"] },
+  refund: { one: "Refund", many: "Refunds" },
+  payment: { one: "Payment", many: "Payments" },
+  customer: { one: "Customer", many: "Customers", open: ["/customers/", "users:read"] },
+  support_ticket: { one: "Request", many: "Support requests", open: ["/support/", "support:manage"] },
+  alert: { one: "Alert", many: "Alerts" },
+  restaurant: { one: "Shop", many: "Shops", open: ["/restaurants/", "restaurants:manage"] },
+  business: { one: "Business", many: "Businesses" },
+  settlement: { one: "Payout to a shop", many: "Payouts to shops" },
+  rider: { one: "Rider", many: "Riders", open: ["/riders/", "riders:manage"] },
+  rider_kyc: { one: "Rider's ID check", many: "Riders' ID checks" },
+  rider_payout: { one: "Payout to a rider", many: "Payouts to riders" },
+  application: { one: "Application", many: "Applications" },
+  hub: { one: "Hub", many: "Hubs" },
+  carrier: { one: "Transport company", many: "Transport companies" },
+  voucher: { one: "Promo code", many: "Promo codes" },
+  user: { one: "Account", many: "Accounts and roles" },
+  config: { one: "Settings", many: "Settings" },
+  feature_flag: { one: "Switch", many: "Switches" },
+};
+/** What was done, where the server's own words for it say too little. Every other action reads well as it is. */
+const DID: Record<string, string> = {
+  "account.closure_requested": "asked to close it", "account.deleted": "account deleted", "config.operations_published": "times and rules changed",
+  "config.pricing_updated": "prices changed", "config.waybill_network_updated": "hubs and routes changed", "flag.set": "turned on or off",
+  "growth_config.saved": "points and invitations changed", "payout.paid": "paid", "payout.rejected": "turned down", "settlements.generated": "statements made",
+  "ticket.passed_on": "passed on", "ticket.reopened": "opened again", "ticket.shop_answered": "the shop answered", "ticket.updated": "answered or changed",
+  "user.roles_set": "roles changed", "waybills.departed": "packages sent on", "whatsapp.linked": "WhatsApp connected", "whatsapp.unlinked": "WhatsApp disconnected",
+};
+/** Details whose name on the server says little to people. */
+const CALLED: Record<string, string> = {
+  account_last4: "Account ending", auto_approved: "Approved by itself", id_type: "Kind of ID", liability: "Who bears it", trip_reference: "Trip",
+};
+const TYPED = ["reason", "note", "title"]; // by a person: shown as it is
+const LINK = "inline-flex min-h-11 items-center text-left font-semibold text-primary-strong";
+const EVERYTHING = { who: "", kind: "", id: "", from: "", to: "" };
+
+const words = (key: string) => key.replaceAll("restaurant", "shop").replace(/[._]/g, " ").trim();
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** "25 Dec 2026, 1:00 PM": these records are kept for years. */
+const when = (iso: string) => { const day = lagosDay(new Date(iso)); return `${formatDayLabel(day)} ${day.slice(0, 4)}, ${formatTime(iso)}`; };
+/** The moment a day begins in Lagos, or some days after it. Nothing while no day is chosen, or while its year is still being typed. */
+const startOf = (day: string, days = 0) => (/^2\d{3}-/.test(day) ? new Date(Date.parse(`${day}T00:00:00+01:00`) + days * 864e5).toISOString() : "");
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const did = ({ action, resource_type }: AuditEvent) =>
+  DID[action] ?? words(action.startsWith(`${resource_type}.`) ? action.slice(resource_type.length + 1) : action);
+
+/** One detail in words; nothing when there is none. */
+function inWords(key: string, value: unknown, nameOf: (uid: string) => string | undefined): string {
+  if (value === null || value === undefined) return key.endsWith("_bps") ? "the same as for every shop" : "";
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (typeof value === "number") return key.endsWith("_kobo") ? formatNaira(value) : key.endsWith("_bps") ? `${value / 100}%` : String(value);
+  if (Array.isArray(value)) return value.map((one) => inWords(key, one, nameOf)).join(value.some(isRecord) ? "; " : ", ");
+  if (isRecord(value)) return Object.entries(value).map(([k, v]) => `${words(k)} ${inWords(k, v, nameOf)}`).join(", ");
+  const text = String(value);
+  if (TYPED.includes(key)) return text;
+  if (isStaffRole(text)) return STAFF_ROLES[text].label;
+  if (/^\d{4}-\d\d-\d\dT/.test(text)) return when(text);
+  return nameOf(text) ?? (/^[a-z]+(_[a-z]+)*$/.test(text) ? words(text) : text); // "customer_unavailable"
+}
+
+/** Who did what, when and why: everything that may matter later. The database refuses to change or delete a record. */
 export default function AuditPage() {
   const api = useApi();
-  const [resource, setResource] = useState("");
-  const query = useDeferredValue(resource.trim());
-  const list = useQuery({ queryKey: ["audit", query], queryFn: () => api.admin.audit(query ? { resource_id: query } : {}) });
+  const can = useCan();
+  const me = useMe().data;
+  const [want, setWant] = useState(EVERYTHING);
+  const [typed, setTyped] = useState(""); // an id, until "Find" is pressed
+  const [shown, setShown] = useState(AT_ONCE);
+  const top = useRef<HTMLParagraphElement>(null);
+  const [since, until] = [startOf(want.from), startOf(want.to, 1)];
+  const turned = !!since && !!until && since >= until;
+  const list = useQuery({
+    queryKey: ["audit", want.who, want.kind, want.id, since, until],
+    queryFn: () => api.admin.audit({ actor_id: want.who, resource_type: want.kind, resource_id: want.id, since, until, limit: MOST }),
+    enabled: !turned, ...READ_ONCE,
+  });
+  // Names are only for those who may know them. The others see the id and the role.
+  const seesTeam = can("users:manage_roles");
+  const team = useQuery({ queryKey: ["team"], queryFn: () => api.admin.team(), enabled: seesTeam, ...SAYS_SO });
+  const desk = useQuery({ queryKey: ["support-people"], queryFn: () => api.admin.supportPeople(), enabled: !seesTeam && can("support:manage"), ...SAYS_SO });
+  const names = new Map([
+    ...(desk.data ?? []).map((p) => [p.uid, p.name] as const), ...(team.data ?? []).map((p) => [p.uid, p.name ?? p.email ?? p.uid] as const),
+    ["system", "The platform itself"] as const, ...(me ? [[me.uid, "You"] as const] : []),
+  ]);
+  const nameOf = (uid: string) => names.get(uid);
+
+  const choose = (change: Partial<typeof EVERYTHING>) => {
+    setWant({ ...want, ...change });
+    if (change.id !== undefined) setTyped(change.id);
+    setShown(AT_ONCE);
+  };
+  /** From a row: the list becomes another one, so its beginning is the place to be. */
+  const jump = (change: Partial<typeof EVERYTHING>) => { choose(change); top.current?.focus(); };
+
+  const rows = list.data ?? [];
+  const days = !!since || !!until;
+  const more = rows.length >= MOST // then there are older ones that did not come with it
+    ? ` Only the newest ${MOST}${days ? " of these days" : ""} can be shown at once. They go back to ${when(rows[rows.length - 1]!.occurred_at)}. To see older ones, choose ${days ? "fewer" : "the"} days, a person or what it was about.` : "";
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <div>
         <h1 className="font-display text-3xl">Audit log</h1>
-        <label className="w-72"><span className="sr-only">Filter by resource id</span>
-          <Input value={resource} onChange={(e) => setResource(e.target.value)} placeholder="Filter by order / refund / user id" /></label>
+        <p className="text-sm text-muted">Who did what, when and why. Nobody can change or delete a record, not even an administrator.</p>
       </div>
-      <p className="text-sm text-muted">Append-only: the database rejects edits and deletions of audit records.</p>
-      {list.isLoading ? <Skeleton className="h-96" /> : list.error ? <ErrorState message={(list.error as Error).message} /> : (
-        <DataTable rows={list.data ?? []} rowKey={(e) => e.id} empty="No audit events" columns={[
-          { key: "t", header: "When", render: (e) => formatDateTime(e.occurred_at) },
-          { key: "a", header: "Action", render: (e) => <span className="font-mono text-xs">{e.action}</span> },
-          { key: "r", header: "Resource", render: (e) => `${e.resource_type}/${e.resource_id.slice(0, 12)}` },
-          { key: "who", header: "Actor", render: (e) => `${e.actor_id.slice(0, 12)} ${e.actor_roles.filter((r) => r !== "customer").join(",")}` },
-          { key: "d", header: "Details", render: (e) => <code className="line-clamp-2 max-w-md text-xs">{JSON.stringify(e.details)}</code> },
-        ]} />
+      <Card className="space-y-4 p-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Who did it" htmlFor="audit-who">
+            <Select id="audit-who" value={want.who} onChange={(e) => choose({ who: e.target.value })}>
+              <option value="">Everybody</option>
+              {me && <option value={me.uid}>You</option>}
+              {[...names].filter(([uid]) => uid !== me?.uid).map(([uid, name]) => <option key={uid} value={uid}>{name}</option>)}
+              {want.who && !nameOf(want.who) && <option value={want.who}>{want.who}</option>}
+            </Select>
+          </Field>
+          <Field label="What it was about" htmlFor="audit-kind">
+            <Select id="audit-kind" value={want.kind} onChange={(e) => choose({ kind: e.target.value, id: "" })}>
+              <option value="">Everything</option>
+              {Object.entries(ABOUT).map(([kind, { many }]) => <option key={kind} value={kind}>{many}</option>)}
+              {want.kind && !ABOUT[want.kind] && <option value={want.kind}>{upper(words(want.kind))}</option>}
+            </Select>
+          </Field>
+          <Field label="From" htmlFor="audit-from"><Input id="audit-from" type="date" max={lagosDay()} value={want.from} onChange={(e) => choose({ from: e.target.value })} /></Field>
+          <Field label="To" htmlFor="audit-to" error={turned ? "This day comes before the first one" : undefined}>
+            <Input id="audit-to" type="date" max={lagosDay()} aria-invalid={turned || undefined} value={want.to} onChange={(e) => choose({ to: e.target.value })} />
+          </Field>
+        </div>
+        <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); choose({ id: typed.trim() }); }}>
+          <label htmlFor="audit-id" className="text-sm font-semibold">Only one order, person or shop</label>
+          <div className="flex flex-wrap gap-2">
+            <div className="w-72 max-w-full"><Input id="audit-id" autoComplete="off" maxLength={128} aria-describedby="audit-id-hint" value={typed} onChange={(e) => setTyped(e.target.value)} /></div>
+            <Button type="submit" variant="outline" className="min-h-11" disabled={typed.trim() === want.id}>Find</Button>
+            {Object.values(want).some(Boolean) && <Button variant="ghost" className="min-h-11" onClick={() => choose(EVERYTHING)}>Show everything</Button>}
+          </div>
+          <p id="audit-id-hint" className="text-xs text-muted">Its id: the last part of the address of its page.</p>
+        </form>
+      </Card>
+
+      {list.isError && list.data && <TryingAgain what="This list" />}
+      <p ref={top} tabIndex={-1} role="status" className="text-sm text-muted outline-none">
+        {rows.length > 0 && `${rows.length === 1 ? "1 record" : `${rows.length} records`}.${more}`}
+      </p>
+      {turned ? null : !list.data ? (
+        list.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={list.error?.message ?? "Unavailable"} onRetry={() => list.refetch()} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={Object.values(want).some(Boolean) ? "No record like this" : "Nothing on record yet"} />
+      ) : (
+        <>
+          <DataTable rows={rows.slice(0, shown)} rowKey={(e) => e.id} columns={[
+            { key: "t", header: "When", className: "whitespace-nowrap", render: (e) => when(e.occurred_at) },
+            { key: "a", header: "What", render: (e) => {
+              const about = ABOUT[e.resource_type];
+              const kind = about?.one ?? upper(words(e.resource_type));
+              const code = e.resource_type === "order" && e.details?.code;
+              const name = code ? String(code) : nameOf(e.resource_id) ?? e.resource_id;
+              return (
+                <div className="min-w-44">
+                  <p className="font-semibold">{kind}: {did(e)}</p>
+                  {about?.open && can(about.open[1])
+                    ? <Link href={about.open[0] + encodeURIComponent(e.resource_id)} className={`${LINK} break-all`}>{name}</Link> : <p className="break-all">{name}</p>}
+                  {want.id !== e.resource_id && (
+                    <button type="button" className={LINK} aria-label={`Everything about this: ${kind} ${name}`}
+                      onClick={() => jump({ ...EVERYTHING, kind: e.resource_type, id: e.resource_id })}>Everything about this</button>
+                  )}
+                </div>
+              );
+            } },
+            { key: "who", header: "Who", render: (e) => {
+              const name = nameOf(e.actor_id);
+              const roles = roleNames(e.actor_roles) || upper(e.actor_roles.map(words).join(", "));
+              return (
+                <div className="min-w-36">
+                  <p className={name ? "font-semibold" : "break-all"}>{name ?? e.actor_id}</p>
+                  {e.actor_id !== "system" && roles && <p className="text-xs text-muted">{roles}</p>}
+                  {want.who !== e.actor_id && e.actor_id !== "system" && (
+                    <button type="button" className={LINK} aria-label={`Only this person: ${name ?? e.actor_id}`} onClick={() => jump({ who: e.actor_id })}>Only this person</button>
+                  )}
+                </div>
+              );
+            } },
+            { key: "d", header: "Details", render: (e) => <Details event={e} nameOf={nameOf} /> },
+          ]} />
+          {rows.length > shown && <Button variant="outline" className="min-h-11" onClick={() => setShown(shown + AT_ONCE)}>Show {Math.min(AT_ONCE, rows.length - shown)} more</Button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Why, and with what. Whole settings are long: they open when somebody wants to read them. */
+function Details({ event, nameOf }: { event: AuditEvent; nameOf: (uid: string) => string | undefined }) {
+  const all = Object.entries(event.details ?? {}).filter(([key]) => !(key === "code" && event.resource_type === "order")); // that is its name
+  const long = all.filter(([, value]) => isRecord(value) && Object.keys(value).length > 0);
+  const lines = all.filter(([, value]) => !isRecord(value)).map(([key, value]) => [key, inWords(key, value, nameOf)] as const).filter(([, text]) => text)
+    .sort(([a], [b]) => Number(b === "reason") - Number(a === "reason")); // the database keeps them in an order of its own
+  return (
+    <div className="min-w-64 max-w-xl space-y-1">
+      <dl className="space-y-1">
+        {lines.map(([key, text]) => (
+          <div key={key}>
+            <dt className="inline text-muted">{CALLED[key] ?? upper(words(key.replace(/_(kobo|bps)$/, "")))}: </dt>
+            <dd className="inline whitespace-pre-wrap break-words">{text}</dd>
+          </div>
+        ))}
+      </dl>
+      {long.length > 0 && (
+        <details>
+          <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-primary-strong">Show all of it</summary>
+          <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(Object.fromEntries(long), null, 2)}</pre>
+        </details>
       )}
     </div>
   );

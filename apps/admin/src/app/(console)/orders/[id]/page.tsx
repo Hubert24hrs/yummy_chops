@@ -1,18 +1,26 @@
 "use client";
 
-import { formatDateTime, formatNaira, formatWhen, type Order } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatWhen, type Order, type OrderMove } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, Skeleton, StatusBadge } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, TriangleAlert } from "lucide-react";
-import { use, useState } from "react";
+import Link from "next/link";
+import { use, useState, type ReactNode } from "react";
 import { AlertCard, IncidentDialog } from "@/components/alerts";
+import { CountsForShop } from "@/components/counts-for-shop";
+import { LONG_LABEL } from "@/components/dialog";
+import { PrivateFile } from "@/components/private-file";
+import { RefundDialog, type RefundWish } from "@/components/refund-dialog";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
+import { useReadAgain, useStep } from "@/lib/step";
 import { Timeline, ToldCustomer } from "./history";
 import { MoveCard } from "./move-card";
+import { RefundsCard } from "./refunds";
 import { RiderCard } from "./rider-card";
+import { SoldOutCard } from "./sold-out";
 
 export default function OrderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -20,14 +28,24 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   const can = useCan();
   const d = useQuery({ queryKey: ["admin-order", id], queryFn: () => api.admin.order(id), refetchInterval: 15_000, ...SAYS_SO });
   const [reporting, setReporting] = useState(false);
+  const readAgain = useReadAgain();
+  const [refunding, setRefunding] = useState<OrderMove | null>(null); // stays open when the order moves on meanwhile
+  const refund = useStep(
+    ({ words, ...wish }: RefundWish) => api.admin.transition(id, { to: "refund_pending", reason: words, ...wish }),
+    async () => { await readAgain(); setRefunding(null); },
+  );
 
   if (d.isLoading) return <Skeleton className="h-96" />;
   if (!d.data) return <ErrorState message={d.error?.message ?? "Not found"} onRetry={() => d.refetch()} />;
-  const { order: o, events, moves = [], offers, rider_actions: riderActions, alerts = [], notices, payments, ledger } = d.data;
+  const { order: o, events, moves = [], offers, rider_actions: riderActions, alerts = [], notices, payments, refunds, ledger } = d.data;
   const s = o.settlement;
+  const giveBack = moves.find((m) => m.to === "refund_pending");
+  const steps = moves.filter((m) => m !== giveBack);
+  const notRefunded = refunding ? null : refund.error; // while its dialog is open, that says it
+  const fromShop = !o.parcel && !o.waybill;
 
   return (
-    <div className="space-y-6">
+    <div tabIndex={-1} className="space-y-6 outline-none">
       {d.isError && <TryingAgain what="This order" />}
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="font-display text-3xl">Order #{o.short_code}</h1>
@@ -44,6 +62,11 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
         <Card className="space-y-2 break-words p-5 text-sm">
           <h2 className="font-semibold">Order</h2>
           <p>{o.restaurant_name} → {o.customer_name ?? `customer ${o.customer_id.slice(0, 8)}`}</p>
+          <p className="flex flex-wrap gap-x-4 empty:hidden">
+            {fromShop && can("restaurants:manage") && <About href={`/restaurants/${o.restaurant_id}`}>{o.restaurant_name}</About>}
+            {can("users:read") && <About href={`/customers/${o.customer_id}`}>{o.customer_name ?? "the customer"}</About>}
+            {o.rider_id && can("riders:manage") && <About href={`/riders/${o.rider_id}`}>{o.rider_name ?? "the rider"}</About>}
+          </p>
           {o.customer_phone && (
             <a href={`tel:${o.customer_phone}`} className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary-strong">
               <Phone className="size-4 shrink-0" aria-hidden="true" /> Call the customer: {o.customer_phone}
@@ -71,9 +94,34 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       </div>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        {moves.length > 0 && <MoveCard order={o} moves={moves} />}
+        <SoldOutCard order={o} moves={moves} />
+        {steps.length > 0 && <MoveCard order={o} moves={steps} />}
+        {(giveBack || notRefunded) && (
+          <Card className="space-y-3 p-5">
+            <h2 className="font-semibold">Give money back</h2>
+            <p className="text-sm text-muted">The refund rules say how much. Somebody who looks after the money has to agree before it goes back.</p>
+            {notRefunded && <ErrorState message={notRefunded.message} />}
+            {giveBack && (
+              <Button variant="outline" className={LONG_LABEL} disabled={refund.busy} onClick={() => { refund.clear(); setRefunding(giveBack); }}>{giveBack.label}</Button>
+            )}
+          </Card>
+        )}
+        {!!refunds?.length && <RefundsCard refunds={refunds} />}
         {o.fulfillment === "delivery" && !o.waybill && <RiderCard order={o} offers={offers} actions={riderActions} />}
+        {o.photo_at && (
+          <Card className="space-y-3 p-5 text-sm">
+            <h2 className="font-semibold">Photo at the door</h2>
+            <p className="text-muted">The rider took it on {formatDateTime(o.photo_at)}.</p>
+            <PrivateFile id={["door", o.id, o.photo_at]} load={() => api.admin.orderPhoto(o.id)} label="What the rider handed over at the door" />
+          </Card>
+        )}
         {notices && <ToldCustomer notices={notices} />}
+        {fromShop && (o.submitted_at || o.accepted_at) && can("restaurants:manage") && (
+          <Card className="space-y-2 p-5 text-sm">
+            <h2 className="font-semibold">In the shop&apos;s figures</h2>
+            <CountsForShop id={o.id} code={o.short_code} left={o.not_counted} label="Leave this order out of the shop's figures" />
+          </Card>
+        )}
         {ledger && ( // only for those who may see the books
           <Card className="space-y-2 p-5 text-sm">
             <h2 className="font-semibold">Ledger entries</h2>
@@ -85,8 +133,16 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       </div>
       <Timeline events={events} />
       {reporting && <IncidentDialog order={o} onClose={() => setReporting(false)} />}
+      {refunding && (
+        <RefundDialog orderId={id} title={refunding.label} action={refunding.label} send={refund} noShop={!!(o.parcel || o.waybill)}
+          words={{ label: "Reason (required)", hint: "Only our team reads it." }} onClose={() => setRefunding(null)} />
+      )}
     </div>
   );
+}
+
+function About({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="inline-flex min-h-11 min-w-0 items-center break-words font-semibold text-primary-strong">About {children}</Link>;
 }
 
 /** When things happened, and when they should have. */

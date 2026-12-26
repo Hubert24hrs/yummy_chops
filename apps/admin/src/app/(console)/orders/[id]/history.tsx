@@ -16,6 +16,9 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
  * that this page has no words for. */
 function noteWords(note: string, facts: Facts, said: OrderEvent["text"]): string {
   const rider = text(facts.rider_name) || "The rider";
+  const gone = text(facts.gone);
+  const instead = text(facts.instead);
+  const back = typeof facts.refund_kobo === "number" && facts.refund_kobo > 0 ? `. ${formatNaira(facts.refund_kobo)} goes back` : "";
   const words: Record<string, string> = {
     arrived_at_shop: `${rider} is at the pickup${facts.noticed ? " (seen by their position)" : ""}`,
     arrived_at_door: `${rider} is at the customer's door`,
@@ -26,6 +29,12 @@ function noteWords(note: string, facts: Facts, said: OrderEvent["text"]): string
     ready: "The shop marked it ready",
     instructions_changed: "The customer changed the delivery instructions",
     problem_reported: `${rider} reported a problem: ${REPORTED[text(facts.kind)] ?? "something else"}`,
+    ...(gone && {
+      sold_out: `${gone} is sold out${instead ? `. The shop offers ${instead} instead` : ""}`,
+      sold_out_found: `The shop has ${gone} after all`,
+      sold_out_replaced: `${instead} comes instead of ${gone}${back}`,
+      sold_out_removed: `${gone} is off the order${back}`,
+    }),
   };
   return words[note] ?? said ?? note.replaceAll("_", " ");
 }

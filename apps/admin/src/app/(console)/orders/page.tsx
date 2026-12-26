@@ -3,6 +3,7 @@
 import { formatDateTime, formatNaira, ORDER_STATUS, type OrderStatus } from "@gudmeal/api-client";
 import { DataTable, ErrorState, Select, Skeleton, StatusBadge } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useApi } from "@/lib/api";
@@ -31,9 +32,11 @@ function Orders() {
         <ErrorState message={(orders.error as Error).message} onRetry={() => orders.refetch()} />
       ) : (
         <DataTable rows={orders.data ?? []} rowKey={(o) => o.id} empty="No orders" onRowClick={(o) => router.push(`/orders/${o.id}`)} columns={[
-          { key: "code", header: "Order", render: (o) => <span className="font-semibold">#{o.short_code}</span> },
+          { key: "code", header: "Order", render: (o) => (
+            <Link href={`/orders/${o.id}`} onClick={(e) => e.stopPropagation()} className="inline-flex min-h-11 items-center font-semibold text-primary-strong">#{o.short_code}</Link>
+          ) },
           { key: "when", header: "Placed", render: (o) => formatDateTime(o.created_at) },
-          { key: "restaurant", header: "Restaurant", render: (o) => o.restaurant_name },
+          { key: "from", header: "From", render: (o) => o.restaurant_name },
           { key: "customer", header: "Customer", render: (o) => o.customer_name ?? o.customer_id.slice(0, 8) },
           { key: "channel", header: "Channel", render: (o) => o.channel },
           { key: "total", header: "Total", render: (o) => formatNaira(o.breakdown.total_kobo), className: "tabular-nums" },

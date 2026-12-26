@@ -1,6 +1,6 @@
 import { ApiError } from "@gudmeal/api-client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,20 +25,28 @@ const alert = (id: string, title: string, priority: string) => ({
   id, rule: "no_rider", title, text: "Nobody has taken order MX8DDT yet.", priority, status: "open", minutes: 21, created_at: "2026-12-25T13:01:58Z",
   order_id: "o1", order_code: "MX8DDT", shop: null, rider: null, assigned_name: null, resolution: null, notes: [],
 });
+/** `GET /v1/admin/analytics`: a package is a completed order without sales. */
+const ANALYTICS = {
+  period_days: 14, orders_total: 9, orders_completed: 5, gross_sales_kobo: 3_350_000, commission_kobo: 502_500, net_earnings_kobo: 2_847_500,
+  average_order_kobo: 670_000, acceptance_rate: 0.8, avg_prep_minutes: 18.5, top_items: [{ name: "Party Jollof Rice", quantity: 4 }],
+  series: [{ date: "2026-12-24", orders: 3, gross_kobo: 2_150_000 }, { date: "2026-12-25", orders: 2, gross_kobo: 1_200_000 }],
+  top_restaurants: [{ name: "Jollof Junction", gross_kobo: 2_150_000 }, { name: "Ofada Hub", gross_kobo: 1_200_000 }, { name: "Package from Ada", gross_kobo: 0 }],
+  forecast_next_7_days_orders: 12,
+};
 let overview: object = NOW;
 let permissions: string[] = [];
 const api = {
   me: { get: vi.fn(async () => ({ permissions })) },
   admin: {
     overview: vi.fn(async () => overview),
-    analytics: vi.fn(async () => ({ series: [], forecast_next_7_days_orders: 0 })),
+    analytics: vi.fn(async (): Promise<object> => ANALYTICS),
     alerts: vi.fn(async () => ({
       items: [alert("a1", "No rider found", "urgent"), alert("a2", "An order is not ready in time", "high")], counts: { normal: 0, high: 1, urgent: 1 },
     })),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
-vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
+vi.mock("next/link", () => ({ default: ({ href, className, children }: { href: string; className?: string; children: ReactNode }) => <a href={href} className={className}>{children}</a> }));
 
 const { default: OverviewPage } = await import("./page");
 const show = () => {
@@ -85,6 +93,31 @@ describe("the overview", () => {
     expect(["Shop answers after", "Order is ready after", "Rider is found after", "Order is at the door after"].map(of)).toEqual(["0 min", "18.5 min", "—", "41.2 min"]);
   });
 
+  it("shows what the shops sold in the last two weeks, and which of them sold the most", async () => {
+    show();
+    const sales = await card("Completed orders · last 14 days");
+    const of = (what: string) => sales.getByText(what).nextElementSibling!.textContent;
+    await sales.findByText("Sales of the shops");
+    expect(["Sales of the shops", "Our commission", "Average of a completed order"].map(of)).toEqual(["₦33,500", "₦5,025", "₦6,700"]);
+    // A package is no shop, and has no sales.
+    expect(sales.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Jollof Junction₦21,500", "Ofada Hub₦12,000"]);
+    expect(sales.getByText(/^Forecast next 7 days/).textContent).toBe("Forecast next 7 days: 12 orders");
+    expect(api.admin.analytics.mock.calls).toEqual([[14]]);
+    cleanup();
+
+    const { top_restaurants: _, ...without } = ANALYTICS;
+    api.admin.analytics.mockResolvedValueOnce(without);
+    show();
+    expect(await screen.findByText("Our commission")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Shops with the most sales" })).toBeNull();
+    cleanup();
+
+    api.admin.analytics.mockRejectedValueOnce(new ApiError(403, "forbidden", "You don't have permission to do this")); // customer care
+    show();
+    expect(await card("Averages today")).toBeTruthy();
+    expect(screen.queryByText("Our commission")).toBeNull();
+  });
+
   it("says so when there is nothing to do", async () => {
     overview = { ...NOW, active_by_status: {}, waiting_for_rider: [], orders_by_status: {}, flagged_payments: 0 };
     api.admin.alerts.mockResolvedValueOnce({ items: [], counts: { normal: 0, high: 0, urgent: 0 } });
@@ -92,6 +125,56 @@ describe("the overview", () => {
     for (const text of ["No order is in progress.", "No order is waiting for a rider.", "Nothing needs anybody right now.", "No orders yet today.", "No payment and no refund went wrong."]) {
       expect(await screen.findByText(text)).toBeTruthy();
     }
+  });
+
+  it("says how many requests are open and how many are overdue, and leads only to pages that the role may open", async () => {
+    overview = { ...NOW, open_tickets: 4, overdue_tickets: 2 };
+    show();
+    const links = async () => (await card("Payments, refunds and requests")).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(await links()).toEqual([
+      ["2 flagged payment(s) → review", "/payments?status=flagged"], ["2 requests are not answered or solved in time → review", "/support?show=overdue"], ["4 open requests", "/support"],
+    ]);
+    cleanup();
+    permissions = ["orders:read_all", "refunds:request", "applications:review"];
+    show();
+    expect((await links()).slice(1)).toEqual([["0 applications", "/applications"], ["1 refunds to review", "/refunds"]]);
+    cleanup();
+    overview = { ...BEFORE, open_tickets: 1 }; // an older server does not count the overdue ones
+    permissions = ["orders:read_all", "support:manage"];
+    show();
+    expect((await links()).slice(1)).toEqual([["1 open requests", "/support"]]);
+  });
+
+  it("says how many payments of the last hour failed, and when it may be the payment provider", async () => {
+    const line = async (started: number, failed: number) => {
+      cleanup();
+      overview = { ...NOW, flagged_payments: 0, payments_last_hour: { started, paid: started - failed, failed } };
+      const qc = show();
+      await waitFor(() => expect([qc.getQueryData(["me"]), qc.getQueryData(["overview"])].every(Boolean)).toBe(true));
+      await act(async () => { await new Promise((done) => setTimeout(done)); }); // the page knows them too
+      return (await card("Payments, refunds and requests")).queryByText(/in the last hour/);
+    };
+    permissions = ["orders:read_all", "payments:read"];
+    const some = (await line(7, 3))!; // fewer than half
+    expect([some.textContent, some.getAttribute("href")]).toEqual(["3 of 7 payments started in the last hour failed → review", "/payments?status=failed"]);
+    expect(some.className).not.toContain("text-danger");
+    expect(screen.queryByText("No payment and no refund went wrong.")).toBeNull();
+    expect((await line(2, 2))!.className).not.toContain("text-danger"); // all of them, but only two
+    const half = (await line(6, 3))!;
+    expect(half.textContent).toBe("3 of 6 payments started in the last hour failed. A payment provider may be in trouble → review");
+    expect(half.className).toContain("text-danger");
+    expect(await line(6, 0)).toBeNull();
+    expect(screen.getByText("No payment and no refund went wrong.")).toBeTruthy();
+    permissions = ["orders:read_all"]; // may not open the payments
+    const told = (await line(4, 1))!;
+    expect([told.textContent, told.getAttribute("href")]).toEqual(["1 of 4 payments started in the last hour failed", null]);
+  });
+
+  it("says nothing about failed payments when an older server does not count them", async () => {
+    overview = { ...BEFORE, flagged_payments: 0 };
+    show();
+    expect(await screen.findByText("No payment and no refund went wrong.")).toBeTruthy();
+    expect(screen.queryByText(/in the last hour/)).toBeNull();
   });
 
   it("works with an answer from before, and for a role that may not see alerts", async () => {

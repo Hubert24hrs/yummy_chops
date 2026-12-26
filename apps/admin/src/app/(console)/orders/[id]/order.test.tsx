@@ -1,8 +1,8 @@
-import { ApiError, type OrderMove } from "@gudmeal/api-client";
+import { ApiError, type OrderMove, type RefundLine } from "@gudmeal/api-client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
 
@@ -17,7 +17,7 @@ const offer = (n: number, over: object) => ({
   distance_km: 1.24, reason: null, by: null, ...over,
 });
 const ORDER = {
-  id: "o1", short_code: "AP3YAH", vertical: "food", status: "rider_assigned", fulfillment: "delivery", channel: "web", restaurant_name: "Jollof Junction",
+  id: "o1", short_code: "AP3YAH", vertical: "food", status: "rider_assigned", fulfillment: "delivery", channel: "web", restaurant_id: "r1", restaurant_name: "Jollof Junction",
   customer_id: "c1", customer_name: "Ada Obi", customer_phone: "+2348011111111", rider_id: "u1", rider_name: "Chidi Okafor", rider_phone: "+2348000000200",
   rider_vehicle: "motorcycle", rider_changes: 1, search_since: at("14:03"), dispatch_attempts: 0, breakdown: { total_kobo: 770_938 }, refund_total_kobo: 0,
   lines: [{ item_id: "i1", name: "Dodo", quantity: 1, line_total_kobo: 150_000 }], allergy_notes: ["peanuts"], delivery_address: null, scheduled_for: null, settlement: null,
@@ -54,12 +54,25 @@ const ANSWER = {
     { id: "n2", title: "Order accepted", body: "It should arrive at about 2:37 PM", created_at: at("14:02"), queued_at: at("14:02"), read_at: at("14:03") },
   ],
 };
-type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[] };
+type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[]; refunds?: object[] };
 const rider = (uid: string, name: string, over: object = {}) => ({ uid, name, vehicle: "motorcycle", status: "active", is_online: true, active_order_ids: [], ...over });
 const RIDERS = [
   rider("u1", "Chidi Okafor"), rider("u2", "Tunde Ade", { is_online: false }), rider("u3", "Musa Bello", { active_order_ids: ["o9"] }),
   rider("u4", "Emeka Eze"), rider("u5", "Suspended Sam", { status: "suspended" }),
 ];
+/** What the refund rules give back for this order, before and after it is completed. */
+function proposal(code?: string, lines: RefundLine[] = []) {
+  const open = !(answer.order as typeof ORDER).completed_at;
+  const reasons = open
+    ? [{ code: "cancelled_after_accept", label: "Cancelled after the shop accepted", about_items: false }, { code: "no_rider", label: "No rider was found", about_items: false }]
+    : [{ code: "missing_item", label: "Something was missing", about_items: true }, { code: "other", label: "Something else", about_items: false }];
+  const reason_code = code ?? (open ? "cancelled_after_accept" : "other");
+  const amount = open ? 770_938 : 150_000;
+  return {
+    reason_code, in_full: open, reasons, lines: [{ line: 0, name: "Dodo", quantity: 1, left: 1, paid_kobo: 150_000 }], paid: {}, left: {}, left_kobo: 770_938,
+    plan: { reason_code, amount_kobo: amount, parts: { food: amount }, lines, liability: "platform", auto: false, shop_kobo: 0, rider_kobo: 0 },
+  };
+}
 let answer: Answer = ANSWER;
 let permissions: string[] = [];
 const OPERATIONS = ["orders:read_all", "orders:intervene", "dispatch:manual", "riders:manage", "support:manage"];
@@ -69,10 +82,13 @@ const api = {
     order: vi.fn(async (_id: string) => answer),
     riders: vi.fn(async () => RIDERS),
     transition: vi.fn(async (_id: string, _body: object) => ({})),
+    refundProposal: vi.fn(async (_id: string, code?: string, lines?: RefundLine[]) => proposal(code, lines)),
     assignRider: vi.fn(async (_id: string, _uid: string, _reason?: string, _override?: boolean) => ({})),
     unassignRider: vi.fn(async (_id: string, _reason: string) => ({})),
     openIncident: vi.fn(async (_body: object) => ({})),
     updateAlert: vi.fn(async (_id: string, _body: object) => ({})),
+    orderPhoto: vi.fn(async (_id: string) => new Blob(["photo"])),
+    excludeFromScore: vi.fn(async (_id: string, _excluded: boolean, _reason?: string) => ({})),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
@@ -88,9 +104,14 @@ async function show() {
   return () => act(() => qc.refetchQueries({ queryKey: ["admin-order"] }));
 }
 const press = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+/** With several of them, `which` one: the page is behind the dialog. */
+const fill = (label: string, value: string, which = 0) => fireEvent.change(screen.getAllByLabelText(label)[which]!, { target: { value } });
 const options = (label: string) => within(screen.getByLabelText(label)).getAllByRole("option").map((o) => o.textContent);
 
+beforeAll(() => {
+  URL.createObjectURL = vi.fn(() => "blob:door");
+  URL.revokeObjectURL = vi.fn();
+});
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -192,10 +213,121 @@ describe("the team's page of an order", () => {
   });
 });
 
+describe("who and what an order is about", () => {
+  const about = () => screen.queryAllByRole("link", { name: /^About / }).map((link) => [link.textContent, link.getAttribute("href")]);
+
+  it("leads to the pages of the shop, the customer and the rider, for those who may see them", async () => {
+    permissions = ["orders:read_all", "users:read"];
+    await show();
+    await waitFor(() => expect(about()).toEqual([["About Ada Obi", "/customers/c1"]]));
+    cleanup();
+    permissions = [...OPERATIONS, "restaurants:manage", "users:read"];
+    await show();
+    await waitFor(() => expect(about()).toEqual([["About Jollof Junction", "/restaurants/r1"], ["About Ada Obi", "/customers/c1"], ["About Chidi Okafor", "/riders/u1"]]));
+    cleanup();
+    answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: { size: "small" } } }; // a package has no shop
+    await show();
+    await waitFor(() => expect(about()).toEqual([["About Ada Obi", "/customers/c1"], ["About Chidi Okafor", "/riders/u1"]]));
+  });
+
+  it("has the rider's photo of what they handed over, which is fetched once and with our sign-in", async () => {
+    answer = { ...ANSWER, order: { ...ORDER, status: "delivered", photo_at: at("14:50") } };
+    const again = await show();
+    expect((await screen.findByRole("img", { name: "What the rider handed over at the door" })).getAttribute("src")).toBe("blob:door");
+    expect(screen.getByText(/^The rider took it on .*2:50 PM\.$/)).toBeTruthy();
+    answer = { ...answer, order: { ...answer.order, status: "completed" } };
+    await again();
+    expect(await screen.findByText("Completed")).toBeTruthy();
+    expect(api.admin.orderPhoto.mock.calls).toEqual([["o1"]]);
+    cleanup();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:door");
+  });
+});
+
+it("lists the refunds with what became of them, who asked and who decided, and leads on those who may decide", async () => {
+  const refund = {
+    id: "f1", amount_kobo: 150_000, reason: "No dodo in the bag", reason_label: "Something was missing", status: "succeeded", created_at: at("15:10"), completed_at: at("15:40"),
+    requested_by: "u7", requested_by_name: "Tola Ade", decided_by: "u8", decided_by_name: "Ngozi Eze", decided_at: at("15:20"),
+  };
+  const refused = {
+    ...refund, id: "f2", amount_kobo: 620_938, reason: "They want everything back", reason_label: null, status: "rejected", completed_at: null, requested_by: "customer", requested_by_name: null,
+    decided_at: at("15:50"),
+  };
+  answer = { ...ANSWER, refunds: [refund, refused] };
+  await show();
+  expect(within(screen.getByRole("heading", { name: "Refunds" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "₦1,500Paid back3:40 PMSomething was missingAsked for by Tola Ade, 3:10 PMDecided by Ngozi Eze, 3:20 PM",
+    "₦6,209.38Not approvedThey want everything backAsked for by the customer, 3:10 PMDecided by Ngozi Eze, 3:50 PM",
+  ]);
+  await screen.findByRole("button", { name: "Open an incident" }); // their role is known by now
+  expect(screen.queryByRole("link", { name: "Open the Refunds page" })).toBeNull();
+  cleanup();
+  permissions = [...OPERATIONS, "refunds:approve"];
+  await show();
+  expect((await screen.findByRole("link", { name: "Open the Refunds page" })).getAttribute("href")).toBe("/refunds");
+  cleanup();
+  for (const none of [[], undefined]) { // none, or somebody who may not ask for one
+    answer = { ...ANSWER, refunds: none };
+    await show();
+    expect(screen.queryByRole("heading", { name: "Refunds" })).toBeNull();
+    cleanup();
+  }
+});
+
+describe("whether an order counts in its shop's figures", () => {
+  const LEAVE_OUT = "Leave this order out of the shop's figures: order #AP3YAH";
+
+  it("is changed with a reason, once, and can be changed back", async () => {
+    permissions = [...OPERATIONS, "restaurants:manage"];
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: LEAVE_OUT }));
+    const box = within(screen.getByRole("dialog", { name: "Leave order #AP3YAH out?" }));
+    const leave = box.getByRole<HTMLButtonElement>("button", { name: "Leave it out" });
+    fireEvent.change(box.getByLabelText("Why was it not the shop's fault?"), { target: { value: " a " } });
+    expect(leave.disabled).toBe(true);
+    fireEvent.change(box.getByLabelText("Why was it not the shop's fault?"), { target: { value: " The street was flooded " } });
+    api.admin.excludeFromScore.mockRejectedValueOnce(new ApiError(422, "validation_failed", "This order does not count for a shop"));
+    fireEvent.click(leave);
+    expect(await box.findByText("This order does not count for a shop")).toBeTruthy();
+    api.admin.excludeFromScore.mockImplementationOnce(async () => {
+      answer = { ...ANSWER, order: { ...ORDER, not_counted: { reason: "The street was flooded", by: "u7", by_name: "Tola", at: at("15:05") } } };
+      return {};
+    });
+    fireEvent.click(leave);
+    fireEvent.click(leave);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.admin.excludeFromScore.mock.calls).toEqual([["o1", true, "The street was flooded"], ["o1", true, "The street was flooded"]]); // the refused one, and one more
+    expect(screen.getByText(/^Does not count for the shop/).textContent).toBe("Does not count for the shop: “The street was flooded” (Tola, 3:05 PM)");
+
+    api.admin.excludeFromScore.mockImplementationOnce(async () => { answer = ANSWER; return {}; });
+    const again = press("Count it again: order #AP3YAH");
+    fireEvent.click(again);
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByText(/^Does not count for the shop/)).toBeNull());
+    expect(api.admin.excludeFromScore.mock.calls.slice(2)).toEqual([["o1", false]]);
+    expect(press(LEAVE_OUT)).toBeTruthy();
+    // What was pressed is another button now: the focus stays with this order instead of going to the top.
+    await waitFor(() => expect(document.activeElement).toBe(press(LEAVE_OUT).closest('[tabindex="-1"]')));
+  });
+
+  it("is only there for those who look after the shops, and for an order that a shop got", async () => {
+    for (const [allowed, over] of [
+      [OPERATIONS, {}], [["restaurants:manage"], { vertical: "parcel", parcel: { size: "small" } }], [["restaurants:manage"], { submitted_at: null, accepted_at: null }],
+    ] as const) {
+      permissions = [...allowed];
+      answer = { ...ANSWER, order: { ...ORDER, ...over } };
+      await show();
+      await act(() => new Promise((done) => setTimeout(done, 20)));
+      expect(screen.queryByText("In the shop's figures")).toBeNull();
+      cleanup();
+    }
+  });
+});
+
 describe("a step for somebody else", () => {
   it("is one of those the server offers, needs a reason, and is sent once", async () => {
     await show();
-    expect(options("Step")).toEqual(["Choose a step…", "The rider has collected it", "Cancel and refund the customer"]);
+    expect(options("Step")).toEqual(["Choose a step…", "The rider has collected it"]); // a refund has a dialog of its own
     expect(press("Apply").disabled).toBe(true);
     fill("Step", "picked_up");
     fill("Reason (required)", "  ");
@@ -205,9 +337,7 @@ describe("a step for somebody else", () => {
     fireEvent.click(apply);
     fireEvent.click(apply);
     await waitFor(() => expect(api.admin.order).toHaveBeenCalledTimes(2)); // it is read again
-    expect(api.admin.transition.mock.calls).toEqual([["o1", {
-      to: "picked_up", reason: "The shop confirmed it by phone", refund_amount_kobo: undefined, liability: undefined, confirmation: undefined,
-    }]]);
+    expect(api.admin.transition.mock.calls).toEqual([["o1", { to: "picked_up", reason: "The shop confirmed it by phone", confirmation: undefined }]]);
     await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>("Reason (required)").value).toBe(""));
     expect(screen.getByLabelText<HTMLSelectElement>("Step").value).toBe("");
   });
@@ -227,6 +357,7 @@ describe("a step for somebody else", () => {
   });
 
   it("keeps what was written when the server says no", async () => {
+    answer = { ...ANSWER, moves: [...ANSWER.moves, move("disputed", "Stop it and look into it")] };
     await show();
     fill("Step", "picked_up");
     fill("Reason (required)", "The shop said so");
@@ -234,7 +365,7 @@ describe("a step for somebody else", () => {
     fireEvent.click(press("Apply"));
     expect(await screen.findByText("This order has been cancelled meanwhile")).toBeTruthy();
     expect(screen.getByLabelText<HTMLTextAreaElement>("Reason (required)").value).toBe("The shop said so");
-    fill("Step", "refund_pending");
+    fill("Step", "disputed");
     expect(screen.queryByText("This order has been cancelled meanwhile")).toBeNull();
     expect(press("Apply").disabled).toBe(false);
   });
@@ -275,39 +406,75 @@ describe("a step for somebody else", () => {
     fireEvent.click(press("Apply"));
     await waitFor(() => expect(api.admin.transition).toHaveBeenLastCalledWith("o1", expect.objectContaining({ confirmation: { kind: "code", code: "4711" } })));
   });
+});
 
-  it("leaves who pays for a refund to the rules, unless the team knows better", async () => {
-    answer = { ...ANSWER, order: { ...ORDER, status: "completed", completed_at: at("15:00") }, moves: [move("refund_pending", "Refund the customer", { needs_refund_amount: true })] };
+describe("money back for the customer", () => {
+  const COMPLETED = { ...ANSWER, order: { ...ORDER, status: "completed", completed_at: at("15:00") }, moves: [move("refund_pending", "Refund the customer", { needs_refund_amount: true })] };
+  const dialog = () => within(screen.getByRole("dialog"));
+
+  it("is asked for with the server's proposal, once, and the order is read again", async () => {
+    answer = COMPLETED;
     await show();
-    fill("Step", "refund_pending");
-    fill("Reason (required)", "Cold food");
-    fill("Refund amount (₦, optional)", "0");
-    expect(press("Apply").disabled).toBe(true);
-    fill("Refund amount (₦, optional)", "");
-    fireEvent.click(press("Apply"));
-    await waitFor(() => expect(api.admin.transition).toHaveBeenCalledWith("o1", expect.objectContaining({ to: "refund_pending", refund_amount_kobo: undefined, liability: undefined })));
-    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Step").value).toBe(""));
-    fill("Step", "refund_pending");
-    fill("Reason (required)", "Cold food");
-    fill("Refund amount (₦, optional)", "1500.50");
-    fill("Who pays for it", "restaurant");
-    fireEvent.click(press("Apply"));
-    await waitFor(() => expect(api.admin.transition).toHaveBeenLastCalledWith("o1", expect.objectContaining({ refund_amount_kobo: 150_050, liability: "restaurant" })));
+    expect(screen.queryByLabelText("Step")).toBeNull(); // there is no other step
+    fireEvent.click(press("Refund the customer"));
+    await screen.findByLabelText("What happened?");
+    expect(screen.getByRole("dialog", { name: "Refund the customer" })).toBeTruthy();
+    fill("What happened?", "missing_item");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Dodo/ }));
+    expect((await screen.findByLabelText<HTMLInputElement>("Amount (₦)")).value).toBe("1500");
+    fill("Reason (required)", "No dodo in the bag");
+    const ask = dialog().getByRole("button", { name: "Refund the customer" });
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.admin.transition.mock.calls).toEqual([["o1", {
+      to: "refund_pending", reason: "No dodo in the bag", reason_code: "missing_item", liability: "platform", lines: [{ line: 0, quantity: 1 }], refund_amount_kobo: 150_000,
+    }]]);
+    expect(api.admin.order).toHaveBeenCalledTimes(2);
   });
 
-  it("says how much goes back: what the customer's bank took back already is not paid twice", async () => {
-    answer = { ...ANSWER, order: { ...ORDER, refund_total_kobo: 270_938 } };
+  it("stops an order that is not completed, and everything goes back", async () => {
     await show();
-    fill("Step", "refund_pending");
-    expect(screen.getByText(/so the customer is refunded in full \(₦5,000\)/)).toBeTruthy();
+    fireEvent.click(press("Cancel and refund the customer"));
+    expect((await screen.findByText(/The order stops/)).textContent).toBe("The order stops. The customer gets everything back: ₦7,709.38.");
+    fill("What happened?", "no_rider");
+    await screen.findByText(/The order stops/);
+    fill("Reason (required)", "All riders are stuck in the flood", 1);
+    fireEvent.click(dialog().getByRole("button", { name: "Cancel and refund the customer" }));
+    await waitFor(() => expect(api.admin.transition).toHaveBeenCalledWith("o1", {
+      to: "refund_pending", reason: "All riders are stuck in the flood", reason_code: "no_rider", liability: "platform",
+    }));
   });
 
   it("has no shop to pay for a package", async () => {
     answer = { ...ANSWER, order: { ...ORDER, vertical: "parcel", parcel: { size: "small" } } };
     await show();
-    fill("Step", "refund_pending");
-    expect(screen.getByText(/the customer is refunded in full \(₦7,709.38\)/)).toBeTruthy();
-    expect(screen.queryByLabelText("Who pays for it")).toBeNull();
+    fireEvent.click(press("Cancel and refund the customer"));
+    await screen.findByText(/The order stops/);
+    expect(screen.queryByLabelText("Who bears it")).toBeNull();
+  });
+
+  it("keeps what was typed when the order moves on, and says what went wrong also when the dialog was closed", async () => {
+    answer = COMPLETED;
+    const again = await show();
+    fireEvent.click(press("Refund the customer"));
+    await screen.findByLabelText("What happened?");
+    fill("What happened?", "other");
+    await screen.findByLabelText("Amount (₦)");
+    fill("Reason (required)", "Cold food");
+    answer = { ...COMPLETED, moves: [] };
+    await again();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Reason (required)").value).toBe("Cold food");
+
+    let refuse: (error: Error) => void = () => undefined;
+    api.admin.transition.mockImplementationOnce(() => new Promise((_, fail) => { refuse = fail; }));
+    fireEvent.click(dialog().getByRole("button", { name: "Refund the customer" }));
+    fireEvent.click(dialog().getByRole("button", { name: "Close" })); // while it is on its way
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(api.admin.transition).toHaveBeenCalledTimes(1));
+    await act(async () => refuse(new ApiError(409, "invalid_transition", "This order was refunded meanwhile")));
+    expect(await screen.findByText("This order was refunded meanwhile")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Refund the customer" })).toBeNull();
   });
 });
 

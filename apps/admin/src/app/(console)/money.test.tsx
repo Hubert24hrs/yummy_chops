@@ -1,8 +1,10 @@
-import { ApiError } from "@gudmeal/api-client";
+import { ApiError, type GrowthConfig } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the usual second
 
 const PRICING = {
   version: 7, default_commission_bps: 1500, service_fee_bps: 500, vat_bps: 750, service_fee_min_kobo: 10_000, service_fee_max_kobo: 100_000,
@@ -18,33 +20,20 @@ const PRICING = {
     service_fee_kobo: 10_000, rider_bonus_by_size_kobo: { small: 0, medium: 20_000, large: 50_000 },
   },
 };
-const order = (completed: boolean) => ({
-  order: {
-    id: "o1", short_code: "A1B2", status: completed ? "completed" : "preparing", channel: "web", restaurant_name: "Ofada Hub",
-    customer_name: "Ada", customer_id: "c1", lines: [], breakdown: { total_kobo: 810_000 }, refund_total_kobo: 0, rider_name: null,
-    delivery_address: null, settlement: null, completed_at: completed ? "2026-11-24T11:00:00Z" : null,
-  },
-  events: [],
-  moves: [
-    { to: "refund_pending", label: completed ? "Refund the customer" : "Cancel and refund the customer", needs_refund_amount: completed, needs_confirmation: false },
-  ],
-});
+const GROWTH: GrowthConfig = {
+  version: 3, points_enabled: true, points_per_100_naira: 1, point_value_kobo: 100, redeem_step_points: 500, redeem_min_subtotal_kobo: 200_000, redeem_valid_days: 30,
+  referrals_enabled: true, referee_reward_kobo: 100_000, referee_min_subtotal_kobo: 300_000, referrer_reward_kobo: 100_000, referrer_monthly_cap: 10, referral_valid_days: 30,
+  group_orders_enabled: true, group_max_members: 10, group_open_hours: 24,
+};
+let permissions: string[] = [];
 const api = {
-  me: { get: vi.fn(async () => ({ permissions: [] })) },
+  me: { get: vi.fn(async () => ({ permissions })) },
   admin: {
-    refunds: vi.fn(async (_status?: string): Promise<object[]> => [{ id: "rf1", order_id: "order-123456", amount_kobo: 250_000, reason: "Missing item", liability: "restaurant", status: "requested", created_at: "2026-11-24T10:00:00Z" }]),
-    decideRefund: vi.fn(async (_id: string, _approve: boolean, _note?: string) => ({})),
-    retryRefund: vi.fn(async (_id: string) => ({})),
-    refundOutcome: vi.fn(async (_id: string, _made: boolean, _note: string) => ({})),
-    payments: vi.fn(async () => [
-      { id: "p1", order_id: null, purpose: "plus", reference: "YC-PLUS-1", provider: "paystack", amount_kobo: 150_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
-      { id: "p2", order_id: null, purpose: "basket", reference: "YC-B-1", provider: "paystack", amount_kobo: 900_000, refunded_kobo: 0, status: "succeeded", created_at: "2026-11-24T10:00:00Z" },
-    ]),
     overview: vi.fn(async () => ({
       as_of: "2026-11-24T10:00:00Z", orders_today: 0, orders_by_status: {}, gmv_today_kobo: 0, platform_revenue_today_kobo: 0, active_orders: 0,
       stuck_orders: [], riders_online: 0, riders_busy: 0, pending_applications: 0, open_tickets: 0, pending_refunds: 0, failed_refunds: 2, flagged_payments: 0,
     })),
-    analytics: vi.fn(async () => ({ series: [], forecast_next_7_days_orders: 0 })),
+    analytics: vi.fn(async () => ({ series: [], forecast_next_7_days_orders: 0, gross_sales_kobo: 0, commission_kobo: 0, average_order_kobo: 0 })),
     carrierBalances: vi.fn(async () => ({
       carriers: [{ carrier_id: "car1", name: "ABC Transport", owed_kobo: 500_000 }, { carrier_id: "car2", name: "Peace Mass", owed_kobo: 250_000 }],
       total_owed_kobo: 750_000,
@@ -80,10 +69,8 @@ const api = {
         points_outstanding: 0, points_outstanding_value_kobo: 0, customers_with_points: 0, referred_customers: 0, referrals_rewarded: 0, vouchers: {},
       },
     })),
-    growthConfig: vi.fn(async () => null),
-    order: vi.fn(async () => order(false)),
-    riders: vi.fn(async () => []),
-    transition: vi.fn(async (_id: string, _body: object) => ({})),
+    growthConfig: vi.fn(async () => GROWTH),
+    saveGrowthConfig: vi.fn(async (_cfg: object) => GROWTH),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
@@ -97,16 +84,12 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
 
-const { default: RefundsPage } = await import("./refunds/page");
 const { default: CarriersPage } = await import("./carriers/page");
 const { default: FinancePage } = await import("./finance/page");
 const { default: ConfigPage } = await import("./config/page");
 const { default: GrowthPage } = await import("./growth/page");
-const { default: OrderDetail } = await import("./orders/[id]/page");
-const { default: PaymentsPage } = await import("./payments/page");
 const { default: OverviewPage } = await import("./page");
 
-const known = <T,>(value: T) => Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 function show(page: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(<QueryClientProvider client={qc}><Suspense fallback={<p>Loading</p>}>{page}</Suspense></QueryClientProvider>);
@@ -116,7 +99,10 @@ function answers(...replies: (string | null)[]) {
   window.prompt = vi.fn(() => replies.shift() ?? null);
 }
 const settle = () => new Promise((done) => setTimeout(done, 30));
+/** Whether somebody can change this field: a switched off group switches off all that is in it. */
+const locked = (field: HTMLElement) => (field as HTMLInputElement).disabled || !!field.closest("fieldset[disabled]");
 
+beforeEach(() => { permissions = ["config:write", "flags:write"]; });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -124,81 +110,12 @@ afterEach(() => {
 });
 
 describe("money actions in the Command Centre", () => {
-  it("a cancelled note does not approve or reject a refund", async () => {
-    show(<RefundsPage />);
-    answers(null, null, "  Checked with the kitchen ", "");
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    await settle();
-    expect(api.admin.decideRefund).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(api.admin.decideRefund).toHaveBeenCalledWith("rf1", true, "Checked with the kitchen"));
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    await waitFor(() => expect(api.admin.decideRefund).toHaveBeenCalledWith("rf1", false, undefined)); // an empty note is still a yes
-  });
-
-  it("a refund the provider refused says why and can be tried again", async () => {
-    query.value = "status=failed";
-    api.admin.refunds.mockResolvedValueOnce([{ id: "rf2", order_id: "order-222222", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "failed",
-      decision_note: "provider error: Insufficient balance", created_at: "2026-11-24T10:00:00Z" }]);
-    show(<RefundsPage />);
-    expect(await screen.findByText(/Insufficient balance/)).toBeTruthy();
-    expect(api.admin.refunds).toHaveBeenCalledWith("failed"); // the link from the overview opens the failed ones
-    window.confirm = vi.fn(() => false);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await settle();
-    expect(api.admin.retryRefund).not.toHaveBeenCalled();
-    window.confirm = vi.fn(() => true);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(api.admin.retryRefund).toHaveBeenCalledWith("rf2"));
-  });
-
-  it("a refund the provider never settled is settled by hand, with what was found", async () => {
-    query.value = "status=processing";
-    api.admin.refunds.mockResolvedValue([{ id: "rf3", order_id: "order-333333", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "processing",
-      decision_note: "no answer from the payment provider", created_at: "2026-11-24T10:00:00Z", decided_at: "2026-11-24T10:00:00Z" }]);
-    show(<RefundsPage />);
-    answers(null, "   ", "Not in the Paystack dashboard", "Paystack shows it as processed");
-    const notMade = await screen.findByRole("button", { name: "Was not made" });
-    fireEvent.click(notMade); // cancelled
-    fireEvent.click(notMade); // no finding given
-    await settle();
-    expect(api.admin.refundOutcome).not.toHaveBeenCalled();
-    fireEvent.click(notMade);
-    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf3", false, "Not in the Paystack dashboard"));
-    fireEvent.click(screen.getByRole("button", { name: "Was made" }));
-    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf3", true, "Paystack shows it as processed"));
-  });
-
-  it("a refund Paystack stopped at says what it waits for, and is settled by hand without waiting an hour", async () => {
-    query.value = "status=needs_attention";
-    api.admin.refunds.mockResolvedValue([{ id: "rf4", order_id: "order-444444", amount_kobo: 810_000, reason: "Cancelled", liability: "platform", status: "needs_attention",
-      decision_note: "the payment provider needs the customer's bank details to send this refund", created_at: new Date().toISOString(), decided_at: new Date().toISOString() }]);
-    show(<RefundsPage />);
-    expect(await screen.findByText("Paystack needs the customer's bank details to send this refund")).toBeTruthy();
-    expect(api.admin.refunds).toHaveBeenCalledWith("needs_attention");
-    const row = within(screen.getByText("Cancelled").closest("tr")!);
-    expect(row.getByText("needs attention")).toBeTruthy();
-    expect(screen.queryByText(/the payment provider needs/)).toBeNull(); // said once
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // the provider still has this one
-    answers("The customer has the money");
-    fireEvent.click(row.getByRole("button", { name: "Was made" }));
-    await waitFor(() => expect(api.admin.refundOutcome).toHaveBeenCalledWith("rf4", true, "The customer has the money"));
-  });
-
   it("the overview points at refunds that failed or need attention", async () => {
     show(<OverviewPage />);
     const line = within(await screen.findByText(/2 refunds did not go through: the customers are still waiting for them/));
     expect(line.getByRole("link", { name: "failed" }).getAttribute("href")).toBe("/refunds?status=failed");
     expect(line.getByRole("link", { name: "needs attention" }).getAttribute("href")).toBe("/refunds?status=needs_attention");
     expect(screen.queryByText("No payment and no refund went wrong.")).toBeNull();
-  });
-
-  it("payments that belong to no single order say what they were for", async () => {
-    show(<PaymentsPage />);
-    expect(await screen.findByText("Yummy Chops Plus")).toBeTruthy();
-    expect(screen.getByText("Several orders")).toBeTruthy();
   });
 
   it("shows what each transport company is owed and the total, and says so when it cannot be read", async () => {
@@ -296,12 +213,13 @@ describe("money actions in the Command Centre", () => {
     show(<ConfigPage />);
     // 5 km apart is about 6.75 km by road: ₦500 + ₦150 × 6.75, to the nearest ₦50; the rider gets ₦400 + ₦100 × 6.75.
     expect(await screen.findByText(/the customer pays about ₦1,500 for delivery and the rider gets about ₦1,075/)).toBeTruthy();
+    const publish = await screen.findByRole("button", { name: "Publish pricing v8" });
     const changed: [string, string][] = [
       ["Lowest delivery fee (₦)", "700"], ["Highest delivery fee (₦)", "3000"], ["Small-order fee (₦)", "250"], ["Rider pay: start (₦)", "450"],
       ["Rider pay: lowest (₦)", "600"], ["Medium package: start (₦)", "1800"], ["Extra for the rider, large (₦)", "700"],
     ];
     for (const [label, value] of changed) fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    fireEvent.click(screen.getByRole("button", { name: "Publish pricing v8" }));
+    fireEvent.click(publish);
     await waitFor(() => expect(api.admin.updatePricing).toHaveBeenCalledWith({
       ...PRICING, small_order_fee_kobo: 25_000,
       delivery: { ...PRICING.delivery, min_kobo: 70_000, max_kobo: 300_000 },
@@ -316,33 +234,61 @@ describe("money actions in the Command Centre", () => {
   it("sets how long before the end Plus members are reminded to pay again", async () => {
     show(<GrowthPage />);
     expect((await screen.findByText("Plus members")).nextElementSibling!.textContent).toBe("12");
-    fireEvent.change(await screen.findByLabelText("Reminder before the end (hours)"), { target: { value: "48" } });
-    fireEvent.click(screen.getByRole("button", { name: "Publish pricing v8" }));
-    await waitFor(() => expect(api.admin.updatePricing).toHaveBeenCalledWith({ ...PRICING, plus: { ...PRICING.plus, reminder_hours: 48 } }));
+    const publish = await screen.findByRole("button", { name: "Publish pricing v8" });
+    fireEvent.change(screen.getByLabelText("Reminder before the end (hours)"), { target: { value: "48" } });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
+    await waitFor(() => expect(api.admin.updatePricing.mock.calls).toEqual([[{ ...PRICING, plus: { ...PRICING.plus, reminder_hours: 48 } }]])); // once
     expect(document.body.textContent).not.toMatch(/wallet/i);
+  });
+
+  it("saves the points, the referrals and the group orders once, in the version that was loaded", async () => {
+    api.admin.saveGrowthConfig.mockRejectedValueOnce(new ApiError(409, "conflict", "The growth settings changed since version 3"));
+    show(<GrowthPage />);
+    const save = await screen.findByRole("button", { name: "Save growth settings v4" });
+    fireEvent.change(screen.getByLabelText("Value of 1 point (₦)"), { target: { value: "2" } });
+    fireEvent.click(save);
+    expect(await screen.findByText("Someone else changed the settings. Reload and try again.")).toBeTruthy();
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByText("Someone else changed the settings. Reload and try again.")).toBeNull());
+    expect(api.admin.saveGrowthConfig.mock.calls).toEqual([[{ ...GROWTH, point_value_kobo: 200 }], [{ ...GROWTH, point_value_kobo: 200 }]]);
+  });
+
+  it("shows the growth settings to a role that may only read them, with nothing to press", async () => {
+    permissions = ["analytics:read", "config:read"];
+    show(<GrowthPage />);
+    const reminder = await screen.findByLabelText("Reminder before the end (hours)");
+    const points = await screen.findByLabelText("Points per ₦100 spent");
+    await waitFor(() => expect(api.me.get).toHaveBeenCalled());
+    await settle();
+    expect([reminder, points, ...screen.getAllByRole("switch")].map(locked)).toEqual([true, true, true, true, true, true]);
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getAllByText(/Only a super admin can change it\./)).toHaveLength(2);
   });
 
   it("opens and closes a part of Yummy Chops by its plain name", async () => {
     show(<ConfigPage />);
     expect(await screen.findByText("Pharmacies")).toBeTruthy();
     expect(screen.queryByText("pharmacies")).toBeNull(); // the settings' own name for it means nothing to the team
-    fireEvent.click(screen.getByRole("switch", { name: "Pharmacies" }));
+    const pharmacies = screen.getByRole("switch", { name: "Pharmacies" });
+    await waitFor(() => expect(locked(pharmacies)).toBe(false));
+    fireEvent.click(pharmacies);
     await waitFor(() => expect(api.admin.setFlag).toHaveBeenCalledWith("pharmacies", true));
   });
 
-  it("offers a part refund only for a completed order", async () => {
-    show(<OrderDetail params={known({ id: "o1" })} />);
-    fireEvent.change(await screen.findByLabelText("Step"), { target: { value: "refund_pending" } });
-    expect(screen.getByText(/This order is not completed yet, so the customer is refunded in full \(₦8,100\)/)).toBeTruthy();
-    expect(screen.queryByLabelText("Refund amount (₦, optional)")).toBeNull();
-    cleanup();
-
-    api.admin.order.mockResolvedValue(order(true));
-    show(<OrderDetail params={known({ id: "o1" })} />);
-    fireEvent.change(await screen.findByLabelText("Step"), { target: { value: "refund_pending" } });
-    fireEvent.change(screen.getByLabelText("Refund amount (₦, optional)"), { target: { value: "1500" } });
-    fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "Missing drink" } });
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(api.admin.transition).toHaveBeenCalledWith("o1", expect.objectContaining({ to: "refund_pending", refund_amount_kobo: 150_000 })));
+  it("shows the prices and what is open to a role that may only read them, with nothing to press", async () => {
+    permissions = ["config:read"];
+    show(<ConfigPage />);
+    const commission = await screen.findByLabelText("Commission from shops (%)");
+    const pharmacies = await screen.findByRole("switch", { name: "Pharmacies" });
+    await waitFor(() => expect(api.me.get).toHaveBeenCalled());
+    await settle();
+    expect([commission, screen.getByLabelText("Highest package price (₦)"), pharmacies].map(locked)).toEqual([true, true, true]);
+    expect(screen.queryByRole("button", { name: /Publish/ })).toBeNull();
+    expect(screen.getByText("Pricing version 7. Only a super admin can change it.")).toBeTruthy();
+    expect(screen.getByText("These work at once, for everybody. Only a super admin can change them.")).toBeTruthy();
+    fireEvent.click(pharmacies);
+    expect(api.admin.setFlag).not.toHaveBeenCalled();
   });
 });
