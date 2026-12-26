@@ -79,7 +79,8 @@ An order that was paid twice keeps the payment it heard of first. Until it has h
 **6. Each part of a refund is booked where its money was** (see [payments-and-ledger](../architecture/payments-and-ledger.md)). When the
 shop bears a refund, our commission on it goes back too, and so does a voucher that we paid for. What a shop or a rider is paid
 although the order came to nothing is `expense:compensation`. They are paid like that once for an order, however often its refund is asked
-for; when the order arrives after all and is settled, it goes back, because the settlement pays them in full.
+for; when the order arrives after all and is settled, it goes back, because the settlement pays them in full. The same holds for the
+carrier of a waybill that ends early once the package has reached the other city.
 
 **7. The daily check** (`services/money_checks.py`, every night) compares yesterday with the provider's own lists of payments and
 refunds, both ways: what the provider has and we don't, and what we have and the provider doesn't. It puts right what the provider

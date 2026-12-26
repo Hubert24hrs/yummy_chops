@@ -110,7 +110,7 @@ Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [d
 | `expense:promotions` | expense | Platform-funded discounts |
 | `expense:delivery_subsidy` | expense | Rider pay exceeding the delivery fee |
 | `expense:refunds` | expense | Refunds absorbed by the platform |
-| `expense:compensation` | expense | What a shop or a rider is paid for an order that came to nothing through no fault of theirs |
+| `expense:compensation` | expense | What a shop, a rider or a carrier is paid for an order that came to nothing through no fault of theirs |
 | `expense:provider_fees` | expense | Payment processing fees |
 | `liability:carrier:{id}` | liability | Owed to a line-haul carrier for interstate waybills |
 | `revenue:waybill` | revenue | Waybill line haul, pickup, door delivery and booking fees (net of VAT) |
@@ -161,7 +161,8 @@ So a shop gives back what it earned on the food, not our commission on top. Refu
 **Paid all the same** (an order that ended early, not through the shop's or the rider's fault): Dr `expense:compensation` / Cr
 `liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to, once for an order. With this entry, and never before it,
 the shop and the rider hear how much they are paid. When the order arrives after all, the same entries go back, and the completion pays the
-shop and the rider in full.
+shop and the rider in full. The carrier of a waybill (`liability:carrier:{id}`) is owed the long haul in the same way when the waybill
+ends early after the package had reached the other city's hub.
 
 **Chargeback before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`, like any refund. When the order arrives all the same, its
 completion takes the whole price from `liability:customer_funds`, so what the bank had taken of it is put back there by us, part by part as in

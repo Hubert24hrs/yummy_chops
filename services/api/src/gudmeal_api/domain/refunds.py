@@ -12,7 +12,7 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel, Field, field_validator
 
 from ..errors import ValidationFailed
-from .models import Order, PriceBreakdown
+from .models import Order, PriceBreakdown, WaybillStage
 from .money import allocate, apply_bps, format_naira
 
 Part = Literal["food", "delivery", "service", "vat"]
@@ -406,6 +406,15 @@ def _paid_all_the_same(
         "shop_kobo": _percent(order.settlement.restaurant_earning_kobo, rule.pay_shop) if prepared else 0,
         "rider_kobo": _percent(order.settlement.rider_pay_kobo, rule.pay_rider) if came else 0,
     }
+
+
+def long_haul(order: Order) -> int:
+    """What the company that drives a waybill's package to the other city is owed, once the package is there. One that never
+    arrives there is no work done."""
+    w = order.waybill
+    if w is None or all(m.stage != WaybillStage.AT_DESTINATION_HUB for m in w.milestones):
+        return 0
+    return order.settlement.carrier_cost_kobo
 
 
 def share_of(plan_parts: Mapping[Part, int], amounts: Sequence[int]) -> list[dict[Part, int]]:

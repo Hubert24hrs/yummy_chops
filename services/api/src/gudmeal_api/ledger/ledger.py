@@ -247,6 +247,16 @@ def paid_all_the_same(
     return result
 
 
+def carrier_paid_all_the_same(carrier_id: str, amount_kobo: int) -> list[Posting]:
+    """A waybill came to nothing after the long haul: the company that drove the package is owed for that all the same."""
+    postings = [
+        Posting("expense:compensation", "debit", amount_kobo),
+        Posting(carrier_account(carrier_id), "credit", amount_kobo),
+    ]
+    validate_postings(postings)
+    return postings
+
+
 def compensation_returned(paid: Mapping[str, int]) -> list[Posting]:
     """An order that had ended early did arrive: its settlement pays the shop and the rider in full, so what they were paid
     all the same (`paid`, by account) goes back."""

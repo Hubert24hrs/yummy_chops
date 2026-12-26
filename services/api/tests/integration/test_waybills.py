@@ -6,6 +6,11 @@ import json
 import re
 from datetime import UTC, datetime
 
+import pytest
+from test_money_fixes import refunds
+from test_refund_attempts import refuses, retry
+from test_refund_journeys import decide
+
 from conftest import auth, idem
 from gudmeal_api.services.dispatch import coarse_cell
 
@@ -446,6 +451,47 @@ async def test_called_off_while_a_rider_brings_it_from_the_sender(flow, client, 
         client, "depart", {"hub_id": "lagos-lekki", "tracking_codes": [code], "trip_reference": "LAG-ENU-8"}
     )
     assert sent["departed"] == []
+
+
+@pytest.mark.parametrize("travelled", [True, False])
+async def test_the_carrier_is_owed_for_what_it_brought(client, container, travelled):
+    """Our team gives the money back. Whoever drove the package to the other city is not to blame for that."""
+    if travelled:
+        order_id, _, _ = await at_the_last_hub(client)
+    else:
+        order = await book_and_pay(client, await quote(client, first_mile="dropoff"))
+        order_id, w = order["id"], order["waybill"]
+        await hub(client, "receive", {"hub_id": w["origin_hub_id"], "tracking_code": w["tracking_code"]})
+    await stop(client, order_id)
+    await stop(client, order_id, "refund_pending")
+    [row] = await refunds(container, order_id)
+    assert (await decide(client, row.id)).json()["status"] == "succeeded"
+    books, cost = await ledger(client), (await container.orders.get(order_id)).settlement.carrier_cost_kobo
+    owed = cost if travelled else 0
+    assert cost and books.get("liability:carrier:sample-east", 0) == owed == books.get(
+        "expense:compensation", 0
+    )
+    assert books["liability:customer_funds"] == 0
+    paid = await client.post(
+        "/v1/admin/carriers/sample-east/payouts",
+        json={"amount_kobo": cost, "bank_reference": "NIP-1"},
+        headers={**auth("finance"), **idem()},
+    )
+    assert paid.status_code == (201 if travelled else 422), paid.text
+
+
+async def test_the_carrier_is_owed_once(client, container):
+    """The bank refuses the refund, and finance sends it again."""
+    order_id, _, _ = await at_the_last_hub(client)
+    await stop(client, order_id)
+    await stop(client, order_id, "refund_pending")
+    [row] = await refunds(container, order_id)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(container.sandbox, "refund", refuses)
+        assert (await decide(client, row.id)).json()["status"] == "failed"
+    assert (await retry(client, row.id)).json()["status"] == "succeeded"
+    cost = (await container.orders.get(order_id)).settlement.carrier_cost_kobo
+    assert (await ledger(client))["liability:carrier:sample-east"] == cost
 
 
 async def test_stopped_before_the_last_rider_has_it(flow, client, container):

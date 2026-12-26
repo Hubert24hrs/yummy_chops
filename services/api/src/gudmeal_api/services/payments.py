@@ -31,6 +31,7 @@ from ..domain.refunds import (
     Stage,
     Taken,
     left_of,
+    long_haul,
     paid_parts,
     share_of,
     spread,
@@ -1432,11 +1433,25 @@ class PaymentService:
         the refund is agreed to, and don't wait for the customer's bank. An order's refund can be asked for more than once
         (a part was refused, or a bank took some of the money first), and they are paid for the order once. Called with a
         payment of the order locked, like its settlement."""
-        if not (shop_kobo or rider_kobo) or order_id is None:
-            return
-        order = await self.repos.orders.get(order_id)
+        order = await self.repos.orders.get(order_id) if order_id else None
         if order is None or await self.ledger.credited(s, f"order:{order.id}:settlement"):
             return  # it did arrive, and they were paid for it
+        if order.waybill is not None and facts.get("reason_code") not in APART:
+            if kobo := long_haul(order):
+                await self.ledger.post(
+                    s,
+                    kind="compensation",
+                    idempotency_key=f"order:{order.id}:compensation:carrier",
+                    postings=postings.carrier_paid_all_the_same(order.waybill.carrier_id, kobo),
+                    created_by="payments",
+                    reference=order.short_code,
+                    order_id=order.id,
+                    description=f"Waybill {order.waybill.tracking_code} was carried, and ended early",
+                    metadata=facts,
+                )
+            return
+        if not (shop_kobo or rider_kobo):
+            return
         has = await self.ledger.compensated(s, order.id)
         shop_has = has.get(f"liability:restaurant:{order.restaurant_id}", 0)
         rider_has = has.get(postings.rider_account(order.rider_id), 0) if order.rider_id else 0

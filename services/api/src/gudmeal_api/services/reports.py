@@ -28,7 +28,7 @@ IN_WORDS = {
     "revenue:waybill": "Waybills",
     "expense:refunds": "Refunds we bear",
     "expense:promotions": "Vouchers and offers we pay for",
-    "expense:compensation": "Shops and riders paid for orders that ended early",
+    "expense:compensation": "Shops, riders and carriers paid for orders that ended early",
     "expense:delivery_subsidy": "Delivery that cost more than it brought",
     "expense:provider_fees": "The payment provider's fees",
     "expense:linehaul": "Transport between cities",
