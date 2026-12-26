@@ -9256,7 +9256,9 @@ mixin _$Order {
  bool? get canCollect;/// For the rider of a waybill that was stopped: the package goes to the hub ([parcel]'s drop-off is the hub then).
  bool get calledBack;/// What they should do, ready to show.
  String? get calledBackText;/// When the rider took a photo of what they handed over (`GudMealApi.orderPhoto`).
- DateTime? get photoAt; DateTime? get deliveredAt;
+ DateTime? get photoAt; DateTime? get deliveredAt;/// For its rider: what is on our books for them for this job. 0 until it is booked, a moment after the delivery,
+/// and for one that ended early and paid nothing; null from a server that does not say.
+ int? get earnedKobo;
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -9270,20 +9272,20 @@ $OrderCopyWith<Order> get copyWith => _$OrderCopyWithImpl<Order>(this as Order, 
 @override
 bool operator ==(Object other) {
   final _this = this as Order;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Order&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.restaurantName, _this.restaurantName) || other.restaurantName == _this.restaurantName)&&(identical(other.fulfillment, _this.fulfillment) || other.fulfillment == _this.fulfillment)&&const DeepCollectionEquality().equals(other.lines, _this.lines)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.breakdown, _this.breakdown) || other.breakdown == _this.breakdown)&&(identical(other.deliveryAddress, _this.deliveryAddress) || other.deliveryAddress == _this.deliveryAddress)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.riderName, _this.riderName) || other.riderName == _this.riderName)&&(identical(other.customerName, _this.customerName) || other.customerName == _this.customerName)&&(identical(other.restaurantAddress, _this.restaurantAddress) || other.restaurantAddress == _this.restaurantAddress)&&(identical(other.restaurantLocation, _this.restaurantLocation) || other.restaurantLocation == _this.restaurantLocation)&&(identical(other.estimatedDeliveryAt, _this.estimatedDeliveryAt) || other.estimatedDeliveryAt == _this.estimatedDeliveryAt)&&(identical(other.scheduledFor, _this.scheduledFor) || other.scheduledFor == _this.scheduledFor)&&(identical(other.readyAt, _this.readyAt) || other.readyAt == _this.readyAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.riderPayKobo, _this.riderPayKobo) || other.riderPayKobo == _this.riderPayKobo)&&(identical(other.reviewed, _this.reviewed) || other.reviewed == _this.reviewed)&&(identical(other.parcel, _this.parcel) || other.parcel == _this.parcel)&&(identical(other.refundTotalKobo, _this.refundTotalKobo) || other.refundTotalKobo == _this.refundTotalKobo)&&(identical(other.payment, _this.payment) || other.payment == _this.payment)&&(identical(other.waybill, _this.waybill) || other.waybill == _this.waybill)&&(identical(other.legKind, _this.legKind) || other.legKind == _this.legKind)&&(identical(other.hubHandover, _this.hubHandover) || other.hubHandover == _this.hubHandover)&&(identical(other.groupOrderId, _this.groupOrderId) || other.groupOrderId == _this.groupOrderId)&&(identical(other.restaurantPhone, _this.restaurantPhone) || other.restaurantPhone == _this.restaurantPhone)&&(identical(other.tripId, _this.tripId) || other.tripId == _this.tripId)&&(identical(other.actions, _this.actions) || other.actions == _this.actions)&&(identical(other.cancelNote, _this.cancelNote) || other.cancelNote == _this.cancelNote)&&(identical(other.cancellation, _this.cancellation) || other.cancellation == _this.cancellation)&&(identical(other.rider, _this.rider) || other.rider == _this.rider)&&(identical(other.waiting, _this.waiting) || other.waiting == _this.waiting)&&(identical(other.isLate, _this.isLate) || other.isLate == _this.isLate)&&(identical(other.promisedDeliveryAt, _this.promisedDeliveryAt) || other.promisedDeliveryAt == _this.promisedDeliveryAt)&&(identical(other.acceptBy, _this.acceptBy) || other.acceptBy == _this.acceptBy)&&(identical(other.disputeUntil, _this.disputeUntil) || other.disputeUntil == _this.disputeUntil)&&(identical(other.arrivedAtShopAt, _this.arrivedAtShopAt) || other.arrivedAtShopAt == _this.arrivedAtShopAt)&&(identical(other.arrivedAtDoorAt, _this.arrivedAtDoorAt) || other.arrivedAtDoorAt == _this.arrivedAtDoorAt)&&(identical(other.ready, _this.ready) || other.ready == _this.ready)&&(identical(other.readyBy, _this.readyBy) || other.readyBy == _this.readyBy)&&(identical(other.pickedUpAt, _this.pickedUpAt) || other.pickedUpAt == _this.pickedUpAt)&&(identical(other.canHandBack, _this.canHandBack) || other.canHandBack == _this.canHandBack)&&(identical(other.pickupCodeRequired, _this.pickupCodeRequired) || other.pickupCodeRequired == _this.pickupCodeRequired)&&const DeepCollectionEquality().equals(other.changes, _this.changes)&&(identical(other.ifUnavailable, _this.ifUnavailable) || other.ifUnavailable == _this.ifUnavailable)&&(identical(other.customerIsChoosing, _this.customerIsChoosing) || other.customerIsChoosing == _this.customerIsChoosing)&&(identical(other.canCollect, _this.canCollect) || other.canCollect == _this.canCollect)&&(identical(other.calledBack, _this.calledBack) || other.calledBack == _this.calledBack)&&(identical(other.calledBackText, _this.calledBackText) || other.calledBackText == _this.calledBackText)&&(identical(other.photoAt, _this.photoAt) || other.photoAt == _this.photoAt)&&(identical(other.deliveredAt, _this.deliveredAt) || other.deliveredAt == _this.deliveredAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Order&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.shortCode, _this.shortCode) || other.shortCode == _this.shortCode)&&(identical(other.vertical, _this.vertical) || other.vertical == _this.vertical)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.restaurantName, _this.restaurantName) || other.restaurantName == _this.restaurantName)&&(identical(other.fulfillment, _this.fulfillment) || other.fulfillment == _this.fulfillment)&&const DeepCollectionEquality().equals(other.lines, _this.lines)&&const DeepCollectionEquality().equals(other.items, _this.items)&&(identical(other.breakdown, _this.breakdown) || other.breakdown == _this.breakdown)&&(identical(other.deliveryAddress, _this.deliveryAddress) || other.deliveryAddress == _this.deliveryAddress)&&(identical(other.progress, _this.progress) || other.progress == _this.progress)&&(identical(other.riderName, _this.riderName) || other.riderName == _this.riderName)&&(identical(other.customerName, _this.customerName) || other.customerName == _this.customerName)&&(identical(other.restaurantAddress, _this.restaurantAddress) || other.restaurantAddress == _this.restaurantAddress)&&(identical(other.restaurantLocation, _this.restaurantLocation) || other.restaurantLocation == _this.restaurantLocation)&&(identical(other.estimatedDeliveryAt, _this.estimatedDeliveryAt) || other.estimatedDeliveryAt == _this.estimatedDeliveryAt)&&(identical(other.scheduledFor, _this.scheduledFor) || other.scheduledFor == _this.scheduledFor)&&(identical(other.readyAt, _this.readyAt) || other.readyAt == _this.readyAt)&&(identical(other.createdAt, _this.createdAt) || other.createdAt == _this.createdAt)&&(identical(other.riderPayKobo, _this.riderPayKobo) || other.riderPayKobo == _this.riderPayKobo)&&(identical(other.reviewed, _this.reviewed) || other.reviewed == _this.reviewed)&&(identical(other.parcel, _this.parcel) || other.parcel == _this.parcel)&&(identical(other.refundTotalKobo, _this.refundTotalKobo) || other.refundTotalKobo == _this.refundTotalKobo)&&(identical(other.payment, _this.payment) || other.payment == _this.payment)&&(identical(other.waybill, _this.waybill) || other.waybill == _this.waybill)&&(identical(other.legKind, _this.legKind) || other.legKind == _this.legKind)&&(identical(other.hubHandover, _this.hubHandover) || other.hubHandover == _this.hubHandover)&&(identical(other.groupOrderId, _this.groupOrderId) || other.groupOrderId == _this.groupOrderId)&&(identical(other.restaurantPhone, _this.restaurantPhone) || other.restaurantPhone == _this.restaurantPhone)&&(identical(other.tripId, _this.tripId) || other.tripId == _this.tripId)&&(identical(other.actions, _this.actions) || other.actions == _this.actions)&&(identical(other.cancelNote, _this.cancelNote) || other.cancelNote == _this.cancelNote)&&(identical(other.cancellation, _this.cancellation) || other.cancellation == _this.cancellation)&&(identical(other.rider, _this.rider) || other.rider == _this.rider)&&(identical(other.waiting, _this.waiting) || other.waiting == _this.waiting)&&(identical(other.isLate, _this.isLate) || other.isLate == _this.isLate)&&(identical(other.promisedDeliveryAt, _this.promisedDeliveryAt) || other.promisedDeliveryAt == _this.promisedDeliveryAt)&&(identical(other.acceptBy, _this.acceptBy) || other.acceptBy == _this.acceptBy)&&(identical(other.disputeUntil, _this.disputeUntil) || other.disputeUntil == _this.disputeUntil)&&(identical(other.arrivedAtShopAt, _this.arrivedAtShopAt) || other.arrivedAtShopAt == _this.arrivedAtShopAt)&&(identical(other.arrivedAtDoorAt, _this.arrivedAtDoorAt) || other.arrivedAtDoorAt == _this.arrivedAtDoorAt)&&(identical(other.ready, _this.ready) || other.ready == _this.ready)&&(identical(other.readyBy, _this.readyBy) || other.readyBy == _this.readyBy)&&(identical(other.pickedUpAt, _this.pickedUpAt) || other.pickedUpAt == _this.pickedUpAt)&&(identical(other.canHandBack, _this.canHandBack) || other.canHandBack == _this.canHandBack)&&(identical(other.pickupCodeRequired, _this.pickupCodeRequired) || other.pickupCodeRequired == _this.pickupCodeRequired)&&const DeepCollectionEquality().equals(other.changes, _this.changes)&&(identical(other.ifUnavailable, _this.ifUnavailable) || other.ifUnavailable == _this.ifUnavailable)&&(identical(other.customerIsChoosing, _this.customerIsChoosing) || other.customerIsChoosing == _this.customerIsChoosing)&&(identical(other.canCollect, _this.canCollect) || other.canCollect == _this.canCollect)&&(identical(other.calledBack, _this.calledBack) || other.calledBack == _this.calledBack)&&(identical(other.calledBackText, _this.calledBackText) || other.calledBackText == _this.calledBackText)&&(identical(other.photoAt, _this.photoAt) || other.photoAt == _this.photoAt)&&(identical(other.deliveredAt, _this.deliveredAt) || other.deliveredAt == _this.deliveredAt)&&(identical(other.earnedKobo, _this.earnedKobo) || other.earnedKobo == _this.earnedKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as Order;
-  return Object.hashAll([runtimeType,_this.id,_this.shortCode,_this.vertical,_this.status,_this.restaurantName,_this.fulfillment,const DeepCollectionEquality().hash(_this.lines),const DeepCollectionEquality().hash(_this.items),_this.breakdown,_this.deliveryAddress,_this.progress,_this.riderName,_this.customerName,_this.restaurantAddress,_this.restaurantLocation,_this.estimatedDeliveryAt,_this.scheduledFor,_this.readyAt,_this.createdAt,_this.riderPayKobo,_this.reviewed,_this.parcel,_this.refundTotalKobo,_this.payment,_this.waybill,_this.legKind,_this.hubHandover,_this.groupOrderId,_this.restaurantPhone,_this.tripId,_this.actions,_this.cancelNote,_this.cancellation,_this.rider,_this.waiting,_this.isLate,_this.promisedDeliveryAt,_this.acceptBy,_this.disputeUntil,_this.arrivedAtShopAt,_this.arrivedAtDoorAt,_this.ready,_this.readyBy,_this.pickedUpAt,_this.canHandBack,_this.pickupCodeRequired,const DeepCollectionEquality().hash(_this.changes),_this.ifUnavailable,_this.customerIsChoosing,_this.canCollect,_this.calledBack,_this.calledBackText,_this.photoAt,_this.deliveredAt]);
+  return Object.hashAll([runtimeType,_this.id,_this.shortCode,_this.vertical,_this.status,_this.restaurantName,_this.fulfillment,const DeepCollectionEquality().hash(_this.lines),const DeepCollectionEquality().hash(_this.items),_this.breakdown,_this.deliveryAddress,_this.progress,_this.riderName,_this.customerName,_this.restaurantAddress,_this.restaurantLocation,_this.estimatedDeliveryAt,_this.scheduledFor,_this.readyAt,_this.createdAt,_this.riderPayKobo,_this.reviewed,_this.parcel,_this.refundTotalKobo,_this.payment,_this.waybill,_this.legKind,_this.hubHandover,_this.groupOrderId,_this.restaurantPhone,_this.tripId,_this.actions,_this.cancelNote,_this.cancellation,_this.rider,_this.waiting,_this.isLate,_this.promisedDeliveryAt,_this.acceptBy,_this.disputeUntil,_this.arrivedAtShopAt,_this.arrivedAtDoorAt,_this.ready,_this.readyBy,_this.pickedUpAt,_this.canHandBack,_this.pickupCodeRequired,const DeepCollectionEquality().hash(_this.changes),_this.ifUnavailable,_this.customerIsChoosing,_this.canCollect,_this.calledBack,_this.calledBackText,_this.photoAt,_this.deliveredAt,_this.earnedKobo]);
 }
 
 @override
 String toString() {
   final _this = this as Order;
-  return 'Order(id: ${_this.id}, shortCode: ${_this.shortCode}, vertical: ${_this.vertical}, status: ${_this.status}, restaurantName: ${_this.restaurantName}, fulfillment: ${_this.fulfillment}, lines: ${_this.lines}, items: ${_this.items}, breakdown: ${_this.breakdown}, deliveryAddress: ${_this.deliveryAddress}, progress: ${_this.progress}, riderName: ${_this.riderName}, customerName: ${_this.customerName}, restaurantAddress: ${_this.restaurantAddress}, restaurantLocation: ${_this.restaurantLocation}, estimatedDeliveryAt: ${_this.estimatedDeliveryAt}, scheduledFor: ${_this.scheduledFor}, readyAt: ${_this.readyAt}, createdAt: ${_this.createdAt}, riderPayKobo: ${_this.riderPayKobo}, reviewed: ${_this.reviewed}, parcel: ${_this.parcel}, refundTotalKobo: ${_this.refundTotalKobo}, payment: ${_this.payment}, waybill: ${_this.waybill}, legKind: ${_this.legKind}, hubHandover: ${_this.hubHandover}, groupOrderId: ${_this.groupOrderId}, restaurantPhone: ${_this.restaurantPhone}, tripId: ${_this.tripId}, actions: ${_this.actions}, cancelNote: ${_this.cancelNote}, cancellation: ${_this.cancellation}, rider: ${_this.rider}, waiting: ${_this.waiting}, isLate: ${_this.isLate}, promisedDeliveryAt: ${_this.promisedDeliveryAt}, acceptBy: ${_this.acceptBy}, disputeUntil: ${_this.disputeUntil}, arrivedAtShopAt: ${_this.arrivedAtShopAt}, arrivedAtDoorAt: ${_this.arrivedAtDoorAt}, ready: ${_this.ready}, readyBy: ${_this.readyBy}, pickedUpAt: ${_this.pickedUpAt}, canHandBack: ${_this.canHandBack}, pickupCodeRequired: ${_this.pickupCodeRequired}, changes: ${_this.changes}, ifUnavailable: ${_this.ifUnavailable}, customerIsChoosing: ${_this.customerIsChoosing}, canCollect: ${_this.canCollect}, calledBack: ${_this.calledBack}, calledBackText: ${_this.calledBackText}, photoAt: ${_this.photoAt}, deliveredAt: ${_this.deliveredAt})';
+  return 'Order(id: ${_this.id}, shortCode: ${_this.shortCode}, vertical: ${_this.vertical}, status: ${_this.status}, restaurantName: ${_this.restaurantName}, fulfillment: ${_this.fulfillment}, lines: ${_this.lines}, items: ${_this.items}, breakdown: ${_this.breakdown}, deliveryAddress: ${_this.deliveryAddress}, progress: ${_this.progress}, riderName: ${_this.riderName}, customerName: ${_this.customerName}, restaurantAddress: ${_this.restaurantAddress}, restaurantLocation: ${_this.restaurantLocation}, estimatedDeliveryAt: ${_this.estimatedDeliveryAt}, scheduledFor: ${_this.scheduledFor}, readyAt: ${_this.readyAt}, createdAt: ${_this.createdAt}, riderPayKobo: ${_this.riderPayKobo}, reviewed: ${_this.reviewed}, parcel: ${_this.parcel}, refundTotalKobo: ${_this.refundTotalKobo}, payment: ${_this.payment}, waybill: ${_this.waybill}, legKind: ${_this.legKind}, hubHandover: ${_this.hubHandover}, groupOrderId: ${_this.groupOrderId}, restaurantPhone: ${_this.restaurantPhone}, tripId: ${_this.tripId}, actions: ${_this.actions}, cancelNote: ${_this.cancelNote}, cancellation: ${_this.cancellation}, rider: ${_this.rider}, waiting: ${_this.waiting}, isLate: ${_this.isLate}, promisedDeliveryAt: ${_this.promisedDeliveryAt}, acceptBy: ${_this.acceptBy}, disputeUntil: ${_this.disputeUntil}, arrivedAtShopAt: ${_this.arrivedAtShopAt}, arrivedAtDoorAt: ${_this.arrivedAtDoorAt}, ready: ${_this.ready}, readyBy: ${_this.readyBy}, pickedUpAt: ${_this.pickedUpAt}, canHandBack: ${_this.canHandBack}, pickupCodeRequired: ${_this.pickupCodeRequired}, changes: ${_this.changes}, ifUnavailable: ${_this.ifUnavailable}, customerIsChoosing: ${_this.customerIsChoosing}, canCollect: ${_this.canCollect}, calledBack: ${_this.calledBack}, calledBackText: ${_this.calledBackText}, photoAt: ${_this.photoAt}, deliveredAt: ${_this.deliveredAt}, earnedKobo: ${_this.earnedKobo})';
 }
 
 
@@ -9294,7 +9296,7 @@ abstract mixin class $OrderCopyWith<$Res>  {
   factory $OrderCopyWith(Order value, $Res Function(Order) _then) = _$OrderCopyWithImpl;
 @useResult
 $Res call({
- String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId, OrderActions? actions, String? cancelNote, OrderCancellation? cancellation, OrderRider? rider, OrderWaiting? waiting,@JsonKey(name: 'late') bool isLate, DateTime? promisedDeliveryAt, DateTime? acceptBy, DateTime? disputeUntil, DateTime? arrivedAtShopAt, DateTime? arrivedAtDoorAt, bool? ready, DateTime? readyBy, DateTime? pickedUpAt, bool canHandBack, bool pickupCodeRequired, List<OrderChange> changes, String? ifUnavailable, bool customerIsChoosing, bool? canCollect, bool calledBack, String? calledBackText, DateTime? photoAt, DateTime? deliveredAt
+ String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId, OrderActions? actions, String? cancelNote, OrderCancellation? cancellation, OrderRider? rider, OrderWaiting? waiting,@JsonKey(name: 'late') bool isLate, DateTime? promisedDeliveryAt, DateTime? acceptBy, DateTime? disputeUntil, DateTime? arrivedAtShopAt, DateTime? arrivedAtDoorAt, bool? ready, DateTime? readyBy, DateTime? pickedUpAt, bool canHandBack, bool pickupCodeRequired, List<OrderChange> changes, String? ifUnavailable, bool customerIsChoosing, bool? canCollect, bool calledBack, String? calledBackText, DateTime? photoAt, DateTime? deliveredAt, int? earnedKobo
 });
 
 
@@ -9311,7 +9313,7 @@ class _$OrderCopyWithImpl<$Res>
 
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,Object? actions = freezed,Object? cancelNote = freezed,Object? cancellation = freezed,Object? rider = freezed,Object? waiting = freezed,Object? isLate = null,Object? promisedDeliveryAt = freezed,Object? acceptBy = freezed,Object? disputeUntil = freezed,Object? arrivedAtShopAt = freezed,Object? arrivedAtDoorAt = freezed,Object? ready = freezed,Object? readyBy = freezed,Object? pickedUpAt = freezed,Object? canHandBack = null,Object? pickupCodeRequired = null,Object? changes = null,Object? ifUnavailable = freezed,Object? customerIsChoosing = null,Object? canCollect = freezed,Object? calledBack = null,Object? calledBackText = freezed,Object? photoAt = freezed,Object? deliveredAt = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,Object? actions = freezed,Object? cancelNote = freezed,Object? cancellation = freezed,Object? rider = freezed,Object? waiting = freezed,Object? isLate = null,Object? promisedDeliveryAt = freezed,Object? acceptBy = freezed,Object? disputeUntil = freezed,Object? arrivedAtShopAt = freezed,Object? arrivedAtDoorAt = freezed,Object? ready = freezed,Object? readyBy = freezed,Object? pickedUpAt = freezed,Object? canHandBack = null,Object? pickupCodeRequired = null,Object? changes = null,Object? ifUnavailable = freezed,Object? customerIsChoosing = null,Object? canCollect = freezed,Object? calledBack = null,Object? calledBackText = freezed,Object? photoAt = freezed,Object? deliveredAt = freezed,Object? earnedKobo = freezed,}) {
   return _then(Order(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,shortCode: null == shortCode ? _self.shortCode : shortCode // ignore: cast_nullable_to_non_nullable
@@ -9367,7 +9369,8 @@ as bool?,calledBack: null == calledBack ? _self.calledBack : calledBack // ignor
 as bool,calledBackText: freezed == calledBackText ? _self.calledBackText : calledBackText // ignore: cast_nullable_to_non_nullable
 as String?,photoAt: freezed == photoAt ? _self.photoAt : photoAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,deliveredAt: freezed == deliveredAt ? _self.deliveredAt : deliveredAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,
+as DateTime?,earnedKobo: freezed == earnedKobo ? _self.earnedKobo : earnedKobo // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 /// Create a copy of Order
@@ -9581,10 +9584,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt,  int? earnedKobo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Order() when $default != null:
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt,_that.earnedKobo);case _:
   return orElse();
 
 }
@@ -9602,10 +9605,10 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt,  int? earnedKobo)  $default,) {final _that = this;
 switch (_that) {
 case _Order():
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt,_that.earnedKobo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -9622,10 +9625,10 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String shortCode,  String vertical,  String status,  String restaurantName,  String fulfillment,  List<PricedLine> lines,  List<OrderItem> items,  PriceBreakdown? breakdown,  DeliveryAddress? deliveryAddress,  OrderProgress? progress,  String? riderName,  String? customerName,  String? restaurantAddress,  GeoPoint? restaurantLocation,  DateTime? estimatedDeliveryAt,  DateTime? scheduledFor,  DateTime? readyAt,  DateTime? createdAt,  int? riderPayKobo,  bool reviewed,  ParcelDetails? parcel,  int refundTotalKobo,  OrderPayment payment,  WaybillDetails? waybill,  String? legKind,  bool hubHandover,  String? groupOrderId,  String? restaurantPhone,  String? tripId,  OrderActions? actions,  String? cancelNote,  OrderCancellation? cancellation,  OrderRider? rider,  OrderWaiting? waiting, @JsonKey(name: 'late')  bool isLate,  DateTime? promisedDeliveryAt,  DateTime? acceptBy,  DateTime? disputeUntil,  DateTime? arrivedAtShopAt,  DateTime? arrivedAtDoorAt,  bool? ready,  DateTime? readyBy,  DateTime? pickedUpAt,  bool canHandBack,  bool pickupCodeRequired,  List<OrderChange> changes,  String? ifUnavailable,  bool customerIsChoosing,  bool? canCollect,  bool calledBack,  String? calledBackText,  DateTime? photoAt,  DateTime? deliveredAt,  int? earnedKobo)?  $default,) {final _that = this;
 switch (_that) {
 case _Order() when $default != null:
-return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt);case _:
+return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.restaurantName,_that.fulfillment,_that.lines,_that.items,_that.breakdown,_that.deliveryAddress,_that.progress,_that.riderName,_that.customerName,_that.restaurantAddress,_that.restaurantLocation,_that.estimatedDeliveryAt,_that.scheduledFor,_that.readyAt,_that.createdAt,_that.riderPayKobo,_that.reviewed,_that.parcel,_that.refundTotalKobo,_that.payment,_that.waybill,_that.legKind,_that.hubHandover,_that.groupOrderId,_that.restaurantPhone,_that.tripId,_that.actions,_that.cancelNote,_that.cancellation,_that.rider,_that.waiting,_that.isLate,_that.promisedDeliveryAt,_that.acceptBy,_that.disputeUntil,_that.arrivedAtShopAt,_that.arrivedAtDoorAt,_that.ready,_that.readyBy,_that.pickedUpAt,_that.canHandBack,_that.pickupCodeRequired,_that.changes,_that.ifUnavailable,_that.customerIsChoosing,_that.canCollect,_that.calledBack,_that.calledBackText,_that.photoAt,_that.deliveredAt,_that.earnedKobo);case _:
   return null;
 
 }
@@ -9637,7 +9640,7 @@ return $default(_that.id,_that.shortCode,_that.vertical,_that.status,_that.resta
 @JsonSerializable()
 
 class _Order implements Order {
-  const _Order({required this.id, required this.shortCode, this.vertical = 'food', required this.status, required this.restaurantName, this.fulfillment = 'delivery',  List<PricedLine> lines = const <PricedLine>[],  List<OrderItem> items = const <OrderItem>[], this.breakdown, this.deliveryAddress, this.progress, this.riderName, this.customerName, this.restaurantAddress, this.restaurantLocation, this.estimatedDeliveryAt, this.scheduledFor, this.readyAt, this.createdAt, this.riderPayKobo, this.reviewed = false, this.parcel, this.refundTotalKobo = 0, this.payment = const OrderPayment(), this.waybill, this.legKind, this.hubHandover = false, this.groupOrderId, this.restaurantPhone, this.tripId, this.actions, this.cancelNote, this.cancellation, this.rider, this.waiting, @JsonKey(name: 'late') this.isLate = false, this.promisedDeliveryAt, this.acceptBy, this.disputeUntil, this.arrivedAtShopAt, this.arrivedAtDoorAt, this.ready, this.readyBy, this.pickedUpAt, this.canHandBack = false, this.pickupCodeRequired = false,  List<OrderChange> changes = const <OrderChange>[], this.ifUnavailable, this.customerIsChoosing = false, this.canCollect, this.calledBack = false, this.calledBackText, this.photoAt, this.deliveredAt}): _lines = lines,_items = items,_changes = changes;
+  const _Order({required this.id, required this.shortCode, this.vertical = 'food', required this.status, required this.restaurantName, this.fulfillment = 'delivery',  List<PricedLine> lines = const <PricedLine>[],  List<OrderItem> items = const <OrderItem>[], this.breakdown, this.deliveryAddress, this.progress, this.riderName, this.customerName, this.restaurantAddress, this.restaurantLocation, this.estimatedDeliveryAt, this.scheduledFor, this.readyAt, this.createdAt, this.riderPayKobo, this.reviewed = false, this.parcel, this.refundTotalKobo = 0, this.payment = const OrderPayment(), this.waybill, this.legKind, this.hubHandover = false, this.groupOrderId, this.restaurantPhone, this.tripId, this.actions, this.cancelNote, this.cancellation, this.rider, this.waiting, @JsonKey(name: 'late') this.isLate = false, this.promisedDeliveryAt, this.acceptBy, this.disputeUntil, this.arrivedAtShopAt, this.arrivedAtDoorAt, this.ready, this.readyBy, this.pickedUpAt, this.canHandBack = false, this.pickupCodeRequired = false,  List<OrderChange> changes = const <OrderChange>[], this.ifUnavailable, this.customerIsChoosing = false, this.canCollect, this.calledBack = false, this.calledBackText, this.photoAt, this.deliveredAt, this.earnedKobo}): _lines = lines,_items = items,_changes = changes;
   factory _Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 
 @override final  String id;
@@ -9738,6 +9741,9 @@ class _Order implements Order {
 /// When the rider took a photo of what they handed over (`GudMealApi.orderPhoto`).
 @override final  DateTime? photoAt;
 @override final  DateTime? deliveredAt;
+/// For its rider: what is on our books for them for this job. 0 until it is booked, a moment after the delivery,
+/// and for one that ended early and paid nothing; null from a server that does not say.
+@override final  int? earnedKobo;
 
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
@@ -9752,18 +9758,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Order&&(identical(other.id, id) || other.id == id)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.status, status) || other.status == status)&&(identical(other.restaurantName, restaurantName) || other.restaurantName == restaurantName)&&(identical(other.fulfillment, fulfillment) || other.fulfillment == fulfillment)&&const DeepCollectionEquality().equals(other.lines, _lines)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.breakdown, breakdown) || other.breakdown == breakdown)&&(identical(other.deliveryAddress, deliveryAddress) || other.deliveryAddress == deliveryAddress)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.riderName, riderName) || other.riderName == riderName)&&(identical(other.customerName, customerName) || other.customerName == customerName)&&(identical(other.restaurantAddress, restaurantAddress) || other.restaurantAddress == restaurantAddress)&&(identical(other.restaurantLocation, restaurantLocation) || other.restaurantLocation == restaurantLocation)&&(identical(other.estimatedDeliveryAt, estimatedDeliveryAt) || other.estimatedDeliveryAt == estimatedDeliveryAt)&&(identical(other.scheduledFor, scheduledFor) || other.scheduledFor == scheduledFor)&&(identical(other.readyAt, readyAt) || other.readyAt == readyAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.riderPayKobo, riderPayKobo) || other.riderPayKobo == riderPayKobo)&&(identical(other.reviewed, reviewed) || other.reviewed == reviewed)&&(identical(other.parcel, parcel) || other.parcel == parcel)&&(identical(other.refundTotalKobo, refundTotalKobo) || other.refundTotalKobo == refundTotalKobo)&&(identical(other.payment, payment) || other.payment == payment)&&(identical(other.waybill, waybill) || other.waybill == waybill)&&(identical(other.legKind, legKind) || other.legKind == legKind)&&(identical(other.hubHandover, hubHandover) || other.hubHandover == hubHandover)&&(identical(other.groupOrderId, groupOrderId) || other.groupOrderId == groupOrderId)&&(identical(other.restaurantPhone, restaurantPhone) || other.restaurantPhone == restaurantPhone)&&(identical(other.tripId, tripId) || other.tripId == tripId)&&(identical(other.actions, actions) || other.actions == actions)&&(identical(other.cancelNote, cancelNote) || other.cancelNote == cancelNote)&&(identical(other.cancellation, cancellation) || other.cancellation == cancellation)&&(identical(other.rider, rider) || other.rider == rider)&&(identical(other.waiting, waiting) || other.waiting == waiting)&&(identical(other.isLate, isLate) || other.isLate == isLate)&&(identical(other.promisedDeliveryAt, promisedDeliveryAt) || other.promisedDeliveryAt == promisedDeliveryAt)&&(identical(other.acceptBy, acceptBy) || other.acceptBy == acceptBy)&&(identical(other.disputeUntil, disputeUntil) || other.disputeUntil == disputeUntil)&&(identical(other.arrivedAtShopAt, arrivedAtShopAt) || other.arrivedAtShopAt == arrivedAtShopAt)&&(identical(other.arrivedAtDoorAt, arrivedAtDoorAt) || other.arrivedAtDoorAt == arrivedAtDoorAt)&&(identical(other.ready, ready) || other.ready == ready)&&(identical(other.readyBy, readyBy) || other.readyBy == readyBy)&&(identical(other.pickedUpAt, pickedUpAt) || other.pickedUpAt == pickedUpAt)&&(identical(other.canHandBack, canHandBack) || other.canHandBack == canHandBack)&&(identical(other.pickupCodeRequired, pickupCodeRequired) || other.pickupCodeRequired == pickupCodeRequired)&&const DeepCollectionEquality().equals(other.changes, _changes)&&(identical(other.ifUnavailable, ifUnavailable) || other.ifUnavailable == ifUnavailable)&&(identical(other.customerIsChoosing, customerIsChoosing) || other.customerIsChoosing == customerIsChoosing)&&(identical(other.canCollect, canCollect) || other.canCollect == canCollect)&&(identical(other.calledBack, calledBack) || other.calledBack == calledBack)&&(identical(other.calledBackText, calledBackText) || other.calledBackText == calledBackText)&&(identical(other.photoAt, photoAt) || other.photoAt == photoAt)&&(identical(other.deliveredAt, deliveredAt) || other.deliveredAt == deliveredAt));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Order&&(identical(other.id, id) || other.id == id)&&(identical(other.shortCode, shortCode) || other.shortCode == shortCode)&&(identical(other.vertical, vertical) || other.vertical == vertical)&&(identical(other.status, status) || other.status == status)&&(identical(other.restaurantName, restaurantName) || other.restaurantName == restaurantName)&&(identical(other.fulfillment, fulfillment) || other.fulfillment == fulfillment)&&const DeepCollectionEquality().equals(other.lines, _lines)&&const DeepCollectionEquality().equals(other.items, _items)&&(identical(other.breakdown, breakdown) || other.breakdown == breakdown)&&(identical(other.deliveryAddress, deliveryAddress) || other.deliveryAddress == deliveryAddress)&&(identical(other.progress, progress) || other.progress == progress)&&(identical(other.riderName, riderName) || other.riderName == riderName)&&(identical(other.customerName, customerName) || other.customerName == customerName)&&(identical(other.restaurantAddress, restaurantAddress) || other.restaurantAddress == restaurantAddress)&&(identical(other.restaurantLocation, restaurantLocation) || other.restaurantLocation == restaurantLocation)&&(identical(other.estimatedDeliveryAt, estimatedDeliveryAt) || other.estimatedDeliveryAt == estimatedDeliveryAt)&&(identical(other.scheduledFor, scheduledFor) || other.scheduledFor == scheduledFor)&&(identical(other.readyAt, readyAt) || other.readyAt == readyAt)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.riderPayKobo, riderPayKobo) || other.riderPayKobo == riderPayKobo)&&(identical(other.reviewed, reviewed) || other.reviewed == reviewed)&&(identical(other.parcel, parcel) || other.parcel == parcel)&&(identical(other.refundTotalKobo, refundTotalKobo) || other.refundTotalKobo == refundTotalKobo)&&(identical(other.payment, payment) || other.payment == payment)&&(identical(other.waybill, waybill) || other.waybill == waybill)&&(identical(other.legKind, legKind) || other.legKind == legKind)&&(identical(other.hubHandover, hubHandover) || other.hubHandover == hubHandover)&&(identical(other.groupOrderId, groupOrderId) || other.groupOrderId == groupOrderId)&&(identical(other.restaurantPhone, restaurantPhone) || other.restaurantPhone == restaurantPhone)&&(identical(other.tripId, tripId) || other.tripId == tripId)&&(identical(other.actions, actions) || other.actions == actions)&&(identical(other.cancelNote, cancelNote) || other.cancelNote == cancelNote)&&(identical(other.cancellation, cancellation) || other.cancellation == cancellation)&&(identical(other.rider, rider) || other.rider == rider)&&(identical(other.waiting, waiting) || other.waiting == waiting)&&(identical(other.isLate, isLate) || other.isLate == isLate)&&(identical(other.promisedDeliveryAt, promisedDeliveryAt) || other.promisedDeliveryAt == promisedDeliveryAt)&&(identical(other.acceptBy, acceptBy) || other.acceptBy == acceptBy)&&(identical(other.disputeUntil, disputeUntil) || other.disputeUntil == disputeUntil)&&(identical(other.arrivedAtShopAt, arrivedAtShopAt) || other.arrivedAtShopAt == arrivedAtShopAt)&&(identical(other.arrivedAtDoorAt, arrivedAtDoorAt) || other.arrivedAtDoorAt == arrivedAtDoorAt)&&(identical(other.ready, ready) || other.ready == ready)&&(identical(other.readyBy, readyBy) || other.readyBy == readyBy)&&(identical(other.pickedUpAt, pickedUpAt) || other.pickedUpAt == pickedUpAt)&&(identical(other.canHandBack, canHandBack) || other.canHandBack == canHandBack)&&(identical(other.pickupCodeRequired, pickupCodeRequired) || other.pickupCodeRequired == pickupCodeRequired)&&const DeepCollectionEquality().equals(other.changes, _changes)&&(identical(other.ifUnavailable, ifUnavailable) || other.ifUnavailable == ifUnavailable)&&(identical(other.customerIsChoosing, customerIsChoosing) || other.customerIsChoosing == customerIsChoosing)&&(identical(other.canCollect, canCollect) || other.canCollect == canCollect)&&(identical(other.calledBack, calledBack) || other.calledBack == calledBack)&&(identical(other.calledBackText, calledBackText) || other.calledBackText == calledBackText)&&(identical(other.photoAt, photoAt) || other.photoAt == photoAt)&&(identical(other.deliveredAt, deliveredAt) || other.deliveredAt == deliveredAt)&&(identical(other.earnedKobo, earnedKobo) || other.earnedKobo == earnedKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,shortCode,vertical,status,restaurantName,fulfillment,const DeepCollectionEquality().hash(_lines),const DeepCollectionEquality().hash(_items),breakdown,deliveryAddress,progress,riderName,customerName,restaurantAddress,restaurantLocation,estimatedDeliveryAt,scheduledFor,readyAt,createdAt,riderPayKobo,reviewed,parcel,refundTotalKobo,payment,waybill,legKind,hubHandover,groupOrderId,restaurantPhone,tripId,actions,cancelNote,cancellation,rider,waiting,isLate,promisedDeliveryAt,acceptBy,disputeUntil,arrivedAtShopAt,arrivedAtDoorAt,ready,readyBy,pickedUpAt,canHandBack,pickupCodeRequired,const DeepCollectionEquality().hash(_changes),ifUnavailable,customerIsChoosing,canCollect,calledBack,calledBackText,photoAt,deliveredAt]);
+    return Object.hashAll([runtimeType,id,shortCode,vertical,status,restaurantName,fulfillment,const DeepCollectionEquality().hash(_lines),const DeepCollectionEquality().hash(_items),breakdown,deliveryAddress,progress,riderName,customerName,restaurantAddress,restaurantLocation,estimatedDeliveryAt,scheduledFor,readyAt,createdAt,riderPayKobo,reviewed,parcel,refundTotalKobo,payment,waybill,legKind,hubHandover,groupOrderId,restaurantPhone,tripId,actions,cancelNote,cancellation,rider,waiting,isLate,promisedDeliveryAt,acceptBy,disputeUntil,arrivedAtShopAt,arrivedAtDoorAt,ready,readyBy,pickedUpAt,canHandBack,pickupCodeRequired,const DeepCollectionEquality().hash(_changes),ifUnavailable,customerIsChoosing,canCollect,calledBack,calledBackText,photoAt,deliveredAt,earnedKobo]);
 }
 
 @override
 String toString() {
-    return 'Order(id: $id, shortCode: $shortCode, vertical: $vertical, status: $status, restaurantName: $restaurantName, fulfillment: $fulfillment, lines: $lines, items: $items, breakdown: $breakdown, deliveryAddress: $deliveryAddress, progress: $progress, riderName: $riderName, customerName: $customerName, restaurantAddress: $restaurantAddress, restaurantLocation: $restaurantLocation, estimatedDeliveryAt: $estimatedDeliveryAt, scheduledFor: $scheduledFor, readyAt: $readyAt, createdAt: $createdAt, riderPayKobo: $riderPayKobo, reviewed: $reviewed, parcel: $parcel, refundTotalKobo: $refundTotalKobo, payment: $payment, waybill: $waybill, legKind: $legKind, hubHandover: $hubHandover, groupOrderId: $groupOrderId, restaurantPhone: $restaurantPhone, tripId: $tripId, actions: $actions, cancelNote: $cancelNote, cancellation: $cancellation, rider: $rider, waiting: $waiting, isLate: $isLate, promisedDeliveryAt: $promisedDeliveryAt, acceptBy: $acceptBy, disputeUntil: $disputeUntil, arrivedAtShopAt: $arrivedAtShopAt, arrivedAtDoorAt: $arrivedAtDoorAt, ready: $ready, readyBy: $readyBy, pickedUpAt: $pickedUpAt, canHandBack: $canHandBack, pickupCodeRequired: $pickupCodeRequired, changes: $changes, ifUnavailable: $ifUnavailable, customerIsChoosing: $customerIsChoosing, canCollect: $canCollect, calledBack: $calledBack, calledBackText: $calledBackText, photoAt: $photoAt, deliveredAt: $deliveredAt)';
+    return 'Order(id: $id, shortCode: $shortCode, vertical: $vertical, status: $status, restaurantName: $restaurantName, fulfillment: $fulfillment, lines: $lines, items: $items, breakdown: $breakdown, deliveryAddress: $deliveryAddress, progress: $progress, riderName: $riderName, customerName: $customerName, restaurantAddress: $restaurantAddress, restaurantLocation: $restaurantLocation, estimatedDeliveryAt: $estimatedDeliveryAt, scheduledFor: $scheduledFor, readyAt: $readyAt, createdAt: $createdAt, riderPayKobo: $riderPayKobo, reviewed: $reviewed, parcel: $parcel, refundTotalKobo: $refundTotalKobo, payment: $payment, waybill: $waybill, legKind: $legKind, hubHandover: $hubHandover, groupOrderId: $groupOrderId, restaurantPhone: $restaurantPhone, tripId: $tripId, actions: $actions, cancelNote: $cancelNote, cancellation: $cancellation, rider: $rider, waiting: $waiting, isLate: $isLate, promisedDeliveryAt: $promisedDeliveryAt, acceptBy: $acceptBy, disputeUntil: $disputeUntil, arrivedAtShopAt: $arrivedAtShopAt, arrivedAtDoorAt: $arrivedAtDoorAt, ready: $ready, readyBy: $readyBy, pickedUpAt: $pickedUpAt, canHandBack: $canHandBack, pickupCodeRequired: $pickupCodeRequired, changes: $changes, ifUnavailable: $ifUnavailable, customerIsChoosing: $customerIsChoosing, canCollect: $canCollect, calledBack: $calledBack, calledBackText: $calledBackText, photoAt: $photoAt, deliveredAt: $deliveredAt, earnedKobo: $earnedKobo)';
 }
 
 
@@ -9774,7 +9780,7 @@ abstract mixin class _$OrderCopyWith<$Res> implements $OrderCopyWith<$Res> {
   factory _$OrderCopyWith(_Order value, $Res Function(_Order) _then) = __$OrderCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId, OrderActions? actions, String? cancelNote, OrderCancellation? cancellation, OrderRider? rider, OrderWaiting? waiting,@JsonKey(name: 'late') bool isLate, DateTime? promisedDeliveryAt, DateTime? acceptBy, DateTime? disputeUntil, DateTime? arrivedAtShopAt, DateTime? arrivedAtDoorAt, bool? ready, DateTime? readyBy, DateTime? pickedUpAt, bool canHandBack, bool pickupCodeRequired, List<OrderChange> changes, String? ifUnavailable, bool customerIsChoosing, bool? canCollect, bool calledBack, String? calledBackText, DateTime? photoAt, DateTime? deliveredAt
+ String id, String shortCode, String vertical, String status, String restaurantName, String fulfillment, List<PricedLine> lines, List<OrderItem> items, PriceBreakdown? breakdown, DeliveryAddress? deliveryAddress, OrderProgress? progress, String? riderName, String? customerName, String? restaurantAddress, GeoPoint? restaurantLocation, DateTime? estimatedDeliveryAt, DateTime? scheduledFor, DateTime? readyAt, DateTime? createdAt, int? riderPayKobo, bool reviewed, ParcelDetails? parcel, int refundTotalKobo, OrderPayment payment, WaybillDetails? waybill, String? legKind, bool hubHandover, String? groupOrderId, String? restaurantPhone, String? tripId, OrderActions? actions, String? cancelNote, OrderCancellation? cancellation, OrderRider? rider, OrderWaiting? waiting,@JsonKey(name: 'late') bool isLate, DateTime? promisedDeliveryAt, DateTime? acceptBy, DateTime? disputeUntil, DateTime? arrivedAtShopAt, DateTime? arrivedAtDoorAt, bool? ready, DateTime? readyBy, DateTime? pickedUpAt, bool canHandBack, bool pickupCodeRequired, List<OrderChange> changes, String? ifUnavailable, bool customerIsChoosing, bool? canCollect, bool calledBack, String? calledBackText, DateTime? photoAt, DateTime? deliveredAt, int? earnedKobo
 });
 
 
@@ -9791,7 +9797,7 @@ class __$OrderCopyWithImpl<$Res>
 
 /// Create a copy of Order
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,Object? actions = freezed,Object? cancelNote = freezed,Object? cancellation = freezed,Object? rider = freezed,Object? waiting = freezed,Object? isLate = null,Object? promisedDeliveryAt = freezed,Object? acceptBy = freezed,Object? disputeUntil = freezed,Object? arrivedAtShopAt = freezed,Object? arrivedAtDoorAt = freezed,Object? ready = freezed,Object? readyBy = freezed,Object? pickedUpAt = freezed,Object? canHandBack = null,Object? pickupCodeRequired = null,Object? changes = null,Object? ifUnavailable = freezed,Object? customerIsChoosing = null,Object? canCollect = freezed,Object? calledBack = null,Object? calledBackText = freezed,Object? photoAt = freezed,Object? deliveredAt = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? shortCode = null,Object? vertical = null,Object? status = null,Object? restaurantName = null,Object? fulfillment = null,Object? lines = null,Object? items = null,Object? breakdown = freezed,Object? deliveryAddress = freezed,Object? progress = freezed,Object? riderName = freezed,Object? customerName = freezed,Object? restaurantAddress = freezed,Object? restaurantLocation = freezed,Object? estimatedDeliveryAt = freezed,Object? scheduledFor = freezed,Object? readyAt = freezed,Object? createdAt = freezed,Object? riderPayKobo = freezed,Object? reviewed = null,Object? parcel = freezed,Object? refundTotalKobo = null,Object? payment = null,Object? waybill = freezed,Object? legKind = freezed,Object? hubHandover = null,Object? groupOrderId = freezed,Object? restaurantPhone = freezed,Object? tripId = freezed,Object? actions = freezed,Object? cancelNote = freezed,Object? cancellation = freezed,Object? rider = freezed,Object? waiting = freezed,Object? isLate = null,Object? promisedDeliveryAt = freezed,Object? acceptBy = freezed,Object? disputeUntil = freezed,Object? arrivedAtShopAt = freezed,Object? arrivedAtDoorAt = freezed,Object? ready = freezed,Object? readyBy = freezed,Object? pickedUpAt = freezed,Object? canHandBack = null,Object? pickupCodeRequired = null,Object? changes = null,Object? ifUnavailable = freezed,Object? customerIsChoosing = null,Object? canCollect = freezed,Object? calledBack = null,Object? calledBackText = freezed,Object? photoAt = freezed,Object? deliveredAt = freezed,Object? earnedKobo = freezed,}) {
   return _then(_Order(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,shortCode: null == shortCode ? _self.shortCode : shortCode // ignore: cast_nullable_to_non_nullable
@@ -9847,7 +9853,8 @@ as bool?,calledBack: null == calledBack ? _self.calledBack : calledBack // ignor
 as bool,calledBackText: freezed == calledBackText ? _self.calledBackText : calledBackText // ignore: cast_nullable_to_non_nullable
 as String?,photoAt: freezed == photoAt ? _self.photoAt : photoAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,deliveredAt: freezed == deliveredAt ? _self.deliveredAt : deliveredAt // ignore: cast_nullable_to_non_nullable
-as DateTime?,
+as DateTime?,earnedKobo: freezed == earnedKobo ? _self.earnedKobo : earnedKobo // ignore: cast_nullable_to_non_nullable
+as int?,
   ));
 }
 
@@ -15638,7 +15645,8 @@ as int,
 /// @nodoc
 mixin _$RewardsReferral {
 
- bool get enabled; String get code; int get friendGetsKobo; int get youGetKobo; int get minSubtotalKobo; int get friendsRewarded; bool get applied; bool get canApply; String get shareText;
+ bool get enabled; String get code; int get friendGetsKobo; int get youGetKobo; int get minSubtotalKobo; int get friendsRewarded; bool get applied; bool get canApply; String get shareText;/// Who gets what and how many friends count in a month, ready to show; empty from an older server.
+ String get terms;
 /// Create a copy of RewardsReferral
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -15652,20 +15660,20 @@ $RewardsReferralCopyWith<RewardsReferral> get copyWith => _$RewardsReferralCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as RewardsReferral;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RewardsReferral&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.friendGetsKobo, _this.friendGetsKobo) || other.friendGetsKobo == _this.friendGetsKobo)&&(identical(other.youGetKobo, _this.youGetKobo) || other.youGetKobo == _this.youGetKobo)&&(identical(other.minSubtotalKobo, _this.minSubtotalKobo) || other.minSubtotalKobo == _this.minSubtotalKobo)&&(identical(other.friendsRewarded, _this.friendsRewarded) || other.friendsRewarded == _this.friendsRewarded)&&(identical(other.applied, _this.applied) || other.applied == _this.applied)&&(identical(other.canApply, _this.canApply) || other.canApply == _this.canApply)&&(identical(other.shareText, _this.shareText) || other.shareText == _this.shareText));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RewardsReferral&&(identical(other.enabled, _this.enabled) || other.enabled == _this.enabled)&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.friendGetsKobo, _this.friendGetsKobo) || other.friendGetsKobo == _this.friendGetsKobo)&&(identical(other.youGetKobo, _this.youGetKobo) || other.youGetKobo == _this.youGetKobo)&&(identical(other.minSubtotalKobo, _this.minSubtotalKobo) || other.minSubtotalKobo == _this.minSubtotalKobo)&&(identical(other.friendsRewarded, _this.friendsRewarded) || other.friendsRewarded == _this.friendsRewarded)&&(identical(other.applied, _this.applied) || other.applied == _this.applied)&&(identical(other.canApply, _this.canApply) || other.canApply == _this.canApply)&&(identical(other.shareText, _this.shareText) || other.shareText == _this.shareText)&&(identical(other.terms, _this.terms) || other.terms == _this.terms));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as RewardsReferral;
-  return Object.hash(runtimeType,_this.enabled,_this.code,_this.friendGetsKobo,_this.youGetKobo,_this.minSubtotalKobo,_this.friendsRewarded,_this.applied,_this.canApply,_this.shareText);
+  return Object.hash(runtimeType,_this.enabled,_this.code,_this.friendGetsKobo,_this.youGetKobo,_this.minSubtotalKobo,_this.friendsRewarded,_this.applied,_this.canApply,_this.shareText,_this.terms);
 }
 
 @override
 String toString() {
   final _this = this as RewardsReferral;
-  return 'RewardsReferral(enabled: ${_this.enabled}, code: ${_this.code}, friendGetsKobo: ${_this.friendGetsKobo}, youGetKobo: ${_this.youGetKobo}, minSubtotalKobo: ${_this.minSubtotalKobo}, friendsRewarded: ${_this.friendsRewarded}, applied: ${_this.applied}, canApply: ${_this.canApply}, shareText: ${_this.shareText})';
+  return 'RewardsReferral(enabled: ${_this.enabled}, code: ${_this.code}, friendGetsKobo: ${_this.friendGetsKobo}, youGetKobo: ${_this.youGetKobo}, minSubtotalKobo: ${_this.minSubtotalKobo}, friendsRewarded: ${_this.friendsRewarded}, applied: ${_this.applied}, canApply: ${_this.canApply}, shareText: ${_this.shareText}, terms: ${_this.terms})';
 }
 
 
@@ -15676,7 +15684,7 @@ abstract mixin class $RewardsReferralCopyWith<$Res>  {
   factory $RewardsReferralCopyWith(RewardsReferral value, $Res Function(RewardsReferral) _then) = _$RewardsReferralCopyWithImpl;
 @useResult
 $Res call({
- bool enabled, String code, int friendGetsKobo, int youGetKobo, int minSubtotalKobo, int friendsRewarded, bool applied, bool canApply, String shareText
+ bool enabled, String code, int friendGetsKobo, int youGetKobo, int minSubtotalKobo, int friendsRewarded, bool applied, bool canApply, String shareText, String terms
 });
 
 
@@ -15693,7 +15701,7 @@ class _$RewardsReferralCopyWithImpl<$Res>
 
 /// Create a copy of RewardsReferral
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? enabled = null,Object? code = null,Object? friendGetsKobo = null,Object? youGetKobo = null,Object? minSubtotalKobo = null,Object? friendsRewarded = null,Object? applied = null,Object? canApply = null,Object? shareText = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? enabled = null,Object? code = null,Object? friendGetsKobo = null,Object? youGetKobo = null,Object? minSubtotalKobo = null,Object? friendsRewarded = null,Object? applied = null,Object? canApply = null,Object? shareText = null,Object? terms = null,}) {
   return _then(RewardsReferral(
 enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -15704,6 +15712,7 @@ as int,friendsRewarded: null == friendsRewarded ? _self.friendsRewarded : friend
 as int,applied: null == applied ? _self.applied : applied // ignore: cast_nullable_to_non_nullable
 as bool,canApply: null == canApply ? _self.canApply : canApply // ignore: cast_nullable_to_non_nullable
 as bool,shareText: null == shareText ? _self.shareText : shareText // ignore: cast_nullable_to_non_nullable
+as String,terms: null == terms ? _self.terms : terms // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
@@ -15789,10 +15798,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText,  String terms)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _RewardsReferral() when $default != null:
-return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText);case _:
+return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText,_that.terms);case _:
   return orElse();
 
 }
@@ -15810,10 +15819,10 @@ return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText,  String terms)  $default,) {final _that = this;
 switch (_that) {
 case _RewardsReferral():
-return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText);case _:
+return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText,_that.terms);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -15830,10 +15839,10 @@ return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool enabled,  String code,  int friendGetsKobo,  int youGetKobo,  int minSubtotalKobo,  int friendsRewarded,  bool applied,  bool canApply,  String shareText,  String terms)?  $default,) {final _that = this;
 switch (_that) {
 case _RewardsReferral() when $default != null:
-return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText);case _:
+return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_that.minSubtotalKobo,_that.friendsRewarded,_that.applied,_that.canApply,_that.shareText,_that.terms);case _:
   return null;
 
 }
@@ -15845,7 +15854,7 @@ return $default(_that.enabled,_that.code,_that.friendGetsKobo,_that.youGetKobo,_
 @JsonSerializable()
 
 class _RewardsReferral implements RewardsReferral {
-  const _RewardsReferral({this.enabled = true, this.code = '', this.friendGetsKobo = 0, this.youGetKobo = 0, this.minSubtotalKobo = 0, this.friendsRewarded = 0, this.applied = false, this.canApply = false, this.shareText = ''});
+  const _RewardsReferral({this.enabled = true, this.code = '', this.friendGetsKobo = 0, this.youGetKobo = 0, this.minSubtotalKobo = 0, this.friendsRewarded = 0, this.applied = false, this.canApply = false, this.shareText = '', this.terms = ''});
   factory _RewardsReferral.fromJson(Map<String, dynamic> json) => _$RewardsReferralFromJson(json);
 
 @override@JsonKey() final  bool enabled;
@@ -15857,6 +15866,8 @@ class _RewardsReferral implements RewardsReferral {
 @override@JsonKey() final  bool applied;
 @override@JsonKey() final  bool canApply;
 @override@JsonKey() final  String shareText;
+/// Who gets what and how many friends count in a month, ready to show; empty from an older server.
+@override@JsonKey() final  String terms;
 
 /// Create a copy of RewardsReferral
 /// with the given fields replaced by the non-null parameter values.
@@ -15871,18 +15882,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RewardsReferral&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.code, code) || other.code == code)&&(identical(other.friendGetsKobo, friendGetsKobo) || other.friendGetsKobo == friendGetsKobo)&&(identical(other.youGetKobo, youGetKobo) || other.youGetKobo == youGetKobo)&&(identical(other.minSubtotalKobo, minSubtotalKobo) || other.minSubtotalKobo == minSubtotalKobo)&&(identical(other.friendsRewarded, friendsRewarded) || other.friendsRewarded == friendsRewarded)&&(identical(other.applied, applied) || other.applied == applied)&&(identical(other.canApply, canApply) || other.canApply == canApply)&&(identical(other.shareText, shareText) || other.shareText == shareText));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RewardsReferral&&(identical(other.enabled, enabled) || other.enabled == enabled)&&(identical(other.code, code) || other.code == code)&&(identical(other.friendGetsKobo, friendGetsKobo) || other.friendGetsKobo == friendGetsKobo)&&(identical(other.youGetKobo, youGetKobo) || other.youGetKobo == youGetKobo)&&(identical(other.minSubtotalKobo, minSubtotalKobo) || other.minSubtotalKobo == minSubtotalKobo)&&(identical(other.friendsRewarded, friendsRewarded) || other.friendsRewarded == friendsRewarded)&&(identical(other.applied, applied) || other.applied == applied)&&(identical(other.canApply, canApply) || other.canApply == canApply)&&(identical(other.shareText, shareText) || other.shareText == shareText)&&(identical(other.terms, terms) || other.terms == terms));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,enabled,code,friendGetsKobo,youGetKobo,minSubtotalKobo,friendsRewarded,applied,canApply,shareText);
+    return Object.hash(runtimeType,enabled,code,friendGetsKobo,youGetKobo,minSubtotalKobo,friendsRewarded,applied,canApply,shareText,terms);
 }
 
 @override
 String toString() {
-    return 'RewardsReferral(enabled: $enabled, code: $code, friendGetsKobo: $friendGetsKobo, youGetKobo: $youGetKobo, minSubtotalKobo: $minSubtotalKobo, friendsRewarded: $friendsRewarded, applied: $applied, canApply: $canApply, shareText: $shareText)';
+    return 'RewardsReferral(enabled: $enabled, code: $code, friendGetsKobo: $friendGetsKobo, youGetKobo: $youGetKobo, minSubtotalKobo: $minSubtotalKobo, friendsRewarded: $friendsRewarded, applied: $applied, canApply: $canApply, shareText: $shareText, terms: $terms)';
 }
 
 
@@ -15893,7 +15904,7 @@ abstract mixin class _$RewardsReferralCopyWith<$Res> implements $RewardsReferral
   factory _$RewardsReferralCopyWith(_RewardsReferral value, $Res Function(_RewardsReferral) _then) = __$RewardsReferralCopyWithImpl;
 @override @useResult
 $Res call({
- bool enabled, String code, int friendGetsKobo, int youGetKobo, int minSubtotalKobo, int friendsRewarded, bool applied, bool canApply, String shareText
+ bool enabled, String code, int friendGetsKobo, int youGetKobo, int minSubtotalKobo, int friendsRewarded, bool applied, bool canApply, String shareText, String terms
 });
 
 
@@ -15910,7 +15921,7 @@ class __$RewardsReferralCopyWithImpl<$Res>
 
 /// Create a copy of RewardsReferral
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? enabled = null,Object? code = null,Object? friendGetsKobo = null,Object? youGetKobo = null,Object? minSubtotalKobo = null,Object? friendsRewarded = null,Object? applied = null,Object? canApply = null,Object? shareText = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? enabled = null,Object? code = null,Object? friendGetsKobo = null,Object? youGetKobo = null,Object? minSubtotalKobo = null,Object? friendsRewarded = null,Object? applied = null,Object? canApply = null,Object? shareText = null,Object? terms = null,}) {
   return _then(_RewardsReferral(
 enabled: null == enabled ? _self.enabled : enabled // ignore: cast_nullable_to_non_nullable
 as bool,code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
@@ -15921,6 +15932,7 @@ as int,friendsRewarded: null == friendsRewarded ? _self.friendsRewarded : friend
 as int,applied: null == applied ? _self.applied : applied // ignore: cast_nullable_to_non_nullable
 as bool,canApply: null == canApply ? _self.canApply : canApply // ignore: cast_nullable_to_non_nullable
 as bool,shareText: null == shareText ? _self.shareText : shareText // ignore: cast_nullable_to_non_nullable
+as String,terms: null == terms ? _self.terms : terms // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }
@@ -21559,7 +21571,8 @@ as int?,
 /// @nodoc
 mixin _$RiderProfile {
 
- String get uid; String get name; String get vehicle; String get status; bool get isOnline; double get rating; List<String> get activeOrderIds; int get completedDeliveries;
+ String get uid; String get name; String get vehicle; String get status; bool get isOnline; double get rating;/// How many customers rated them. Before the first one [rating] is 5, which nobody gave.
+ int get ratingCount; List<String> get activeOrderIds; int get completedDeliveries;
 /// Create a copy of RiderProfile
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -21573,20 +21586,20 @@ $RiderProfileCopyWith<RiderProfile> get copyWith => _$RiderProfileCopyWithImpl<R
 @override
 bool operator ==(Object other) {
   final _this = this as RiderProfile;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RiderProfile&&(identical(other.uid, _this.uid) || other.uid == _this.uid)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.vehicle, _this.vehicle) || other.vehicle == _this.vehicle)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isOnline, _this.isOnline) || other.isOnline == _this.isOnline)&&(identical(other.rating, _this.rating) || other.rating == _this.rating)&&const DeepCollectionEquality().equals(other.activeOrderIds, _this.activeOrderIds)&&(identical(other.completedDeliveries, _this.completedDeliveries) || other.completedDeliveries == _this.completedDeliveries));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RiderProfile&&(identical(other.uid, _this.uid) || other.uid == _this.uid)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.vehicle, _this.vehicle) || other.vehicle == _this.vehicle)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.isOnline, _this.isOnline) || other.isOnline == _this.isOnline)&&(identical(other.rating, _this.rating) || other.rating == _this.rating)&&(identical(other.ratingCount, _this.ratingCount) || other.ratingCount == _this.ratingCount)&&const DeepCollectionEquality().equals(other.activeOrderIds, _this.activeOrderIds)&&(identical(other.completedDeliveries, _this.completedDeliveries) || other.completedDeliveries == _this.completedDeliveries));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as RiderProfile;
-  return Object.hash(runtimeType,_this.uid,_this.name,_this.vehicle,_this.status,_this.isOnline,_this.rating,const DeepCollectionEquality().hash(_this.activeOrderIds),_this.completedDeliveries);
+  return Object.hash(runtimeType,_this.uid,_this.name,_this.vehicle,_this.status,_this.isOnline,_this.rating,_this.ratingCount,const DeepCollectionEquality().hash(_this.activeOrderIds),_this.completedDeliveries);
 }
 
 @override
 String toString() {
   final _this = this as RiderProfile;
-  return 'RiderProfile(uid: ${_this.uid}, name: ${_this.name}, vehicle: ${_this.vehicle}, status: ${_this.status}, isOnline: ${_this.isOnline}, rating: ${_this.rating}, activeOrderIds: ${_this.activeOrderIds}, completedDeliveries: ${_this.completedDeliveries})';
+  return 'RiderProfile(uid: ${_this.uid}, name: ${_this.name}, vehicle: ${_this.vehicle}, status: ${_this.status}, isOnline: ${_this.isOnline}, rating: ${_this.rating}, ratingCount: ${_this.ratingCount}, activeOrderIds: ${_this.activeOrderIds}, completedDeliveries: ${_this.completedDeliveries})';
 }
 
 
@@ -21597,7 +21610,7 @@ abstract mixin class $RiderProfileCopyWith<$Res>  {
   factory $RiderProfileCopyWith(RiderProfile value, $Res Function(RiderProfile) _then) = _$RiderProfileCopyWithImpl;
 @useResult
 $Res call({
- String uid, String name, String vehicle, String status, bool isOnline, double rating, List<String> activeOrderIds, int completedDeliveries
+ String uid, String name, String vehicle, String status, bool isOnline, double rating, int ratingCount, List<String> activeOrderIds, int completedDeliveries
 });
 
 
@@ -21614,7 +21627,7 @@ class _$RiderProfileCopyWithImpl<$Res>
 
 /// Create a copy of RiderProfile
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? uid = null,Object? name = null,Object? vehicle = null,Object? status = null,Object? isOnline = null,Object? rating = null,Object? activeOrderIds = null,Object? completedDeliveries = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? uid = null,Object? name = null,Object? vehicle = null,Object? status = null,Object? isOnline = null,Object? rating = null,Object? ratingCount = null,Object? activeOrderIds = null,Object? completedDeliveries = null,}) {
   return _then(RiderProfile(
 uid: null == uid ? _self.uid : uid // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
@@ -21622,7 +21635,8 @@ as String,vehicle: null == vehicle ? _self.vehicle : vehicle // ignore: cast_nul
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,isOnline: null == isOnline ? _self.isOnline : isOnline // ignore: cast_nullable_to_non_nullable
 as bool,rating: null == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
-as double,activeOrderIds: null == activeOrderIds ? _self.activeOrderIds : activeOrderIds // ignore: cast_nullable_to_non_nullable
+as double,ratingCount: null == ratingCount ? _self.ratingCount : ratingCount // ignore: cast_nullable_to_non_nullable
+as int,activeOrderIds: null == activeOrderIds ? _self.activeOrderIds : activeOrderIds // ignore: cast_nullable_to_non_nullable
 as List<String>,completedDeliveries: null == completedDeliveries ? _self.completedDeliveries : completedDeliveries // ignore: cast_nullable_to_non_nullable
 as int,
   ));
@@ -21709,10 +21723,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  List<String> activeOrderIds,  int completedDeliveries)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  int ratingCount,  List<String> activeOrderIds,  int completedDeliveries)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _RiderProfile() when $default != null:
-return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.activeOrderIds,_that.completedDeliveries);case _:
+return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.ratingCount,_that.activeOrderIds,_that.completedDeliveries);case _:
   return orElse();
 
 }
@@ -21730,10 +21744,10 @@ return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  List<String> activeOrderIds,  int completedDeliveries)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  int ratingCount,  List<String> activeOrderIds,  int completedDeliveries)  $default,) {final _that = this;
 switch (_that) {
 case _RiderProfile():
-return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.activeOrderIds,_that.completedDeliveries);case _:
+return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.ratingCount,_that.activeOrderIds,_that.completedDeliveries);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -21750,10 +21764,10 @@ return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  List<String> activeOrderIds,  int completedDeliveries)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String uid,  String name,  String vehicle,  String status,  bool isOnline,  double rating,  int ratingCount,  List<String> activeOrderIds,  int completedDeliveries)?  $default,) {final _that = this;
 switch (_that) {
 case _RiderProfile() when $default != null:
-return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.activeOrderIds,_that.completedDeliveries);case _:
+return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_that.rating,_that.ratingCount,_that.activeOrderIds,_that.completedDeliveries);case _:
   return null;
 
 }
@@ -21765,7 +21779,7 @@ return $default(_that.uid,_that.name,_that.vehicle,_that.status,_that.isOnline,_
 @JsonSerializable()
 
 class _RiderProfile implements RiderProfile {
-  const _RiderProfile({required this.uid, required this.name, this.vehicle = 'motorcycle', this.status = 'pending', this.isOnline = false, this.rating = 5,  List<String> activeOrderIds = const <String>[], this.completedDeliveries = 0}): _activeOrderIds = activeOrderIds;
+  const _RiderProfile({required this.uid, required this.name, this.vehicle = 'motorcycle', this.status = 'pending', this.isOnline = false, this.rating = 5, this.ratingCount = 0,  List<String> activeOrderIds = const <String>[], this.completedDeliveries = 0}): _activeOrderIds = activeOrderIds;
   factory _RiderProfile.fromJson(Map<String, dynamic> json) => _$RiderProfileFromJson(json);
 
 @override final  String uid;
@@ -21774,6 +21788,8 @@ class _RiderProfile implements RiderProfile {
 @override@JsonKey() final  String status;
 @override@JsonKey() final  bool isOnline;
 @override@JsonKey() final  double rating;
+/// How many customers rated them. Before the first one [rating] is 5, which nobody gave.
+@override@JsonKey() final  int ratingCount;
  final  List<String> _activeOrderIds;
 @override@JsonKey() List<String> get activeOrderIds {
   if (_activeOrderIds is EqualUnmodifiableListView) return _activeOrderIds;
@@ -21796,18 +21812,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RiderProfile&&(identical(other.uid, uid) || other.uid == uid)&&(identical(other.name, name) || other.name == name)&&(identical(other.vehicle, vehicle) || other.vehicle == vehicle)&&(identical(other.status, status) || other.status == status)&&(identical(other.isOnline, isOnline) || other.isOnline == isOnline)&&(identical(other.rating, rating) || other.rating == rating)&&const DeepCollectionEquality().equals(other.activeOrderIds, _activeOrderIds)&&(identical(other.completedDeliveries, completedDeliveries) || other.completedDeliveries == completedDeliveries));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RiderProfile&&(identical(other.uid, uid) || other.uid == uid)&&(identical(other.name, name) || other.name == name)&&(identical(other.vehicle, vehicle) || other.vehicle == vehicle)&&(identical(other.status, status) || other.status == status)&&(identical(other.isOnline, isOnline) || other.isOnline == isOnline)&&(identical(other.rating, rating) || other.rating == rating)&&(identical(other.ratingCount, ratingCount) || other.ratingCount == ratingCount)&&const DeepCollectionEquality().equals(other.activeOrderIds, _activeOrderIds)&&(identical(other.completedDeliveries, completedDeliveries) || other.completedDeliveries == completedDeliveries));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,uid,name,vehicle,status,isOnline,rating,const DeepCollectionEquality().hash(_activeOrderIds),completedDeliveries);
+    return Object.hash(runtimeType,uid,name,vehicle,status,isOnline,rating,ratingCount,const DeepCollectionEquality().hash(_activeOrderIds),completedDeliveries);
 }
 
 @override
 String toString() {
-    return 'RiderProfile(uid: $uid, name: $name, vehicle: $vehicle, status: $status, isOnline: $isOnline, rating: $rating, activeOrderIds: $activeOrderIds, completedDeliveries: $completedDeliveries)';
+    return 'RiderProfile(uid: $uid, name: $name, vehicle: $vehicle, status: $status, isOnline: $isOnline, rating: $rating, ratingCount: $ratingCount, activeOrderIds: $activeOrderIds, completedDeliveries: $completedDeliveries)';
 }
 
 
@@ -21818,7 +21834,7 @@ abstract mixin class _$RiderProfileCopyWith<$Res> implements $RiderProfileCopyWi
   factory _$RiderProfileCopyWith(_RiderProfile value, $Res Function(_RiderProfile) _then) = __$RiderProfileCopyWithImpl;
 @override @useResult
 $Res call({
- String uid, String name, String vehicle, String status, bool isOnline, double rating, List<String> activeOrderIds, int completedDeliveries
+ String uid, String name, String vehicle, String status, bool isOnline, double rating, int ratingCount, List<String> activeOrderIds, int completedDeliveries
 });
 
 
@@ -21835,7 +21851,7 @@ class __$RiderProfileCopyWithImpl<$Res>
 
 /// Create a copy of RiderProfile
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? uid = null,Object? name = null,Object? vehicle = null,Object? status = null,Object? isOnline = null,Object? rating = null,Object? activeOrderIds = null,Object? completedDeliveries = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? uid = null,Object? name = null,Object? vehicle = null,Object? status = null,Object? isOnline = null,Object? rating = null,Object? ratingCount = null,Object? activeOrderIds = null,Object? completedDeliveries = null,}) {
   return _then(_RiderProfile(
 uid: null == uid ? _self.uid : uid // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
@@ -21843,7 +21859,8 @@ as String,vehicle: null == vehicle ? _self.vehicle : vehicle // ignore: cast_nul
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as String,isOnline: null == isOnline ? _self.isOnline : isOnline // ignore: cast_nullable_to_non_nullable
 as bool,rating: null == rating ? _self.rating : rating // ignore: cast_nullable_to_non_nullable
-as double,activeOrderIds: null == activeOrderIds ? _self._activeOrderIds : activeOrderIds // ignore: cast_nullable_to_non_nullable
+as double,ratingCount: null == ratingCount ? _self.ratingCount : ratingCount // ignore: cast_nullable_to_non_nullable
+as int,activeOrderIds: null == activeOrderIds ? _self._activeOrderIds : activeOrderIds // ignore: cast_nullable_to_non_nullable
 as List<String>,completedDeliveries: null == completedDeliveries ? _self.completedDeliveries : completedDeliveries // ignore: cast_nullable_to_non_nullable
 as int,
   ));

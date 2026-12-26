@@ -234,8 +234,11 @@ void main() {
       await tester.pump();
       expect(find.text('Enter a Google address, e.g. ada@gmail.com'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Google address'), 'Ada@gmail.com');
-      await tester.tap(find.text('Continue'));
+      final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue')).onPressed!;
+      button();
+      button(); // pressed twice: the page under the question stays
       await tester.pumpAndSettle();
+      expect(find.byType(WaysToSignIn), findsOneWidget);
       expect(auth.currentUser!.ways, contains(SignInWay.google));
     });
 
@@ -280,7 +283,7 @@ void main() {
       await tester.pump();
       expect(find.text('Enter a valid email address.'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Email'), 'ada@example.com');
-      await tester.enterText(find.widgetWithText(TextField, 'Password (at least 6 characters)'), 'secret-123');
+      await tester.enterText(find.widgetWithText(TextField, 'Password'), 'secret-123');
       await tester.tap(find.text('Add it'));
       await tester.tap(find.text('Add it')); // before anything on the screen has changed
       await tester.pump();

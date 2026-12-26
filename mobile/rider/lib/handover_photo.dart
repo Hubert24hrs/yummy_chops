@@ -23,10 +23,14 @@ class HandoverPhoto extends ConsumerStatefulWidget {
   ConsumerState<HandoverPhoto> createState() => _HandoverPhotoState();
 }
 
-class _HandoverPhotoState extends ConsumerState<HandoverPhoto> {
+class _HandoverPhotoState extends ConsumerState<HandoverPhoto> with AutomaticKeepAliveClientMixin {
   /// On its way, or not sent ([_problem]): then it can be sent again.
   Uint8List? _photo;
   String? _problem;
+
+  /// A list throws away what is scrolled out of sight, and this is the only place that has the photo.
+  @override
+  bool get wantKeepAlive => _photo != null;
 
   /// The orders that have the photo of now: when only some of them could be told, only the rest is sent again.
   final _sent = <String>{};
@@ -45,6 +49,7 @@ class _HandoverPhotoState extends ConsumerState<HandoverPhoto> {
       _photo = photo;
       _problem = null;
     });
+    updateKeepAlive();
     try {
       for (final id in orders) {
         if (_sent.contains(id)) continue;
@@ -63,7 +68,14 @@ class _HandoverPhotoState extends ConsumerState<HandoverPhoto> {
         );
       }
     }
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    updateKeepAlive();
+  }
+
+  void _leaveOut() {
+    setState(() => _photo = _problem = null);
+    updateKeepAlive();
   }
 
   Future<void> _choose({required bool another}) => openSheet<void>(
@@ -92,6 +104,7 @@ class _HandoverPhotoState extends ConsumerState<HandoverPhoto> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // keeps it alive
     final has = _done || (widget.orders.isNotEmpty && widget.orders.every((order) => order.photoAt != null));
     return Padding(
       padding: const EdgeInsets.only(top: 12),
@@ -119,7 +132,7 @@ class _HandoverPhotoState extends ConsumerState<HandoverPhoto> {
               onAgain: () {
                 if (_photo != null) _send(photo); // pressed twice: the first one can have got through by now
               },
-              onLeaveOut: () => setState(() => _photo = _problem = null),
+              onLeaveOut: _leaveOut,
             )
           else
             OutlinedButton.icon(

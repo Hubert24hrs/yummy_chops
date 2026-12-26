@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'auth.dart';
+import 'close_sheet.dart';
 import 'notices.dart';
 
 /// What an app does with notices: news that comes while it is on the screen brings its pages up to date, and a tapped
@@ -62,7 +63,7 @@ abstract class NoticeDesk {
       builder: (dialog) => AlertDialog(
         title: Text(notice.title),
         content: SingleChildScrollView(child: Text(notice.body)),
-        actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('OK'))],
+        actions: [TextButton(onPressed: () => closeSheet(dialog, null), child: const Text('OK'))],
       ),
     );
   }

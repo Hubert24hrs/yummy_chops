@@ -29,7 +29,7 @@ DeliveryOffer _offer(String id, {String shop = 'Suya Lane', String job = '', int
 /// What Google shows for an offer while the app is in the background.
 const _google = Notice(kind: NoticeKind.jobOffer, title: "Google's", data: {'assignment_id': 'a1'}, channel: 'jobs_v1', tag: offerTag);
 
-class _NoLocation implements LocationSource {
+class _NoLocation extends LocationSource {
   @override
   Future<bool> hasPermission() async => true;
   @override
@@ -81,6 +81,12 @@ class _Api extends GudMealApi {
 
 Order _order(String id) => Order(id: id, shortCode: 'YC-1', restaurantName: 'Suya Lane', status: 'ready', riderPayKobo: 50000);
 
+/// However slow the computer is that runs this, the ring was quick.
+class _NoTime extends Stopwatch {
+  @override
+  Duration get elapsed => Duration.zero;
+}
+
 void main() {
   late FakeAuthRepository auth;
   late FakeNoticePhone phone;
@@ -109,7 +115,7 @@ void main() {
       TestWidgetsFlutterBinding.ensureInitialized();
       await start();
       await Future<void>.delayed(Duration.zero); // it has seen that notices are on
-      bell = OfferBell(notices);
+      bell = OfferBell(notices, stopwatch: _NoTime.new);
     });
 
     testWidgets("rings once, in the server's words, and until the offer ends at most", (tester) async {
@@ -271,6 +277,8 @@ void main() {
       await open(tester);
       expect(find.byKey(const ValueKey('notices-off')), findsNothing);
       expect(find.textContaining('Your phone rings when a job comes in'), findsOneWidget);
+      expect(find.textContaining("Don't swipe this app away"), findsOneWidget); // or some phones let nothing through
+      expect(find.textContaining('45 seconds'), findsNothing); // the server says how long, with each offer
       api.open = [_offer('a1')];
       phone.arrive(_google);
       await tester.pumpAndSettle();
@@ -408,6 +416,8 @@ void main() {
       expect(phone.asked.where((a) => a == 'ask'), hasLength(1));
       expect(find.byKey(const ValueKey('notices-off')), findsOneWidget);
       expect(find.textContaining('Keep this app open'), findsOneWidget);
+      expect(find.textContaining("Don't swipe this app away"), findsNothing); // it has to stay open
+      expect(find.textContaining('45 seconds'), findsNothing);
       phone.answer = true;
       await tester.tap(find.text('Turn on'));
       await tester.pumpAndSettle();

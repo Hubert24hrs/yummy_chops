@@ -138,6 +138,18 @@ void main() {
       expect((o.canHandBack, o.pickupCodeRequired), (true, true));
     });
 
+    test('what a job that is over brought the rider, how many people rated them, and the rules of an invitation', () {
+      expect(Order.fromJson({..._riders, 'status': 'refunded', 'earned_kobo': 85000}).earnedKobo, 85000);
+      const rider = {'uid': 'r1', 'name': 'Tunde', 'rating': 4.7, 'rating_count': 3};
+      expect(RiderProfile.fromJson(rider).ratingCount, 3);
+      const terms = 'You can earn this for 10 friends a month.';
+      expect(RewardsReferral.fromJson(const {'code': 'ADA1', 'terms': terms}).terms, terms);
+      // A server from before does not say it.
+      expect(Order.fromJson(_riders).earnedKobo, isNull);
+      expect(RiderProfile.fromJson(const {'uid': 'r1', 'name': 'Tunde'}).ratingCount, 0);
+      expect(RewardsReferral.fromJson(const {'code': 'ADA1'}).terms, '');
+    });
+
     test('a stop of a trip says when it will be ready and whether the rider is there', () {
       final stop = TripStop.fromJson(const {
         'kind': 'pickup',
@@ -206,6 +218,25 @@ void main() {
         ('step', ''), // from an older server: no words for it
       ]);
       expect(events.first.at, DateTime.utc(2026, 12, 24, 12));
+    });
+
+    test('reads further back than the last 20 orders', () async {
+      final server = _Server([
+        _old,
+        {..._old, 'id': 'o2'},
+      ]);
+      final api = _api(server);
+      await api.myOrders();
+      expect((await api.lastOrders(100)).map((o) => o.id), ['o1', 'o2']);
+      expect(server.requests.map((r) => '${r.uri}'), ['http://api.test/v1/orders', 'http://api.test/v1/orders?limit=100']);
+    });
+
+    test('finds the order that was made for a price, if there is one', () async {
+      for (final id in ['o1', null]) {
+        final server = _Server({'id': 'q1', 'order_id': id});
+        expect(await _api(server).orderOfQuote('q1'), id);
+        expect(server.requests.map((r) => '${r.method} ${r.uri}'), ['GET http://api.test/v1/quotes/q1']);
+      }
     });
 
     test('changes the instructions and says that an order never came', () async {

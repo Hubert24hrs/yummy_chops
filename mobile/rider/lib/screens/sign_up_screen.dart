@@ -152,7 +152,7 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
             if (!hasAccount) ...[
               const SizedBox(height: 12),
               TextField(key: const ValueKey('password'), controller: _password, obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password (at least 6 characters)')),
+                  decoration: const InputDecoration(labelText: 'Password', helperText: 'At least 6 characters')),
             ],
             const SizedBox(height: 12),
             TextField(key: const ValueKey('address'), controller: _address,

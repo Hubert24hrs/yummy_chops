@@ -19,7 +19,10 @@ class EarningsScreen extends ConsumerStatefulWidget {
   ConsumerState<EarningsScreen> createState() => _EarningsScreenState();
 }
 
-class _EarningsScreenState extends ConsumerState<EarningsScreen> with OneAtATime {
+class _EarningsScreenState extends ConsumerState<EarningsScreen> with ReadsAgain, OneAtATime {
+  @override
+  void readAgain() => askAgain(ref, earningsProvider);
+
   final _key = IdempotencyKey('payout');
   bool _asked = false; // for a withdrawal, on this page
 
@@ -66,26 +69,29 @@ class _EarningsScreenState extends ConsumerState<EarningsScreen> with OneAtATime
     final payouts = earnings.value?.payouts ?? const <RiderPayout>[];
     return Scaffold(
       appBar: AppBar(title: const Text('Earnings')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Loaded(earnings, onRetry: _reload, builder: _toWithdraw),
-        const SizedBox(height: 16),
-        Card(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            leading: const Icon(Icons.history_rounded),
-            title: const Text('Past deliveries'),
-            subtitle: const Text('When they were, and what each one paid'),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => context.push('/past-deliveries'),
+      body: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+          Loaded(earnings, onRetry: _reload, builder: _toWithdraw),
+          const SizedBox(height: 16),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('Past deliveries'),
+              subtitle: const Text('When they were, and what each one paid'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('/past-deliveries'),
+            ),
           ),
-        ),
-        if (payouts.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          Text('Withdrawals', style: theme.textTheme.titleMedium),
-          for (final p in payouts) _PayoutTile(p),
-        ],
-      ]),
+          if (payouts.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            Text('Withdrawals', style: theme.textTheme.titleMedium),
+            for (final p in payouts) _PayoutTile(p),
+          ],
+        ]),
+      ),
     );
   }
 

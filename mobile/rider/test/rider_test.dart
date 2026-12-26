@@ -11,7 +11,7 @@ import 'package:gud_meal_rider/providers.dart';
 import 'package:gud_meal_rider/screens/delivery_screen.dart';
 import 'package:gud_meal_rider/screens/home_screen.dart';
 
-class FakeLocation implements LocationSource {
+class FakeLocation extends LocationSource {
   FakeLocation({this.allowed = true, this.fix});
   final bool allowed;
   final (GeoPoint, double)? fix;

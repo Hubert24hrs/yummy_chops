@@ -87,6 +87,32 @@ void main() {
     await closeApp(tester);
   });
 
+  testWidgets('one that ended early: what we paid for it, if anything, and never what the customer got back', (
+    tester,
+  ) async {
+    final server = FakeServer()
+      ..past.addAll([
+        _done('o1', 'AB12CD', {'status': 'refunded', 'delivered_at': null, 'earned_kobo': 85000}),
+        _done('o2', 'EF34GH', {'status': 'cancelled', 'delivered_at': null, 'picked_up_at': null, 'earned_kobo': 0}),
+        _done('o3', 'IJ56KL', {'status': 'disputed', 'delivered_at': null}), // of an older server
+        _done('o4', 'KL78MN', {'status': 'refund_pending', 'earned_kobo': 60990}), // delivered before that
+        _done('o5', 'MN90PQ', {'earned_kobo': 0}), // just delivered: the books are a moment behind
+      ]);
+    await openApp(tester, server);
+    await goTo(tester, '/past-deliveries');
+    String said(String code) => [
+      for (final text in tester.widgetList<Text>(_on('Jollof Junction · #$code', find.byType(Text)))) text.data ?? '',
+    ].join('\n');
+    expect(said('AB12CD'), contains('Cancelled · picked up '));
+    expect(said('AB12CD'), contains('You were paid ${formatNaira(85000)} for it'));
+    expect(said('EF34GH'), allOf(contains('Cancelled'), isNot(contains('You '))));
+    expect(said('IJ56KL'), allOf(contains('Stopped · picked up '), isNot(contains('You '))));
+    expect(said('KL78MN'), allOf(contains('Delivered · '), contains('You earned ${formatNaira(60990)}')));
+    expect(said('MN90PQ'), allOf(contains('Delivered · '), contains('You earned ${formatNaira(60990)}')));
+    expect(find.textContaining('efund'), findsNothing);
+    await closeApp(tester);
+  });
+
   testWidgets('"Get help with this delivery" opens a request about it', (tester) async {
     final server = FakeServer()..past.addAll([_done('o1', 'AB12CD'), _done('o2', 'EF34GH')]);
     await openApp(tester, server);

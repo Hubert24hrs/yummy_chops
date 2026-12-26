@@ -194,6 +194,11 @@ class MyTicket {
 
   bool get isDone => status == 'resolved' || status == 'closed';
 
+  /// Our team has written or decided something. That we have the request is news to its owner too, but no answer; nor is
+  /// "escalated" without a word: that also happens by itself when a request waits too long.
+  bool get isAnswered =>
+      const {'in_progress', 'resolved', 'closed'}.contains(status) || messages.any((m) => m.isFromTeam);
+
   /// The status in the reader's words.
   String get statusLabel => statusWords.isNotEmpty
       ? statusWords

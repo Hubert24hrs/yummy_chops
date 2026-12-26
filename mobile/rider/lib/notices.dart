@@ -17,11 +17,14 @@ import 'screens/kyc_screen.dart' show riderKycProvider;
 /// background Google's message rings; the app, which goes on looking for offers while the rider is online, only rings
 /// when that did not come: a phone without Google's services, or the local test server.
 class OfferBell {
-  OfferBell(this._notices, {this.googleHas = const Duration(seconds: 3)});
+  OfferBell(this._notices, {this.googleHas = const Duration(seconds: 3), this.stopwatch = Stopwatch.new});
   final PhoneNotices _notices;
 
   /// How long Google's message may take before the app rings by itself.
   final Duration googleHas;
+
+  /// Measures time since the offer's seconds left arrived (a fake in tests).
+  final Stopwatch Function() stopwatch;
 
   final _known = <String>{}; // rung for, or opened by the rider
   final _opened = <String>{};
@@ -45,7 +48,7 @@ class OfferBell {
     final fresh = offers.where((offer) => _known.add(offer.id)).toList();
     if (fresh.isEmpty) return;
     final offer = fresh.first;
-    final seen = Stopwatch()..start();
+    final seen = stopwatch()..start();
     if (!_notices.inFront) await Future<void>.delayed(googleHas);
     if (!_open.contains(offer.id) || _opened.contains(offer.id)) return;
     if (_notices.allowed.value != true && _notices.inFront) unawaited(HapticFeedback.vibrate());
@@ -212,12 +215,12 @@ extension NoticeOfTheList on PersonalNotice {
         },
       );
 
-  /// About an answer to this request that the rider has not read.
+  /// About this request, and the rider has not read it: our team has answered, or only has the request.
   bool isNewsOf(String requestId) =>
       readAt == null && kind == NoticeKind.support.wire && '${data['ticket_id']}' == requestId;
 }
 
-/// The requests with an answer that the rider has not read yet.
+/// The requests with a notice that the rider has not read yet.
 final requestsWithNewsProvider = Provider<Set<String>>((ref) => {
       for (final notice in ref.watch(noticesProvider).value ?? const <PersonalNotice>[])
         if (notice.data['ticket_id'] case final Object id when notice.isNewsOf('$id')) '$id',

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
@@ -143,6 +144,13 @@ class FakeServer extends GudMealApi {
     isOnline: true,
   );
   Map<String, dynamic> kyc = {'status': 'verified'};
+  Earnings money = const Earnings(
+    balanceKobo: 0,
+    pendingPayoutsKobo: 0,
+    availableKobo: 0,
+    deliveriesCompleted: 0,
+    earnedLast7DaysKobo: 0,
+  );
 
   /// The rider's requests to our team and their notices, the latest first.
   final requests = <Map<String, dynamic>>[];
@@ -352,16 +360,7 @@ class FakeServer extends GudMealApi {
   Future<Map<String, dynamic>> riderKyc() => _read(() => kyc, 'kyc');
 
   @override
-  Future<Earnings> earnings() => _read(
-    () => const Earnings(
-      balanceKobo: 0,
-      pendingPayoutsKobo: 0,
-      availableKobo: 0,
-      deliveriesCompleted: 0,
-      earnedLast7DaysKobo: 0,
-    ),
-    'earnings',
-  );
+  Future<Earnings> earnings() => _read(() => money, 'earnings');
 
   @override
   Future<RiderRecord> riderRecord({int days = 30}) =>
@@ -581,6 +580,14 @@ Future<void> pressTwice(WidgetTester tester, Finder what) async {
   await tester.pumpAndSettle();
 }
 
+/// The rider was in another app, and comes back to this one.
+Future<void> comeBack(WidgetTester tester) async {
+  const away = [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused];
+  const back = [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed];
+  [...away, ...back].forEach(tester.binding.handleAppLifecycleStateChanged);
+  await tester.pumpAndSettle();
+}
+
 /// The app looks again, and sends again, every five seconds.
 Future<void> later(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 5));
@@ -605,6 +612,12 @@ Future<void> goTo(WidgetTester tester, String page) async {
   unawaited(app.read(routerProvider).push(page));
   await tester.pumpAndSettle();
 }
+
+/// Words of a field that end in "…" because there is no room for them.
+Iterable<String> cutOff(WidgetTester tester, Finder field) => tester
+    .renderObjectList<RenderParagraph>(find.descendant(of: field, matching: find.byType(RichText)))
+    .where((words) => words.didExceedMaxLines)
+    .map((words) => words.text.toPlainText());
 
 /// Buttons that fingers can hit and a screen reader can name, and letters that stand out.
 Future<void> usableByEverybody(WidgetTester tester, String page) async {

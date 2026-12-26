@@ -81,7 +81,7 @@ class _Requests extends StatefulWidget {
   const _Requests(this.requests, {required this.news});
   final List<MyTicket> requests;
 
-  /// The requests with an answer that was not read yet.
+  /// The requests with a notice that was not read yet: an answer, or only that we have the request.
   final Set<String> news;
 
   @override
@@ -92,17 +92,19 @@ class _RequestsState extends State<_Requests> {
   static const _few = 3;
   bool _all = false;
 
+  bool _hasNews(MyTicket request) => request.isAnswered && widget.news.contains(request.id);
+
   @override
   Widget build(BuildContext context) {
     final requests = widget.requests;
     if (requests.isEmpty) {
       return const Text('Nothing yet. When you write to our team, you can follow their answer here.');
     }
+    _all = _all || requests.skip(_few).any(_hasNews); // an answer that waits is never behind "Show all"
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final request in _all ? requests : requests.take(_few))
-          _RequestRow(request, hasNews: widget.news.contains(request.id)),
+        for (final request in _all ? requests : requests.take(_few)) _RequestRow(request, hasNews: _hasNews(request)),
         if (requests.length > _few && !_all)
           Align(
             alignment: AlignmentDirectional.centerStart,

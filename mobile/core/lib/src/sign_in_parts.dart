@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'auth.dart';
+import 'close_sheet.dart';
 
 /// 0803…, 803…, 234803… or +234 803… as +234803…; null when it is not a Nigerian mobile number.
 String? nigerianMobile(String input) {
@@ -205,7 +206,7 @@ class _TestGoogleAddressState extends State<_TestGoogleAddress> {
       setState(() => _problem = 'Enter a Google address, e.g. ada@gmail.com');
       return;
     }
-    Navigator.pop(context, email);
+    closeSheet(context, email);
   }
 
   @override
@@ -230,7 +231,7 @@ class _TestGoogleAddressState extends State<_TestGoogleAddress> {
       ],
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      TextButton(onPressed: () => closeSheet(context, null), child: const Text('Cancel')),
       FilledButton(onPressed: _continue, child: const Text('Continue')),
     ],
   );
@@ -458,7 +459,7 @@ class _WaysToSignInState extends State<WaysToSignIn> {
         controller: _password,
         obscureText: true,
         autofillHints: const [AutofillHints.newPassword],
-        decoration: const InputDecoration(labelText: 'Password (at least 6 characters)'),
+        decoration: const InputDecoration(labelText: 'Password', helperText: 'At least 6 characters'),
       ),
       const SizedBox(height: 12),
       FilledButton(onPressed: _busy ? null : _addEmail, child: Text(_busy ? 'Adding…' : 'Add it')),

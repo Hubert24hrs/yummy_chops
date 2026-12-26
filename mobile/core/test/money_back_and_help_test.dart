@@ -293,6 +293,19 @@ void main() {
       expect(t.resolution, 'We are on it.');
     });
 
+    test('is answered once our team has written or decided something', () {
+      bool answered(String status, [List<String> from = const []]) => MyTicket.fromJson({
+        ..._ticket,
+        'status': status,
+        'messages': [
+          for (final who in from) {'from': who, 'text': 'Hello'},
+        ],
+      }).isAnswered;
+      expect([answered('open'), answered('open', ['customer']), answered('escalated')], [false, false, false]);
+      expect([answered('open', ['customer', 'team']), answered('escalated', ['team'])], [true, true]);
+      expect([answered('in_progress'), answered('resolved'), answered('closed')], [true, true, true]);
+    });
+
     test('a new one names the things, and a rider asks as a rider', () async {
       final server = _Server(_ticket);
       final api = _api(server);

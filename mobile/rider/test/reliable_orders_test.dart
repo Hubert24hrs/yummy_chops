@@ -16,7 +16,8 @@ import 'package:gud_meal_rider/step_store.dart';
 import 'fake_server.dart';
 
 const _saved = 'Not sent yet. We send it when you have a connection.';
-const _offline = 'No connection. What you tap is kept and sent later. Only a code needs a connection.';
+const _offline =
+    'No connection. The steps you tap are kept and sent later. Codes, photos and reports need a connection.';
 const _askReady = 'Is it ready? Ask the shop to press Ready first, then tap the button.';
 const _notReady = 'The shop has not marked this order ready yet. Ask them to press Ready.';
 const _notYours =
@@ -778,6 +779,41 @@ void main() {
       expect(server.calls, ['report o1 customer_unreachable']);
       await closeApp(tester);
     });
+
+    testWidgets('the words of its field are not cut on a narrow phone', (tester) async {
+      await openApp(tester, FakeServer([packageJson()]), screen: const Size(360, 900));
+      await goTo(tester, '/deliveries/p1');
+      await press(tester, buttonNamed('Report a problem'));
+      expect(find.text('You can leave this empty'), findsOneWidget);
+      expect(cutOff(tester, find.byType(TextField)), isEmpty);
+      await closeApp(tester);
+    });
+
+    testWidgets('a package has a sender and a recipient, and nobody has to be called at a hub', (tester) async {
+      final server = FakeServer([packageJson()]);
+      Future<void> offers(String when, List<String> reasons, {Map<String, dynamic> job = const {}}) async {
+        server.jobs['p1'] = {...packageJson(), ...job};
+        await openApp(tester, server);
+        await goTo(tester, '/deliveries/p1');
+        await press(tester, buttonNamed('Report a problem'));
+        final list = tester.widgetList<RadioListTile<String>>(find.byType(RadioListTile<String>));
+        expect([for (final line in list) (line.title! as Text).data], [...reasons, 'Something else'], reason: when);
+        await closeApp(tester);
+      }
+
+      const address = "I can't find the address";
+      const sender = ["I can't reach the sender", address];
+      const recipient = ["I can't reach the recipient", address, "The recipient won't take it"];
+      await offers('to the sender', sender);
+      await offers('to the recipient', recipient, job: {'status': 'in_transit'});
+      const first = {'leg_kind': 'first_mile', 'hub_handover': true}, last = {'leg_kind': 'last_mile'};
+      await offers('a waybill, to the sender', sender, job: first);
+      await offers('a waybill, to the hub', [address], job: {...first, 'status': 'in_transit'});
+      await offers('a waybill, to the hub where it waits', [address], job: last);
+      await offers('a waybill, to the recipient', recipient, job: {...last, 'status': 'in_transit'});
+      const back = {...last, 'hub_handover': true, 'called_back': true, 'status': 'in_transit'};
+      await offers('a waybill, back to the hub', [address], job: back);
+    });
   });
 
   for (final (state, closed) in [('is closed', true), ('is just closing', false)]) {
@@ -1140,6 +1176,32 @@ void main() {
       await press(tester, buttonNamed('Add a photo'));
       await press(tester, buttonNamed('Take a photo'));
       expect(server.photos.keys, ['p1']);
+      await closeApp(tester);
+    });
+
+    testWidgets('one that did not get there is kept while the rider reads the rest of the page', (tester) async {
+      final server = FakeServer([
+        {...packageJson(), 'status': 'in_transit'},
+      ])..refuses['photo p1'] = serverTrouble;
+      await openApp(tester, server, screen: const Size(320, 480), letters: 1.6);
+      await goTo(tester, '/deliveries/p1');
+      final page = find.descendant(of: find.byType(DeliveryScreen), matching: find.byType(Scrollable)).first;
+      Future<void> scrollTo(Finder what, double step) async {
+        await tester.scrollUntilVisible(what, step, scrollable: page);
+        await tester.pumpAndSettle();
+      }
+
+      await scrollTo(buttonNamed('Add a photo'), 150);
+      await press(tester, buttonNamed('Add a photo'));
+      await press(tester, buttonNamed('Take a photo'));
+      expect(find.text('Something went wrong.'), findsOneWidget);
+      await scrollTo(find.textContaining('#PK12GE').hitTestable(), -150);
+      expect(buttonNamed('Send the photo again').hitTestable(), findsNothing);
+      server.refuses.clear();
+      await scrollTo(buttonNamed('Send the photo again'), 150);
+      await press(tester, buttonNamed('Send the photo again'));
+      expect(server.photos['p1'], aPhoto);
+      expect(find.text('Photo added. The customer can see it.'), findsOneWidget);
       await closeApp(tester);
     });
 

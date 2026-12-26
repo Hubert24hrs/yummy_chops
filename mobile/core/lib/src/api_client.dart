@@ -398,6 +398,10 @@ class GudMealApi {
           options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => Order.fromJson(_map(d)));
 
+  /// The order that was made for this price, for when the answer to [createOrder] never arrived. Null: there is none.
+  Future<String?> orderOfQuote(String quoteId) =>
+      _call(() => _dio.get('/v1/quotes/$quoteId'), (d) => _map(d)['order_id'] as String?);
+
   /// Starts the payment of an order. The customer pays by card, bank transfer or USSD on the page the answer gives
   /// (the server picks the gateway, with failover).
   Future<CheckoutResult> checkout(String orderId, String idempotencyKey) => _call(
@@ -499,6 +503,10 @@ class GudMealApi {
       (_) {});
 
   Future<List<Order>> myOrders() => _call(() => _dio.get('/v1/orders'), (d) => _list(d).map(Order.fromJson).toList());
+
+  /// The last [count] orders, at most 100: further back than [myOrders], which has the last 20.
+  Future<List<Order>> lastOrders(int count) =>
+      _call(() => _dio.get('/v1/orders', queryParameters: {'limit': count}), (d) => _list(d).map(Order.fromJson).toList());
   Future<Order> order(String id) => _call(() => _dio.get('/v1/orders/$id'), (d) => Order.fromJson(_map(d)));
 
   /// What happened with an order, the oldest first.

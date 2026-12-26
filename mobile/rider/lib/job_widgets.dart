@@ -310,6 +310,14 @@ class _LoadErrorState extends State<LoadError> {
   );
 }
 
+/// How a job ended, for the rider. What the customer and we settle after it (a refund, a complaint) is not about them.
+String howItEnded(Order job) => switch (job.status) {
+  _ when job.deliveredAt != null => job.calledBack ? 'Brought back to the hub' : 'Delivered',
+  'cancelled' || 'refund_pending' || 'partially_refunded' || 'refunded' => 'Cancelled',
+  'disputed' => 'Stopped',
+  final status => statusLabel(status),
+};
+
 /// Above what was loaded before, when it could not be loaded again.
 class StaleNote extends StatelessWidget {
   const StaleNote(this.error, {super.key});
@@ -321,7 +329,7 @@ class StaleNote extends StatelessWidget {
     return JobLine(
       icon: Icons.wifi_off_rounded,
       text: offline
-          ? 'No connection. What you tap is kept and sent later. Only a code needs a connection.'
+          ? 'No connection. The steps you tap are kept and sent later. Codes, photos and reports need a connection.'
           : whatWentWrong(error),
       news: true,
     );
@@ -788,18 +796,28 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
   String? _kind;
   String? _next; // what the server says to do now
 
-  /// What can be in the way at this point. A package is collected from a person, not from a shop.
+  late final _package = widget.order.parcel != null;
+
+  /// What can be in the way at this point. A package is collected from a person, not from a shop, and some come from a
+  /// hub of ours or go to one: nobody has to be called there.
   late final _kinds = {
-    if (!widget.collected && widget.order.parcel == null) ...{
+    if (!widget.collected && !_package) ...{
       'shop_not_ready',
       'shop_closed',
     } else ...{
-      'customer_unreachable',
+      if (!_hub) 'customer_unreachable',
       'wrong_address',
+      if (widget.collected && !_hub) 'customer_refused',
     },
-    if (widget.collected) 'customer_refused',
     'other',
   };
+
+  bool get _hub =>
+      widget.collected ? widget.order.hubHandover || widget.order.calledBack : widget.order.legKind == 'last_mile';
+
+  /// A package has two people: the one who sends it, and once it is collected the one who gets it.
+  String _words(String reason) =>
+      _package ? reason.replaceFirst('customer', widget.collected ? 'recipient' : 'sender') : reason;
 
   @override
   void dispose() {
@@ -837,7 +855,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
         _Reasons(
           reasons: {
             for (final MapEntry(:key, :value) in problemReports.entries)
-              if (_kinds.contains(key)) key: value,
+              if (_kinds.contains(key)) key: _words(value),
           },
           chosen: _kind,
           onChosen: (kind) => setState(() => _kind = kind),
@@ -849,7 +867,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> with OneAtATime {
           minLines: 1,
           maxLines: 4,
           textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(labelText: 'More about it (you can leave this empty)'),
+          decoration: const InputDecoration(labelText: 'More about it', helperText: 'You can leave this empty'),
         ),
         if (problem != null) ProblemNote(problem!),
         const SizedBox(height: 8),

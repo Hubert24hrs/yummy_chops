@@ -162,16 +162,56 @@ void main() {
   });
 
   group('signing up again', () {
-    /// Fills the form in as somebody who is signed in, and sends it.
-    Future<void> signUpAgain(WidgetTester tester) async {
-      await goTo(tester, '/sign-up');
+    /// As somebody who is signed in.
+    Future<void> fillIn(WidgetTester tester) async {
       for (final (key, text) in [('name', 'Chidi Okafor'), ('phone', '+2348033333333'), ('address', '4 Ogui Road')]) {
         await tester.enterText(find.byKey(ValueKey(key)), text);
       }
       await press(tester, find.byKey(const ValueKey('sign-up')));
     }
 
+    Future<void> signUpAgain(WidgetTester tester) async {
+      await goTo(tester, '/sign-up');
+      await fillIn(tester);
+    }
+
     final auth = FakeAuthRepository(const GmUser(uid: 'demo-rider-1', email: 'chidi@example.com'));
+
+    testWidgets('after a no: from the card on the dashboard to the form, and on to a new photo of the ID', (
+      tester,
+    ) async {
+      final server = _server('suspended', kyc: 'rejected', note: 'The card is of somebody else.');
+      await openApp(tester, server, auth: auth);
+      await press(tester, find.byKey(const ValueKey('kyc-status')));
+      await press(tester, buttonNamed('Sign up again'));
+      expect(find.byType(RiderSignUpScreen), findsOneWidget);
+      server // it starts afresh
+        ..profile = _rider('pending')
+        ..kyc = {
+          'status': 'draft',
+          'editable': true,
+          'missing': ['a photo of the ID'],
+        };
+      await fillIn(tester);
+      expect(server.calls, ['sign up']);
+      expect(find.byType(RiderSignUpScreen), findsNothing);
+      expect(find.byType(KycScreen), findsOneWidget);
+      expect(find.text('Complete your KYC'), findsOneWidget);
+      expect(buttonNamed('Take a photo'), findsOneWidget);
+      expect(find.text('Sign up again'), findsNothing);
+      await closeApp(tester);
+    });
+
+    testWidgets('is only for one who was turned down', (tester) async {
+      for (final status in ['draft', 'submitted', 'needs_changes', 'verified', 'rejected']) {
+        final server = FakeServer()..kyc = {'status': status, 'suspended': status == 'rejected'};
+        await openApp(tester, server, auth: auth);
+        await goTo(tester, '/kyc');
+        expect(find.byType(KycStatusCard), findsWidgets, reason: status);
+        expect(find.text('Sign up again'), findsNothing, reason: status);
+        await closeApp(tester);
+      }
+    });
 
     testWidgets('as a rider who rides already: the words, and a button to the jobs', (tester) async {
       const words = 'You are a rider already. Sign in to Yummy Chops Rider with this account';

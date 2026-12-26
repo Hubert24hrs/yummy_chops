@@ -112,6 +112,28 @@ void main() {
       });
     }
 
+    testWidgets('names each delivery by how it ended for the rider', (tester) async {
+      final server = FakeServer([jobJson('o9', 'NOW999')])
+        ..past.addAll([
+          {..._aPast, 'status': 'refunded', 'delivered_at': '2026-12-24T13:00:00Z'},
+          {..._aPast, 'id': 'o2', 'short_code': 'EF34GH', 'status': 'refund_pending', 'delivered_at': null},
+          {..._aPast, 'id': 'o3', 'short_code': 'IJ56KL', 'status': 'disputed', 'delivered_at': null},
+        ]);
+      await openApp(tester, server);
+      await goTo(tester, '/help/new');
+      await press(tester, find.text('Is it about a delivery?'));
+      String said(String code) {
+        final line = find.widgetWithText(ListTile, 'Jollof Junction · #$code');
+        return (tester.widget<ListTile>(line).subtitle! as Text).data!;
+      }
+
+      expect(said('NOW999'), 'Rider assigned');
+      expect(said('AB12CD'), endsWith(' · Delivered'));
+      expect(said('EF34GH'), 'Cancelled');
+      expect(said('IJ56KL'), 'Stopped');
+      await closeApp(tester);
+    });
+
     testWidgets('can be about none; a newcomer has none to choose', (tester) async {
       final server = FakeServer();
       await openApp(tester, server);
@@ -203,7 +225,12 @@ void main() {
     testWidgets('are a list, the new answers stand out until they are read', (tester) async {
       final server = FakeServer()
         ..requests.addAll([
-          requestJson('t1', {'order_id': 'o1', 'order_code': 'AB12CD', 'restaurant_name': 'Jollof Junction'}),
+          requestJson('t1', {
+            'order_id': 'o1',
+            'order_code': 'AB12CD',
+            'restaurant_name': 'Jollof Junction',
+            'messages': [_said('team', 'Your payout is on its way.')],
+          }),
           requestJson('t2', {'category_label': 'My account', 'reference': 'HELP-2B', 'status_label': 'Solved'}),
           requestJson('t3', {'category_label': 'A shop', 'reference': 'HELP-3C'}),
           requestJson('t4', {'category_label': 'Something else', 'reference': 'HELP-4D'}),
@@ -224,6 +251,80 @@ void main() {
       expect(server.calls, ['read n1 of rider']); // the other notice is about something else
       await press(tester, find.byType(BackButton));
       expect(find.text('New answer'), findsNothing);
+      await closeApp(tester);
+    });
+
+    testWidgets('a new answer to an older one is not behind "Show all"', (tester) async {
+      final server = FakeServer()
+        ..requests.addAll([
+          requestJson('t1', {'category_label': 'My account'}),
+          requestJson('t2', {'category_label': 'A shop'}),
+          requestJson('t3', {'category_label': 'Something else'}),
+          requestJson('t4', {
+            'messages': [_said('team', 'Your payout is on its way.')],
+          }),
+          requestJson('t5', {'category_label': 'A delivery'}),
+        ])
+        ..notes.add(_answered('n1', 't4'));
+      await openApp(tester, server);
+      await _openMenu(tester, 'Help');
+      expect(find.text('New answer'), findsOneWidget);
+      expect(find.textContaining('Show all'), findsNothing);
+      await press(tester, find.text('Pay and payouts'));
+      expect(find.text('Your payout is on its way.'), findsOneWidget);
+      await press(tester, find.byType(BackButton));
+      expect(find.text('New answer'), findsNothing);
+      expect(find.text('Pay and payouts'), findsOneWidget); // read, and still where it was
+      await closeApp(tester);
+    });
+
+    testWidgets('that our team has one is no answer to it', (tester) async {
+      Map<String, dynamic> received(String id, String request) => {
+        ..._answered(id, request),
+        'title': 'We have your request',
+        'body': 'Closing my account, number HELP-3U6ZR4. We aim to answer within 2 hours.',
+      };
+      final server = FakeServer()
+        ..requests.addAll([
+          requestJson('t1', {'category_label': 'Closing my account'}),
+          requestJson('t2', {'category_label': 'A shop', 'status': 'in_progress', 'status_label': 'Being looked into'}),
+          requestJson('t3', {
+            'messages': [_said('team', 'It is on its way.')],
+          }),
+          requestJson('t4', {
+            'category_label': 'Something else',
+            'status': 'escalated',
+            'status_label': 'Passed on to a senior member of our team',
+          }),
+        ])
+        ..notes.addAll([
+          received('n1', 't1'),
+          _answered('n2', 't2'),
+          _answered('n3', 't3'),
+          received('n4', 't3'),
+          received('n5', 't4'),
+        ]);
+      await openApp(tester, server);
+      await _openMenu(tester, 'Help');
+      await press(tester, find.text('Show all 4'));
+      Finder newAnswer(String request) =>
+          find.descendant(of: find.widgetWithText(ListTile, request), matching: find.text('New answer'));
+      expect(newAnswer('Closing my account'), findsNothing); // just sent
+      expect(newAnswer('Something else'), findsNothing); // moved up because nobody answered in time
+      expect(newAnswer('A shop'), findsOneWidget);
+      expect(newAnswer('Pay and payouts'), findsOneWidget);
+
+      await press(tester, find.text('Closing my account'));
+      expect(server.calls, ['read n1 of rider']);
+      await press(tester, find.byType(BackButton));
+      await press(tester, find.byType(BackButton));
+      server.requests[0] = requestJson('t1', {
+        'category_label': 'Closing my account',
+        'messages': [_said('team', 'We call you tomorrow.')],
+      });
+      server.notes.add(_answered('n6', 't1'));
+      await _openMenu(tester, 'Help');
+      expect(newAnswer('Closing my account'), findsOneWidget);
       await closeApp(tester);
     });
 

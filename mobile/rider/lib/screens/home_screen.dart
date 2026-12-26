@@ -30,6 +30,14 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   String? _message;
   int? _activeCount;
 
+  /// How many of the next looks also ask for what the rider earned and did.
+  int _figuresToo = 0;
+
+  void _readFigures() {
+    askAgain(ref, earningsProvider);
+    askAgain(ref, riderProfileProvider);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -38,18 +46,20 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       askAgain(ref, offersProvider);
       askAgain(ref, activeDeliveriesProvider);
       askAgain(ref, riderTripsProvider);
+      if (_figuresToo > 0) {
+        _figuresToo--;
+        _readFigures();
+      }
     });
     // Back in the app: meanwhile our team may have checked their ID card, suspended them, or ended that. The phone showed
     // the notice about it by itself.
     _app = AppLifecycleListener(onResume: () {
-      askAgain(ref, riderProfileProvider);
+      _readFigures();
       if (!ref.read(riderKycProvider).isLoading) ref.invalidate(riderKycProvider);
+      unawaited(_afterSettings());
     });
     // App reopened while still online: resume sharing the position.
-    ref.listenManual(riderProfileProvider, (_, next) {
-      final reporter = ref.read(locationReporterProvider);
-      if (next.value?.isOnline == true && !reporter.active && !reporter.stoppedByServer) unawaited(_share());
-    }, fireImmediately: true);
+    ref.listenManual(riderProfileProvider, (_, _) => _shareAgain(), fireImmediately: true);
     // Also with another page on top, and in the background while the rider is online.
     ref.listenManual(offersProvider, (_, next) {
       if (next case AsyncData(:final value, isLoading: false)) unawaited(ref.read(offerBellProvider).look(value));
@@ -61,6 +71,8 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
         if (_activeCount != null) {
           ref.invalidate(earningsProvider);
           ref.invalidate(riderProfileProvider);
+          // The server books the pay and counts the delivery a moment after it has answered "Delivered".
+          if (count < _activeCount!) _figuresToo = 4;
         }
         // With a delivery in hand the customer sees where the rider is, also when they went offline after it.
         if (count > (_activeCount ?? 0)) unawaited(_share());
@@ -84,6 +96,27 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     super.dispose();
   }
 
+  /// What the phone's settings say no to, as far as this page knows.
+  LocationTrouble? _trouble;
+  bool _held = false; // by that, when they wanted to go online
+
+  Future<void> _lookAtPhone({bool asked = false}) async {
+    var trouble = await ref.read(locationSourceProvider).trouble();
+    if (!mounted) return;
+    // A phone that was not asked yet has not refused: this app asks when it needs the location.
+    if (trouble == LocationTrouble.refused && !asked && _trouble != trouble) trouble = null;
+    setState(() {
+      _trouble = trouble;
+      if (trouble == null) _held = false;
+    });
+  }
+
+  Future<void> _openSettings(LocationTrouble trouble) async {
+    final tell = teller(context);
+    final opened = await ref.read(locationSourceProvider).openSettings(trouble);
+    if (!opened) tell("Please open your phone's settings yourself.");
+  }
+
   Future<bool>? _explaining;
   bool _declined = false; // "Not now": not asked again until they go online themselves
 
@@ -102,16 +135,46 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     await ref.read(phoneNoticesProvider).ask();
   }
 
-  /// Shares the position for a rider who is already online or has a delivery (the app was reopened).
-  Future<void> _share() async {
-    if (_declined) return;
-    if (await _locationAgreed()) {
-      await _askForNotices();
-      if (mounted) await ref.read(locationReporterProvider).start();
-    } else {
-      _declined = true;
-    }
+  Future<void>? _starting; // to share the position
+
+  /// For whoever is online or has a delivery, unless the server said that they are neither.
+  void _shareAgain() {
+    if (!mounted || _switching) return;
+    final reporter = ref.read(locationReporterProvider);
+    final wanted = _delivering || ref.read(riderProfileProvider).value?.isOnline == true;
+    if (wanted && !reporter.active && !reporter.stoppedByServer) unawaited(_share());
+  }
+
+  /// Back in the app, perhaps from the phone's settings: what stood in the way there may be gone.
+  Future<void> _afterSettings() async {
+    await _lookAtPhone();
+    _shareAgain();
+    if (!mounted) return;
+    final reporter = ref.read(locationReporterProvider);
+    if (!reporter.lost) return;
+    await reporter.lookAgain();
     if (mounted) setState(() {});
+  }
+
+  /// Shares the position for a rider who is already online or has a delivery (the app was reopened).
+  Future<void> _share() => _starting ??= _startSharing().whenComplete(() {
+        _starting = null;
+        if (mounted) setState(() {});
+      });
+
+  Future<void> _startSharing() async {
+    if (_declined) return;
+    // The phone has said no: why we need it was explained then, and now only its settings can change it.
+    if ((_trouble?.stops ?? false) && ((await ref.read(locationSourceProvider).trouble())?.stops ?? false)) return;
+    if (!mounted) return;
+    if (!await _locationAgreed()) {
+      _declined = true;
+      return;
+    }
+    await _askForNotices();
+    if (!mounted) return;
+    await ref.read(locationReporterProvider).start();
+    if (mounted) await _lookAtPhone(asked: true);
   }
 
   /// Signing out ends the shift first: the phone stops sharing its position and the server stops offering jobs.
@@ -157,6 +220,7 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
   Future<void> _switchTo(bool online) async {
     final rides = ref.read(riderProfileProvider).value?.status == 'active';
     var message = online && !rides ? await _whyNotOnline() : null;
+    var held = false;
     if (!mounted) return;
     if (message == null) {
       if (online) {
@@ -165,11 +229,18 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
       }
       message = await setRiderOnline(ref.read(apiProvider), ref.read(locationReporterProvider), online,
           delivering: _delivering, askForNotices: _askForNotices);
+      if (online && mounted) {
+        await _lookAtPhone(asked: true);
+        held = message != null && (_trouble?.stops ?? false);
+      }
       if (!mounted) return;
     }
     ref.invalidate(riderProfileProvider);
     ref.invalidate(offersProvider);
-    setState(() => _message = message);
+    setState(() {
+      _held = held;
+      _message = held ? null : message; // the card says it, with the way to the phone's settings
+    });
   }
 
   /// For a rider who may not ride, as far as this page knows: what the server says to it, or null when they may by now.
@@ -216,6 +287,8 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
     final jobs = activeJobs(activeList, ref.watch(riderTripsProvider).value ?? const <RiderTrip>[]);
     final steps = ref.watch(savedStepsProvider);
     final newcomer = isNoRider(profile);
+    // Nobody offers a job to a rider without knowing where they are.
+    final seen = reporter.active ? !reporter.lost : _starting != null;
     // Without a connection it is the same for everything on this page: said once.
     final failed = newcomer ? null : [profile, offers, active].where((answer) => answer.hasError).firstOrNull?.error;
 
@@ -265,7 +338,15 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
               child: KycStatusCard(kyc: kyc, onTap: () => context.push('/kyc')),
             ),
           if (p != null)
-            _StatusCard(profile: p, reporter: reporter, sharing: !_declined, onChanged: _switching ? null : _setOnline)
+            _StatusCard(
+              profile: p,
+              reporter: reporter,
+              delivering: activeList.isNotEmpty,
+              starting: _starting != null,
+              trouble: !_declined && (_held || p.isOnline || activeList.isNotEmpty) ? _trouble : null,
+              onChanged: _switching ? null : _setOnline,
+              onSettings: _openSettings,
+            )
           else if (newcomer)
             Card(
               key: const ValueKey('not-a-rider'),
@@ -332,7 +413,8 @@ class _RiderHomeScreenState extends ConsumerState<RiderHomeScreen> {
             const SizedBox(height: 16),
             ValueListenableBuilder(
               valueListenable: ref.watch(phoneNoticesProvider).allowed,
-              builder: (_, rings, _) => _WaitingCard(online: p!.isOnline, busy: activeList.isNotEmpty, rings: rings ?? false),
+              builder: (_, rings, _) =>
+                  _WaitingCard(online: p!.isOnline, seen: seen, busy: activeList.isNotEmpty, rings: rings ?? false),
             ),
           ],
         ]),
@@ -574,7 +656,7 @@ class _WaitingToBeSent extends StatelessWidget {
           for (final mine in orders.values) ...[
             const SizedBox(height: 6),
             Text('#${mine.first.orderCode} · ${mine.map((step) => switch (step.kind) {
-                  StepKind.atShop => 'At the shop',
+                  StepKind.atShop => 'At the pickup point', // a shop, or the sender of a package
                   StepKind.pickup => 'Picked up',
                   StepKind.inTransit => 'On the way',
                   StepKind.atDoor => 'Outside',
@@ -596,14 +678,40 @@ String _standing(RiderProfile rider) => switch (rider.status) {
       _ => 'Your rider account is not active, so you cannot take deliveries. Please contact support.',
     };
 
+/// What the phone's settings say no to, what that means for the rider, and what to do about it.
+String _inTheWay(LocationTrouble trouble, {required bool online, required bool delivering}) {
+  final why = online
+      ? ', or you get no offers'
+      : delivering
+          ? ", or the customer can't see where you are"
+          : ' to go online';
+  return switch (trouble) {
+    LocationTrouble.off => 'Location is off on this phone. Switch it on$why.',
+    LocationTrouble.refused => 'This app may not use your location. Allow it under Permissions$why.',
+    LocationTrouble.rough => 'This app knows only roughly where you are, so offers can be far away. '
+        'Allow the precise location under Permissions.',
+  };
+}
+
 /// Online switch, account line and whether the position is reaching Yummy Chops (dispatch only offers jobs to riders
 /// it heard from in the last 3 minutes).
 class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.profile, required this.reporter, required this.sharing, required this.onChanged});
+  const _StatusCard({
+    required this.profile,
+    required this.reporter,
+    required this.delivering,
+    required this.starting,
+    required this.trouble,
+    required this.onChanged,
+    required this.onSettings,
+  });
   final RiderProfile profile;
   final LocationReporter reporter;
-  final bool sharing; // false once the rider said the app may not use their location
+  final bool delivering;
+  final bool starting; // the sharing is being started: the rider or the phone may still be asked
+  final LocationTrouble? trouble; // while it matters
   final ValueChanged<bool>? onChanged;
+  final ValueChanged<LocationTrouble> onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -611,13 +719,18 @@ class _StatusCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final online = profile.isOnline;
     final sent = reporter.lastSentAt;
-    final location = reporter.lost
+    final seen = reporter.active && !reporter.lost;
+    // What comes from the phone has the last word: a position means that nothing stops it.
+    final inTheWay = trouble?.stops == !seen ? trouble : null;
+    final location = inTheWay != null
+        ? _inTheWay(inTheWay, online: online, delivering: delivering)
+        : reporter.lost
         ? "Your phone can't find where you are. Check that location is on."
         : !online
         ? reporter.active
               ? 'Location shared until your delivery ends'
               : 'Location sharing is off'
-        : !sharing
+        : !reporter.active && !starting
             ? "You're not sharing your location, so you get no offers. Go offline and online again to share it."
         : sent == null
             ? 'Finding your location…'
@@ -635,7 +748,9 @@ class _StatusCard extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(online ? "You're online" : "You're offline",
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: foreground)),
-                Text(_standing(profile), style: TextStyle(color: foreground)),
+                // Nobody offers a job to a rider they can't see: then the line below says what to do.
+                if (!online || seen || starting || profile.status != 'active')
+                  Text(_standing(profile), style: TextStyle(color: foreground)),
               ]),
             ),
             MergeSemantics(
@@ -648,13 +763,36 @@ class _StatusCard extends StatelessWidget {
             width: double.infinity,
             child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, runSpacing: 4, children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(reporter.active && !reporter.lost ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
+                Icon(seen ? Icons.my_location_rounded : Icons.location_disabled_rounded, size: 16, color: foreground),
                 const SizedBox(width: 6),
-                Flexible(child: Text(location, style: theme.textTheme.bodySmall?.copyWith(color: foreground))),
+                Flexible(
+                  child: Semantics(
+                    liveRegion: inTheWay != null,
+                    child: Text(
+                      location,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: foreground, fontWeight: inTheWay == null ? null : FontWeight.w700),
+                    ),
+                  ),
+                ),
               ]),
-              Text('${profile.vehicle} · ★ ${profile.rating.toStringAsFixed(1)}', style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
+              // Before the first customer gave some, the server's rating is one that nobody gave.
+              Text(
+                [profile.vehicle, if (profile.ratingCount > 0) '★ ${profile.rating.toStringAsFixed(1)}'].join(' · '),
+                style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+              ),
             ]),
           ),
+          if (inTheWay != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(backgroundColor: scheme.surface), // as `HelpButton`
+                onPressed: () => onSettings(inTheWay),
+                icon: const Icon(Icons.settings_rounded),
+                label: const Text('Open settings'),
+              ),
+            ),
           if (profile.status != 'active') const Padding(padding: EdgeInsets.only(top: 12), child: HelpButton()),
         ]),
       ),
@@ -691,7 +829,15 @@ class _Stats extends StatelessWidget {
       const SizedBox(height: 10),
       row(
         tile(Icons.check_circle_rounded, '${profile?.completedDeliveries ?? e?.deliveriesCompleted ?? '…'}', 'Deliveries done'),
-        tile(Icons.star_rounded, profile == null ? '…' : profile!.rating.toStringAsFixed(2), 'Your rating'),
+        tile(
+          Icons.star_rounded,
+          switch (profile) {
+            null => '…',
+            RiderProfile(ratingCount: 0) => 'None yet',
+            RiderProfile(:final rating) => rating.toStringAsFixed(2),
+          },
+          'Your rating',
+        ),
       ),
     ]);
   }
@@ -756,8 +902,9 @@ class _SectionTitle extends StatelessWidget {
 
 /// What the rider sees while there is no offer: how they will hear of one when online, or how to start.
 class _WaitingCard extends StatelessWidget {
-  const _WaitingCard({required this.online, required this.busy, required this.rings});
+  const _WaitingCard({required this.online, required this.seen, required this.busy, required this.rings});
   final bool online;
+  final bool seen; // the server hears where they are; `_StatusCard` says what is wrong when it doesn't
   final bool busy;
   final bool rings; // the phone shows this app's notices
 
@@ -766,11 +913,16 @@ class _WaitingCard extends StatelessWidget {
     final theme = Theme.of(context);
     final (icon, title, body) = !online
         ? (Icons.power_settings_new_rounded, 'Go online to start', 'Switch on above when you are ready to ride.')
+        : !seen
+            ? (Icons.location_disabled_rounded, 'No offers right now',
+                'We can only offer you jobs when we know where you are. The card at the top says what to do.')
         : busy
             ? (Icons.route_rounded, 'Finish your delivery', 'New offers appear here while you can still take one.')
             : (Icons.radar_rounded, 'Waiting for orders near you…', rings
-                ? 'Your phone rings when a job comes in, also when it is locked or you are in another app. You have 45 seconds to answer.'
-                : 'Keep this app open. Each offer lasts 45 seconds and your phone buzzes when one arrives.');
+                ? 'Your phone rings when a job comes in, also when it is locked or you are in another app. '
+                    'The offer shows how long you have to answer.'
+                : 'Keep this app open. Your phone buzzes when an offer comes, and the offer shows how long you have '
+                    'to answer.');
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -780,6 +932,16 @@ class _WaitingCard extends StatelessWidget {
           Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800), textAlign: TextAlign.center),
           const SizedBox(height: 4),
           Text(body, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+          // Nothing reaches an app that the phone has stopped (docs/adr/0037-phone-notices.md).
+          if (online && seen && !busy && rings) ...[
+            const SizedBox(height: 8),
+            Text(
+              "Don't swipe this app away: on some phones it then stays silent until you open it again. If yours does, "
+              "let it run in the background in the phone's battery settings.",
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
         ]),
       ),
     );

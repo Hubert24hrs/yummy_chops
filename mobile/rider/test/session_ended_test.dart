@@ -30,7 +30,7 @@ class _RefusingServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-class _NoLocation implements LocationSource {
+class _NoLocation extends LocationSource {
   @override
   Future<bool> hasPermission() async => false;
   @override

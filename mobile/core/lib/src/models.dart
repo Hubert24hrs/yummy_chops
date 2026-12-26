@@ -523,6 +523,9 @@ abstract class Order with _$Order {
     /// When the rider took a photo of what they handed over (`GudMealApi.orderPhoto`).
     DateTime? photoAt,
     DateTime? deliveredAt,
+    /// For its rider: what is on our books for them for this job. 0 until it is booked, a moment after the delivery,
+    /// and for one that ended early and paid nothing; null from a server that does not say.
+    int? earnedKobo,
   }) = _Order;
   factory Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
 }
@@ -794,6 +797,8 @@ abstract class RewardsReferral with _$RewardsReferral {
     @Default(false) bool applied,
     @Default(false) bool canApply,
     @Default('') String shareText,
+    /// Who gets what and how many friends count in a month, ready to show; empty from an older server.
+    @Default('') String terms,
   }) = _RewardsReferral;
   factory RewardsReferral.fromJson(Map<String, dynamic> json) => _$RewardsReferralFromJson(json);
 }
@@ -1110,6 +1115,8 @@ abstract class RiderProfile with _$RiderProfile {
     @Default('pending') String status,
     @Default(false) bool isOnline,
     @Default(5) double rating,
+    /// How many customers rated them. Before the first one [rating] is 5, which nobody gave.
+    @Default(0) int ratingCount,
     @Default(<String>[]) List<String> activeOrderIds,
     @Default(0) int completedDeliveries,
   }) = _RiderProfile;

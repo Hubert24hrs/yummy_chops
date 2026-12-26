@@ -5,6 +5,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_rider/app.dart';
 import 'package:gud_meal_rider/providers.dart';
 
+import 'fake_server.dart' show cutOff;
 import 'rider_test.dart' show FakeLocation;
 
 /// A new rider's first minutes in the real app, routes and all (audit of 24 December 2026).
@@ -99,6 +100,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('become-a-rider')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Sign up, then send a photo of one valid ID card:'), findsOneWidget);
+    expect(find.text('At least 6 characters'), findsOneWidget);
+    expect(cutOff(tester, find.byKey(const ValueKey('password'))), isEmpty);
     await _fillAndSignUp(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();

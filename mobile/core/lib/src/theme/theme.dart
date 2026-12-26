@@ -60,6 +60,9 @@ ThemeData buildGudMealTheme(Brightness brightness) {
       fillColor: scheme.surface,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(GmRadius.md), borderSide: BorderSide(color: scheme.outline)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(GmRadius.md), borderSide: BorderSide(color: scheme.outline)),
+      // With large letters the words under a field need more than one line.
+      helperMaxLines: 3,
+      errorMaxLines: 3,
     ),
     chipTheme: base.chipTheme.copyWith(shape: const StadiumBorder()),
   );

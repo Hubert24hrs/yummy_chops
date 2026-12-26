@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../job_widgets.dart' show LoadError, OneAtATime, ProblemNote;
@@ -142,6 +143,12 @@ class _KycScreenState extends ConsumerState<KycScreen> with ReadsAgain, OneAtATi
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               KycStatusCard(kyc: k),
+              // Our team decides once more, about a new application and a new photo.
+              if (k['status'] == 'rejected' && !_isSuspended(k))
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: FilledButton(onPressed: () => context.push('/sign-up'), child: const Text('Sign up again')),
+                ),
               ...k['editable'] == true ? _form(k) : _idCard(k),
               if (k['status'] != 'verified' || _isSuspended(k))
                 const Padding(padding: EdgeInsets.only(top: 24), child: HelpButton()),

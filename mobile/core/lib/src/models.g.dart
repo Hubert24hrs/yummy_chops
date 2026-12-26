@@ -862,6 +862,7 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   deliveredAt: json['delivered_at'] == null
       ? null
       : DateTime.parse(json['delivered_at'] as String),
+  earnedKobo: (json['earned_kobo'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
@@ -919,6 +920,7 @@ Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'called_back_text': ?instance.calledBackText,
   'photo_at': ?instance.photoAt?.toIso8601String(),
   'delivered_at': ?instance.deliveredAt?.toIso8601String(),
+  'earned_kobo': ?instance.earnedKobo,
 };
 
 _OrderPayment _$OrderPaymentFromJson(Map<String, dynamic> json) =>
@@ -1386,6 +1388,7 @@ _RewardsReferral _$RewardsReferralFromJson(Map<String, dynamic> json) =>
       applied: json['applied'] as bool? ?? false,
       canApply: json['can_apply'] as bool? ?? false,
       shareText: json['share_text'] as String? ?? '',
+      terms: json['terms'] as String? ?? '',
     );
 
 Map<String, dynamic> _$RewardsReferralToJson(_RewardsReferral instance) =>
@@ -1399,6 +1402,7 @@ Map<String, dynamic> _$RewardsReferralToJson(_RewardsReferral instance) =>
       'applied': instance.applied,
       'can_apply': instance.canApply,
       'share_text': instance.shareText,
+      'terms': instance.terms,
     };
 
 _RewardsEarn _$RewardsEarnFromJson(Map<String, dynamic> json) => _RewardsEarn(
@@ -1908,6 +1912,7 @@ _RiderProfile _$RiderProfileFromJson(Map<String, dynamic> json) =>
       status: json['status'] as String? ?? 'pending',
       isOnline: json['is_online'] as bool? ?? false,
       rating: (json['rating'] as num?)?.toDouble() ?? 5,
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
       activeOrderIds:
           (json['active_order_ids'] as List<dynamic>?)
               ?.map((e) => e as String)
@@ -1924,6 +1929,7 @@ Map<String, dynamic> _$RiderProfileToJson(_RiderProfile instance) =>
       'status': instance.status,
       'is_online': instance.isOnline,
       'rating': instance.rating,
+      'rating_count': instance.ratingCount,
       'active_order_ids': instance.activeOrderIds,
       'completed_deliveries': instance.completedDeliveries,
     };

@@ -27,11 +27,33 @@ final apiProvider = Provider<GudMealApi>((ref) {
   return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken, recheck: auth.recheckSession);
 });
 
+/// What the phone's settings say no to, when a rider can't be followed, or only badly.
+enum LocationTrouble {
+  /// Location is switched off for the whole phone.
+  off,
+
+  /// This app may not use it.
+  refused,
+
+  /// This app may only know roughly where the phone is, which can be some kilometres wrong (Android 12 and later,
+  /// iPhones). The position is shared all the same.
+  rough;
+
+  /// Nothing can be shared.
+  bool get stops => this != rough;
+}
+
 /// Location port: Geolocator on devices, a fixed spot in browser test builds, a fake in tests.
 abstract class LocationSource {
   /// Whether the location may be read already, without asking.
   Future<bool> hasPermission();
   Future<bool> ensurePermission();
+
+  /// What stands in the way now; null when nothing does, or when it can't be known. The rider is asked nothing.
+  Future<LocationTrouble?> trouble() async => null;
+
+  /// Opens the page of the phone's settings where that is put right. False when this can't be done.
+  Future<bool> openSettings(LocationTrouble trouble) async => false;
   Stream<(GeoPoint, double)> positions();
 
   /// One position right now, or null if none can be had quickly.
@@ -89,6 +111,27 @@ class GeolocatorSource implements LocationSource {
   }
 
   @override
+  Future<LocationTrouble?> trouble() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return LocationTrouble.off;
+      if (!await hasPermission()) return LocationTrouble.refused;
+      final accuracy = await Geolocator.getLocationAccuracy();
+      return accuracy == LocationAccuracyStatus.reduced ? LocationTrouble.rough : null;
+    } catch (_) {
+      return null; // a phone that can't say: whether positions come tells soon enough
+    }
+  }
+
+  @override
+  Future<bool> openSettings(LocationTrouble trouble) async {
+    try {
+      return await (trouble == LocationTrouble.off ? Geolocator.openLocationSettings() : Geolocator.openAppSettings());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Stream<(GeoPoint, double)> positions() => Geolocator.getPositionStream(
         locationSettings: onlineLocationSettings(defaultTargetPlatform),
       ).map((p) => (GeoPoint(lat: p.latitude, lng: p.longitude), p.accuracy));
@@ -107,7 +150,7 @@ class GeolocatorSource implements LocationSource {
 }
 
 /// Browser test builds have no GPS: `--dart-define=RIDER_TEST_LOCATION=6.4478,3.4723` pins the rider there.
-class FixedLocationSource implements LocationSource {
+class FixedLocationSource extends LocationSource {
   FixedLocationSource(this.point);
   factory FixedLocationSource.parse(String latLng) {
     final parts = latLng.split(',').map((s) => double.parse(s.trim())).toList();
@@ -289,10 +332,13 @@ class LocationReporter {
     return true;
   }
 
+  /// Looks for the position now and not at the next beat: the phone may find itself again.
+  Future<void> lookAgain() => _heartbeat();
+
   Future<void> _heartbeat() async {
     if (!active) return;
     final sent = lastSentAt;
-    if (sent != null && now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
+    if (!lost && sent != null && now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
     final fix = await _source.current();
     if (!active) return;
     if (fix != null) {

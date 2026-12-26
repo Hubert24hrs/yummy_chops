@@ -185,7 +185,7 @@ class _LastJobs extends ConsumerWidget {
     Widget about(Order job) => line(
       job.id,
       _nameOf(job),
-      [if (job.deliveredAt != null) formatLocalWhen(job.deliveredAt), statusLabel(job.status)].join(' · '),
+      [if (job.deliveredAt != null) formatLocalWhen(job.deliveredAt), howItEnded(job)].join(' · '),
     );
     final now = ref.watch(activeDeliveriesProvider).value ?? const <Order>[];
     return Column(
