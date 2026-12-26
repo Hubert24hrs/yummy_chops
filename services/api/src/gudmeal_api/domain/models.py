@@ -97,7 +97,10 @@ class Restaurant(Model):
     rating_count: int = Field(default=0, ge=0)
     rating_sum: int | None = None  # all stars together: the average alone loses them to rounding
     price_level: int = Field(default=2, ge=1, le=4)
-    avg_prep_minutes: int = Field(default=20, ge=1, le=180)
+    avg_prep_minutes: int = Field(default=20, ge=1, le=180)  # what the shop says it needs
+    # What it needed lately, from taking an order until it was ready (every night, services/shop_records.py). None: too few
+    # orders to say.
+    measured_prep_minutes: int | None = Field(default=None, ge=1, le=180)
     opening_hours: OpeningHours = Field(default_factory=OpeningHours)
     is_accepting_orders: bool = True
     paused_until: datetime | None = None  # a pause that ends by itself
@@ -124,6 +127,12 @@ class Restaurant(Model):
         if self.paused_until is not None and (self.is_accepting_orders or self.paused_until <= utcnow()):
             self.is_accepting_orders, self.paused_until = True, None
         return self
+
+    @property
+    def expected_prep_minutes(self) -> int:
+        """What customers are told before they order. A shop that is slower than it says is counted on as it is; one that is
+        faster (or presses Ready at once) has its own word for it."""
+        return max(self.avg_prep_minutes, self.measured_prep_minutes or 0)
 
     @property
     def menu_id(self) -> str:

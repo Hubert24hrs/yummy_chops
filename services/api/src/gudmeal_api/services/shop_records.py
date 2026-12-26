@@ -12,7 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..domain.models import NotCounted, Order, Restaurant, RestaurantStatus, ShopRecord
 from ..domain.operations import ReliabilityRules
-from ..domain.reliability import AGAINST, against, figures, reached_the_shop, score, why_called_off
+from ..domain.reliability import (
+    AGAINST,
+    against,
+    figures,
+    measured_prep_minutes,
+    reached_the_shop,
+    score,
+    why_called_off,
+)
 from ..domain.support import is_complaint
 from ..errors import NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -169,10 +177,14 @@ class ShopRecords:
             at=utcnow(),
         )
         await self.repos.shop_records.save(record)
+        minutes = measured_prep_minutes(orders, rules)
+        if minutes != shop.measured_prep_minutes:  # customers are told when to expect their order from it
+            await self.repos.restaurants.update(shop.id, {"measured_prep_minutes": minutes})
         return record
 
     async def refresh_all(self) -> dict[str, int]:
-        """Every night: the scores that the Command Centre lists, and that can move a shop down the customers' list."""
+        """Every night: the scores that the Command Centre lists, and that can move a shop down the customers' list, and
+        how long each shop really needs."""
         done = 0
         for shop in await self.repos.restaurants.find(limit=5000):
             if shop.status == RestaurantStatus.PENDING:

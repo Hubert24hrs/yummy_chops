@@ -293,7 +293,7 @@ class QuoteService:
             measured_road_km=route.distance_km if measured and route else None,
             plus=plus,
         )
-        prep = max([restaurant.avg_prep_minutes] + [items[i].prep_minutes or 0 for i in item_ids])
+        prep = max([restaurant.expected_prep_minutes] + [items[i].prep_minutes or 0 for i in item_ids])
         travel = measured_ride(route)
         eta = (
             estimate_minutes(prep, distance, cfg, travel_minutes=travel)

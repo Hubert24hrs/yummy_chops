@@ -35,6 +35,11 @@ order out, with a reason (audited).
 **3. The score changes nothing by itself.** Only when the owner switches on `affects_listing` do shops below `low_score` come after other
 shops that are as near. The shop sees its own figures, with the reasons and the latest reviews, but not the score.
 
+**3a. Customers are told what a shop really needs.** The same nightly look writes on the shop how long it needed lately, from taking an
+order until it was ready (`measured_prep_minutes`, the middle of its orders; nothing with fewer than `min_orders`). Lists, the shop's page,
+the basket, Yummy and meal plans count on that time when it is longer than the one the shop says. When it is shorter the shop's word
+stays: some press Ready at once. Once a shop has taken an order, the minutes it says there count.
+
 **4. Closing for a while ends by itself.** "Not taking orders" for 15, 30, 60 or 120 minutes, and "sold out today" for a dish or for one
 choice of it, are over when their time is over, wherever the shop is read. Customers read when the shop is back.
 

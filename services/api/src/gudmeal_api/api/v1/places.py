@@ -123,7 +123,7 @@ async def delivery_estimates(
                 "road_distance_km": route.distance_km,
                 "travel_minutes": route.duration_minutes,
                 "eta_minutes": estimate_minutes(
-                    r.avg_prep_minutes,
+                    r.expected_prep_minutes,
                     straight,
                     cfg,
                     travel_minutes=route.duration_minutes if measured else None,

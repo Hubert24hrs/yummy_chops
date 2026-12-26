@@ -368,7 +368,7 @@ def _to_dish(
         allergens=item.allergens,
         spice_level=item.spice_level,
         serves=item.serves,
-        prep_minutes=item.prep_minutes or r.avg_prep_minutes,
+        prep_minutes=item.prep_minutes or r.expected_prep_minutes,
         likes=item.popularity,
         rating=r.rating,
         rating_count=r.rating_count,

@@ -190,8 +190,9 @@ def plan_meals(
         distance = haversine_km(restaurant.location, req.location)
         if distance > max(restaurant.delivery_radius_km, CITY_WIDE_KM):  # shops deliver city-wide
             continue
-        prep = max([restaurant.avg_prep_minutes] + [i.prep_minutes or 0 for i in items])
-        eta = estimate_minutes(min(prep, restaurant.avg_prep_minutes + 15), distance, cfg)
+        usual = restaurant.expected_prep_minutes
+        prep = max([usual] + [i.prep_minutes or 0 for i in items])
+        eta = estimate_minutes(min(prep, usual + 15), distance, cfg)
         arrival = req.now + timedelta(minutes=eta)
         if req.deliver_by and arrival > req.deliver_by:
             continue

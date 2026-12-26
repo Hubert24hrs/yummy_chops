@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime, timedelta
+from math import ceil
 from typing import Any, Literal
 
 from .changes import SOLD_OUT, was_sold_out
@@ -113,6 +114,21 @@ def figures(orders: Iterable[Order], rules: ReliabilityRules, wrong: Collection[
         "correct_rate": share(len(completed) - number("wrong"), len(completed)),
         "reasons": [{"text": text, "count": n} for text, n in reasons.most_common(5)],
     }
+
+
+def measured_prep_minutes(orders: Iterable[Order], rules: ReliabilityRules) -> int | None:
+    """What a shop needed lately from taking an order until it was ready, as customers can count on it. Nothing with too few
+    orders to say."""
+    timed = [
+        (o.accepted_at, o.ready_at)
+        for o in orders
+        if reached_the_shop(o)
+        and o.not_counted is None
+        and o.accepted_at is not None
+        and o.ready_at is not None
+    ]
+    middle = median_minutes(timed) if len(timed) >= rules.min_orders else None
+    return None if middle is None else min(max(ceil(middle), 1), 180)
 
 
 def score(

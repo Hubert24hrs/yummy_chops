@@ -110,6 +110,11 @@ of the provider brings money a second time, the team is told; the second payment
 payment that did not fit and was given back there is closed with "Give it back" on the Payments page: the provider says that it went
 back, and nothing is sent.
 
+**7c. The money for Yummy Chops Plus goes back from the payment.** No order's page can do it. Our team asks for it at the payment
+(`POST /v1/admin/payments/{id}/refund`, all that is left or a part), and it waits for finance like every refund, also with the number of
+one that was made on the provider's own pages. A period whose money is with the member again ends (from us, or because their bank took
+it); one that comes after it starts earlier. For a part of the money they keep it.
+
 **8. A report for the accountant** (`/v1/admin/reports/money`): income, costs, VAT, what is owed, for any period, and every line of
 the books as a CSV file.
 

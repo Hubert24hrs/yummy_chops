@@ -7,8 +7,9 @@ from datetime import UTC, datetime, timedelta
 
 from test_refund_journeys import books
 
-from conftest import ADDRESS, PRINCIPALS, auth
+from conftest import ADDRESS, LEKKI, PRINCIPALS, auth
 from gudmeal_api.domain.models import Review, ShopRecord
+from gudmeal_api.domain.order_state import OrderStatus
 
 SHOP = "r-jollof-junction"
 DRINK = "r-jollof-junction-drink-0"
@@ -201,6 +202,61 @@ async def test_every_night_the_list_gets_new_scores(flow, client, container):
     assert rows[SHOP]["reliability"]["score"] >= 90 and rows[SHOP]["reliability"]["orders"] == 2
     assert rows[SHOP]["reliability"]["complaints"] == 1  # to compare shops by
     assert rows[SHOP]["name"] == "Jollof Junction"  # and everything it had before
+
+
+async def test_customers_are_told_what_a_shop_really_needs(flow, client, container):
+    """It says 20 minutes and usually needs 41. Before they order, customers hear the truth; the shop's own words stay."""
+    here = {"lat": LEKKI["lat"], "lng": LEKKI["lng"]}
+    job = {"url": "/internal/jobs/daily-check", "headers": {"X-Internal-Token": "test-internal-secret"}}
+
+    async def shown() -> dict[str, int]:
+        page = (await client.get(f"/v1/restaurants/{SHOP}", params=here)).json()
+        near = (await client.get("/v1/restaurants", params=here)).json()
+        card = next(r for r in near if r["id"] == SHOP)
+        return {
+            "page": page["avg_prep_minutes"],
+            "card": card["eta_minutes"],
+            "basket": (await flow.quote())["eta_minutes"],
+        }
+
+    before = await shown()
+    shop = await container.repos.restaurants.get(SHOP)
+    assert (before["page"], shop.measured_prep_minutes) == (shop.avg_prep_minutes, None)
+    order = await flow.doc((await flow.paid_order())["id"])
+    now = datetime.now(UTC)
+
+    async def cooked(times: int, minutes: float) -> None:
+        for n in range(times):
+            taken = now - timedelta(days=2, hours=n)
+            done = order.model_copy(
+                update={
+                    "id": f"cooked-{minutes}-{n}",
+                    "created_at": taken,
+                    "submitted_at": taken,
+                    "accepted_at": taken,
+                    "ready_at": taken + timedelta(minutes=minutes),
+                    "completed_at": taken + timedelta(hours=2),
+                    "settled_at": taken + timedelta(hours=2),
+                    "status": OrderStatus.COMPLETED,
+                }
+            )
+            await container.repos.orders.save(done)
+
+    await cooked(9, 40.2)
+    assert (await client.post(**job)).status_code == 200
+    assert await shown() == before  # nine orders say little
+    await cooked(2, 40.3)
+    assert (await client.post(**job)).status_code == 200
+    longer = 41 - shop.avg_prep_minutes
+    assert await shown() == {**{k: before[k] + longer for k in ("card", "basket")}, "page": 41}
+    own = (await client.get("/v1/partner/restaurants", headers=auth("owner"))).json()
+    mine = next(m["restaurant"] for m in own if m["restaurant"]["id"] == SHOP)
+    assert (mine["avg_prep_minutes"], mine["measured_prep_minutes"]) == (shop.avg_prep_minutes, 41)
+    # One that is ready before the time it says (or presses Ready at once) promises nothing with that.
+    await cooked(30, 1.0)
+    assert (await client.post(**job)).status_code == 200
+    assert (await container.repos.restaurants.get(SHOP)).measured_prep_minutes == 1
+    assert await shown() == before
 
 
 async def test_a_low_score_moves_a_shop_down_only_when_the_team_wants_it(flow, client, container):

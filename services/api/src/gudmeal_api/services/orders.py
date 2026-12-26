@@ -2087,7 +2087,7 @@ class OrderService:
         if to == S.RESTAURANT_ACCEPTED:
             shop = await self.repos.restaurants.get(order.restaurant_id)
             return await self.accept(
-                principal, order_id, shop.avg_prep_minutes if shop else 30, reason=reason
+                principal, order_id, shop.expected_prep_minutes if shop else 30, reason=reason
             )
         metadata: dict[str, Any] = {"intervention": True}
         patch: dict[str, Any] = {}

@@ -51,9 +51,11 @@ times that matter. What is wrong becomes an alert for the team, a ticket of the 
 shop, not ready in time, no rider, a rider who does not come or is silent, a late delivery, an order that nobody collects, a waybill
 past its day, a rider's report, a shop that turns down or delays many orders, a rider who gives many jobs back, a refund or payment that
 needs a person. An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
-always names the rider who has the order now. What riders wrote before stays in its notes. One that somebody has solved stays solved until
-something new happens: the next order of the same trip, or a waybill that has not moved for a day at the next place. What a rider
-says about a shop is over once they have the order. A shop that does not answer is `high` from the start: half of its minutes are gone,
+always names the rider who has the order now. What riders wrote before stays in its notes. One that somebody took is silent, and one
+that somebody has solved stays solved, but not for ever: when its reason is still there without another word from our team, it is open
+again and at least `high`, after 30 minutes where people wait by the minute, 4 hours for an order under review or for requests, a day for
+the rest (`again_after`). A note counts as a word. Something new brings it back at once: the next order of the same trip, or a waybill
+that has not moved for a day at the next place. What a rider says about a shop is over once they have the order. A shop that does not answer is `high` from the start: half of its minutes are gone,
 and after the others the order is refunded. The watch also helps by itself:
 
 - no answer in time: the order is called off and refunded, with the reason (as before);

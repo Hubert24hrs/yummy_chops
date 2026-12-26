@@ -1,7 +1,8 @@
 # ADR-0016: Yummy Chops Plus, Yummy points and referrals, group orders with split bill
 
 - **Status:** Accepted (product defaults to be confirmed by the owner; legal review of subscription terms pending). Paying
-  and renewing from the wallet ended with [ADR-0038](0038-everything-paid-in-the-app.md): Plus is renewed by paying again
+  and renewing from the wallet ended with [ADR-0038](0038-everything-paid-in-the-app.md): Plus is renewed by paying again.
+  Our team can give the money for a period back, and then the period ends ([ADR-0041](0041-refund-rules-and-daily-check.md), 7c)
 - **Date:** 2026-11-15
 - **Context owner:** owner's product decisions of 2026-11-15 (see [ROADMAP](../ROADMAP.md)), phase 4
 

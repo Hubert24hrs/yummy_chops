@@ -241,7 +241,7 @@ class CatalogService:
             card.delivers_to_location = r.supports_delivery and shop_delivers_to(
                 r.location, r.delivery_radius_km, location
             )
-            card.eta_minutes = estimate_minutes(r.avg_prep_minutes, distance, cfg)
+            card.eta_minutes = estimate_minutes(r.expected_prep_minutes, distance, cfg)
             if card.delivers_to_location:
                 card.delivery_fee_kobo = delivery_fee(distance, cfg, zone.surge_bps if zone else 10_000)
         return card
@@ -394,7 +394,7 @@ class CatalogService:
             address=r.address,
             location=r.location,
             opening_hours=r.opening_hours,
-            avg_prep_minutes=r.avg_prep_minutes,
+            avg_prep_minutes=r.expected_prep_minutes,
             sections=sections,
             option_groups={gid: g for gid, g in groups.items() if gid in used},
         )
