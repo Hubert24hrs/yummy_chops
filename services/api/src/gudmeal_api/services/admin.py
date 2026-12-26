@@ -849,10 +849,16 @@ class AdminService:
                         "It can be paid once the shop has earned the difference.",
                         details={"net_kobo": row.net_kobo, "owed_kobo": owed},
                     )
+                came_back = await self._came_back(s, row.id)
+                if bank_reference in came_back:  # also a page that sends its old answer once more
+                    raise Conflict(
+                        f"The transfer {bank_reference} came back from the bank. Give the reference of the new one"
+                    )
                 await self.ledger.post(
                     s,
                     kind="restaurant_payout",
-                    idempotency_key=f"settlement:{row.id}:paid",
+                    idempotency_key=f"settlement:{row.id}:paid"
+                    + (f":{len(came_back) + 1}" if came_back else ""),
                     postings=postings.payout_made("restaurant", row.restaurant_id, row.net_kobo),
                     created_by=principal.uid,
                     reference=bank_reference,
@@ -872,6 +878,65 @@ class AdminService:
                 details={"net_kobo": row.net_kobo, "reference": bank_reference},
             )
             return {"id": row.id, "status": row.status}
+
+    async def _came_back(self, s: AsyncSession, settlement_id: str) -> list[str | None]:
+        """The transfers of a statement that the bank sent back, by their references. Asked with the statement locked."""
+        key = FinancialTransaction.idempotency_key
+        rows = await s.scalars(
+            select(FinancialTransaction.reference).where(
+                key.startswith(f"settlement:{settlement_id}:returned:", autoescape=True)
+            )
+        )
+        return list(rows)
+
+    async def settlement_returned(
+        self, principal: Principal, settlement_id: str, note: str
+    ) -> dict[str, Any]:
+        """The bank sent the money of a statement back that is marked as paid (a wrong or a closed account): the shop is
+        owed it again, and the statement waits to be paid again."""
+        require(principal, Permission.PAYOUTS_APPROVE)
+        async with self.db.transaction() as s:
+            row = await s.get(RestaurantSettlement, settlement_id, with_for_update=True)
+            if row is None:
+                raise NotFound("Settlement not found")
+            came_back = await self._came_back(s, row.id)
+            if row.status in UNPAID_SETTLEMENTS and came_back:  # pressed twice
+                return {"id": row.id, "status": row.status}
+            if row.status != "paid" or row.net_kobo <= 0:
+                raise Conflict("No money was sent for this statement, so none can come back")
+            await self.ledger.post(
+                s,
+                kind="payout_returned",
+                idempotency_key=f"settlement:{row.id}:returned:{len(came_back) + 1}",
+                postings=postings.payout_returned("restaurant", row.restaurant_id, row.net_kobo),
+                created_by=principal.uid,
+                reference=row.payout_reference,
+                description=f"Settlement {row.id} came back from the bank",
+            )
+            AuditLog.add(
+                s,
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="settlement.returned",
+                resource_type="settlement",
+                resource_id=row.id,
+                details={"net_kobo": row.net_kobo, "reference": row.payout_reference, "note": note},
+            )
+            row.status = "pending"
+            row.payout_reference = row.paid_at = row.approved_by = None
+            done, amount, shop_id = {"id": row.id, "status": row.status}, row.net_kobo, row.restaurant_id
+        shop = await self.repos.restaurants.get(shop_id)
+        business = await self.repos.businesses.get(shop.business_id) if shop and shop.business_id else None
+        if shop is not None and business is not None:
+            await self.notifier.notify_user(
+                business.owner_uid,
+                "A payment to you came back",
+                f"The bank did not take our payment of {format_naira(amount)} for {shop.name} and sent it back to us. "
+                "Check your bank account on the Business page, then we send it again.",
+                {"business_id": business.id, "restaurant_id": shop.id},
+                kind=Notice.BUSINESS,
+            )
+        return done
 
     # ---------------------------------------------------------------- rider earnings & payouts -----
     async def rider_earnings(self, principal: Principal) -> dict[str, Any]:
@@ -1089,3 +1154,46 @@ class AdminService:
             kind=Notice.RIDER_PAYOUT,
         )
         return {"id": payout_id, "status": status}
+
+    async def rider_payout_returned(self, principal: Principal, payout_id: str, note: str) -> dict[str, Any]:
+        """The bank sent a withdrawal back that is marked as paid (a wrong or a closed account): the money is in the rider's
+        balance again, and they ask for it again once their bank account is right."""
+        require(principal, Permission.PAYOUTS_APPROVE)
+        async with self.db.transaction() as s:
+            row = await s.get(RiderPayout, payout_id, with_for_update=True)
+            if row is None:
+                raise NotFound("Payout not found")
+            if row.status == "failed":
+                return {"id": row.id, "status": row.status}
+            if row.status != "paid":
+                raise Conflict("No money was sent for this withdrawal, so none can come back")
+            await self.ledger.post(
+                s,
+                kind="payout_returned",
+                idempotency_key=f"payout:{row.id}:returned",
+                postings=postings.payout_returned("rider", row.rider_id, row.amount_kobo),
+                created_by=principal.uid,
+                reference=row.reference,
+                description=f"Rider payout {row.id} came back from the bank",
+            )
+            row.status = "failed"
+            AuditLog.add(
+                s,
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="payout.returned",
+                resource_type="rider_payout",
+                resource_id=row.id,
+                details={"amount_kobo": row.amount_kobo, "reference": row.reference, "note": note},
+            )
+            amount, rider_id = format_naira(row.amount_kobo), row.rider_id
+            account = f" (account ending {row.account_number[-4:]})" if row.account_number else ""
+        await self.notifier.notify_user(
+            rider_id,
+            "Your withdrawal came back",
+            f"The bank{account} sent {amount} back to us, and it is in your balance again. Check your bank account under "
+            "Earnings, then ask for it again.",
+            {"payout_id": payout_id},
+            kind=Notice.RIDER_PAYOUT,
+        )
+        return {"id": payout_id, "status": "failed"}

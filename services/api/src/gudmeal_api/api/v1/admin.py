@@ -101,6 +101,10 @@ class PaidInput(BaseModel):
     bank_reference: str = Field(min_length=4, max_length=120)
 
 
+class CameBackInput(BaseModel):
+    note: str = Field(min_length=3, max_length=300)
+
+
 class PayoutDecisionInput(BaseModel):
     approve: bool
     bank_reference: str | None = Field(default=None, max_length=120)
@@ -466,6 +470,14 @@ async def settlement_paid(settlement_id: str, data: PaidInput, c: Ctr, principal
     return await c.admin.mark_settlement_paid(principal, settlement_id, data.bank_reference)
 
 
+@router.post("/settlements/{settlement_id}/returned")
+async def settlement_returned(
+    settlement_id: str, data: CameBackInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """The bank sent the money back: the shop is owed it again."""
+    return await c.admin.settlement_returned(principal, settlement_id, data.note)
+
+
 @router.get("/payouts")
 async def payouts(c: Ctr, principal: CurrentPrincipal, status: str | None = None) -> Any:
     return await c.admin.list_rider_payouts(principal, status)
@@ -478,6 +490,12 @@ async def payout_decision(
     return await c.admin.decide_rider_payout(
         principal, payout_id, approve=data.approve, bank_reference=data.bank_reference
     )
+
+
+@router.post("/payouts/{payout_id}/returned")
+async def payout_returned(payout_id: str, data: CameBackInput, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """The bank sent the money back: it is in the rider's balance again."""
+    return await c.admin.rider_payout_returned(principal, payout_id, data.note)
 
 
 # ---------------------------------------------------------------- configuration

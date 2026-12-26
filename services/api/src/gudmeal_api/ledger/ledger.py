@@ -291,6 +291,16 @@ def payout_made(
     ]
 
 
+def payout_returned(
+    owner_type: Literal["restaurant", "rider"], owner_id: str, amount_kobo: int
+) -> list[Posting]:
+    """The bank sent a transfer back that is on the books as paid: the money is owed again."""
+    return [
+        Posting("cash:bank", "debit", amount_kobo),
+        Posting(f"liability:{owner_type}:{owner_id}", "credit", amount_kobo),
+    ]
+
+
 def waybill_completed(order: Order) -> list[Posting]:
     """Recognise an interstate shipment when it is delivered: all fees (net of VAT) are waybill revenue, and the
     carrier's share of the line haul becomes an expense owed to the carrier. Riders who did the first and last mile
@@ -595,8 +605,8 @@ class LedgerService:
         return each
 
     async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
-        """Everything added to an account since a moment (a rider's earnings of the last week). Pay for an order that ended
-        early, which arrived after all and was settled, counts once."""
+        """Everything earned on an account since a moment (a rider's last week). Pay for an order that ended early, which
+        arrived after all and was settled, counts once, and a withdrawal that the bank sent back is not earned again."""
         returned = and_(LedgerEntry.direction == "debit", FinancialTransaction.kind == "compensation")
         total = await session.scalar(
             select(
@@ -609,6 +619,7 @@ class LedgerService:
             .where(
                 FinancialAccount.code == code,
                 or_(LedgerEntry.direction == "credit", returned),
+                FinancialTransaction.kind != "payout_returned",
                 LedgerEntry.created_at >= since,
             )
         )

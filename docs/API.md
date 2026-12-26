@@ -355,6 +355,13 @@ the statement is made and that no other unpaid statement promises; what it earne
 theirs. What it has to give back (a refund it bears, a share it had by split payment) is taken off once, on the next statement
 that is made, whatever day it fell on.
 
+**A payment that the bank sent back** (a wrong or a closed account) after Finance had marked it as paid:
+`POST /v1/admin/settlements/{settlement_id}/returned` for a shop, `POST /v1/admin/payouts/{payout_id}/returned` for a rider
+(`payouts:approve`; body `{note}`). The money is owed again, by a posting of its own, and the owner or the rider is told to check
+the bank account. A shop's statement is `pending` again and is paid with the reference of the new transfer (the old one is
+refused, 409); a rider's withdrawal ends as `failed`, and the rider asks for it again. Money that was never sent can't come back
+(409); pressed twice, it came back once.
+
 ## Notifications on phones ([ADR-0037](adr/0037-phone-notices.md))
 
 | Method & path | Who | Purpose |

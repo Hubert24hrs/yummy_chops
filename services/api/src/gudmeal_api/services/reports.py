@@ -101,15 +101,15 @@ class ReportService:
         costs = [_line(code, -kobo) for code, kobo in sorted(net.items()) if code.startswith("expense:")]
         fees = cash_out.pop("provider_fee", 0)
         refunded = cash_out.pop("refund", 0)
+        sent_back = cash_in.pop("payout_returned", 0)  # by the bank of a shop or a rider
         return {
             "from": first.isoformat(),
             "to": last.isoformat(),
             "received_kobo": sum(cash_in.values()),
             "refunded_kobo": refunded,
             "provider_fees_kobo": fees,
-            "paid_out_kobo": sum(
-                cash_out.values()
-            ),  # shops, riders and carriers; also the shares of split payments
+            # Shops, riders and carriers; also the shares of split payments.
+            "paid_out_kobo": sum(cash_out.values()) - sent_back,
             "income": income,
             "costs": costs,
             "result_kobo": sum(x["amount_kobo"] for x in income) - sum(x["amount_kobo"] for x in costs),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from conftest import auth
+from conftest import PRINCIPALS, auth
 from gudmeal_api.ledger import ledger as postings
 
 SHOP = "r-jollof-junction"
@@ -251,3 +251,60 @@ async def test_finance_sees_which_shop_a_statement_is_for_and_which_account_it_g
     await connect_bank(client)
     [row] = await statements(client)
     assert row["bank"]["account_last4"] == "6789" and row["bank"]["bank_name"] and row["bank"]["account_name"]
+
+
+async def test_a_payment_that_the_bank_sent_back_is_owed_again(flow, client, container):
+    start = datetime.now(UTC) - timedelta(hours=1)
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    await connect_bank(client)  # after this order, so that Finance pays the shop for it
+    earned = await owed(container)
+    [statement] = await generate(client, start, datetime.now(UTC))
+    url = f"/v1/admin/settlements/{statement['id']}"
+
+    async def paid(reference: str):
+        return await client.post(f"{url}/paid", json={"bank_reference": reference}, headers=auth("finance"))
+
+    async def came_back(who: str = "finance"):
+        return await client.post(f"{url}/returned", json={"note": "Account closed"}, headers=auth(who))
+
+    r = await came_back()
+    assert r.status_code == 409 and "No money was sent" in r.json()["error"]["message"], r.text
+    assert (await paid("BANK-1")).status_code == 200 and await owed(container) == 0
+    assert (await came_back("ops")).status_code == 403
+    for _ in range(2):  # pressed twice: it came back once
+        r = await came_back()
+        assert (r.status_code, r.json()["status"]) == (200, "pending"), r.text
+        assert await owed(container) == earned == statement["net_kobo"]
+    [row] = await statements(client)
+    assert (row["status"], row["payout_reference"], row["paid_at"]) == ("pending", None, None)
+    told = [
+        n
+        for n in container.notifier.sent
+        if n.recipient_uid == PRINCIPALS["owner"].uid and "came back" in n.title
+    ]
+    assert len(told) == 1 and "Business page" in told[0].body
+
+    # The old transfer is not taken for the new one. The new one counts, and can come back like the first.
+    r = await paid("BANK-1")
+    assert r.status_code == 409 and "came back from the bank" in r.json()["error"]["message"], r.text
+    assert await owed(container) == earned
+    assert (await paid("BANK-2")).status_code == 200 and await owed(container) == 0
+    assert (await came_back()).status_code == 200 and await owed(container) == earned
+    assert (await paid("BANK-2")).status_code == 409
+    assert (await paid("BANK-3")).status_code == 200 and await owed(container) == 0
+    assert (await paid("BANK-3")).status_code == 200 and await owed(container) == 0
+
+    # In the figures of the period the shop was paid once.
+    year = str(datetime.now(UTC).year)
+    r = await client.get(
+        "/v1/admin/reports/money",
+        params={"from": f"{year}-01-01", "to": f"{year}-12-31"},
+        headers=auth("finance"),
+    )
+    report = r.json()
+    assert report["paid_out_kobo"] == earned, report
+    assert report["received_kobo"] == order["breakdown"]["total_kobo"]
+    went = report["refunded_kobo"] + report["provider_fees_kobo"] + report["paid_out_kobo"]
+    kept = report["result_kobo"] + report["vat_kobo"] + sum(report["owed_change"].values())
+    assert report["received_kobo"] - went == kept
