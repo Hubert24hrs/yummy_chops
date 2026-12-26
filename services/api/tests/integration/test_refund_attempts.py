@@ -14,6 +14,7 @@ from test_refund_journeys import BANK, ask, books, decide, dispute, mine
 
 from conftest import auth
 from gudmeal_api.domain.models import utcnow
+from gudmeal_api.errors import PaymentProviderError
 from gudmeal_api.ledger.db import locked
 from gudmeal_api.ledger.tables import AuditEvent, PaymentRecord, RefundRecord
 from gudmeal_api.payments.base import ProviderOutcomeUnknown
@@ -98,6 +99,24 @@ async def ago(container, fake: Bank, minutes: int) -> None:
         await s.execute(update(RefundRecord).values(created_at=then, decided_at=then, sent_at=then))
     for row in fake.made:
         row["createdAt"] = then.isoformat()
+
+
+async def refuses(**_):
+    raise PaymentProviderError("Transaction has been fully reversed")
+
+
+def by_hand(fake: Bank, ref: str, status: str = "processed") -> str:
+    """Somebody makes a refund on Paystack's own pages. The number it has there."""
+    row = {
+        "id": 900 + len(fake.made),
+        "amount": PART,
+        "transaction": fake.number(ref),
+        "transaction_reference": ref,
+        "status": status,
+        "createdAt": datetime.now(UTC).isoformat(),
+    }
+    fake.made.append(row)
+    return str(row["id"])
 
 
 async def retry(client, refund_id: str):
@@ -193,6 +212,89 @@ async def test_a_message_that_comes_twice_stops_nothing_else(flow, client, conta
 
 
 # ------------------------------------------------------------------------------------------- nobody's word is taken
+async def test_two_equal_refunds_never_share_a_number(flow, client, container, monkeypatch):
+    """Finance tries one again in the very moment in which Paystack makes the other: it is on the list already, and we don't
+    know yet whose it is. Both have to go out."""
+    fake = Bank()
+    order, _ = await paid_by_paystack(flow, client, container, fake)
+    await flow.deliver(order["id"])
+    paystack = container.payments.provider("paystack")
+    send = paystack.refund
+    monkeypatch.setattr(paystack, "refund", refuses)
+    assert (await ask(client, order["id"], refund_amount_kobo=PART)).status_code == 200
+    [first] = await refunds(container, order["id"])
+    assert (await decide(client, first.id)).json()["status"] == "failed"
+
+    async def meanwhile(**asked):
+        answer = await send(**asked)
+        monkeypatch.setattr(paystack, "refund", send)
+        assert (await retry(client, first.id)).status_code == 200
+        return answer
+
+    monkeypatch.setattr(paystack, "refund", meanwhile)
+    second = await another(container, order["id"])
+    [made] = fake.made
+    made["status"] = "processed"
+    await ago(container, fake, 70)
+    await flow.sweep()
+    now = {r.id: r for r in await refunds(container, order["id"])}
+    assert [r.provider_refund_id for r in now.values() if r.provider_refund_id] == ["100"]
+    assert sorted(r.status for r in now.values()) == ["processing", "succeeded"]
+    # The other one never went out. Finance finds nothing at Paystack, and it is sent.
+    [left] = [r for r in now.values() if r.status == "processing"]
+    assert left.id in (first.id, second.id)
+    assert (await outcome(client, left.id, made=False)).json()["status"] == "failed"
+    assert (await retry(client, left.id)).json()["status"] == "processing"
+    assert [r["id"] for r in fake.made] == [100, 101]
+
+
+async def test_a_refund_made_on_paystacks_own_pages_gets_on_the_books(flow, client, container):
+    fake = Bank()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    await flow.deliver(order["id"])
+    number = by_hand(fake, ref)
+    await paystack_event(client, "refund.processed", refund_event(ref, PART, "processed"))
+    assert "nothing is sent a second time" in (await flow.alerts("finance"))["books_differ"]["text"]
+
+    assert (await ask(client, order["id"], refund_amount_kobo=PART)).status_code == 200
+    [row] = await refunds(container, order["id"])
+    unknown = await decide(client, row.id, provider_refund_id="123")
+    assert unknown.status_code == 422
+    assert unknown.json()["error"]["details"]["field"] == "provider_refund_id"
+    assert [r.status for r in await refunds(container, order["id"])] == ["requested"]
+    done = await decide(client, row.id, provider_refund_id=f" {number} ")
+    assert done.json()["status"] == "succeeded", done.text
+    assert len(fake.made) == 1 and (await flow.get(order["id"]))["refund_total_kobo"] == PART
+    assert await books(client)
+
+    assert (await ask(client, order["id"], refund_amount_kobo=PART)).status_code == 200
+    second = next(r for r in await refunds(container, order["id"]) if r.id != row.id)
+    no = await decide(client, second.id, provider_refund_id=number)  # one of theirs is not two of ours
+    assert no.status_code == 422 and "belongs to another refund" in no.json()["error"]["message"]
+
+
+async def test_paystack_refuses_what_somebody_made_there_by_hand(flow, client, container, monkeypatch):
+    fake = Bank()
+    order, ref = await paid_by_paystack(flow, client, container, fake)
+    await flow.deliver(order["id"])
+    failed, number = by_hand(fake, ref, "failed"), by_hand(fake, ref, "pending")
+    monkeypatch.setattr(container.payments.provider("paystack"), "refund", refuses)
+    assert (await ask(client, order["id"], refund_amount_kobo=PART)).status_code == 200
+    [row] = await refunds(container, order["id"])
+    assert (await decide(client, row.id)).json()["status"] == "failed"
+
+    assert (await outcome(client, row.id, made=False)).status_code == 422
+    for wrong in (None, "123", failed):
+        no = await outcome(client, row.id, number=wrong)
+        assert no.status_code == 422, no.text
+        assert no.json()["error"]["details"]["field"] == "provider_refund_id"
+    assert (await outcome(client, row.id, number=number)).status_code == 409  # still on its way there
+    assert [r.status for r in await refunds(container, order["id"])] == ["processing"]
+    fake.made[1]["status"] = "processed"
+    assert (await outcome(client, row.id)).json()["status"] == "succeeded"
+    assert (await flow.get(order["id"]))["refund_total_kobo"] == PART
+
+
 async def test_the_number_of_another_payments_refund_proves_nothing(flow, client, container, monkeypatch):
     ours, other = await flow.paid_order(), await flow.paid_order()
     total = ours["breakdown"]["total_kobo"]

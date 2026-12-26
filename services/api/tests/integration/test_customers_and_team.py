@@ -138,6 +138,15 @@ async def test_a_blocked_customer_places_no_new_orders(flow, client, container):
     log = (await client.get("/v1/admin/audit?limit=20", headers=auth("ops"))).json()
     actions = [e["action"] for e in log if e["resource_id"] == uid]
     assert actions == ["customer.unblocked", "customer.blocked"]
+    # The log goes back further than one page: any time can be asked for.
+    first = next(e["occurred_at"] for e in log if e["action"] == "customer.blocked")
+
+    async def about_them(**time: str) -> list[str]:
+        r = await client.get("/v1/admin/audit", params=time, headers=auth("ops"))
+        assert r.status_code == 200, r.text
+        return [e["action"] for e in r.json() if e["resource_id"] == uid]
+
+    assert await about_them(since=first) == actions and await about_them(until=first) == []
 
 
 async def test_who_may_block(flow, client):
@@ -208,6 +217,19 @@ async def test_a_block_outlives_the_account_without_a_name(flow, client, contain
     assert (
         await client.post("/v1/orders", json=body, headers={**auth("customer2"), **idem()})
     ).status_code == 201
+
+
+async def test_lifting_the_block_of_an_account_that_is_gone(client, container):
+    """Nothing is left of it but the block. Taking that away worked, so nobody is told "Customer not found"."""
+    uid = PRINCIPALS["customer3"].uid
+    await client.get("/v1/me/profile", headers=auth("customer3"))
+    assert (await block(client, uid, True)).status_code == 200
+    assert (await client.delete("/v1/me", headers=auth("customer3"))).status_code == 200
+    r = await block(client, uid, False, reason="Cleared up")
+    assert r.status_code == 200 and r.json()["blocked"] is None, r.text
+    assert await container.repos.blocked_customers.get(uid) is None
+    r = await client.get(f"/v1/admin/customers/{uid}", headers=auth("support"))
+    assert r.status_code == 404
 
 
 async def test_a_block_is_seen_and_lifted_on_the_new_account_too(flow, client, container):

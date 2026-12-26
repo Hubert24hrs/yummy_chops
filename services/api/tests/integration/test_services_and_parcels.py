@@ -324,6 +324,18 @@ async def test_order_summary_totals(flow, client):
     assert ADDRESS["area"] == "Lekki Phase 1"
 
 
+async def test_packages_are_no_sales_of_a_shop(flow, client, container):
+    """They count as orders. The average and the best shops are about what shops sold."""
+    food = await flow.paid_order()
+    await flow.deliver(food["id"])
+    parcel = await paid_parcel(client)
+    await container.repos.orders.update(parcel["id"], {"status": "completed"})
+    seen = (await client.get("/v1/admin/analytics?days=7", headers=auth("admin"))).json()
+    assert seen["orders_completed"] == 2
+    assert seen["average_order_kobo"] == seen["gross_sales_kobo"] == food["breakdown"]["subtotal_kobo"]
+    assert [shop["name"] for shop in seen["top_restaurants"]] == [food["restaurant_name"]]
+
+
 async def test_places_for_address_entry_without_a_map(client):
     lagos = (await client.get("/v1/places/areas", params={"city": "lagos"})).json()
     enugu = (await client.get("/v1/places/areas", params={"city": "enugu"})).json()

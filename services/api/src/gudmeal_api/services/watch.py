@@ -87,7 +87,9 @@ RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
 #: What riders say about a shop is over once they have the order.
 ABOUT_THE_SHOP = ("-shop_not_ready", "-shop_closed")
 #: Alerts whose words follow what they are about while they are open. Others count minutes, and would change all the time.
-WORDS_FOLLOW = ("rider_report", "refund_waiting", "books_differ", "waybill_late")
+WORDS_FOLLOW = ("rider_report", "refund_waiting", "books_differ", "waybill_late", "requests_waiting")
+#: Neither about an order's steps nor about money, and over when somebody has decided.
+UNTIL_DECIDED = ("under_review", "requests_waiting")
 
 
 def utcnow() -> datetime:
@@ -152,7 +154,7 @@ class OrderWatch:
                 continue
             found |= raised
             news += opened
-        for look in (self._reviews, self._money):
+        for look in (self._reviews, self._requests, self._money):
             raised, opened = await look(now)
             found |= raised
             news += opened
@@ -251,6 +253,31 @@ class OrderWatch:
                 priority="high",
             )
         return found, opened
+
+    async def _requests(self, now: datetime) -> tuple[set[str], int]:
+        """People who asked us for help, and whose request went up: nobody answered or solved it in time, or whoever had it
+        needs help with it. One alert for all of them (a rider's emergency has its own)."""
+        waiting = [
+            t
+            for t in await self.repos.tickets.find(where=[("status", "==", "escalated")], limit=1000)
+            if t.category != "operations" and not t.emergency
+        ]
+        if not waiting:
+            return set(), 0
+        oldest = min(waiting, key=lambda t: t.escalated_at or t.updated_at)
+        many = f"{len(waiting)} requests need" if len(waiting) > 1 else "A request needs"
+        name = f" {oldest.reference}" if oldest.reference else ""
+        opened = await self._raise(
+            alert_id := "watch-requests_waiting",
+            "requests_waiting",
+            "Requests wait for somebody senior",
+            f"{many} somebody senior: not answered or solved in time, or passed on by one of us. "
+            f"{'The oldest is' if len(waiting) > 1 else 'It is'}{name or ' on the Support page'}.",
+            since=oldest.escalated_at or oldest.updated_at,
+            now=now,
+            priority="high",
+        )
+        return {alert_id}, int(opened)
 
     # ============================================================================ helping
     async def _help(
@@ -671,7 +698,13 @@ class OrderWatch:
         )
         for r in refunds:
             order = orders.get(r.order_id)
-            which = f"order {order.short_code}" if order else "an order"
+            which = (
+                f"order {order.short_code}"
+                if order
+                else "an order"
+                if r.order_id
+                else "a payment without an order"
+            )
             needs, since = _refund_needs(r)
             alert_id = f"watch-refund_waiting-{r.id}"
             found.add(alert_id)
@@ -748,7 +781,8 @@ class OrderWatch:
         money = format_naira(int(amount)) if amount else "money"
         text = (
             f"The payment provider refunded {money} of the payment {payload['reference']}, and we know nothing about it. "
-            "Refund on our own pages only: what is refunded at the provider is missing on the books."
+            "To put it on the books, ask for the same refund on the order's page; whoever approves it gives its number at the "
+            "provider, and nothing is sent a second time. Please refund on our own pages only."
         )
         if by:
             text = (
@@ -756,6 +790,17 @@ class OrderWatch:
                 "never paid. Look it up on the payment provider's pages: both are missing on the books."
             )
         await self.books_differ(f"refund-{payload['reference']}-{amount}", text)
+
+    async def on_paid_again(self, payload: dict[str, Any]) -> None:
+        """The same payment page brought money a second time."""
+        there = str(payload["provider"]).capitalize()
+        await self.books_differ(
+            f"again-{payload['reference']}-{payload['number']}",
+            f"{there} tells of a second payment for {payload['reference']}, with the number {payload['number']}. Our books "
+            f"have the first one only ({payload['known']}). If the second one is there on {there}'s own pages, give it back "
+            "there: it is not on our books.",
+            title="A customer paid twice",
+        )
 
     async def books_agree(self, day: str) -> bool:
         """A day was checked again, and is in order now."""
@@ -895,14 +940,14 @@ class OrderWatch:
         rule = alert.rule or ""
         if alert.facts.get("stays"):
             return False
-        if rule in ORDER_RULES or rule in MONEY_ENDS or rule == "under_review":
+        if rule in ORDER_RULES or rule in MONEY_ENDS or rule in UNTIL_DECIDED:
             return True
         if rule == "rider_report" and order is not None and alert.id.endswith(ABOUT_THE_SHOP):
             return order.picked_up_at is not None
         return rule in ("rider_report", "rider_suspended") and order is None
 
     async def _why(self, alert: SupportTicket) -> str:
-        if alert.rule in MONEY_RULES or alert.rule == "under_review":
+        if alert.rule in MONEY_RULES or alert.rule in UNTIL_DECIDED:
             return "it has been dealt with"
         order = await self.repos.orders.get(alert.order_id) if alert.order_id else None
         return over_because(alert.rule or "", order) if order else "the order is gone"
@@ -1078,7 +1123,10 @@ def _refund_needs(refund: RefundRecord) -> tuple[str, datetime]:
         case "failed":
             return "could not be paid out. Try it again on the Refunds page", refund.stopped_at or agreed
         case "needs_attention":
-            return "waits for the customer's bank details", refund.stopped_at or agreed
+            return (
+                "waits for the customer's bank details. When they tell you their account, enter it on the Refunds page",
+                refund.stopped_at or agreed,
+            )
     if refund.provider_refund_id is None:
         return (
             "was sent more than an hour ago, and the payment provider has not said whether it was made. Look on the "

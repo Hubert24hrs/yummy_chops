@@ -123,8 +123,9 @@ rehearses the first shop, the first rider, the first order and the first payout 
    services/api/.venv/Scripts/python services/api/scripts/staff_roles.py <project> <the owner's email> super_admin
    ```
 
-   Other team members get their role the same way (`support_agent`, `finance_manager`, `operations_manager`,
-   `marketing_manager`, `hub_agent`; `none` takes it away): the Command Centre has no page for this yet.
+   Everybody else on the team signs up the same way, and an administrator gives them their role in the Command Centre → Team.
+   The script does it too (`support_agent`, `finance_manager`, `operations_manager`, `marketing_manager`, `hub_agent`; `none`
+   takes it away).
 2. **Prices and rewards:** check them in the Command Centre → Config and Growth, and publish the owner's numbers.
 3. **Shops** apply at https://yummy247.com/partner-with-us; the team approves them (Applications), and each shop enters
    its menu in the partner dashboard, by hand or from the spreadsheet template (ADR-0034), then opens for orders.

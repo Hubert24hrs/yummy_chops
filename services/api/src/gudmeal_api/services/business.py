@@ -324,7 +324,7 @@ class BusinessService:
                 "Bank account changed" if changed else "Bank account connected",
                 f"{business.name} is now paid into {bank_name}, account ending {last4} ({account_name}). "
                 "If you did not do this, contact support straight away.",
-                {"business_id": business.id},
+                {"business_id": business.id, "restaurant_id": business.main_restaurant_id},
                 kind=Notice.BUSINESS,
             )
         return await self.view(await self._owned(principal, business_id))

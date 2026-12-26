@@ -350,9 +350,12 @@ async def test_a_late_ticket_goes_up_by_itself_once(flow, client, container):
     overview = (await client.get("/v1/admin/overview", headers=auth("ops"))).json()
     assert (overview["open_tickets"], overview["overdue_tickets"]) == (1, 1)
 
+    assert "requests_waiting" not in await flow.alerts()
     assert (await flow.sweep())["tickets_passed_on"] == 1
     team = await seen(client, ticket, "support")
     assert (team["status"], team["priority"], team["assigned_to"]) == ("escalated", "high", None)
+    alert = (await flow.alerts())["requests_waiting"]  # and somebody senior hears of it
+    assert alert["priority"] == "high" and ticket["reference"] in alert["text"]
     assert team["notes"][-1]["text"].startswith("Not answered in time. It was with ")
     assert len(flow.told("customer")) == news, "nobody of us has looked at it yet"
     assert (await flow.sweep())["tickets_passed_on"] == 0
@@ -360,6 +363,24 @@ async def test_a_late_ticket_goes_up_by_itself_once(flow, client, container):
         await client.get("/v1/admin/audit", params={"resource_id": ticket["id"]}, headers=auth("ops"))
     ).json()
     assert ("system", "ticket.passed_on") in [(row["actor_id"], row["action"]) for row in trail]
+    await answer(client, ticket, status="resolved", resolution="You can change it under Account")
+    await flow.sweep()
+    assert "requests_waiting" not in await flow.alerts()
+
+
+async def test_one_alert_for_all_requests_that_went_up(flow, client, container):
+    first, second = [
+        await ask(client, category="other", description=words) for words in ("My address", "My points")
+    ]
+    for ticket, hours in ((first, 26), (second, 25)):
+        await later(container, ticket, hours=hours)
+    await flow.sweep()
+    alert = (await flow.alerts())["requests_waiting"]
+    assert alert["text"].startswith("2 requests need")
+    await answer(client, first, status="resolved", resolution="Done")
+    await flow.sweep()
+    alert = (await flow.alerts())["requests_waiting"]
+    assert alert["text"].startswith("A request needs") and second["reference"] in alert["text"]
 
 
 async def test_not_solved_after_all(flow, client, container):

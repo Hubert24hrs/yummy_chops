@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from conftest import _p, auth
+from conftest import _p, auth, idem
 from gudmeal_api.ledger.tables import PaymentRecord
 
 IKEJA = {"lat": 6.6018, "lng": 3.3515}
@@ -240,6 +240,36 @@ async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_b
     done = await flow.deliver(order["id"])
     assert done["status"] == "completed"
     assert await restaurant_balance(container, "r-jollof-junction") == 0  # earned exactly what the split paid
+    assert await books_balance(client)
+
+
+async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, container):
+    """The business has its share on its bank account, and the customer gets everything back."""
+    shop = {"restaurant_id": "r-jollof-junction"}
+    business = (await client.post("/v1/partner/business", json=shop, headers=auth("owner"))).json()
+    await client.put(
+        f"/v1/partner/business/{business['id']}/bank",
+        json={"bank_code": "044", "account_number": "0001112223"},
+        headers=auth("owner"),
+    )
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
+    )
+    ref = r.json()["reference"]
+    container.sandbox.charges[ref].amount_kobo -= 5_000
+    await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+    [odd] = (await client.get("/v1/admin/payments?status=flagged", headers=auth("finance"))).json()
+    r = await client.post(
+        f"/v1/admin/payments/{odd['id']}/resolve",
+        json={"action": "refund", "note": "Not what was to be paid"},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    share = (await container.repos.orders.get(order["id"])).settlement.restaurant_earning_kobo
+    assert (
+        await restaurant_balance(container, "r-jollof-junction") == -share
+    )  # the next statement takes it back
     assert await books_balance(client)
 
 

@@ -768,7 +768,8 @@ class GroupOrderService:
             g = await self._update(
                 g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": why})
             )
-        for p in await self.payments.group_share_payments(order.id):
+        arrived = await self.payments.group_share_payments(order.id)
+        for p in arrived:
             if p["left_kobo"] > 0:
                 await self._refund_payment(
                     order.id,
@@ -778,12 +779,14 @@ class GroupOrderService:
                     reason="Group order cancelled before everyone paid",
                     code="customer_cancelled",
                 )
+        payers = {p["customer_id"] for p in arrived}
         for share in g.shares:
-            note = (
-                f"Your {format_naira(share.amount_kobo)} is being refunded."
-                if share.status == "paid"
-                else "Nothing was charged to you."
-            )
+            if share.status == "paid":
+                note = f"Your {format_naira(share.amount_kobo)} is being refunded."
+            elif share.uid in payers:  # their money is here, and the group has not heard of it yet
+                note = "Your money is being refunded."
+            else:
+                note = "You had not paid yet. If you paid just now, your money goes back by itself."
             await self.notifier.notify_user(
                 share.paid_by or share.uid,
                 "Group order cancelled",
@@ -811,7 +814,7 @@ class GroupOrderService:
                 continue
             money = format_naira(share.amount_kobo - given_back(order, share.uid))
             if share.status != "paid" or (share.paid_by or share.uid) != share.uid:
-                note = "Nothing was charged to you."  # the host paid for them
+                note = f"{g.host_name} had paid for you."
             elif meta.get("refund_auto_approve"):
                 note = f"Your {money} is being refunded."
             else:

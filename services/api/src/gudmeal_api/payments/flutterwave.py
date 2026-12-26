@@ -85,7 +85,8 @@ class FlutterwaveProvider:
             )
         if resp.status_code >= 400 or body.get("status") != "success":
             raise PaymentProviderError(
-                body.get("message") or "Flutterwave request failed", details={"path": path}
+                body.get("message") or "Flutterwave request failed",
+                details={"status": resp.status_code, "path": path},
             )
         return body
 

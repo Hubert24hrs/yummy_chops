@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from gudmeal_api.errors import PaymentProviderError
+from gudmeal_api.payments.base import has_none
 from gudmeal_api.payments.flutterwave import FlutterwaveProvider
 from gudmeal_api.payments.paystack import PaystackProvider
 
@@ -272,6 +273,22 @@ def test_paystack_refund_events_name_the_payment_not_the_refund():
     assert event.data["transaction_reference"] == "YC-1" and event.data["amount"] == "5000"
     pending = p.parse_webhook(json.dumps({"event": "refund.pending", "data": data}).encode())
     assert pending.event_type == "refund.pending"
+
+
+async def test_only_the_provider_itself_can_say_that_it_has_nothing():
+    """An order is called off when nobody has paid. A page of something in between (with 404 as well) says nothing."""
+    nothing = {"status": False, "message": "Transaction reference not found."}
+    for answer, said in (
+        (httpx.Response(404, json=nothing), True),
+        (httpx.Response(400, json=nothing), True),
+        (httpx.Response(404, text="<html>404 Not Found</html>"), False),
+        (httpx.Response(503, json=nothing), False),
+    ):
+        http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _, answer=answer: answer))
+        for provider in (PaystackProvider(SK, http=http), FlutterwaveProvider("k", "hash", http=http)):
+            with pytest.raises(PaymentProviderError) as caught:
+                await provider.verify("YC-1")
+            assert has_none(caught.value) is said, (provider.name, answer.status_code)
 
 
 def test_signatures_outside_ascii_are_wrong_not_an_error():

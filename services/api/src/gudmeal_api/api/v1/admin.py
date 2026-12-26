@@ -56,6 +56,8 @@ class DecisionInput(BaseModel):
 class RefundDecisionInput(BaseModel):
     approve: bool
     note: str | None = Field(default=None, max_length=500)
+    # It was made on the provider's own pages already: its number there. Then nothing is sent.
+    provider_refund_id: str | None = Field(default=None, max_length=120)
 
 
 class RefundOutcomeInput(BaseModel):
@@ -143,6 +145,8 @@ async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> di
     }
     if principal.can(Permission.PAYMENTS_READ):
         detail["payments"] = await c.payments.payments_for_order(order_id)
+    if principal.can(Permission.REFUNDS_REQUEST):
+        detail["refunds"] = await c.payments.refunds_of(order_id)
     if principal.can(Permission.LEDGER_READ):
         detail["ledger"] = await c.admin.order_ledger(principal, order_id)
     return detail
@@ -339,7 +343,13 @@ async def refunds(c: Ctr, principal: CurrentPrincipal, status: str | None = None
 async def refund_decision(
     refund_id: str, data: RefundDecisionInput, c: Ctr, principal: CurrentPrincipal
 ) -> Any:
-    return await c.payments.decide_refund(principal, refund_id, approve=data.approve, note=data.note)
+    return await c.payments.decide_refund(
+        principal,
+        refund_id,
+        approve=data.approve,
+        note=data.note,
+        provider_refund_id=data.provider_refund_id,
+    )
 
 
 @router.post("/refunds/{refund_id}/retry")
@@ -513,11 +523,19 @@ async def audit(
     resource_type: str | None = None,
     resource_id: str | None = None,
     actor_id: str | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> Any:
+    """Who did what, the newest first. `since` and `until` (not included): records of a time long ago."""
     require(principal, Permission.AUDIT_READ)
     return await c.audit.list(
-        resource_type=resource_type, resource_id=resource_id, actor_id=actor_id, limit=limit
+        resource_type=resource_type,
+        resource_id=resource_id,
+        actor_id=actor_id,
+        since=since,
+        until=until,
+        limit=limit,
     )
 
 

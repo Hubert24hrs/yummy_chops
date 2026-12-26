@@ -26,8 +26,9 @@ rides and also orders does not see both mixed, and our answer goes to the app or
 asks about it as a customer: a complaint counts for the shop or the rider it is about. A rider whose account is suspended can still ask.
 
 **3. In time means something.** The owner's settings say how soon each priority is answered and solved (`support` in the operations
-document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log. The
-person who asked is told honestly when it takes longer. `GET /v1/admin/support/stats` shows how the desk is doing.
+document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log, and
+our team gets one alert for all that wait for somebody senior (`requests_waiting`, ADR-0040). The person who asked is told honestly when
+it takes longer. `GET /v1/admin/support/stats` shows how the desk is doing.
 
 **4. Who sees what.** Whoever asked sees their messages and our answers, not our notes or how urgent we find it. The shop sees complaints
 about its orders without who the customer is (phone numbers and email addresses in the text are hidden) and can say what happened; that

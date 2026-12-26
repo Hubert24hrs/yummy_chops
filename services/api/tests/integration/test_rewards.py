@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from conftest import auth, idem, join_plus
+from conftest import PRINCIPALS, auth, idem, join_plus
 
 
 async def rewards(client, who: str = "customer") -> dict:
@@ -77,6 +77,9 @@ async def test_points_on_completed_orders_double_for_plus_and_redeeming(flow, cl
     )
     voucher = r.json()["voucher"]
     assert again.json()["voucher"]["code"] == voucher["code"]  # replay: redeemed once
+    # A server that stopped before it could keep its answer does it again: also then it is one voucher.
+    once_more = await container.rewards.redeem(PRINCIPALS["customer"], 500, key)
+    assert (once_more["voucher"]["code"], once_more["points"]) == (voucher["code"], balance - 500)
     assert voucher["value_kobo"] == 50_000 and voucher["min_subtotal_kobo"] == 200_000
     assert (await rewards(client))["points"] == balance - 500
     r = await client.post(

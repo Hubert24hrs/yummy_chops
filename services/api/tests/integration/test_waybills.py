@@ -357,8 +357,12 @@ async def test_cancellation_before_pickup_refunds_and_calls_off_the_rider_job(cl
     r = await client.post(f"/v1/rider/offers/{offers[0].id}/accept", headers=auth(rider))
     assert r.status_code == 409  # the job was called off
     assert (await ledger(client))["liability:customer_funds"] == 0
-    tracked = (await client.get(f"/v1/track/{after['waybill']['tracking_code']}")).json()
+    code = after["waybill"]["tracking_code"]
+    tracked = (await client.get(f"/v1/track/{code}")).json()
     assert tracked["label"] == "Cancelled"
+    # The sender brings it all the same: the hub reads why it does not go on.
+    no = await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code}, expect=409)
+    assert no["error"]["message"] == f"Waybill {code}: Cancelled. Keep it here for the sender"
 
 
 async def test_the_cancel_button_goes_when_a_rider_is_on_the_way(client, container):

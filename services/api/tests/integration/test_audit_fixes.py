@@ -309,6 +309,9 @@ async def test_only_the_owner_sets_the_bank_account_and_it_is_audited_and_announ
     )
     notes = await container.repos.notifications.find(where=[("recipient_uid", "==", "demo-owner-1")])
     assert any(n.title == "Bank account changed" and "2223" in n.body for n in notes)
+    # An owner who only uses the shops' site sees it there.
+    r = await client.get("/v1/me/notifications?app=shop", headers=auth("owner"))
+    assert next(n["title"] for n in r.json() if n["kind"] == "business") == "Bank account changed"
 
 
 # ------------------------------------------------------------------------------------------ 8. smaller items

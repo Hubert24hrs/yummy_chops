@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from test_refund_journeys import books
+
 from conftest import ADDRESS, PRINCIPALS, auth
 from gudmeal_api.domain.models import Review, ShopRecord
 
@@ -69,6 +71,7 @@ async def test_a_shop_sees_its_own_figures_but_no_score(flow, client, container)
         "not_counted": 0,
     }
     assert seen["acceptance_rate"] == 0.5  # what the customer cancelled is not the shop's doing
+    assert seen["late_tolerance_minutes"] == 5  # what "late" means, as our team set it
     assert seen["reasons"] == [{"text": "The gas is finished", "count": 1}]
     assert "reliability" not in seen and "score" not in seen
     assert seen["orders_completed"] == 1 and seen["gross_sales_kobo"] > 0  # as before
@@ -137,6 +140,10 @@ async def test_a_refund_that_the_shop_pays_makes_an_order_wrong(flow, client, co
     assert found["figures"]["orders"]["wrong"] == 1 and found["figures"]["correct_rate"] == 0
     [counted] = [row for row in found["counted"] if "wrong" in row["why"]]
     assert counted["order_id"] == order["id"] and counted["text"]
+    # What it earned is what our books say, less what it gave back.
+    earned = (await flow.doc(order["id"])).settlement.restaurant_earning_kobo
+    seen = (await analytics(client))["net_earnings_kobo"]
+    assert 0 < seen < earned and seen == (await books(client))[f"liability:restaurant:{SHOP}"]
 
 
 # ================================================================================================ the team

@@ -147,8 +147,9 @@ class People:
             _row(profiles[uid]) if uid in profiles else _row_of_order(order) for uid, order in latest.items()
         ]
 
-    async def customer(self, principal: Principal, uid: str) -> dict[str, Any]:
-        """Everything our team needs to help one customer. What they like to eat and can't eat stays with them."""
+    async def customer(self, principal: Principal, uid: str, *, known: bool = False) -> dict[str, Any]:
+        """Everything our team needs to help one customer. What they like to eat and can't eat stays with them. `known`: they
+        were there a moment ago (a block can outlive the account, and lifting it takes the last trace of them)."""
         require(principal, Permission.USERS_READ)
         profile, block, orders, tickets, refunds, notices = await asyncio.gather(
             self.repos.customers.get(uid),
@@ -162,7 +163,7 @@ class People:
             self.payments.refunds_to(uid, SHOWN),
             self.notifier.latest(uid, SHOWN),
         )
-        if profile is None and not orders and block is None:
+        if profile is None and not orders and block is None and not known:
             raise NotFound("Customer not found")
         block = block or next(iter(await self.blocks.known_by(self._marks(profile, orders))), None)
         logger.info(
@@ -256,7 +257,7 @@ class People:
             resource_id=uid,
             details={"reason": data.reason},
         )
-        return await self.customer(principal, uid)
+        return await self.customer(principal, uid, known=True)
 
     # ============================================================================ our team
     async def seen(self, principal: Principal) -> None:

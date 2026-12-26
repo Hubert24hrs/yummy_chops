@@ -165,6 +165,13 @@ def check_prices(cfg: PricingConfig) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+def _how_many(group: OptionGroup) -> str:
+    """ "1", "up to 3", "2 to 4": how many choices of a group there have to be."""
+    if group.min_select == group.max_select:
+        return str(group.min_select)
+    return f"{group.min_select} to {group.max_select}" if group.min_select else f"up to {group.max_select}"
+
+
 def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]) -> PricedLine:
     if not item.is_active or not item.is_available:
         raise ItemUnavailable(f"{item.name} is not available right now", details={"item_id": item.id})
@@ -175,7 +182,8 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
             raise ValidationFailed("Duplicate option group in selection", details={"group_id": sel.group_id})
         if sel.group_id not in item.option_group_ids:
             raise ValidationFailed(
-                f"Option group does not belong to {item.name}", details={"group_id": sel.group_id}
+                f"Something you chose for {item.name} is not offered any more. Please choose again.",
+                details={"group_id": sel.group_id, "item_id": item.id},
             )
         if len(set(sel.choice_ids)) != len(sel.choice_ids):
             raise ValidationFailed("Duplicate option choice", details={"group_id": sel.group_id})
@@ -190,14 +198,17 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
         chosen = selections_by_group.get(group_id, [])
         if not (group.min_select <= len(chosen) <= group.max_select):
             raise ValidationFailed(
-                f"Choose between {group.min_select} and {group.max_select} for '{group.name}'",
+                f"{item.name}: please choose {_how_many(group)} for {group.name}",
                 details={"group_id": group_id, "item_id": item.id},
             )
         by_id = {c.id: c for c in group.choices}
         for choice_id in chosen:
             choice = by_id.get(choice_id)
             if choice is None:
-                raise ValidationFailed("Unknown option choice", details={"choice_id": choice_id})
+                raise ValidationFailed(
+                    f"Something you chose for {item.name} is not offered any more. Please choose again.",
+                    details={"choice_id": choice_id, "item_id": item.id},
+                )
             if not choice.is_available:
                 raise ItemUnavailable(f"{choice.name} is unavailable", details={"choice_id": choice_id})
             options_unit += choice.price_delta_kobo

@@ -7,6 +7,7 @@ subcollection; deterministic entry ids make every earning, reversal and redempti
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from datetime import UTC, datetime, timedelta
@@ -385,8 +386,9 @@ class RewardsService:
                 return [(uid, f"order:{order.id}:{uid}", amount) for uid, amount in sorted(spent.items())]
         return [(order.customer_id, f"order:{order.id}", order.breakdown.total_kobo)]
 
-    async def redeem(self, principal: Principal, points: int) -> dict[str, Any]:
-        """Turn points into a personal voucher (points × point value), in steps of `redeem_step_points`."""
+    async def redeem(self, principal: Principal, points: int, press: str | None = None) -> dict[str, Any]:
+        """Turn points into a personal voucher (points × point value), in steps of `redeem_step_points`. The same `press`
+        gives one voucher, also when its first answer never came."""
         cfg = await self.repos.get_growth_config()
         if not cfg.points_enabled:
             raise ValidationFailed("Yummy points are not available right now")
@@ -407,7 +409,7 @@ class RewardsService:
             source="points",
         )
         entry = PointsEntry(
-            id=f"redeem:{voucher.code}",
+            id=f"redeem:{hashlib.sha256(press.encode()).hexdigest()[:32] if press else voucher.code}",
             kind="redeemed",
             points=-points,
             voucher_code=voucher.code,
@@ -415,9 +417,12 @@ class RewardsService:
             at=now,
         )
 
-        async def fn(tx: Transaction) -> int:
+        async def fn(tx: Transaction) -> tuple[Voucher, int]:
             doc = await tx.get(self._account_path(principal.uid))
             account = RewardsAccount.model_validate(doc) if doc else RewardsAccount(uid=principal.uid)
+            if before := await tx.get(f"{self._account_path(principal.uid)}/entries/{entry.id}"):
+                made = await tx.get(self.repos.vouchers.path(str(before["voucher_code"])))
+                return Voucher.model_validate(made), account.points
             if account.points < points:
                 raise ValidationFailed(
                     "You don't have enough Yummy points", details={"points": account.points, "needed": points}
@@ -428,10 +433,10 @@ class RewardsService:
                 self._account_path(principal.uid),
                 to_doc(account.model_copy(update={"points": account.points - points, "updated_at": now})),
             )
-            return account.points - points
+            return voucher, account.points - points
 
-        left = await self.repos.store.run_transaction(fn)
-        return {"voucher": voucher_view(voucher), "points": left}
+        given, left = await self.repos.store.run_transaction(fn)
+        return {"voucher": voucher_view(given), "points": left}
 
     # ------------------------------------------------------------------------------------------- staff
     async def admin_stats(self, principal: Principal) -> dict[str, Any]:

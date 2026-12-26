@@ -31,7 +31,8 @@ ON_PHONES = (PhoneApp.CUSTOMER, PhoneApp.RIDER)
 def test_every_kind_has_a_rule():
     assert set(RULES) == set(Notice)
     for kind, rule in RULES.items():
-        assert rule.apps == (PhoneApp.SHOP,) if kind == Notice.SHOP else set(rule.apps) <= set(ON_PHONES)
+        # What a shop hears: its own news, and its owner that somebody changed the bank account.
+        assert (PhoneApp.SHOP in rule.apps) == (kind in (Notice.SHOP, Notice.BUSINESS))
         assert timedelta(0) < rule.lifetime <= timedelta(days=1)  # never Google's four weeks
 
 

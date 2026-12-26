@@ -35,9 +35,12 @@ def _is_sensitive(key: str) -> bool:
 
 
 def redact(value: object) -> object:
-    """Recursively redact sensitive keys in log payloads."""
+    """Recursively redact sensitive keys in log payloads. A switch with such a name (`pickup_code`: on or off) is none."""
     if isinstance(value, dict):
-        return {k: ("[REDACTED]" if _is_sensitive(str(k)) else redact(v)) for k, v in value.items()}
+        return {
+            k: "[REDACTED]" if _is_sensitive(str(k)) and not isinstance(v, bool) else redact(v)
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [redact(v) for v in value]
     return value

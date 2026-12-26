@@ -21,8 +21,8 @@ class ProviderOutcomeUnknown(PaymentProviderError):
 
 def has_none(exc: PaymentProviderError) -> bool:
     """The provider answered, and knows of nothing by this reference or number. (No answer at all, or an error of its own,
-    says nothing.)"""
-    return exc.details.get("status") in (400, 404, 422)
+    says nothing; nor does a page in between that is not theirs.)"""
+    return not isinstance(exc, ProviderOutcomeUnknown) and exc.details.get("status") in (400, 404, 422)
 
 
 @dataclass(frozen=True)

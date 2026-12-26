@@ -255,6 +255,8 @@ def event_text(event: OrderEvent, order: Order) -> str | None:
     """One line of the history in the customer's words; None for what only the team needs to see."""
     if is_note(event):
         return _note_text(event, order)
+    if event.metadata.get("refund_refused"):  # the order goes back to how it was
+        return "This refund was not approved"
     shop, rider, to = order.restaurant_name, _name(event, order), event.to_status
     parcel = order.is_parcel or order.is_waybill
     if to in (S.PREPARING, S.READY_FOR_PICKUP) and event.from_status == S.RIDER_ASSIGNED:
@@ -723,9 +725,20 @@ def refund_text(status: str, destination: str, *, sent_at: datetime | None, paid
     return f"{when} to {destination}. {BANK_TIME}"
 
 
-def refund_news(step: str, reason_code: str | None, money: str, what: str, destination: str) -> Words | None:
+def refund_news(
+    step: str,
+    reason_code: str | None,
+    money: str,
+    what: str,
+    destination: str,
+    *,
+    page: bool = True,
+    shared: bool = False,
+    pay_again: bool = True,
+) -> Words | None:
     """The notice about a refund. `step`: approved, needs_details, failed, succeeded or rejected; `what`: "order AB12CD from
-    Mama Put". It is only called paid when the payment provider said so."""
+    Mama Put"; `page`: there is an order with a page of its own; `shared`: friends split the bill; `pay_again`: it can still
+    be paid. It is only called paid when the payment provider said so."""
     if step == "rejected":
         return (
             "Refund not approved",
@@ -733,6 +746,11 @@ def refund_news(step: str, reason_code: str | None, money: str, what: str, desti
             "questions.",
         )
     if step == "approved":
+        if reason_code == "duplicate_payment" and shared:  # by one friend twice, or by two for the same share
+            return (
+                "This was paid already",
+                f"We got more money for {what} than there was to pay. {money} goes back to {destination}. {BANK_TIME}",
+            )
         if reason_code == "duplicate_payment":
             return (
                 "You paid twice",
@@ -746,15 +764,15 @@ def refund_news(step: str, reason_code: str | None, money: str, what: str, desti
         if reason_code == "payment_mismatch":
             return (
                 "Your payment goes back",
-                f"{money} arrived for {what}, which is not what was to be paid. It goes back to {destination}, and you "
-                "can pay again.",
+                f"{money} arrived for {what}, which is not what was to be paid. It goes back to {destination}"
+                f"{', and you can pay again' if pay_again else ''}. {BANK_TIME}",
             )
         return "Refund approved", f"{money} for {what} is on its way to {destination}. {BANK_TIME}"
     if step == "needs_details":
+        how = "Add your bank account on the order's page" if page else "Tell us your bank account under Help"
         return (
             "Where should your refund go?",
-            f"The bank could not tell which account you paid from. Add your bank account on the order's page, and we send "
-            f"your {money} there.",
+            f"The bank could not tell which account you paid from. {how}, and we send your {money} there.",
         )
     if step == "failed":
         return (

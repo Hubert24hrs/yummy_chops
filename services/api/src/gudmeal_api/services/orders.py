@@ -1183,6 +1183,10 @@ class OrderService:
             patch["payment.status"] = "refunded" if money.in_full else "partially_refunded"
         ended = ended or {}
         refused = ended.get("decided_by") if to in (S.COMPLETED, S.DISPUTED) else None
+        facts = {"refund_id": ended["refund_id"]} if ended.get("refund_id") else {}
+        more = money.amount_kobo > order.refund_total_kobo
+        if order.completed_at is not None and ended.get("decided_by") and not more:
+            facts["refund_refused"] = True  # or the history would tell of a refund that nobody gets
         try:
             await self.transition(
                 order.id,
@@ -1191,7 +1195,7 @@ class OrderService:
                 actor_id=str(refused or "payments"),
                 reason=str(ended.get("note") or "Refund rejected") if refused else None,
                 patch=patch,
-                metadata={"refund_id": ended["refund_id"]} if ended.get("refund_id") else None,
+                metadata=facts or None,
             )
         except InvalidTransition:
             if (await self.get(order_id)).status == S.REFUND_PENDING:
@@ -1410,15 +1414,32 @@ class OrderService:
 
     # ============================================================================ customer summary
     async def summary_for_customer(self, uid: str) -> dict[str, Any]:
-        """Totals across everything a customer has paid for (amounts net of refunds, integer kobo)."""
+        """Totals across everything a customer has paid for (amounts net of refunds, integer kobo). Of a bill that friends
+        split it is their own share, whoever placed the order."""
         orders = await self.repos.orders.find(where=[("customer_id", "==", uid)], limit=5000)
-        paid = [o for o in orders if o.payment.status in ("paid", "refunded", "partially_refunded")]
+        shares = await self.payments.shares_paid_by(uid)
+        own = {o.id for o in orders}
+        with_friends = await self.repos.orders.get_many(
+            [order_id for order_id in shares if order_id not in own]
+        )
+        paid = [
+            o
+            for o in (*orders, *with_friends.values())
+            if o.payment.status in ("paid", "refunded", "partially_refunded")
+        ]
+        went = {
+            o.id: shares.get(o.id, (0, 0))
+            if o.payment.provider == "group"
+            else (o.breakdown.total_kobo, o.refund_total_kobo)
+            for o in paid
+        }
         by_vertical: dict[str, dict[str, int]] = {v.value: {"orders": 0, "spent_kobo": 0} for v in Vertical}
         favourite: dict[str, tuple[str, int]] = {}
         now = utcnow()
         month_spent = 0
         for o in paid:
-            net = max(0, o.breakdown.total_kobo - o.refund_total_kobo)
+            gave, back = went[o.id]
+            net = max(0, gave - back)
             bucket = by_vertical[o.vertical.value]
             bucket["orders"] += 1
             bucket["spent_kobo"] += net
@@ -1435,7 +1456,7 @@ class OrderService:
             "in_progress_count": in_progress,
             "total_spent_kobo": sum(b["spent_kobo"] for b in by_vertical.values()),
             "this_month_spent_kobo": month_spent,
-            "refunded_kobo": sum(o.refund_total_kobo for o in paid),
+            "refunded_kobo": sum(back for _, back in went.values()),
             "by_vertical": by_vertical,
             "favourite_merchant": None
             if fav is None

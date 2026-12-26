@@ -367,9 +367,13 @@ class ProfileService:
                 f"deleted from the app. Please contact {CARE_EMAIL} and we will close it for you."
             )
         now = utcnow()
-        for order in await self.repos.orders.find(where=[("customer_id", "==", uid)]):
+
+        def goes_on(order: Order) -> bool:
             paying = order.status == OrderStatus.PENDING_PAYMENT and order.updated_at > now - PAYMENT_GRACE
-            if order.status in UNFINISHED_ORDER_STATUSES or paying:
+            return paying or order.status in UNFINISHED_ORDER_STATUSES
+
+        for order in await self.repos.orders.find(where=[("customer_id", "==", uid)]):
+            if goes_on(order):
                 raise Conflict(
                     f"You have an order that is not finished yet (order {order.short_code}). Please wait until "
                     "it is delivered, completed or cancelled, then delete your account."
@@ -380,7 +384,7 @@ class ProfileService:
                 "You are in a group order that is still open. Leave it or let it finish, then delete your account."
             )
         shared = await self.repos.orders.get_many([g.order_id for g in groups if g.order_id])
-        if any(o.status in UNFINISHED_ORDER_STATUSES for o in shared.values()):
+        if any(map(goes_on, shared.values())):
             raise Conflict(
                 "You are in a group order that is not finished yet. Please wait until it is delivered, completed or "
                 "cancelled, then delete your account."
@@ -406,9 +410,9 @@ class ProfileService:
         order = await self.repos.orders.get(refund["order_id"]) if refund["order_id"] else None
         what = f"Your refund of {format_naira(refund['amount_kobo'])}"
         what += f" for order {order.short_code}" if order else ""
+        how = "add your bank account on the order's page" if order else "tell us your bank account under Help"
         raise Conflict(
-            f"{what} needs your bank details. Please add your bank account on the order's page. Once the money is there "
-            "you can delete your account."
+            f"{what} needs your bank details. Please {how}. Once the money is there you can delete your account."
             if refund["status"] == "needs_attention"
             else f"{what} is not finished yet. Once the money is there you can delete your account."
         )

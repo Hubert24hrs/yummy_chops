@@ -416,7 +416,9 @@ async def test_what_can_not_be_offered(flow, client, container):
     await refused(409, "from your menu", replacement={"item_id": "r-suya-lane-drink-0"})
     await refused(409, "from your menu", replacement={"item_id": "nothing"})
     await refused(422, "That is what is sold out", replacement={"item_id": CHAPMAN})
-    await refused(422, "Choose between", replacement={"item_id": JOLLOF}, same_price=True)  # which protein?
+    await refused(
+        422, "please choose 1 for", replacement={"item_id": JOLLOF}, same_price=True
+    )  # which protein?
     await container.repos.items.update(MALT, {"is_available": False})
     await refused(409, "not available", replacement={"item_id": MALT})
     await container.repos.items.update(MALT, {"is_available": True, "stock_left": 1})

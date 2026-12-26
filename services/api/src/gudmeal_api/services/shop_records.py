@@ -66,6 +66,8 @@ class ShopRecords:
         )
         return {
             **figures(orders, rules, await self._paid_for(orders)),
+            "late_tolerance_minutes": rules.late_tolerance_minutes,  # what "late" means here
+            "net_earnings_kobo": await self.payments.earned_by_shop(shop_id, [o.id for o in orders]),
             "complaints": await self._complaints(shop_id, since),
             "rating": shop.rating if shop else 0.0,
             "rating_count": shop.rating_count if shop else 0,

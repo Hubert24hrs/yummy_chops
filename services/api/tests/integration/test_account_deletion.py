@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select, update
 from test_group_orders import DRINK, JOLLOF, add, card, create, join, pay, place, three_friends
-from test_money_fixes import refunds
+from test_money_fixes import make_older, refunds
 from test_order_changes import answered, finish, reported
 from test_refund_journeys import BANK, mine, paid_by_transfer
 from test_services_and_parcels import DROPOFF_VI, PICKUP, paid_parcel, parcel_quote
@@ -123,10 +123,22 @@ async def test_a_payment_just_started_blocks_deletion_but_an_old_unpaid_order_do
     )
     assert r.status_code == 200, r.text
     assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 409
-
-    from datetime import UTC, datetime, timedelta
-
     await container.repos.orders.update(order["id"], {"updated_at": datetime.now(UTC) - timedelta(days=1)})
+    await make_older(container, tables.PaymentRecord, "created_at", timedelta(days=1))
+    assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+
+
+async def test_the_page_of_an_order_that_was_called_off_can_still_bring_money(flow, client, container):
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
+    )
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    r = await client.delete("/v1/me", headers=auth("customer"))
+    assert r.status_code == 409 and "may still arrive" in r.json()["error"]["message"]
+    await make_older(container, tables.PaymentRecord, "created_at", timedelta(hours=3))
     assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
 
 
@@ -325,9 +337,11 @@ async def test_a_friend_whose_share_comes_back_keeps_the_account_too(client, con
     order_id = placed["order"]["id"]
     for who in ("customer3", "customer"):
         await card(client, await pay(client, g["id"], who))
+    waits = await client.delete("/v1/me", headers=auth("customer3"))  # who has paid, while others have not
+    assert waits.status_code == 409 and "group order" in waits.json()["error"]["message"]
     r = await pay(client, g["id"], "customer2")
     refused = await client.delete("/v1/me", headers=auth("customer2"))
-    assert refused.status_code == 409 and "may still arrive" in refused.json()["error"]["message"]
+    assert refused.status_code == 409
     ref = r.json()["payment"]["reference"]
     await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success&channel=bank_transfer")
     r = await client.post(

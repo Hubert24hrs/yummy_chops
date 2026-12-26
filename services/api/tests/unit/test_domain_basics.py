@@ -6,6 +6,7 @@ import pytest
 from gudmeal_api.domain.geo import GeoPoint, geohash_decode, geohash_encode, geohash_neighbors, haversine_km
 from gudmeal_api.domain.hours import OpeningHours, TimeRange, is_open, next_opening, scheduled_start
 from gudmeal_api.domain.money import apply_bps, format_naira, naira, naira_decimal_to_kobo
+from gudmeal_api.logging_setup import redact
 
 
 class TestMoney:
@@ -32,6 +33,14 @@ class TestMoney:
         assert format_naira(1_000_000) == "₦10,000"
         assert format_naira(150_050) == "₦1,500.50"
         assert format_naira(-500) == "-₦5"
+
+
+def test_a_switch_is_no_secret():
+    """Who made riders ask for the shop's code, and when, has to be readable in the audit log. A code never is."""
+    assert redact({"pickup_code": True, "riders": [{"pin": "1234"}]}) == {
+        "pickup_code": True,
+        "riders": [{"pin": "[REDACTED]"}],
+    }
 
 
 class TestHours:

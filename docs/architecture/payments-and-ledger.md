@@ -80,6 +80,11 @@ alert, which ends when the day is in order: payments
 all), `refund_by_hand` (made on the provider's own pages); and `books_do_not_balance`, `not_compared`. Finance reads the runs and asks
 for a day again with `GET` and `POST /v1/admin/checks`.
 
+**A refund that somebody made on the provider's own pages** is missing on our books, and an alert says so. To put it there, somebody asks for
+the same refund on the order's page, and whoever approves it gives its number at the provider. We ask the provider about that number; it has
+to be about the same payment and amount, and then nothing is sent. When ours was sent already and refused (the money had gone back), the
+number can be given for the failed refund as well.
+
 ## Ledger
 
 Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [data-model](data-model.md)).

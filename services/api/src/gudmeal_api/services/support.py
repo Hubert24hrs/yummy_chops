@@ -67,7 +67,7 @@ from .infra import IdentityAdmin
 from .limits import OperationsLimits
 from .notices import Notifier
 from .orders import OrderService, off, short_code
-from .payments import PaymentService
+from .payments import ENDED_REFUNDS, PaymentService
 
 logger = logging.getLogger(__name__)
 
@@ -1291,11 +1291,14 @@ _FAR: tuple[str, ...] = (
 
 
 def _refund_for(rows: Sequence[Mapping[str, Any]], payer: str | None = None) -> dict[str, Any] | None:
-    """The refund that a ticket led to: for our team as it is, for whoever paid in their words."""
+    """The refund that a ticket led to: for our team as it is, for whoever paid in their words. What was refused or called
+    off is no money that comes: it counts only when there is nothing else, and then only the last time that we asked."""
     if payer is not None:
         rows = [r for r in rows if r["payer"] == payer]
     if not rows:
         return None
+    last = {r["payment_id"]: r for r in rows}  # they come in the order in which they were asked for
+    rows = [r for r in rows if r["status"] not in ENDED_REFUNDS] or list(last.values())
     least = min(rows, key=lambda r: _FAR.index(r["status"]))
     amount = sum(int(r["amount_kobo"]) for r in rows)
     if payer is None:
@@ -1305,11 +1308,12 @@ def _refund_for(rows: Sequence[Mapping[str, Any]], payer: str | None = None) -> 
             "status": least["status"],
             "decision_note": least["decision_note"],
         }
-    destination = back_to(least["channel"], least["sent_to"])
+    destination, step = back_to(least["channel"], least["sent_to"]), REFUND_STEP[least["status"]]
     return {
         "id": least["id"],
-        "amount_kobo": amount,
-        "status": REFUND_STEP[least["status"]],
+        # As far as this one: what has come already is not what they still wait for.
+        "amount_kobo": sum(int(r["amount_kobo"]) for r in rows if REFUND_STEP[r["status"]] == step),
+        "status": step,
         "text": refund_text(
             least["status"], destination, sent_at=least["sent_at"], paid_at=least["completed_at"]
         ),

@@ -140,6 +140,7 @@ class AnalyticsService:
             day = ((now + LAGOS_OFFSET) - timedelta(days=i)).date().isoformat()
             series.append({"date": day, **by_day.get(day, {"orders": 0, "gross_kobo": 0})})
         gross = sum(o.breakdown.subtotal_kobo for o in completed)
+        with_goods = sum(1 for o in completed if o.lines)  # a package has no goods of ours in it
         return {
             "period_days": days,
             "orders_total": len(orders),
@@ -147,7 +148,7 @@ class AnalyticsService:
             "gross_sales_kobo": gross,
             "commission_kobo": sum(o.settlement.commission_kobo for o in completed),
             "net_earnings_kobo": sum(o.settlement.restaurant_earning_kobo for o in completed),
-            "average_order_kobo": gross // len(completed) if completed else 0,
+            "average_order_kobo": gross // with_goods if with_goods else 0,
             "avg_prep_minutes": round(sum(prep) / len(prep), 1) if prep else None,
             "top_items": [{"name": n, "quantity": q} for n, q in items.most_common(5)],
             "series": series,
@@ -282,6 +283,15 @@ class AdminService:
             flagged = await s.scalar(
                 select(func.count()).select_from(PaymentRecord).where(PaymentRecord.status == "flagged")
             )
+            # An order's part of a mixed cart is no payment of its own.
+            tried = await s.execute(
+                select(PaymentRecord.status, func.count())
+                .where(
+                    PaymentRecord.created_at >= now - timedelta(hours=1), PaymentRecord.parent_id.is_(None)
+                )
+                .group_by(PaymentRecord.status)
+            )
+            payments = {status: number for status, number in tried}
         return {
             "as_of": now,
             "orders_today": len(today),
@@ -323,6 +333,12 @@ class AdminService:
             "pending_refunds": int(pending_refunds or 0),
             "failed_refunds": int(failed_refunds or 0),
             "flagged_payments": int(flagged or 0),
+            # Of the payments that were started in the last hour: many that fail are a payment provider in trouble.
+            "payments_last_hour": {
+                "started": sum(payments.values()),
+                "paid": payments.get("succeeded", 0),
+                "failed": payments.get("failed", 0),
+            },
         }
 
     async def platform_analytics(self, principal: Principal, days: int = 14) -> dict[str, Any]:
@@ -337,7 +353,7 @@ class AdminService:
         summary["acceptance_rate"] = acceptance_rate(orders)
         by_restaurant: Counter[str] = Counter()
         for o in orders:
-            if o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED):
+            if o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED) and o.lines:
                 by_restaurant[o.restaurant_name] += o.breakdown.subtotal_kobo
         summary["top_restaurants"] = [{"name": n, "gross_kobo": v} for n, v in by_restaurant.most_common(5)]
         summary["forecast_next_7_days_orders"] = AnalyticsService.forecast(
@@ -456,7 +472,9 @@ class AdminService:
             and Role.SUPER_ADMIN.value in principal.roles
             and Role.SUPER_ADMIN not in data.roles
         ):
-            raise ValidationFailed("You cannot remove your own super_admin role")
+            raise ValidationFailed(
+                "You can't stop being an administrator yourself. Another administrator can do that for you"
+            )
         roles = sorted({r.value for r in data.roles})
         user: dict[str, Any] = {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)}
         if team := STAFF_ROLES & set(data.roles):

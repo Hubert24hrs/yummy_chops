@@ -160,12 +160,22 @@ async def test_the_team_calls_it_off_and_finance_agrees(flow, client, container)
     done = await decide(client, row["id"], note="Power cut at the shop")
     assert done.status_code == 200 and done.json()["status"] == "succeeded", done.text
     assert done.json()["decided_by_name"] == PRINCIPALS["finance"].name
+    # The order's page shows its refunds to everybody who may ask for one.
+    page = {
+        who: (await client.get(f"/v1/admin/orders/{order['id']}", headers=auth(who))).json()
+        for who in ("support", "ops", "finance")
+    }
+    assert {tuple(r["id"] for r in seen["refunds"]) for seen in page.values()} == {(row["id"],)}
+    assert page["support"]["refunds"][0]["status"] == "succeeded"
     after = await books(client)
     settlement = (await flow.doc(order["id"])).settlement
     rider_account = f"liability:rider:{PRINCIPALS[rider].uid}"
     assert after[SHOP_ACCOUNT] - before.get(SHOP_ACCOUNT, 0) == settlement.restaurant_earning_kobo
     assert after[rider_account] - before.get(rider_account, 0) == settlement.rider_pay_kobo
     audit = (await client.get(f"/v1/admin/audit?resource_id={row['id']}", headers=auth("admin"))).json()
+    about = {"resource_type": "order", "resource_id": order["id"]}  # everything about an order, its money too
+    whole = (await client.get("/v1/admin/audit", params=about, headers=auth("admin"))).json()
+    assert {e["id"] for e in audit} < {e["id"] for e in whole}
     assert audit[0]["action"] == "refund.approved" and audit[0]["details"]["note"] == "Power cut at the shop"
 
 

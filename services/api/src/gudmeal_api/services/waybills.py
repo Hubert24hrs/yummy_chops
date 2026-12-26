@@ -170,8 +170,7 @@ def _hub_label(order: Order) -> str:
 def _refused(order: Order) -> InvalidTransition:
     w = order.waybill
     assert w is not None
-    where = "stopped, our support team is looking into it" if order.status == S.DISPUTED else stage_label(w)
-    return InvalidTransition(f"Waybill {w.tracking_code}: {where}")
+    return InvalidTransition(f"Waybill {w.tracking_code}: {_hub_label(order)}")
 
 
 def _party_stop(party: WaybillParty, city_name: str) -> ParcelStop:

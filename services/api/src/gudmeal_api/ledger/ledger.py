@@ -523,6 +523,31 @@ class LedgerService:
         total = int(total or 0)
         return total if acct.type in DEBIT_NORMAL else -total
 
+    async def earned_on(self, session: AsyncSession, code: str, order_ids: Sequence[str]) -> int:
+        """What an account has of these orders in the end: what they brought, less what refunds took back. Being paid out
+        changes nothing about it."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        total = 0
+        for at in range(0, len(order_ids), 500):
+            total += int(
+                await session.scalar(
+                    select(func.coalesce(func.sum(signed), 0))
+                    .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+                    .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+                    .where(
+                        FinancialAccount.code == code,
+                        FinancialTransaction.kind.in_(
+                            ("order_settlement", "compensation", "refund", "chargeback")
+                        ),
+                        FinancialTransaction.order_id.in_(list(order_ids[at : at + 500])),
+                    )
+                )
+                or 0
+            )
+        return total
+
     async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
         """Everything added to an account since a moment (a rider's earnings of the last week). Pay for an order that ended
         early, which arrived after all and was settled, counts once."""

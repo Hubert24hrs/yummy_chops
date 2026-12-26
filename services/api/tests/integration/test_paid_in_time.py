@@ -3,6 +3,7 @@ a payment is handled in a later request (`pubsub`), so the timer can come first.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 import httpx
@@ -13,6 +14,7 @@ from test_money_fixes import FakePaystack, make_older, paystack_event, refunds, 
 
 from conftest import auth, idem
 from gudmeal_api.ledger.tables import PaymentRecord
+from gudmeal_api.payments.flutterwave import FlutterwaveProvider
 from gudmeal_api.services.orders import TASK_UNPAID_EXPIRY
 
 GOES_ON = "submitted_to_restaurant"
@@ -90,6 +92,56 @@ async def test_a_cart_of_two_shops(flow, client, container, pubsub, paystack):
     assert r.status_code == 200, r.text
     for order_id in ids:
         assert await time_is_up(container, pubsub, order_id) == (GOES_ON, [])
+
+
+@pytest.mark.parametrize("status", [400, 404])
+async def test_nobody_used_flutterwaves_page(flow, client, container, pubsub, status):
+    """It answers with an error for a page that nobody has used. That is an answer: the order does not wait for a day."""
+
+    def says(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/payments"):
+            return httpx.Response(200, json={"status": "success", "data": {"link": "https://flw.test/pay"}})
+        nothing = {"status": "error", "message": "No transaction was found for this id", "data": None}
+        return httpx.Response(status, json=nothing)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(says))
+    container.payments.providers["flutterwave"] = FlutterwaveProvider("FLWSECK_TEST-unit", "hash", http=http)
+    order = await flow.order()
+    await page(client, order["id"], "flutterwave")
+    assert await time_is_up(container, pubsub, order["id"]) == ("cancelled", [])
+
+
+async def test_flutterwaves_page_brings_the_money_twice(flow, client, container):
+    """Our books have the first payment. The other one is the customer's, and our team hears of it."""
+    asked: list[str] = []
+
+    def says(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/payments"):
+            asked.append(json.loads(request.content)["amount"])
+            return httpx.Response(200, json={"status": "success", "data": {"link": "https://flw.test/pay"}})
+        data = {"id": 1, "tx_ref": ref, "status": "successful", "amount": asked[0], "currency": "NGN"}
+        return httpx.Response(200, json={"status": "success", "data": data})
+
+    async def tells(number: int) -> None:
+        data = {"id": number, "tx_ref": ref, "status": "successful"}
+        r = await client.post(
+            "/v1/webhooks/flutterwave",
+            json={"event": "charge.completed", "data": data},
+            headers={"verif-hash": "hash"},
+        )
+        assert r.status_code == 200, r.text
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(says))
+    container.payments.providers["flutterwave"] = FlutterwaveProvider("FLWSECK_TEST-unit", "hash", http=http)
+    order = await flow.order()
+    ref = await page(client, order["id"], "flutterwave")
+    await tells(1)
+    assert (await flow.get(order["id"]))["status"] == GOES_ON
+    await tells(1)
+    assert "books_differ" not in await flow.alerts("finance")
+    await tells(2)
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert alert["title"] == "A customer paid twice" and "with the number 2" in alert["text"]
 
 
 async def test_the_last_friend_pays_in_the_last_moment(client, container, pubsub):

@@ -99,6 +99,7 @@ do not repeat the rules.
 | `POST /v1/rider/offers/{id}/decline`, `POST /v1/rider/deliveries/{id}/unassign` | rider | `reason_code`, also `reason` in their own words. A job that is not theirs any more: 409 `not_your_delivery` |
 | `POST /v1/orders/{id}/dispute` `{"reason"?}` | customer | "I did not receive it": the order goes under review, and a request with their words is opened (`GET /v1/support/tickets`). Said again while it is under review, the words are added to it |
 | `GET /v1/admin/alerts` · `POST /v1/admin/alerts/{id}` `{"status"?, "note"?}` | support, operations; finance for money | What needs a person now, the most urgent first; "I'm on it", "Solved" |
+| `GET /v1/admin/audit?resource_type=&resource_id=&actor_id=&since=&until=&limit=` | `audit:read` | Who did what, the newest first (500 at most). `since` and `until` are times with a time zone; `until` itself is not part of it. For `resource_type=order` with its id also what was done with its payments and refunds |
 | `POST /v1/admin/incidents` `{"title", "description", "priority", "order_id"?}` | support, operations | An alert opened by a person |
 | `POST /v1/admin/orders/{id}/assign-rider` `{"rider_uid", "reason"?, "override"?}` | `dispatch:manual` | Also changes the rider before pickup. 409 `rider_not_suitable` with `details.problems`; `override` for a second yes |
 | `POST /v1/admin/orders/{id}/unassign-rider` `{"reason"}` | `dispatch:manual` | Takes the rider off and looks for another one |
@@ -132,8 +133,8 @@ order is now. `ready` and `pickup` get 409 while a question is open; the rider s
 | `GET /v1/banks` | signed in | Banks for that form: `[{"code", "name"}]` |
 | `GET /v1/admin/orders/{id}/refund-proposal?reason_code=&lines=0:1,2:1` | `refunds:request` | What the rules give back for a reason and for these items (`line:quantity`), what is left of each part and item, and the reasons to choose from with their words |
 | `POST /v1/admin/orders/{id}/transition` · `PATCH /v1/admin/support/tickets/{id}` | as before | Take `reason_code` and `lines`; `liability` follows the rule when it is left out |
-| `GET /v1/admin/refunds` · `POST /v1/admin/refunds/{id}/decision` · `…/retry` | finance (`refunds:approve`) | Rows carry `reason_code`, `reason_label`, `parts`, `lines`, who asked and who decided by name, our `decision_note` and the provider's own `provider_note`. The person who asked can't agree to it (403 `own_request`) unless nobody else on the team may. Trying again asks the provider about every attempt before |
-| `POST /v1/admin/refunds/{id}/outcome` `{"made", "note", "provider_refund_id"?}` | finance | The provider is asked first, and its answer counts. 409 `still_running` while it is not finished; 422 for a number that belongs to another payment or amount |
+| `GET /v1/admin/refunds` · `POST /v1/admin/refunds/{id}/decision` · `…/retry` | finance (`refunds:approve`) | Rows carry `reason_code`, `reason_label`, `parts`, `lines`, who asked and who decided by name, our `decision_note` and the provider's own `provider_note`. The person who asked can't agree to it (403 `own_request`) unless nobody else on the team may. Trying again asks the provider about every attempt before. `decision` takes `provider_refund_id` as well: the refund was made on the provider's own pages already, under this number. The provider has to confirm it (422 otherwise), and nothing is sent |
+| `POST /v1/admin/refunds/{id}/outcome` `{"made", "note", "provider_refund_id"?}` | finance | The provider is asked first, and its answer counts. 409 `still_running` while it is not finished; 422 for a number that belongs to another payment or amount. Also for one that `failed` because somebody had made it on the provider's own pages: then with its number there |
 | `POST /v1/admin/refunds/{id}/bank-details` | finance | As the customer's form, for a customer who told us |
 | `POST /v1/admin/payments/{id}/resolve` `{"action": "accept"\|"refund", "note"}` | finance | A `flagged` payment: take it (only when it is exactly right) or give back what arrived (`received_kobo`) |
 | `GET /v1/admin/checks` · `POST /v1/admin/checks` `{"day"}` | `ledger:read` · finance | The daily comparison with the payment provider: what was checked, put right and found; check a day of the last 60 again |
@@ -243,7 +244,8 @@ Related fields in other responses:
 
 - Until every refund of an order has ended, it stays `refund_pending`; the provider's answer (its webhook, or asked by
   the sweep: `refunds_resumed`) settles each one, and the sweep moves on an order that did not hear of it (`refunds_finished`). `GET /v1/admin/overview` counts in `failed_refunds` those that failed or
-  that the provider cannot send without the customer's bank details (`needs_attention`).
+  that the provider cannot send without the customer's bank details (`needs_attention`), and tells of the payments that were started in the
+  last hour (`payments_last_hour`: `started`, `paid`, `failed`). `GET /v1/admin/orders/{id}` lists the order's refunds for those who may ask for one.
 - `POST /v1/admin/refunds/{id}/outcome` `{"made", "note"}` (finance): how a refund the provider never settled turned out,
   as its dashboard shows it. A failed refund can be sent again from the Refunds page.
 
@@ -290,7 +292,7 @@ Related fields in other responses:
 
 | Method & path | Who | Purpose |
 |---|---|---|
-| `GET /v1/partner/restaurants/{id}/analytics?days=` | shop | Also `orders` (taken, turned down, not answered, called off, late, wrong), `acceptance_rate`, `keeping_rate`, `late_rate`, `correct_rate`, `accept_minutes`, `prep_minutes`, `reasons`, `complaints`, `reviews` |
+| `GET /v1/partner/restaurants/{id}/analytics?days=` | shop | Also `orders` (taken, turned down, not answered, called off, late, wrong), `acceptance_rate`, `keeping_rate`, `late_rate`, `correct_rate`, `accept_minutes`, `prep_minutes`, `reasons`, `complaints`, `reviews`, and `late_tolerance_minutes` (from when on an order counts as late). `net_earnings_kobo` is what the books say: less what the shop gave back |
 | `PUT /v1/partner/restaurants/{id}/accepting` `{"accepting", "minutes"?}` | shop | Not taking orders for 15, 30, 60 or 120 minutes; `paused_until` says until when, also to customers |
 | `PATCH …/items/{id}/availability` · `PATCH …/option-groups/{group}/choices/{choice}` `{"available", "until"?}` | shop, also kitchen staff | Sold out: `changed` (until somebody changes it) or `today` (back by itself at 5 in the morning) |
 | `PUT …/items/{id}/stock` `{"left"}` | shop, also kitchen staff | How many there are: orders take from it, 0 is sold out, `null` means the shop does not count them. More than there is gets 409 with `details.left` |

@@ -90,6 +90,9 @@ async def test_failed_payment_allows_retry(flow, client):
     assert ref2 != ref
     await client.post(f"/v1/dev/sandbox-checkout/{ref2}/complete?outcome=success")
     assert (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
+    # Our team sees when many payments fail.
+    overview = (await client.get("/v1/admin/overview", headers=auth("ops"))).json()
+    assert overview["payments_last_hour"] == {"started": 2, "paid": 1, "failed": 1}
 
 
 async def test_restaurant_rejection_refunds_in_full(flow, client):

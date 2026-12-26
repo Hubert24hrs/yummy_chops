@@ -11,6 +11,7 @@ from pydantic import Field
 from ..domain.models import Order
 from ..domain.money import format_naira
 from ..domain.notices import Notice, Way
+from ..domain.order_rules import NOT_PAID
 from ..domain.refunds import (
     ABOUT_ITEMS,
     AFTERWARDS,
@@ -106,6 +107,9 @@ class RefundService:
             format_naira(int(payload["amount_kobo"])),
             _what(order),
             back_to(payload.get("channel"), payload.get("sent_to")),
+            page=order is not None,
+            shared=order is not None and bool(order.group_order_id),
+            pay_again=order.status in NOT_PAID if order else payload.get("payment_purpose") == "plus",
         )
         if news is None:
             return

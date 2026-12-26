@@ -101,7 +101,10 @@ RULES: dict[Notice, NoticeRule] = {
         also=frozenset({Way.EMAIL, Way.WHATSAPP}),
     ),
     Notice.APPLICATION: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY),
-    Notice.BUSINESS: NoticeRule(_BOTH, ACCOUNT_CHANNEL, _DAY, urgent=True),
+    # Also on the shops' site and by e-mail: an owner may use nothing else, and it can be somebody else who changed it.
+    Notice.BUSINESS: NoticeRule(
+        tuple(PhoneApp), ACCOUNT_CHANNEL, _DAY, urgent=True, also=frozenset({Way.EMAIL})
+    ),
     # An offer lasts seconds (its own `expires_at`); the lifetime here is only the most it could ever be.
     Notice.JOB_OFFER: NoticeRule(
         _RIDER, JOBS_CHANNEL, timedelta(minutes=5), urgent=True, tag="offer", sound=JOB_SOUND

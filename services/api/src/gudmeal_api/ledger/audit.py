@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..logging_setup import redact, request_id_var
 from .db import Database
-from .tables import AuditEvent
+from .tables import AuditEvent, PaymentRecord, RefundRecord
 
 
 class AuditLog:
@@ -51,15 +51,32 @@ class AuditLog:
         resource_type: str | None = None,
         resource_id: str | None = None,
         actor_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
+        """The newest records first, of a time when one is given (`until` itself is not part of it). An order's come with those
+        of its payments and refunds."""
         stmt = select(AuditEvent).order_by(AuditEvent.occurred_at.desc()).limit(min(limit, 500))
-        if resource_type:
-            stmt = stmt.where(AuditEvent.resource_type == resource_type)
-        if resource_id:
-            stmt = stmt.where(AuditEvent.resource_id == resource_id)
+        kind, about = AuditEvent.resource_type, AuditEvent.resource_id
+        if resource_type == "order" and resource_id:
+            money = (("payment", PaymentRecord), ("refund", RefundRecord))
+            its = [
+                and_(kind == name, about.in_(select(table.id).where(table.order_id == resource_id)))
+                for name, table in money
+            ]
+            stmt = stmt.where(or_(and_(kind == "order", about == resource_id), *its))
+        else:
+            if resource_type:
+                stmt = stmt.where(kind == resource_type)
+            if resource_id:
+                stmt = stmt.where(about == resource_id)
         if actor_id:
             stmt = stmt.where(AuditEvent.actor_id == actor_id)
+        if since:
+            stmt = stmt.where(AuditEvent.occurred_at >= since)
+        if until:
+            stmt = stmt.where(AuditEvent.occurred_at < until)
         async with self.db.session() as s:
             rows = (await s.execute(stmt)).scalars().all()
         return [

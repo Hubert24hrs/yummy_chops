@@ -463,6 +463,24 @@ class PaymentService:
                 for r in rows
             ]
 
+    async def shares_paid_by(self, uid: str) -> dict[str, tuple[int, int]]:
+        """What somebody paid for orders whose bill friends split, by order, and how much of it went back."""
+        async with self.db.session() as s:
+            rows = await s.execute(
+                select(
+                    PaymentRecord.order_id,
+                    func.sum(PaymentRecord.amount_kobo),
+                    func.sum(PaymentRecord.refunded_kobo),
+                )
+                .where(
+                    PaymentRecord.customer_id == uid,
+                    PaymentRecord.purpose == "group_share",
+                    PaymentRecord.status == "succeeded",
+                )
+                .group_by(PaymentRecord.order_id)
+            )
+            return {order_id: (int(paid), int(back)) for order_id, paid, back in rows}
+
     async def _shares(self, order: Order) -> list[GroupShare]:
         """Which payment settled which share, when friends split the bill."""
         group = await self.repos.group_orders.get(order.group_order_id) if order.group_order_id else None
@@ -837,23 +855,25 @@ class PaymentService:
                 order_id=row.order_id,
                 description=f"Payment {row.reference} captured",
             )
-            if row.split_amount_kobo and row.order_id:
-                # The business's share went straight to its bank account: it is paid that much already.
-                paid_order = await self.repos.orders.get(row.order_id)
-                if paid_order is not None and paid_order.restaurant_id:
-                    await self.ledger.post(
-                        s,
-                        kind="split_settled",
-                        idempotency_key=f"payment:{row.id}:split",
-                        postings=postings.split_settled(
-                            row.provider, paid_order.restaurant_id, row.split_amount_kobo
-                        ),
-                        created_by=f"payments:{source}",
-                        reference=row.reference,
-                        order_id=row.order_id,
-                        description=f"Payment {row.reference}: the business's share paid by split",
-                    )
+            await self._split_settled(s, row, source=source)
             add_outbox_event(s, *_paid_news(row))
+
+    async def _split_settled(self, s: AsyncSession, row: PaymentRecord, *, source: str) -> None:
+        """The business's share of a split payment went straight to its bank account: it is paid that much already."""
+        if not (row.split_amount_kobo and row.order_id):
+            return
+        order = await self.repos.orders.get(row.order_id)
+        if order is not None and order.restaurant_id:
+            await self.ledger.post(
+                s,
+                kind="split_settled",
+                idempotency_key=f"payment:{row.id}:split",
+                postings=postings.split_settled(row.provider, order.restaurant_id, row.split_amount_kobo),
+                created_by=f"payments:{source}",
+                reference=row.reference,
+                order_id=row.order_id,
+                description=f"Payment {row.reference}: the business's share paid by split",
+            )
 
     async def arrived_for(self, order: Order) -> list[Arrived]:
         """What was paid for an order that still looks unpaid. The provider is asked about every page that was opened for it:
@@ -921,6 +941,8 @@ class PaymentService:
         if event.event_type in ("charge.success", "charge.failed") and event.reference:
             try:
                 await self.verify_reference(event.reference, source="webhook")
+                if event.event_type == "charge.success":
+                    await self._paid_again(provider, event)
             except NotFound:
                 log_event(logger, "webhook for unknown reference", logging.WARNING, reference=event.reference)
         elif event.event_type.startswith("refund."):
@@ -943,6 +965,22 @@ class PaymentService:
         except IntegrityError:
             return {"status": "duplicate"}
         return {"status": "processed"}
+
+    async def _paid_again(self, provider: PaymentProvider, event: WebhookEvent) -> None:
+        """One page brought money twice, where the provider lets a reference be paid again. Our books have the first one:
+        the team gives the other one back on the provider's pages."""
+        number = str(event.data.get("id") or "")
+        rec = await self.get_payment(str(event.reference))
+        known = rec.provider_transaction_id
+        if not number or rec.status != "succeeded" or known in (None, number):
+            return
+        async with self.db.transaction() as s:
+            add_outbox_event(
+                s,
+                "payment.again",
+                {"provider": provider.name, "reference": rec.reference, "number": number, "known": known},
+            )
+        await self.relay.relay_pending()
 
     async def reconcile_stale(
         self, older_than: timedelta = timedelta(minutes=10), limit: int = 100
@@ -1533,10 +1571,20 @@ class PaymentService:
         return True
 
     async def decide_refund(
-        self, principal: Principal, refund_id: str, *, approve: bool, note: str | None
+        self,
+        principal: Principal,
+        refund_id: str,
+        *,
+        approve: bool,
+        note: str | None,
+        provider_refund_id: str | None = None,
     ) -> dict[str, Any]:
+        """Finance agrees to a refund that somebody asked for, or not. `provider_refund_id`: it was made on the provider's
+        own pages already, under this number, so nothing is sent; it only gets on the books."""
         require(principal, Permission.REFUNDS_APPROVE)
         own = approve and await self._own_request(principal, refund_id)
+        number = (provider_refund_id or "").strip()
+        made = await self._made_elsewhere(refund_id, number) if approve and number else None
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
@@ -1564,7 +1612,9 @@ class PaymentService:
                     **({"own_request": True} if own else {}),
                 },
             )
-            send = approve and await self._fits(s, rec, payment)
+            send = approve and (made is not None or await self._fits(s, rec, payment))
+            if made is not None:
+                rec.status, rec.provider_refund_id, rec.sent_at = "processing", number, utcnow()
             if approve:
                 await self._pay_all_the_same(
                     s,
@@ -1581,10 +1631,30 @@ class PaymentService:
             else:
                 await self._news(s, "refund.rejected", rec, decided_by=principal.uid, note=rec.decision_note)
             view = refund_view(rec)
-        if send:
+        if send and made is None:
             return await self.process_refund(refund_id)
         await self.relay.relay_pending()
-        return view
+        if made is None:
+            return view
+        await self._stands(refund_id, made.status)
+        return await self._refund_now(refund_id)
+
+    async def _made_elsewhere(self, refund_id: str, number: str) -> RefundResult:
+        """Somebody made this refund on the provider's own pages. The provider has to say so itself: by its number there, and
+        about the same payment and amount. And it is not one of ours already."""
+        async with self.db.session() as s:
+            rec = await s.get(RefundRecord, refund_id)
+        if rec is None:
+            raise NotFound("Refund not found")
+        field = {"field": "provider_refund_id"}
+        if number != rec.provider_refund_id and await self._numbers_on_record([number]):
+            raise ValidationFailed("That number belongs to another refund", details=field)
+        made = await self._look_up(rec, number, by_hand=True)
+        if made.status == "failed":
+            raise ValidationFailed(
+                "The payment provider says that this refund failed, so no money went back", details=field
+            )
+        return made
 
     async def _fits(self, s: AsyncSession, rec: RefundRecord, payment: PaymentRecord) -> bool:
         """The payment still has what this refund gives back, besides what others that are agreed to take from it. Asked
@@ -1729,9 +1799,20 @@ class PaymentService:
             rec = await s.get(RefundRecord, refund_id)
         if rec is None:
             raise NotFound("Refund not found")
-        if rec.status not in SENT_REFUNDS:
+        number = (provider_refund_id or "").strip() or None
+        if (
+            rec.status == "failed" and made
+        ):  # refused by the provider, as somebody had made it on its own pages
+            if number is None:
+                raise ValidationFailed(
+                    "Give the number that this refund has at the payment provider",
+                    details={"field": "provider_refund_id"},
+                )
+            result = await self._made_elsewhere(refund_id, number)
+        elif rec.status in SENT_REFUNDS:
+            result = await self._ask_about(rec, given=number)
+        else:
             raise ValidationFailed(f"This refund is not waiting for the provider; it is {rec.status}")
-        result = await self._ask_about(rec, given=(provider_refund_id or "").strip() or None)
         if result is None:
             async with self.db.session() as s:
                 payment = await s.get(PaymentRecord, rec.payment_id)
@@ -2056,20 +2137,26 @@ class PaymentService:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
                 return False
+            payment = await locked(s, PaymentRecord, rec.payment_id)
+            assert payment is not None
             sent = rec.status in (*SENT_REFUNDS, "failed")
+            before = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
+            if (
+                number is not None
+                and number not in before
+                and number in await self._numbers_of_charge(s, payment)
+            ):
+                return False  # another refund of the same payment turned out to be this one a moment ago
             if (
                 number is not None
                 and number != rec.provider_refund_id
                 and (sent or not rec.provider_refund_id)
             ):
-                before = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
                 rec.former_numbers = [n for n in before if n != number] or None
                 rec.provider_refund_id = number
             new = {"processed": "succeeded", "pending": "processing"}.get(status, status)
             if not sent or rec.status == new or (at_once and rec.status != "processing"):
                 return False
-            payment = await locked(s, PaymentRecord, rec.payment_id)
-            assert payment is not None
             if new == "succeeded":
                 await self._complete(s, rec)
             elif new in REFUND_EVENTS and not await self._fits(s, rec, payment):
@@ -2526,6 +2613,7 @@ class PaymentService:
             order_id=row.order_id,
             description=f"Payment {row.reference} does not fit, and goes back",
         )
+        await self._split_settled(s, row, source=source)  # the business owes its share back
 
     # ============================================================================ payments that do not fit
     async def resolve_flagged(
@@ -2661,6 +2749,16 @@ class PaymentService:
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
 
+    async def refunds_of(self, order_id: str) -> list[dict[str, Any]]:
+        """All refunds of an order, for our team."""
+        async with self.db.session() as s:
+            rows = await s.scalars(
+                select(RefundRecord)
+                .where(RefundRecord.order_id == order_id)
+                .order_by(RefundRecord.created_at, RefundRecord.id)
+            )
+            return [refund_view(rec) for rec in rows]
+
     async def refunds_to(self, payer: str, limit: int | None = None) -> list[dict[str, Any]]:
         """The refunds to somebody, the latest first, with how they had paid."""
         async with self.db.session() as s:
@@ -2690,15 +2788,14 @@ class PaymentService:
                 refund.provider_note = clean(refund.provider_note) if refund.provider_note else None
 
     async def checkout_open(self, payer: str, since: datetime) -> bool:
-        """Whether somebody opened a payment page lately that may still bring money: for a share of a group order, or Plus.
-        (An order's own is seen on the order.)"""
+        """Whether somebody opened a payment page lately that may still bring money, also for an order that was called off."""
         async with self.db.session() as s:
             found = await s.scalar(
                 select(PaymentRecord.id)
                 .where(
                     PaymentRecord.customer_id == payer,
-                    PaymentRecord.purpose.in_(("group_share", "plus")),
                     PaymentRecord.status.in_(("initialized", "pending")),
+                    PaymentRecord.authorization_url.is_not(None),
                     PaymentRecord.created_at > since,
                 )
                 .limit(1)
@@ -2741,6 +2838,11 @@ class PaymentService:
                 found |= {str(order_id) for order_id in rows}
         return found
 
+    async def earned_by_shop(self, restaurant_id: str, order_ids: Sequence[str]) -> int:
+        """What a shop earned on these orders, as our books have it: also less what it gave back."""
+        async with self.db.session() as s:
+            return await self.ledger.earned_on(s, f"liability:restaurant:{restaurant_id}", order_ids)
+
     async def is_payer(self, uid: str, reference: str) -> bool:
         async with self.db.session() as s:
             found = await s.scalar(
@@ -2767,6 +2869,8 @@ class PaymentService:
         self, principal: Principal, status: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
         require(principal, Permission.REFUNDS_REQUEST)
+        if status and status not in ("succeeded", *ENDED_REFUNDS):
+            limit = 500  # somebody waits for each of these
         stmt = select(RefundRecord).order_by(RefundRecord.created_at.desc()).limit(min(limit, 500))
         if status:
             stmt = stmt.where(RefundRecord.status == status)

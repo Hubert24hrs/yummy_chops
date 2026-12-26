@@ -31,6 +31,7 @@ Rule = Literal[
     "shop_delays",
     "rider_drops",
     "under_review",
+    "requests_waiting",
     "refund_waiting",
     "payment_check",
     "chargeback",
