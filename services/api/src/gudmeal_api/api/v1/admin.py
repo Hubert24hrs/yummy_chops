@@ -546,18 +546,21 @@ async def tickets(
     status: str | None = None,
     category: str | None = None,
     restaurant_id: str | None = None,
+    rider_id: str | None = None,
     assigned_to: str | None = None,
     overdue: bool = False,
     q: Annotated[str | None, Query(max_length=120)] = None,
     before: AwareDatetime | None = None,
 ) -> Any:
     """`status=active`: all that still need somebody, the most urgent first. `q`: the number of a ticket, an order's code or a
-    payment reference. `before` turns the page. Alerts of the order watch only with `category=operations`."""
+    payment reference. `rider_id`: what a rider asked and what others say about them. `before` turns the page. Alerts of the
+    order watch only with `category=operations`."""
     return await c.support.list(
         principal,
         status,
         category=category,
         restaurant_id=restaurant_id,
+        rider_id=rider_id,
         assigned_to=assigned_to,
         overdue=overdue,
         q=q,

@@ -59,6 +59,7 @@ class RiderRecords:
                     "code": known[job.order_id].short_code if job.order_id in known else None,
                     "shop": job.restaurant_name,
                     "status": job.status.value,
+                    "unseen": job.unseen,  # ran out while their app was closed: not one that they missed
                     "offered_at": job.offered_at,
                     "accepted_at": taken_at(job),
                     "reason": job.decline_reason,

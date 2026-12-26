@@ -80,6 +80,25 @@ async def test_a_complaint_about_the_rider_is_counted(flow, client):
         assert r.status_code == 201, r.text
     assert (await record(client, rider))["complaints"] == 1
 
+    # Their page leads to these, and to what they asked themselves (not to what they asked as somebody's customer).
+    async def asks(**more) -> str:
+        r = await client.post(
+            "/v1/support/tickets",
+            json={"category": "other", "description": "Hello", **more},
+            headers=auth(rider),
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    asked = await asks(role="rider")
+    await asks(role="customer", description="Where is my food?")
+    uid = (await flow.doc(order["id"])).rider_id
+    for status in (None, "active"):
+        about = {"rider_id": uid, **({"status": status} if status else {})}
+        found = (await client.get("/v1/admin/support/tickets", params=about, headers=auth("support"))).json()
+        assert {t["category"] for t in found} == {"rider", "other"} and len(found) == 2
+        assert asked in [t["id"] for t in found]
+
 
 async def test_every_night_the_riders_list_gets_new_figures(flow, client):
     order, _ = await delivered(flow)

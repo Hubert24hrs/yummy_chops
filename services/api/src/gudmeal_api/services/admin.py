@@ -440,7 +440,12 @@ class AdminService:
             raise NotFound("Rider not found")
         if status == RiderStatus.ACTIVE:
             kyc = await self.repos.rider_kyc.get(uid)
-            if rider.status == RiderStatus.PENDING or (kyc is not None and kyc.status == "rejected"):
+            if kyc is not None and kyc.status == "rejected":
+                raise Conflict(
+                    "This rider's sign-up was turned down. They can sign up again in the rider app, and then you check "
+                    "their ID card under Rider KYC."
+                )
+            if rider.status == RiderStatus.PENDING:
                 raise Conflict(
                     "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online."
                 )

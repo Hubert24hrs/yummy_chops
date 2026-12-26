@@ -157,6 +157,7 @@ class ShopRecords:
         orders = await self._orders(shop, rules)
         numbers = figures(orders, rules, await self._paid_for(orders))
         found = score(numbers, shop.rating, shop.rating_count, rules)
+        complaints = await self._complaints(shop.id, utcnow() - timedelta(days=rules.days))
         record = ShopRecord(
             id=shop.id,
             score=found["score"],
@@ -164,6 +165,7 @@ class ShopRecords:
             acceptance_rate=numbers["acceptance_rate"],
             late_rate=numbers["late_rate"],
             correct_rate=numbers["correct_rate"],
+            complaints=sum(complaints.values()),
             at=utcnow(),
         )
         await self.repos.shop_records.save(record)

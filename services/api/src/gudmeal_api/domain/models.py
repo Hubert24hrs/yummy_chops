@@ -140,6 +140,7 @@ class ShopRecord(Model):
     acceptance_rate: float | None = None
     late_rate: float | None = None
     correct_rate: float | None = None
+    complaints: int | None = None  # None: worked out before this was counted
     at: datetime
 
 

@@ -189,11 +189,17 @@ async def test_every_night_the_list_gets_new_scores(flow, client, container):
     await flow.limits(reliability={"min_orders": 2})
     before = (await client.get("/v1/admin/restaurants", headers=auth("admin"))).json()
     assert all(row["reliability"] is None for row in before)
+    complaint = {"category": "missing_item", "description": "The plantain was not in the bag"}
+    r = await client.post(
+        "/v1/support/tickets", json={**complaint, "order_id": orders[0]["id"]}, headers=auth("customer")
+    )
+    assert r.status_code == 201, r.text
     r = await client.post("/internal/jobs/daily-check", headers={"X-Internal-Token": "test-internal-secret"})
     assert r.status_code == 200, r.text
     assert r.json()["shop_records"] > 5
     rows = {r["id"]: r for r in (await client.get("/v1/admin/restaurants", headers=auth("admin"))).json()}
     assert rows[SHOP]["reliability"]["score"] >= 90 and rows[SHOP]["reliability"]["orders"] == 2
+    assert rows[SHOP]["reliability"]["complaints"] == 1  # to compare shops by
     assert rows[SHOP]["name"] == "Jollof Junction"  # and everything it had before
 
 

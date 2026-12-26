@@ -617,6 +617,7 @@ class SupportService:
         *,
         category: str | None = None,
         restaurant_id: str | None = None,
+        rider_id: str | None = None,
         assigned_to: str | None = None,
         overdue: bool = False,
         q: str | None = None,
@@ -631,13 +632,14 @@ class SupportService:
         if q and q.strip():
             found = await self._search(q.strip())
         else:
-            found = await self._find(status, category, restaurant_id, assigned_to, before)
+            found = await self._find(status, category, restaurant_id, rider_id, assigned_to, before)
 
         def wanted(t: SupportTicket) -> bool:
             return (
                 (t.category == category if category else t.category in REQUESTS)
                 and (status is None or (is_active(t) if status == "active" else t.status == status))
                 and (restaurant_id is None or t.restaurant_id == restaurant_id)
+                and (rider_id is None or _of_rider(t, rider_id))
                 and (assigned_to is None or t.assigned_to == assigned_to)
                 and (not overdue or is_overdue(t, targets, now))
                 and _may_read(principal, t)
@@ -914,6 +916,7 @@ class SupportService:
         status: str | None,
         category: str | None,
         restaurant_id: str | None,
+        rider_id: str | None,
         assigned_to: str | None,
         before: datetime | None,
     ) -> list[SupportTicket]:
@@ -921,6 +924,17 @@ class SupportService:
         if status == "active":
             return await self._active()
         where: list[Any] = []
+        if rider_id:  # what they asked, and what others say about them
+            time = [("created_at", "<", before)] if before is not None else []
+            found: dict[str, SupportTicket] = {}
+            for field in ("opened_by", "rider_id"):
+                its = await self.repos.tickets.find(
+                    where=[(field, "==", rider_id), *time],
+                    order_by=[("created_at", "desc")],
+                    limit=READ_AT_ONCE,
+                )
+                found |= {t.id: t for t in its}
+            return sorted(found.values(), key=lambda t: t.created_at, reverse=True)
         if restaurant_id:
             where.append(("restaurant_id", "==", restaurant_id))
         elif assigned_to:
@@ -1188,6 +1202,11 @@ def _theirs(principal: Principal, ticket: SupportTicket) -> None:
 
 def _note(at: datetime, by: str, text: str, **more: str) -> dict[str, Any]:
     return {"at": at, "by": by, "text": text, **more}
+
+
+def _of_rider(ticket: SupportTicket, rider_id: str) -> bool:
+    """Asked by this rider (as a rider, not about what they ordered themselves) or about them."""
+    return ticket.rider_id == rider_id or (ticket.opened_by == rider_id and ticket.opened_by_role == "rider")
 
 
 def _held_by(ticket: SupportTicket) -> str:
