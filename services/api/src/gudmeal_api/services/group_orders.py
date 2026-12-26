@@ -63,7 +63,7 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal
 from .notices import Notifier
 from .orders import OrderService
-from .payments import GatewayName, PaymentService
+from .payments import GatewayName, PaymentService, Wanted
 from .quotes import QuoteService
 
 logger = logging.getLogger(__name__)
@@ -526,29 +526,45 @@ class GroupOrderService:
         self._host_only(g, principal)
         if g.status == "ordered":
             return await self.view(g, principal.uid)
-        self._expect(g, BEFORE_ORDER)
-        if not g.lines:
-            raise ValidationFailed("Add some items before placing the group order")
-        req = QuoteRequest(
-            restaurant_id=g.restaurant_id,
-            lines=[
-                CartLine(item_id=ln.item_id, quantity=ln.quantity, selections=ln.selections, notes=ln.notes)
-                for ln in g.lines
-            ],
-            fulfillment=g.fulfillment,
-            delivery_address=g.delivery_address,
-            voucher_code=data.voucher_code,
-            if_unavailable=data.if_unavailable,
-        )
-        quote = await self.quotes.create_quote(principal, req)
-        order = await self.orders.create_from_quote(
-            principal,
-            quote.id,
-            channel=data.channel,
-            contact_phone=data.contact_phone,
-            group_order_id=g.id,
-            members=[line.member_uid for line in g.lines],
-        )
+        was_open = g.status == "open"
+
+        def lock(current: GroupOrder) -> GroupOrder:
+            self._expect(current, BEFORE_ORDER)
+            if not current.lines:
+                raise ValidationFailed("Add some items before placing the group order")
+            return current.model_copy(update={"status": "locked"})
+
+        def let_go(current: GroupOrder) -> GroupOrder:
+            return current.model_copy(update={"status": "open"}) if current.status == "locked" else current
+
+        g = await self._update(g, lock)  # what they have chosen now is ordered: nobody changes it meanwhile
+        try:
+            req = QuoteRequest(
+                restaurant_id=g.restaurant_id,
+                lines=[
+                    CartLine(
+                        item_id=ln.item_id, quantity=ln.quantity, selections=ln.selections, notes=ln.notes
+                    )
+                    for ln in g.lines
+                ],
+                fulfillment=g.fulfillment,
+                delivery_address=g.delivery_address,
+                voucher_code=data.voucher_code,
+                if_unavailable=data.if_unavailable,
+            )
+            quote = await self.quotes.create_quote(principal, req)
+            order = await self.orders.create_from_quote(
+                principal,
+                quote.id,
+                channel=data.channel,
+                contact_phone=data.contact_phone,
+                group_order_id=g.id,
+                members=[line.member_uid for line in g.lines],
+            )
+        except Exception:
+            if was_open:
+                await self._update(g, let_go)
+            raise
         items: dict[str, int] = {}
         for ln, priced in zip(g.lines, quote.lines, strict=True):
             items[ln.member_uid] = items.get(ln.member_uid, 0) + priced.line_total_kobo
@@ -577,6 +593,10 @@ class GroupOrderService:
                     "total_kobo": order.breakdown.total_kobo,
                     "shares": shares,
                     "split_mode": g.split_mode,
+                    # Somebody who left in this moment left too late: their food is ordered.
+                    "lines": g.lines,
+                    "members": g.members,
+                    "member_uids": g.member_uids,
                 }
             )
 
@@ -748,6 +768,9 @@ class GroupOrderService:
                     "paid_at": now.isoformat(),
                 }
             )
+            placed = await self.repos.orders.get(order_id)
+            if placed is None or placed.status in (S.PENDING_PAYMENT, S.CANCELLED):
+                return  # it was called off in the same moment, and they hear that
             for m in g.members:
                 if g.share(m.uid) is not None:
                     await self.notifier.notify_user(
@@ -834,21 +857,22 @@ class GroupOrderService:
     async def _refund_payment(
         self, order_id: str, payment_id: str, amount: int, *, key: str, reason: str, code: ReasonCode
     ) -> None:
-        try:
-            await self.payments.create_refund(
-                order_id=order_id,
-                amount_kobo=amount,
-                reason=reason,
-                liability="platform",
-                stage="before_completion",
-                requested_by="system",
-                idempotency_key=key,
-                auto_approve=True,
-                payment_id=payment_id,
-                reason_code=code,
-            )
-        except ValidationFailed as exc:  # already refunded by another path (cancellation vs late payment)
-            logger.warning("group share refund skipped: %s", exc.message)
+        """So much of a payment goes back, or what is left of it. What nobody needed can go back in the moment in which the
+        order is called off: neither of the two refunds knows of the other, and together they are all of the money."""
+        wanted = Wanted(
+            order_id=order_id,
+            reason=reason,
+            liability="platform",
+            stage="before_completion",
+            requested_by="system",
+            reason_code=code,
+        )
+        for _ in range(3):
+            try:
+                await self.payments.give_back(wanted, amount, key, auto_approve=True, payment_id=payment_id)
+                return
+            except ValidationFailed as exc:  # another refund was written down just now: look again
+                logger.warning("group share refund: %s", exc.message)
 
 
 def is_group_order(order: Order) -> bool:

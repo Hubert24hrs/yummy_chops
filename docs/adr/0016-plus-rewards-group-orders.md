@@ -110,8 +110,9 @@ Who can do what:
 - Joining is rate-limited per user to stop people guessing codes.
 
 **Checkout.** The host checks out with one normal quote and order, built from everyone's lines with the host's
-address and voucher, and the host's Plus benefits. The order carries `group_order_id`. The host picks one of two
-payment modes:
+address and voucher, and the host's Plus benefits. The order carries `group_order_id`. The cart is locked while the
+order is made, so what everybody sees is what the shop gets; when the order can't be made, the cart is open again.
+The host picks one of two payment modes:
 
 - **The host pays.** The order is paid as usual. Shares are shown so friends know what they owe; no money moves
   between users.

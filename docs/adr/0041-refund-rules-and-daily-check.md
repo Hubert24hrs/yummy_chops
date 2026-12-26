@@ -71,6 +71,8 @@ same is our loss, and the team is told. An order that is on its way goes on: the
 several refunds. The order waits for all of them, however each one ends, and then moves once: `refunded` when everything went back,
 `disputed` when it never arrived and a part was refused (the team looks at it again), otherwise `partially_refunded`, or `completed`
 when nothing went back.
+Two refunds of one payment can be written in the same moment (a friend's share was paid twice, and the host calls the order off): each
+takes what is left of the payment, and the sweep asks back whatever nobody has asked back yet.
 
 **6. Each part of a refund is booked where its money was** (see [payments-and-ledger](../architecture/payments-and-ledger.md)). When the
 shop bears a refund, our commission on it goes back too, and so does a voucher that we paid for. What a shop or a rider is paid

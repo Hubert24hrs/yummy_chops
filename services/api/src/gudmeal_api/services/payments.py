@@ -2949,17 +2949,14 @@ class PaymentService:
             return [str(oid) for oid in rows.scalars()]
 
     async def unrefunded_payments(self, order_ids: list[str]) -> list[dict[str, Any]]:
-        """Money still held for these orders that no refund (in any state) points at (used by the sweep). A bank that took
-        a part of it is none: the rest still has to go back."""
+        """Money still held for these orders that nobody has asked back yet, whatever became of that (used by the sweep):
+        all of a payment, or the rest of one."""
         if not order_ids:
             return []
-        has_refund = (
-            select(RefundRecord.id)
-            .where(
-                RefundRecord.payment_id == PaymentRecord.id,
-                func.coalesce(RefundRecord.reason_code, "") != "chargeback",
-            )
-            .exists()
+        asked_back = (
+            select(func.coalesce(func.sum(RefundRecord.amount_kobo), 0))
+            .where(RefundRecord.payment_id == PaymentRecord.id)
+            .scalar_subquery()
         )
         async with self.db.session() as s:
             rows = (
@@ -2969,7 +2966,7 @@ class PaymentService:
                         PaymentRecord.order_id.in_(order_ids),
                         PaymentRecord.status == "succeeded",
                         PaymentRecord.refunded_kobo < PaymentRecord.amount_kobo,
-                        ~has_refund,
+                        asked_back < PaymentRecord.amount_kobo,
                     )
                     .order_by(PaymentRecord.created_at)
                 )

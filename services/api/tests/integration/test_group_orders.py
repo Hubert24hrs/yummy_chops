@@ -383,6 +383,46 @@ async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, con
     assert len(payments) == 3 and all(p["refunded_kobo"] == p["amount_kobo"] for p in payments)
 
 
+async def test_nobody_changes_their_food_while_the_host_places_the_order(client, container, monkeypatch):
+    g = await three_friends(client)
+    real, said = container.quotes.create_quote, []
+
+    async def slow(principal, req):
+        quote = await real(principal, req)
+        url = f"/v1/group-orders/{g['id']}"
+        said.append(
+            await client.put(f"{url}/lines", json={"lines": [DRINK, JOLLOF]}, headers=auth("customer2"))
+        )
+        said.append(await client.delete(f"{url}/members/cust-3", headers=auth("customer3")))
+        return quote
+
+    monkeypatch.setattr(container.quotes, "create_quote", slow)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    late, left = said
+    assert late.status_code == 409 and "locked" in late.json()["error"]["message"]
+    assert left.status_code == 200, left.text
+    now = await view(client, g["id"], "customer3")  # they left too late: their food is ordered
+    ordered = (await container.repos.orders.get(order_id)).lines
+    assert [(ln["member_uid"], ln["name"], ln["quantity"]) for ln in now["lines"]] == [
+        (ln.member_uid, ln.name, ln.quantity) for ln in ordered
+    ]
+    assert now["my_share"]["status"] == "unpaid"
+
+
+async def test_an_order_that_could_not_be_placed_leaves_the_group_as_it_was(client, container):
+    g = await three_friends(client)
+    for status in ("open", "locked"):
+        if status == "locked":
+            await client.post(f"/v1/group-orders/{g['id']}/lock", headers=auth("customer"))
+        r = await client.post(
+            f"/v1/group-orders/{g['id']}/checkout",
+            json={"voucher_code": "NO-SUCH-CODE"},
+            headers={**auth("customer"), **idem()},
+        )
+        assert r.status_code in (404, 409, 422), r.text
+        assert (await view(client, g["id"]))["status"] == status
+
+
 async def test_a_refund_that_stopped_half_way_reaches_every_payer(client, container, monkeypatch):
     """The server was replaced when only the first payer's part was on record. The event comes again: the others got
     nothing, and nobody was told, because the same amount could not be divided a second time."""

@@ -3,6 +3,8 @@ twice, or for more than was open by then: what goes back, and what the order wai
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from test_group_orders import card, pay, place, three_friends, view
 from test_money_fixes import paystack_event, refund_event, refunds, use_paystack
@@ -120,6 +122,50 @@ async def test_a_share_that_was_paid_twice(flow, client, container, fails):
         assert (await retry(client, second.id)).json()["status"] == "processing"
         await all_end(client, bank)
     await everybody_has_everything(flow, client, bank, order_id, placed["total_kobo"])
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["both are written", "the sweep finds the rest"])
+async def test_two_refunds_of_a_payment_in_the_same_moment(flow, client, container, monkeypatch, lost):
+    """The host paid for everybody, and Bayo had paid too. Bayo's part of the host's money goes back, and in that moment the
+    host calls the order off: neither of the two refunds knows of the other, and together they are all of the money."""
+    gid = (await three_friends(client))["id"]
+    order_id = (await place(client, gid))["order"]["id"]
+    whole = await pay(client, gid, "customer", rest=True)
+    await card(client, await pay(client, gid, "customer2"))
+    groups, payments = container.groups, container.payments
+    refund, listed, first = groups._refund_payment, payments.group_share_payments, []
+
+    async def at_once(oid, pid, kobo, **more):
+        if ":excess:" in more["key"] and not first:
+            first.append(lambda: refund(oid, pid, kobo, **more))
+            r = await client.post(f"/v1/group-orders/{gid}/cancel", headers=auth("customer"))
+            assert r.status_code == 200, r.text
+        if not (lost and ":cancelled:" in more["key"]):
+            await refund(oid, pid, kobo, **more)
+
+    async def read(oid):
+        rows = await listed(oid)
+        if len(first) == 1:
+            first.append(None)
+            await first[0]()  # written down after the cancellation has read what is left
+        return rows
+
+    async def stopped(payload):
+        """The server stops before the order hears that everybody has paid (it would give the money back as well)."""
+
+    monkeypatch.setattr(groups, "_refund_payment", at_once)
+    monkeypatch.setattr(payments, "group_share_payments", read)
+    if lost:
+        monkeypatch.setattr(container.orders, "on_payment_succeeded", stopped)
+    await card(client, whole)
+    assert (await flow.doc(order_id)).status == "cancelled" and len(first) == 2
+    now = timedelta(seconds=-60)
+    assert (await container.orders.repair_lost_events(now))["late_payments_refunded"] == (2 if lost else 0)
+    rows = await listed(order_id)
+    assert len(rows) == 2 and all(r["refunded_kobo"] == r["amount_kobo"] for r in rows)
+    assert (await books(client))[FUNDS] == 0
+    assert (await container.orders.repair_lost_events(now))["late_payments_refunded"] == 0
+    assert "Everyone has paid" not in flow.told("customer2")
 
 
 async def test_the_news_of_the_second_payment_comes_after_the_order_ended(flow, client, container, pubsub):
