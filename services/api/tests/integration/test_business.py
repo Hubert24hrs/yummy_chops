@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 
 from conftest import _p, auth, idem
@@ -243,8 +244,9 @@ async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_b
     assert await books_balance(client)
 
 
-async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, container):
-    """The business has its share on its bank account, and the customer gets everything back."""
+@pytest.mark.parametrize("more", [-5_000, 5_000])
+async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, container, more):
+    """The business has its share on its bank account (all but our part), and the customer gets everything back."""
     shop = {"restaurant_id": "r-jollof-junction"}
     business = (await client.post("/v1/partner/business", json=shop, headers=auth("owner"))).json()
     await client.put(
@@ -257,7 +259,7 @@ async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, contain
         f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
     )
     ref = r.json()["reference"]
-    container.sandbox.charges[ref].amount_kobo -= 5_000
+    container.sandbox.charges[ref].amount_kobo += more
     await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
     [odd] = (await client.get("/v1/admin/payments?status=flagged", headers=auth("finance"))).json()
     r = await client.post(
@@ -266,10 +268,9 @@ async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, contain
         headers=auth("finance"),
     )
     assert r.status_code == 200, r.text
-    share = (await container.repos.orders.get(order["id"])).settlement.restaurant_earning_kobo
-    assert (
-        await restaurant_balance(container, "r-jollof-junction") == -share
-    )  # the next statement takes it back
+    share = (await container.repos.orders.get(order["id"])).settlement.restaurant_earning_kobo + more
+    owed = await restaurant_balance(container, "r-jollof-junction")
+    assert owed == -share  # the next statement takes it back
     assert await books_balance(client)
 
 

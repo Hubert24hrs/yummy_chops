@@ -2599,10 +2599,11 @@ class PaymentService:
     async def _keep_what_came(
         self, s: AsyncSession, row: PaymentRecord, arrived: int, *, source: str
     ) -> None:
-        """A payment that is not what we asked for is on the books with what really arrived, until that goes back."""
+        """A payment that is not what we asked for is on the books with what really arrived, until that goes back. Of a split
+        one we keep our part as always, and the business has the rest of what arrived."""
+        if row.split_amount_kobo:
+            row.split_amount_kobo = max(row.split_amount_kobo - (row.amount_kobo - arrived), 0)
         row.status, row.amount_kobo, row.updated_at = "succeeded", arrived, utcnow()
-        if row.split_amount_kobo >= arrived:
-            row.split_amount_kobo = 0
         await self.ledger.post(
             s,
             kind="payment_captured",

@@ -680,11 +680,14 @@ class GroupOrderService:
         reference = str(payload.get("reference") or payment_id)
         now = utcnow()
 
-        async def fn(tx: Transaction) -> tuple[int, bool, GroupOrder | None]:
+        async def fn(tx: Transaction) -> tuple[int, bool, GroupOrder | None, bool]:
             doc = await tx.get(self._path(order.group_order_id or ""))
             order_doc = await tx.get(f"orders/{order_id}")
+            too_late = (
+                order_doc is None or order_doc.get("status") == S.CANCELLED.value
+            )  # or it was paid already
             if doc is None:
-                return amount, False, None
+                return amount, False, None, too_late
             g = GroupOrder.model_validate(doc)
             live = (
                 g.order_id == order_id
@@ -698,9 +701,9 @@ class GroupOrderService:
                 # Replayed event: nothing new to apply, also when the order is long on its way. What the payment did
                 # not cover is still handed back (the refund is made once, whatever happened to the first delivery of
                 # the event after it was applied).
-                return amount - sum(covered), live and all(s.status == "paid" for s in shares), g
+                return amount - sum(covered), live and all(s.status == "paid" for s in shares), g, too_late
             if not live:
-                return amount, False, g  # cancelled, expired or replaced: give the money back
+                return amount, False, g, too_late  # cancelled, expired or replaced: give the money back
             left = amount
 
             def settle(share: GroupShare) -> None:
@@ -723,9 +726,9 @@ class GroupOrderService:
             all_paid = all(s.status == "paid" for s in shares)
             updated = g.model_copy(update={"shares": shares, "updated_at": now})
             tx.set(self._path(g.id), to_doc(updated))
-            return left, all_paid, updated
+            return left, all_paid, updated, too_late
 
-        leftover, all_paid, g = await self.repos.store.run_transaction(fn)
+        leftover, all_paid, g, too_late = await self.repos.store.run_transaction(fn)
         if leftover > 0:
             await self._refund_payment(
                 order_id,
@@ -733,7 +736,7 @@ class GroupOrderService:
                 leftover,
                 key=f"group:{order.group_order_id}:excess:{payment_id}",
                 reason="Group order share was already paid or the order was called off",
-                code="late_payment" if order.status == S.CANCELLED else "duplicate_payment",
+                code="late_payment" if too_late else "duplicate_payment",
             )
         if all_paid and g is not None:
             await self.orders.on_payment_succeeded(
