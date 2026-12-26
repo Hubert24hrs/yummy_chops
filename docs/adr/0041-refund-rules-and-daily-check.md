@@ -33,7 +33,8 @@ rules are part of the prices document (`/v1/admin/config/pricing`, `refunds.rule
 
 An order that never arrives always gives everything back: the server refuses rules that say less. VAT goes back with the delivery
 and the fees that it was charged on. A discount lowers every item by its share. No refund is ever more than what earlier ones
-left, part by part and item by item.
+left, part by part and item by item. The voucher of an order that is called off before it was completed can be used again at once: it
+does not wait for the money, which can take days, unless finance has to agree to the refund first.
 
 **2. The team gets a proposal, not an empty box.** `GET /v1/admin/orders/{id}/refund-proposal` says what the rules give for a
 reason and for the items that are ticked. Another amount is possible, up to what is left; then finance decides, never the
@@ -73,6 +74,7 @@ several refunds. The order waits for all of them, however each one ends, and the
 when nothing went back.
 Two refunds of one payment can be written in the same moment (a friend's share was paid twice, and the host calls the order off): each
 takes what is left of the payment, and the sweep asks back whatever nobody has asked back yet.
+An order that was paid twice keeps the payment it heard of first. Until it has heard of one, none goes back.
 
 **6. Each part of a refund is booked where its money was** (see [payments-and-ledger](../architecture/payments-and-ledger.md)). When the
 shop bears a refund, our commission on it goes back too, and so does a voucher that we paid for. What a shop or a rider is paid

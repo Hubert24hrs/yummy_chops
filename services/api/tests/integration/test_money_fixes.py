@@ -567,6 +567,59 @@ async def test_a_voucher_is_counted_when_the_order_is_made_and_given_back_if_it_
     assert (await container.repos.vouchers.get("ONCE10")).used_count == 1
 
 
+@pytest.mark.parametrize(("by", "again"), [("shop", False), ("shop", True), ("team", False)])
+async def test_a_voucher_does_not_wait_for_the_money(flow, client, container, by, again):
+    """The shop turns the order down, and the refund takes days. The customer can use the voucher for another order at once. A
+    refund that our team asks for has to be agreed to first: until then the voucher stays with the order."""
+    voucher = {"code": "ONCE10", "kind": "fixed", "value": 50_000, "per_customer_limit": 1}
+    r = await client.put("/v1/admin/vouchers/ONCE10", json=voucher, headers=auth("admin"))
+    assert r.status_code == 200, r.text
+    use_paystack(container, FakePaystack())
+    order = await flow.order(voucher="ONCE10")
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout",
+        json={"provider": "paystack"},
+        headers={**auth("customer"), **idem()},
+    )
+    ref = r.json()["reference"]
+    await paystack_event(client, "charge.success", {"id": 4099, "reference": ref})
+    if by == "shop":
+        path, body, who = (
+            f"partner/restaurants/{SHOP}/orders/{order['id']}/reject",
+            {"reason": "No rice"},
+            "kitchen",
+        )
+    else:
+        path, body, who = (
+            f"admin/orders/{order['id']}/transition",
+            {"to": "refund_pending", "reason": "Closed"},
+            "ops",
+        )
+    r = await client.post(f"/v1/{path}", json=body, headers=auth(who))
+    assert r.status_code == 200, r.text
+    assert (await flow.get(order["id"]))["status"] == "refund_pending"
+
+    async def used() -> int:
+        return (await container.repos.vouchers.get("ONCE10")).used_count
+
+    if by == "team":
+        assert await used() == 1
+        [asked] = await refunds(container, order["id"])
+        decision = {"approve": True, "note": "Yes", "amount_kobo": asked.amount_kobo}
+        r = await client.post(
+            f"/v1/admin/refunds/{asked.id}/decision", json=decision, headers=auth("finance")
+        )
+        assert r.status_code == 200, r.text
+    else:
+        assert await used() == 0
+        if again:
+            assert (await flow.order(voucher="ONCE10"))["breakdown"]["discount_kobo"] == 50_000
+    total = order["breakdown"]["total_kobo"]
+    await paystack_event(client, "refund.processed", refund_event(ref, total, "processed"))
+    assert (await flow.get(order["id"]))["status"] == "refunded"
+    assert await used() == int(again)  # given back once
+
+
 # ------------------------------------------------------------------------------------------- the sweep
 async def test_the_sweep_restarts_refunds_and_refunds_late_payments_whose_event_was_lost(
     flow, client, container, monkeypatch

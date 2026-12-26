@@ -311,7 +311,7 @@ class CatalogService:
             if q and q not in r.name.lower() and not shop_matches(q, r.name, r.area, *r.cuisines, *r.tags):
                 continue
             card = await self._card(r, location, now, promotions, cfg)
-            if open_now and not card.is_open:
+            if open_now and not (card.is_open and card.is_accepting_orders):  # open, but it has paused
                 continue
             if location is not None and card.distance_km is not None:
                 if card.distance_km > min(max_km or CITY_WIDE_KM, CITY_WIDE_KM):

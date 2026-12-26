@@ -33,12 +33,12 @@
 |---|---|---|
 | `GET /v1/services?city=` | public | Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff, Package Delivery (ids `food`, `pharmacy`, `beauty`, `grocery`, `market`, `parcel`, in that order): availability, partner counts, coming-soon options |
 | `GET /v1/services/{food\|pharmacy\|beauty\|grocery\|market}/categories?city=` | public | Browse categories with merchant counts (Promotions, Local food, Drinks, Pain & fever, Skincare…) |
-| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` and, for market shoppers, `badge: "Shopper"`. Filters: `min_rating` (1–5), `price_level` (1–4, may be repeated), `max_km` and `max_minutes` (count only with `lat` and `lng`), `ids` (favourites, comma separated); `sort=eta` puts the soonest first ([ADR-0045](adr/0045-choosing-food.md)) |
+| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` and, for market shoppers, `badge: "Shopper"`. Filters: `open_now` (takes orders now: not one that has paused), `min_rating` (1–5), `price_level` (1–4, may be repeated), `max_km` and `max_minutes` (count only with `lat` and `lng`), `ids` (favourites, comma separated); `sort=eta` puts the soonest first ([ADR-0045](adr/0045-choosing-food.md)) |
 | `GET /v1/search?q=&vertical=&city=` | public | Dishes/products and stores; each hit carries its `vertical` |
 | `GET /v1/cities` · `GET /v1/places/areas?city=` · `GET /v1/places/resolve?q=` | public | Launch cities and neighbourhood centres for addresses without a map pin |
 | `POST /v1/parcels/quotes` · `GET /v1/parcels/quotes/{id}` | customer | Price a package delivery (same city, size, contents, optional `scheduled_for`) |
 | `POST /v1/parcels` (Idempotency-Key) | customer | Create the parcel order from a quote; pay with `POST /v1/orders/{id}/checkout` |
-| `GET /v1/me/order-summary` | customer | Paid orders, total spent (net of refunds), per service, this month, favourite store |
+| `GET /v1/me/order-summary` | customer | Paid orders, total spent (net of refunds; of a bill that friends split, their own share), per service, this month, favourite store |
 
 The six services and their names are in [ADR-0025](adr/0025-six-services.md). Shops that sell by the aisle
 ([ADR-0018](adr/0018-groceries-pharmacy-market.md)):
@@ -296,7 +296,7 @@ Related fields in other responses:
 | `PUT /v1/partner/restaurants/{id}/accepting` `{"accepting", "minutes"?}` | shop | Not taking orders for 15, 30, 60 or 120 minutes; `paused_until` says until when, also to customers |
 | `PATCH …/items/{id}/availability` · `PATCH …/option-groups/{group}/choices/{choice}` `{"available", "until"?}` | shop, also kitchen staff | Sold out: `changed` (until somebody changes it) or `today` (back by itself at 5 in the morning) |
 | `PUT …/items/{id}/stock` `{"left"}` | shop, also kitchen staff | How many there are: orders take from it, 0 is sold out, `null` means the shop does not count them. More than there is gets 409 with `details.left` |
-| `GET /v1/admin/restaurants/{id}/record?days=` | `restaurants:manage` | The score with its parts, and every order that counted with the reason |
+| `GET /v1/admin/restaurants/{id}/record?days=` | `restaurants:manage` | The score with its parts, and every order that counted with the reason. `GET /v1/admin/restaurants` carries last night's figures as `reliability` (also how many `complaints`) |
 | `PUT /v1/admin/orders/{id}/score-exclusion` `{"excluded", "reason"}` | `restaurants:manage` | Leaves an order out of the shop's figures |
 | `POST /v1/me/devices` `{"installation_id", "app": "shop", "platform": "web"}` | somebody of a shop | This browser gets the shop's notices |
 
@@ -305,7 +305,7 @@ Related fields in other responses:
 | Method & path | Who | Purpose |
 |---|---|---|
 | `GET /v1/rider/record?days=` | rider | How they did: offers, taken, declined, missed, given back, delivered, on time, waiting at shops, complaints, stars |
-| `GET /v1/admin/riders/{uid}/record?days=` | `riders:manage` | The same, with the jobs behind it. `GET /v1/admin/riders` carries last night's as `record` |
+| `GET /v1/admin/riders/{uid}/record?days=` | `riders:manage` | The same, with the jobs behind it; one with `unseen` ran out while their app was closed and does not count as missed. `GET /v1/admin/riders` carries last night's as `record` |
 | `POST /v1/rider/deliveries/{id}/photo` `{"data"}` | rider | A photo of what was handed over, if they want one: while they have the order and up to an hour after. The code is needed all the same |
 | `GET /v1/orders/{id}/photo` · `GET /v1/admin/orders/{id}/photo` | customer and rider of the order · team | That photo (`photo_at` in the order says there is one) |
 | `POST /v1/rider/emergency` `{"description", "lat", "lng", "location_age_seconds"}` | rider | The alert goes out at once, with the last known position; its age is counted by the phone |

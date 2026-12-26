@@ -43,6 +43,12 @@ async def test_filters(client, container):
     taking = [s["eta_minutes"] for s in soon if s["is_open"] and s["is_accepting_orders"]]
     assert taking == sorted(taking) and all(s["eta_minutes"] <= minutes for s in soon)
 
+    # One that has paused takes no orders now, although it is open.
+    was_open = {s["id"] for s in everything if s["is_open"]}
+    assert some[0] in was_open
+    await container.repos.restaurants.update(some[0], {"is_accepting_orders": False})
+    assert {s["id"] for s in await shops(client, open_now=True, **LEKKI)} == was_open - {some[0]}
+
     # Without a location nobody knows how far it is: the two filters do not hide everything.
     assert await shops(client, max_km=1, max_minutes=5)
     for bad in ({"min_rating": 6}, {"price_level": 5}, {"max_km": 0}, {"max_minutes": 1}, {"sort": "luck"}):

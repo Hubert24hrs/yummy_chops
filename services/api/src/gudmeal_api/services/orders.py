@@ -261,7 +261,7 @@ class OrderService:
                 metadata=metadata,
                 now=now,
             )
-            if _frees_voucher(order, to):
+            if _frees_voucher(order, to, event):
                 await self._release_voucher(tx, order)  # reads first: a transaction reads before it writes
             self.write_transition(tx, order_id, updates, event)
             captured["from"] = order.status
@@ -1134,8 +1134,8 @@ class OrderService:
         )
 
     async def _release_voucher(self, tx: Transaction, order: Order) -> None:
-        """Give an order's voucher back (see `_frees_voucher`). Only an order that holds it gives it back, and
-        an order ends cancelled or refunded once, so a voucher is never handed back twice."""
+        """Give an order's voucher back (see `_frees_voucher`). Only an order that holds it gives it back, so it is never
+        handed back twice."""
         code = order.breakdown.voucher_code
         if not code:
             return
@@ -2449,9 +2449,12 @@ def _worth_more(order: Order) -> tuple[Way, ...]:
     return (Way.EMAIL,) if order.status == S.DELIVERED else ()
 
 
-def _frees_voucher(order: Order, to: OrderStatus) -> bool:
-    """An order that comes to nothing gives its voucher back: cancelled (nothing was paid for it), or refunded
-    in full before it was ever completed."""
+def _frees_voucher(order: Order, to: OrderStatus, event: OrderEvent) -> bool:
+    """An order that comes to nothing gives its voucher back: cancelled (nothing was paid for it), or called off before it
+    was ever completed. Then all that was paid goes back, and that can take days: the voucher does not wait for it, unless
+    finance has to agree to the refund first."""
+    if to == S.REFUND_PENDING:
+        return order.completed_at is None and event.metadata.get("refund_auto_approve") is True
     return to == S.CANCELLED or (to == S.REFUNDED and order.completed_at is None)
 
 
