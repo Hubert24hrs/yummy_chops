@@ -59,6 +59,8 @@ ORDER_RULES: frozenset[str] = frozenset(
 #: Most press more the longer nobody has looked at them, because somebody is waiting. With these it is not about minutes.
 STEADY: dict[str, Priority] = {"not_collected": "normal", "waybill_late": "high"}
 GROWS: frozenset[str] = (ORDER_RULES - STEADY.keys()) | MONEY_RULES | {"rider_report", "rider_suspended"}
+#: A shop that does not answer has some minutes left, and then the order is refunded: this one can't wait to become urgent.
+STARTS_AT: dict[str, Priority] = {"not_accepted": "high"}
 #: One alert for all orders of a mixed cart: they wait for, or are with, the same rider.
 TRIP_RULES: frozenset[str] = frozenset({"no_rider", "rider_silent", "delivery_late"})
 WAITING_FOR_RIDER = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.READY_FOR_PICKUP})
@@ -94,7 +96,7 @@ class Finding:
     @property
     def priority(self) -> Priority | None:
         """None: by how long it has been like that."""
-        return STEADY.get(self.rule)
+        return STEADY.get(self.rule) or STARTS_AT.get(self.rule)
 
 
 def is_watched(order: Order) -> bool:

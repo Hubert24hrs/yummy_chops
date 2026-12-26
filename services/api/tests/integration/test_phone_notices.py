@@ -402,6 +402,31 @@ async def test_everybody_in_the_shop_hears_of_a_new_order(flow, client, containe
     assert timedelta(0) < message.lifetime <= timedelta(minutes=8)  # no use once the time to answer is over
 
 
+async def test_everybody_in_the_shop_finds_it_in_their_list(flow, client, container):
+    """Without a key for browser notices only the owner's list had any news: managers and the kitchen saw an empty page."""
+
+    async def told(who: str) -> list[str]:
+        r = await client.get("/v1/me/notifications", params={"app": "shop"}, headers=auth(who))
+        return [n["title"] for n in r.json()]
+
+    await flow.paid_order()
+    assert (await told("owner"), await told("kitchen")) == (["Payment received"], [])
+    for _ in range(2):  # they open the shops' website
+        r = await client.get("/v1/partner/restaurants", headers=auth("kitchen"))
+        assert [mine["restaurant"]["id"] for mine in r.json()] == [SHOP]
+    await flow.paid_order()
+    assert (len(await told("owner")), await told("kitchen")) == (2, ["Payment received"])
+    # Somebody who starts there has the news from the first day, and who leaves gets no more of it.
+    uid = PRINCIPALS["customer3"].uid
+    for shops, news in (({SHOP: "manager"}, 1), ({}, 0)):
+        roles = {"roles": ["customer"], "restaurant_roles": shops}
+        r = await client.put(f"/v1/admin/users/{uid}/roles", json=roles, headers=auth("admin"))
+        assert r.status_code == 200, r.text
+        before = len(await told("customer3"))
+        await flow.paid_order()
+        assert len(await told("customer3")) - before == news
+
+
 async def test_only_people_of_a_shop_are_told_there(client, container):
     assert (await open_shop_site(client, "customer", "ada-browser")).status_code == 403
     assert (await open_shop_site(client, "owner", "owners-browser", platform="android")).status_code == 422

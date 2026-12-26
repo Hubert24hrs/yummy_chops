@@ -57,6 +57,9 @@ async def test_a_scheduled_order_reaches_the_shop_in_time_for_the_chosen_time(fl
     assert len(queued(container, orders_mod.TASK_RESTAURANT_TIMEOUT, order["id"])) == 1
     notes = told_the_shop(container, order["id"])
     assert len(notes) == 1 and "for 1:00 PM" in notes[0].body
+    # Their money arrived once: when it goes to the shop they are not told of it again.
+    [paid] = [n for n in container.notifier.sent if n.title == "Payment received" and n.kind == "order"]
+    assert paid.body.startswith("We send your order to Jollof Junction tomorrow at ")
     assert (await flow.deliver(order["id"]))["status"] == "completed"
 
 

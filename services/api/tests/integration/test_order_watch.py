@@ -5,8 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import update
 
-from conftest import PRINCIPALS, auth, who_is
+from conftest import PRINCIPALS, auth, idem, who_is
 from gudmeal_api.ledger.tables import PaymentRecord
+from gudmeal_api.payments.base import ProviderOutcomeUnknown
 
 SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
 WATCH = "/internal/tasks/watch-order"
@@ -33,7 +34,8 @@ async def test_a_shop_that_does_not_answer(flow, container):
     assert (await flow.sweep())["alerts_opened"] == 1
     alert = (await flow.alerts())["not_accepted"]
     assert alert["title"] == "A shop has not answered" and alert["order_code"] == order["short_code"]
-    assert alert["shop"]["name"] == "Jollof Junction" and alert["priority"] == "normal"
+    # Half of its minutes are gone, and after the others the order is refunded: this is not one that can wait.
+    assert alert["shop"]["name"] == "Jollof Junction" and alert["priority"] == "high"
     assert flow.told("owner").count("An order is waiting for you") == 1
     await flow.sweep()
     assert flow.told("owner").count("An order is waiting for you") == 1  # once
@@ -213,6 +215,60 @@ async def test_an_order_under_review_is_not_forgotten(flow, client):
     assert r.status_code == 200, r.text
     assert (await flow.sweep())["alerts_ended"] == 1
     assert "under_review" not in await flow.alerts()
+
+
+async def test_a_finished_order_that_the_books_refuse(flow, container):
+    """Its parts do not add up. The shop and the rider saw nothing of their money, and only the log said why."""
+    order = await flow.paid_order()
+    parts = (await flow.doc(order["id"])).breakdown.model_dump(mode="json")
+    wrong = parts | {"vat_kobo": parts["vat_kobo"] - 100}
+    await container.repos.orders.update(order["id"], {"breakdown": wrong})
+    await flow.deliver(order["id"])
+    await flow.later(order["id"], minutes=50)
+    await flow.sweep()
+    assert "books_differ" not in await flow.alerts("finance")  # it is tried again first
+    await flow.later(order["id"], minutes=20)
+    await flow.sweep()
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert alert["title"] == "A finished order is not on the books" and alert["priority"] == "high"
+    assert alert["order_id"] == order["id"] and "books_differ" not in await flow.alerts("support")
+    assert (await flow.sweep())["alerts_opened"] == 0
+    # Put right: the next round books it, and the alert ends by itself.
+    await container.repos.orders.update(order["id"], {"breakdown": parts})
+    done = await flow.sweep()
+    assert (done["settled"], done["alerts_ended"]) == (1, 1)
+    assert "books_differ" not in await flow.alerts("finance")
+
+
+async def test_the_payment_provider_does_not_answer(flow, client, container, monkeypatch):
+    """Whoever paid waits for an order that does not go on."""
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
+    )
+    assert r.status_code == 200, r.text
+    async with container.db.session() as s, s.begin():
+        await s.execute(update(PaymentRecord).values(created_at=datetime.now(UTC) - timedelta(minutes=15)))
+
+    async def ask_again() -> dict:
+        r = await client.post(
+            "/internal/jobs/reconcile-payments", headers={"X-Internal-Token": "test-internal-secret"}
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def silent(_reference: str):
+        raise ProviderOutcomeUnknown("Paystack did not answer")
+
+    with monkeypatch.context() as m:
+        m.setattr(container.sandbox, "verify", silent)
+        assert await ask_again() == {"checked": 0, "errors": 1, "unanswered": 1, "abandoned": 0}
+        await ask_again()
+        await flow.sweep()
+        alert = (await flow.alerts("finance"))["books_differ"]
+        assert alert["title"] == "The payment provider does not answer" and alert["priority"] == "high"
+    assert (await ask_again())["checked"] == 1
+    assert "books_differ" not in await flow.alerts("finance")
 
 
 async def test_the_team_opens_an_incident(flow, client):

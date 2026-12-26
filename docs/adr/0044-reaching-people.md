@@ -28,7 +28,7 @@ offered when that way is set up (`notices` in `GET /v1/config/public`).
 
 | News | App | E-mail | Text message | WhatsApp |
 |---|---|---|---|---|
-| Steps of an order | ✓ | – | – | ✓ |
+| Steps of an order, from "Payment received" on | ✓ | – | – | ✓ |
 | Called off by the shop, by us, or because nobody answered | ✓ | ✓ | ✓ | ✓ |
 | Something is sold out and they have to choose ([ADR-0046](0046-sold-out-after-the-order.md)), until the time to answer is over | ✓ | – | ✓ | ✓ |
 | "You can cancel now": the search for a rider takes long | ✓ | – | ✓ | ✓ |
@@ -36,7 +36,7 @@ offered when that way is set up (`notices` in `GET /v1/config/public`).
 | Delivered (with the way to the receipt) | ✓ | ✓ | – | ✓ |
 | A refund that needs bank details | ✓ | ✓ | ✓ | ✓ |
 | Other steps of a refund | ✓ | ✓ | – | ✓ |
-| An answer from customer care (a shop gets it on the shops' website instead of the app) | ✓ | ✓ | – | ✓ |
+| "We have your request", and an answer from customer care (a shop gets them on the shops' website instead of the app) | ✓ | ✓ | – | ✓ |
 | Points, Plus, jobs, a rider's account | ✓ | – | – | – |
 
 A text message costs money and interrupts, so it only goes to people **without our app**, for news that cannot wait. While the rider is on

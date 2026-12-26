@@ -14,6 +14,7 @@ from .money import format_naira
 from .order_rules import AT_THE_SHOP, WAITING, customer_may_cancel, free_window, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
 from .refunds import SMALLER_ORDER
+from .times import PARCEL_DISPATCH_LEAD
 
 S = OrderStatus
 A = ActorType
@@ -320,7 +321,10 @@ NOTIFY_BY_VERTICAL: dict[Vertical, dict[OrderStatus, Words]] = {
         S.CANCELLED: ("Booking cancelled", "Your waybill booking was cancelled"),
     },
     Vertical.PARCEL: {
-        S.READY_FOR_PICKUP: ("Finding a rider", "We're assigning a rider to collect your package"),
+        S.READY_FOR_PICKUP: (
+            "Finding a rider",
+            "We have your payment and are finding a rider to collect your package",
+        ),
         S.RIDER_ASSIGNED: ("Rider assigned", "{rider} is heading to collect your package"),
         S.PICKED_UP: ("Package picked up", "{rider} has your package and is on the way"),
         S.DELIVERED: ("Delivered", "Your package has been delivered"),
@@ -331,6 +335,7 @@ NOTIFY_BY_VERTICAL: dict[Vertical, dict[OrderStatus, Words]] = {
 }
 
 CUSTOMER_NOTIFY: dict[OrderStatus, Words] = {
+    S.SUBMITTED_TO_RESTAURANT: ("Payment received", "We sent your order to {restaurant}"),
     S.RESTAURANT_ACCEPTED: ("Order accepted", "{restaurant} is preparing your order"),
     S.READY_FOR_PICKUP: ("Ready", "Your order from {restaurant} is ready"),
     S.RIDER_ASSIGNED: ("Rider assigned", "{rider} is heading to {restaurant}"),
@@ -364,6 +369,12 @@ def news_for_customer(order: Order, event: OrderEvent, now: datetime | None = No
         )
     if status == S.PAID and order.release_at is not None and order.release_at > now:
         return "Payment received", f"We send your order to {shop} {at_time(order.release_at, now)}"
+    if status == S.PAID and order.is_parcel and order.scheduled_for is not None:
+        if order.scheduled_for - PARCEL_DISPATCH_LEAD <= now:
+            return None  # the search for a rider starts at once, and says that we have the payment
+        return "Payment received", f"A rider collects your package {at_time(order.scheduled_for, now)}"
+    if status == S.SUBMITTED_TO_RESTAURANT and order.paid_by_shares:
+        return None  # all who paid a part of it hear that together (services/group_orders.py)
     if status == S.REFUND_PENDING:
         # Somebody of the team asked for it, and finance may still say no: no promise yet.
         checking = event.metadata.get("refund_auto_approve") is False

@@ -608,6 +608,22 @@ async def test_a_chargeback_is_answered_in_time_and_on_the_books(flow, client, c
     assert r.status_code == 422  # nothing is left to refund
 
 
+async def test_a_dispute_about_a_payment_that_is_not_on_our_books(flow, client, container):
+    """The bank wants its answer in time all the same. Only the log knew of it."""
+    use_paystack(container, FakePaystack())
+    strange = dispute("SHOP-PAGE-1", refund_amount=250_000)
+    assert (await paystack_event(client, "charge.dispute.create", strange)).status_code == 200
+    alert = (await flow.alerts("finance"))["chargeback"]
+    assert alert["priority"] == "urgent" and alert["order_id"] is None
+    assert "SHOP-PAGE-1 is disputed: ₦2,500." in alert["text"] and "7:00 PM on 30 December" in alert["text"]
+    assert "not on our books" in alert["text"]
+    before = await books(client)
+    over = dispute("SHOP-PAGE-1", refund_amount=250_000, status="resolved", resolution="merchant-accepted")
+    assert (await paystack_event(client, "charge.dispute.resolve", over)).status_code == 200
+    assert "chargeback" not in await flow.alerts("finance")
+    assert await books(client) == before
+
+
 async def test_a_refund_made_on_the_providers_pages_is_noticed(flow, client, container):
     order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
     await paystack_event(client, "refund.processed", refund_event(ref, 40_000, "processed"))

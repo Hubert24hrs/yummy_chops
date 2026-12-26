@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds, use_paystack
 from test_refund_attempts import PART, Bank, another, half_paid_back, outcome, refuses, retry
@@ -19,7 +19,7 @@ from gudmeal_api.domain.hours import LAGOS
 from gudmeal_api.domain.models import utcnow
 from gudmeal_api.domain.money import format_naira
 from gudmeal_api.errors import ValidationFailed
-from gudmeal_api.ledger.tables import CheckRun, PaymentRecord, RefundRecord
+from gudmeal_api.ledger.tables import CheckRun, PaymentEvent, PaymentRecord, RefundRecord
 from gudmeal_api.services import money_checks
 
 
@@ -410,6 +410,24 @@ async def test_somebody_is_told_when_nobody_checks(flow, client, container):
     assert (
         f"The last check was on {day.day} {day:%B}" in (await flow.alerts("finance"))["books_differ"]["text"]
     )
+
+
+async def test_the_provider_tells_us_of_nothing(flow, client, container):
+    """Its messages go to an old address. Payments are asked about as well, so nobody notices, until a bank wants money back
+    and only the provider says so."""
+
+    for _ in range(3):
+        await flow.paid_order()
+    await yesterday(container)
+    async with container.db.transaction() as s:
+        await s.execute(delete(PaymentEvent).where(PaymentEvent.source == "webhook"))
+    assert (await check(client))["steps_failed"] == 0
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert alert["title"] == "The payment provider's messages do not reach us"
+    assert "took 3 payments" in alert["text"] and "webhook address" in alert["text"]
+    await flow.paid_order()  # and this time it says so
+    await check(client)
+    assert "books_differ" not in await flow.alerts("finance")
 
 
 async def test_a_night_whose_check_never_ran_is_made_up_for(flow, client, container, monkeypatch):

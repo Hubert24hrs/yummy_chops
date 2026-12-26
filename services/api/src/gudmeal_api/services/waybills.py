@@ -657,7 +657,8 @@ class WaybillService:
             await self._notify(
                 order,
                 "Drop off your package",
-                f"Take it to {where} and give tracking number {w.tracking_code}. Write the number on the package.",
+                f"We have your payment. Take the package to {where} and give tracking number {w.tracking_code}. Write "
+                "the number on it.",
                 once=W.AWAITING_DROPOFF,
             )
             return bool(
@@ -676,7 +677,7 @@ class WaybillService:
             await self._notify(
                 order,
                 "Pickup booked",
-                f"A rider will collect your package and take it to {w.origin_hub_name}. "
+                f"We have your payment. A rider will collect your package and take it to {w.origin_hub_name}. "
                 f"Tracking number {w.tracking_code}.",
                 once=W.PICKUP_SCHEDULED,
             )

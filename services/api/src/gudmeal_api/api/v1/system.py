@@ -97,7 +97,9 @@ async def relay_outbox(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 
 @internal.post("/jobs/reconcile-payments")
 async def reconcile_payments(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    return await c.payments.reconcile_stale()
+    asked = await c.payments.reconcile_stale()
+    await c.watch.provider_asked(answered=asked["checked"], unanswered=asked["unanswered"])
+    return asked
 
 
 @internal.post("/jobs/renew-plus")

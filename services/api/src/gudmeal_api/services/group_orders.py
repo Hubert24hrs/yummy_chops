@@ -73,6 +73,8 @@ MAX_LINES_PER_MEMBER = 20
 MAX_ACTIVE_GROUPS_PER_HOST = 3
 EDITABLE = ("open",)
 BEFORE_ORDER = ("open", "locked")
+#: The order was sent to the shop a moment ago.
+JUST_PAID = (S.PAID, S.SUBMITTED_TO_RESTAURANT, S.RESTAURANT_ACCEPTED, S.PREPARING)
 
 
 def utcnow() -> datetime:
@@ -771,18 +773,24 @@ class GroupOrderService:
                     "paid_at": now.isoformat(),
                 }
             )
-            placed = await self.repos.orders.get(order_id)
-            if placed is None or placed.status in (S.PENDING_PAYMENT, S.CANCELLED):
-                return  # it was called off in the same moment, and they hear that
-            for m in g.members:
-                if g.share(m.uid) is not None:
-                    await self.notifier.notify_user(
-                        m.uid,
-                        "Everyone has paid",
-                        f"Your group order is on its way to {g.restaurant_name}.",
-                        {"group_order_id": g.id},
-                        kind=Notice.GROUP_ORDER,
-                    )
+        # Not only when this payment was the last one: the server may have stopped after it was taken.
+        if g is not None and g.status == "ordered" and all(s.status == "paid" for s in g.shares):
+            await self._tell_all_paid(g, order_id)
+
+    async def _tell_all_paid(self, g: GroupOrder, order_id: str) -> None:
+        placed = await self.repos.orders.get(order_id)
+        if placed is None or placed.status not in JUST_PAID:
+            return  # it was called off in the same moment, and they hear that; or it is long on its way
+        for m in g.members:
+            if g.share(m.uid) is not None or m.uid == g.host_uid:
+                await self.notifier.notify_user(
+                    m.uid,
+                    "Everyone has paid",
+                    f"We sent your group order to {g.restaurant_name}.",
+                    {"group_order_id": g.id},
+                    kind=Notice.GROUP_ORDER,
+                    once=f"group:{g.id}:paid",
+                )
 
     async def on_order_called_off(self, payload: dict[str, Any]) -> None:
         """The group's order was cancelled before everyone paid: give every paid share back in full."""

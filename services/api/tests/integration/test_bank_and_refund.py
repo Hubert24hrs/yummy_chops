@@ -310,8 +310,17 @@ async def test_what_is_left_for_the_others(flow, client, container):
     await bank_takes(client, refs["customer2"], share)
     await all_end(client, bank)
     asked = sum(r.amount_kobo for r in await refunds(container, order_id) if r.status == "requested")
-    assert (await proposal(client, order_id)).json()["left_kobo"] == total - share - asked
-    assert (await books(client))[CASH] == total - share - (PART - asked)
+    assert 0 < asked < PART and (await books(client))[CASH] == total - share - (PART - asked)
+    waits = (
+        await proposal(client, order_id)
+    ).json()  # nobody can ask for more while the others are decided about
+    assert "not finished yet" in waits["why_not"] and waits["left_kobo"] == 0
+    for who in ("customer", "customer3"):
+        assert (await decide(client, rows[who])).status_code == 200
+    await all_end(client, bank)
+    now = (await proposal(client, order_id)).json()
+    assert now["why_not"] is None and now["left_kobo"] == total - share - asked
+    assert (await books(client))[CASH] == total - share - PART
 
 
 # ------------------------------------------------------------------------------------------- one payment for several shops

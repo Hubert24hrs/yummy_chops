@@ -73,8 +73,10 @@ last week whose check could not be finished or never ran:
 2. The provider's fee is booked, once per payment.
 3. All debits must equal all credits.
 
-The result is a row in `check_runs`. When no check ran for 36 hours, the alert `books_differ` says so. A difference opens the same
-alert, which ends when the day is in order: payments
+The result is a row in `check_runs`. When no check ran for 36 hours, the alert `books_differ` says so. The same alert is opened when the
+provider told us of none of a day's payments by itself (three or more: is the webhook address right?), when it does not answer the question
+how payments went, and for a finished order that is not on the books after an hour. A difference opens it as well, and it ends when the
+day is in order: payments
 `missing_at_provider`, `unknown_payment`, `payment_differs`; refunds `unknown_refund`, `refund_differs`, `refund_missing_at_provider`,
 `refund_of_another_payment` (the number on our books belongs to another payment), `refunded_twice` (an earlier attempt was made after
 all), `refund_by_hand` (made on the provider's own pages); and `books_do_not_balance`, `not_compared`. Finance reads the runs and asks

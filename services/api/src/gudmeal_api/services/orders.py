@@ -63,7 +63,7 @@ from ..domain.refunds import (
     propose,
     stage_of,
 )
-from ..domain.times import COOKING, ready_by
+from ..domain.times import COOKING, PARCEL_DISPATCH_LEAD, ready_by
 from ..domain.watch import TASK_WATCH_ORDER
 from ..domain.wording import (
     called_off,
@@ -111,7 +111,6 @@ TASK_RESTAURANT_TIMEOUT = "/internal/tasks/restaurant-accept-timeout"
 TASK_UNPAID_EXPIRY = "/internal/tasks/unpaid-order-expiry"
 TASK_PARCEL_RELEASE = "/internal/tasks/parcel-release"
 TASK_SCHEDULED_RELEASE = "/internal/tasks/scheduled-order-release"
-PARCEL_DISPATCH_LEAD = timedelta(minutes=30)  # start finding a rider this long before a scheduled pickup
 PARCEL_MERCHANT_ID = "gm-send"  # pseudo-merchant id for courier jobs (no partner owns it)
 #: Orders of a cart delivered to addresses this close together are one trip to one door (ADR-0031).
 SAME_DOOR_KM = 0.1
@@ -292,12 +291,14 @@ class OrderService:
                 order.restaurant_id, *stop, {"order_id": order.id}, once=f"{event.id}:shop"
             )
         if tell_customer and (news := news_for_customer(order, event)):
+            # That the money arrived is one piece of news, although an order for later goes to the shop hours after it.
+            paid = order.status in (S.PAID, S.SUBMITTED_TO_RESTAURANT)
             await self.notifier.notify_user(
                 order.customer_id,
                 *news,
                 {"order_id": order.id, "status": order.status.value},
                 kind=Notice.ORDER,
-                once=event.id,
+                once=f"{order.id}:paid" if paid else event.id,
                 also=_worth_more(order),
             )
 
@@ -748,7 +749,12 @@ class OrderService:
             share = format_naira(order.payment.split_to_business_kobo)
             body += f" Your {share} is on its way to your bank account (Paystack)."
         await self.notifier.notify_restaurant(
-            order.restaurant_id, "Payment received", body, {"order_id": order.id}, until=order.accept_by
+            order.restaurant_id,
+            "Payment received",
+            body,
+            {"order_id": order.id},
+            until=order.accept_by,
+            once=f"{order.id}:new",
         )
         limits = (await self.limits.get()).shops
         answer = limits.accept_seconds or 0

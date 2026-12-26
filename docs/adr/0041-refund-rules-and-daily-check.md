@@ -92,6 +92,12 @@ whose check could not be finished, or never ran, is checked on the nights after 
 (Paystack calls it `reversed`) is still a payment, and before one is reported missing the provider is asked about it by name. The
 check is started from outside: when none ran for 36 hours, the sweep tells finance.
 
+Four more things open that alert, because nothing else would tell. A finished order that the books still refuse after an hour: its shop and
+its rider see nothing of their money. A provider that does not answer when we ask how payments went: orders are paid and do not go on. A
+provider that took three or more payments on a day and told us of none by itself: payments go on, since we ask as well, but nobody would
+hear of a dispute. And a dispute about a payment that is not on our books, as an alert of its own (`chargeback`): the bank wants its answer
+in time all the same. Each ends when its reason is gone.
+
 **7a. Asking the provider about refunds never keeps an order waiting.** The sweep does it last. It asks about each refund at most once
 an hour, those not asked for the longest time first, and a round ends after 20 seconds: a provider that does not answer costs one
 round, not the riders and late orders that the same sweep looks after.

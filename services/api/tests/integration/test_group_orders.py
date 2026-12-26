@@ -371,6 +371,30 @@ async def test_a_share_event_that_comes_twice_refunds_nobody(client, container):
     assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
 
 
+async def test_everybody_hears_once_that_all_have_paid(client, container, monkeypatch):
+    """The server stopped after the last share was taken and before anybody heard of it; then the event came again."""
+
+    async def stopped(*_args) -> None:
+        raise RuntimeError("the server stopped here")
+
+    g = await three_friends(client)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer2", "customer"):
+        await card(client, await pay(client, g["id"], who))
+    r = await pay(client, g["id"], "customer3")
+    with monkeypatch.context() as m:
+        m.setattr(container.groups, "_tell_all_paid", stopped)
+        await card(client, r)
+    assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
+    events = [p for topic, p in container.emitter.bus.published if topic == "group_share.paid"]
+    for _ in range(2):
+        for event in events:
+            await container.handlers.dispatch("group_share.paid", event)
+    told = [n.recipient_uid for n in container.notifier.sent if n.title == "Everyone has paid"]
+    assert sorted(told) == ["cust-1", "cust-2", "cust-3"]
+    assert not [n for n in container.notifier.sent if n.title == "Payment received" and n.kind == "order"]
+
+
 async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, container):
     placed = await paid_up(client)
     order_id = placed["order"]["id"]

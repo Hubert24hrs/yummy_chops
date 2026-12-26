@@ -53,7 +53,8 @@ past its day, a rider's report, a shop that turns down or delays many orders, a 
 needs a person. An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
 always names the rider who has the order now. What riders wrote before stays in its notes. One that somebody has solved stays solved until
 something new happens: the next order of the same trip, or a waybill that has not moved for a day at the next place. What a rider
-says about a shop is over once they have the order. The watch also helps by itself:
+says about a shop is over once they have the order. A shop that does not answer is `high` from the start: half of its minutes are gone,
+and after the others the order is refunded. The watch also helps by itself:
 
 - no answer in time: the order is called off and refunded, with the reason (as before);
 - no rider for 10 minutes: the customer hears that we keep looking; after 30 they may cancel and get everything back;

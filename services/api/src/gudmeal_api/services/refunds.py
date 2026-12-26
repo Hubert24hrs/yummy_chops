@@ -101,6 +101,8 @@ class RefundService:
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         if step == "rejected" and order is not None and order.completed_at is None:
             return  # an order that never arrived is under review now, and says so itself
+        if "customer_id" not in payload:
+            return  # written by the version before this one, which told nobody: the order's page shows it
         payer = str(payload["customer_id"])
         news = refund_news(
             step,

@@ -362,6 +362,8 @@ async def test_waiting_at_the_shop_reminds_the_shop(flow, client):
     assert r.status_code == 200, r.text
     assert flow.told("owner")[-1] == "Your rider is waiting"
     assert "Your rider is waiting" not in flow.told("customer")
+    await client.post(f"{path}/report", json={"kind": "shop_not_ready"}, headers=auth(rider))
+    assert flow.told("owner").count("Your rider is waiting") == 1  # not with every tap
 
 
 async def test_the_trip_shows_where_things_stand(flow, client):

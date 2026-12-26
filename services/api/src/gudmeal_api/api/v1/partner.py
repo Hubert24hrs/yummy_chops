@@ -104,6 +104,7 @@ class CategoriesInput(BaseModel):
 @router.get("/restaurants")
 async def my_restaurants(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, Any]]:
     ids = list(principal.restaurant_roles)
+    await c.notifier.remember_shops(principal.uid, ids)
     found = await c.repos.restaurants.get_many(ids)
     return [{"restaurant": found[i], "role": principal.restaurant_roles[i]} for i in ids if i in found]
 

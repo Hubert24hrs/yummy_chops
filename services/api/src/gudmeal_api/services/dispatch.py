@@ -298,8 +298,6 @@ class DispatchService:
             and not first.is_leg
             and all(o.status != S.RIDER_ASSIGNED and o.near_told_at is None for o in orders)
         ):
-            for order in orders:
-                await self.repos.orders.update(order.id, {"near_told_at": now})
             await self.notifier.notify_user(
                 first.customer_id,
                 *almost_there(first),
@@ -307,6 +305,8 @@ class DispatchService:
                 kind=Notice.ORDER,
                 once=f"{first.id}:near",
             )
+            for order in orders:
+                await self.repos.orders.update(order.id, {"near_told_at": now})
 
     async def _tracked(self, order_id: str, rider_uid: str) -> dict[str, Any]:
         """What was last known of this rider on their way with this order."""

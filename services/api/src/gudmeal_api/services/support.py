@@ -42,6 +42,7 @@ from ..domain.support import (
     EMERGENCY,
     ENDED,
     IN_WORDS,
+    answer_text,
     by_urgency,
     can_do,
     figures,
@@ -97,6 +98,7 @@ TICKET_NEWS = {
     "closed": ("Your ticket is closed", _LOOK_AGAIN),
 }
 ANSWERED = "We answered your ticket"
+RECEIVED = "We have your request"
 #: Orders whose refund was asked for and not refused.
 MONEY_BACK = (OrderStatus.REFUND_PENDING, OrderStatus.REFUNDED, OrderStatus.PARTIALLY_REFUNDED)
 #: Instead of what somebody wrote before they deleted their account.
@@ -253,6 +255,7 @@ class SupportService:
                 {"ticket_id": ticket.id, "order_id": ticket.order_id or ""},
                 once=f"complaint:{ticket.id}",
             )
+        await self._confirm(ticket)
         return await self._own_view(ticket)
 
     async def report_answer(self, principal: Principal, data: AnswerReport) -> dict[str, Any]:
@@ -306,6 +309,7 @@ class SupportService:
             )
             asked = await self._keep(asked)
             await self._audit(principal, "account.closure_requested", asked, resource=("user", uid))
+        await self._confirm(asked)
         return await self._own_view(asked)
 
     async def _keep(self, asked: SupportTicket) -> SupportTicket:
@@ -1065,6 +1069,19 @@ class SupportService:
             order=await self.repos.orders.get(ticket.order_id) if ticket.lines and ticket.order_id else None,
         )
 
+    async def _confirm(self, ticket: SupportTicket) -> None:
+        """It has arrived, with its number and when they hear from us: also for somebody who asked in a chat, or closed the
+        page."""
+        when = answer_text(ticket, await self._targets(), utcnow())
+        await self.notifier.notify_user(
+            ticket.opened_by,
+            RECEIVED,
+            f"{label(ticket)}, number {reference_of(ticket)}.{f' {when}' if when else ''}",
+            _where(ticket),
+            kind=Notice.SUPPORT,
+            once=f"ticket:{ticket.id}:received",
+        )
+
     async def _tell(self, before: SupportTicket, after: SupportTicket, data: TicketUpdate) -> None:
         """Whoever asked hears of an answer, and when their ticket moves on; not of what we do among ourselves. An answer
         that is sent again is told again, in case the first time ended before this: nobody hears it twice."""
@@ -1076,16 +1093,11 @@ class SupportService:
         if moved is None and not text:
             return
         title, otherwise = moved or (ANSWERED, "")
-        # With the role: it says to which app the answer goes, and which page a tap opens there.
-        about = {
-            "order_id": after.order_id,
-            "restaurant_id": after.restaurant_id if after.opened_by_role == "shop" else None,
-        }
         await self.notifier.notify_user(
             after.opened_by,
             title,
             (text or otherwise)[:300],
-            {"ticket_id": after.id, "role": after.opened_by_role, **{k: v for k, v in about.items() if v}},
+            _where(after),
             kind=Notice.SUPPORT,
             once=f"ticket:{after.id}:{len(said(after))}:{after.status}",
         )
@@ -1176,6 +1188,19 @@ def _role(principal: Principal, order: Order | None, data: TicketInput) -> Reque
 def _may_read(principal: Principal, ticket: SupportTicket) -> bool:
     """What the watch writes about money is for those who look after it, as on the alerts' own page."""
     return ticket.rule not in MONEY_RULES or principal.can(Permission.PAYMENTS_READ)
+
+
+def _where(ticket: SupportTicket) -> dict[str, str]:
+    """To which app the news of a request goes (its role says that), and which page a tap opens there."""
+    about = {
+        "order_id": ticket.order_id,
+        "restaurant_id": ticket.restaurant_id if ticket.opened_by_role == "shop" else None,
+    }
+    return {
+        "ticket_id": ticket.id,
+        "role": ticket.opened_by_role,
+        **{key: value for key, value in about.items() if value},
+    }
 
 
 def _things(order: Order | None, data: TicketInput) -> list[TicketLine]:

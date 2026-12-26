@@ -30,7 +30,7 @@ it sounds, how long it is worth delivering and which older one it replaces.
 | `rider_bank`, `rider_payout` | rider | Your account | 1 day | Earnings |
 | `rider_kyc` | rider | Your account | 1 day | the checks |
 | `business` | both | Your account | 1 day | the text (a shop's bank account was changed) |
-| `shop` | the partner website, in browsers that were registered for the shop ([ADR-0043](0043-shop-and-rider-records.md)); while it is open it shows new orders, and rings, by itself | – | 2 hours; a new order only until it has to be answered | the shop's orders |
+| `shop` | the partner website: in the list of everybody who works at the shop, and in browsers that were registered for it ([ADR-0043](0043-shop-and-rider-records.md)); while it is open it shows new orders, and rings, by itself | – | 2 hours; a new order only until it has to be answered | the shop's orders |
 
 Since [ADR-0044](0044-reaching-people.md) some news also goes out by text message, e-mail or WhatsApp where those are set up, and people can
 switch off notices about points and Plus.

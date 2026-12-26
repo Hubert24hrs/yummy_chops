@@ -360,6 +360,28 @@ def test_a_customer_hears_the_reason_and_that_the_money_comes_back():
     assert body == "Jollof Junction could not take your order: no more goat. You get all your money back."
 
 
+def test_the_customer_hears_that_their_money_arrived():
+    """Until the shop answered, minutes later, nothing told them that the payment had worked."""
+    now, sent = order(S.SUBMITTED_TO_RESTAURANT), event(S.SUBMITTED_TO_RESTAURANT, S.PAID)
+    assert wording.news_for_customer(now, sent) == (
+        "Payment received",
+        "We sent your order to Jollof Junction",
+    )
+    # Friends who paid a part each hear it all together.
+    group = now.model_copy(update={"group_order_id": "g1", "paid_by_shares": True})
+    assert wording.news_for_customer(group, sent) is None
+    # A package for later waits for its time; one for soon looks for its rider at once, and that notice says it.
+    paid = event(S.PAID, S.PENDING_PAYMENT)
+    assert wording.news_for_customer(parcel(S.PAID, scheduled_for=ahead(180)), paid) == (
+        "Payment received",
+        "A rider collects your package at 4:00 PM",
+    )
+    for soon in (None, ahead(20)):
+        assert wording.news_for_customer(parcel(S.PAID, scheduled_for=soon), paid) is None
+    _, body = wording.news_for_customer(parcel(S.READY_FOR_PICKUP), event(S.READY_FOR_PICKUP, S.PAID))
+    assert body == "We have your payment and are finding a rider to collect your package"
+
+
 def test_a_customer_never_reads_ready_when_their_rider_dropped_out():
     lost = order(S.READY_FOR_PICKUP, ready_at=ago(5))
     title, body = wording.news_for_customer(lost, event(S.READY_FOR_PICKUP, S.RIDER_ASSIGNED))

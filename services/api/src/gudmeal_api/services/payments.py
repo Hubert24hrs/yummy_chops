@@ -1068,21 +1068,22 @@ class PaymentService:
                         .limit(limit - len(rows))
                     )
                 ).all()
-        checked = errors = abandoned = 0
+        checked = errors = unanswered = abandoned = 0
         for ref, created_at in rows:
             still_open = True
             try:
                 view = await self.verify_reference(ref, source="reconcile")
                 checked += 1
                 still_open = view["status"] in ("initialized", "pending")
-            except Exception:
+            except Exception as exc:
                 errors += 1
+                unanswered += isinstance(exc, PaymentProviderError) and not has_none(exc)
                 logger.exception("reconcile failed", extra={"extra_fields": {"reference": ref}})
             # The oldest rows are asked about first: one that never gets an answer (the gateway does not know
             # it, or keeps failing) would hold its place for ever and newer payments would never be reached.
             if still_open and now - _aware(created_at) > GIVE_UP_AFTER:
                 abandoned += await self._abandon(ref)
-        return {"checked": checked, "errors": errors, "abandoned": abandoned}
+        return {"checked": checked, "errors": errors, "unanswered": unanswered, "abandoned": abandoned}
 
     async def _abandon(self, reference: str) -> int:
         """Stop asking about a checkout nobody finished. If it is paid after all, the gateway's webhook (or the
@@ -2602,33 +2603,39 @@ class PaymentService:
         return amount in ours or any(amount == _sum_of(taken) for taken in by_dispute(rows))
 
     async def _apply_dispute(self, event: WebhookEvent) -> str | None:
-        """A customer asked their bank for the money back. Our team has to answer the bank in time. When the customer gets
-        the money, it is on our books like a refund, although nobody here made it. Gives the payment that it is about."""
+        """A customer asked their bank for the money back. Our team has to answer the bank in time, also about a payment that
+        is not on our books. When the customer gets the money, it is on our books like a refund, although nobody here made
+        it. Gives the payment that it is about."""
         data = event.data
+        amount = _whole(data.get("refund_amount"))
+        given = (
+            event.event_type == "dispute.closed"
+            and str(data.get("resolution") or "").lower() in GIVEN_TO_THE_CUSTOMER
+        )
         async with self.db.transaction() as s:
             payment = await s.scalar(
                 select(PaymentRecord).where(PaymentRecord.reference == str(event.reference))
             )
+            ours: dict[str, Any] = {"payment_id": None, "order_id": None, "customer_id": None}
             if payment is None:
                 log_event(
                     logger, "dispute about an unknown payment", logging.ERROR, reference=event.reference
                 )
-                return None
-            amount = _whole(data.get("refund_amount")) or payment.received_kobo or payment.amount_kobo
-            given = (
-                event.event_type == "dispute.closed"
-                and str(data.get("resolution") or "").lower() in GIVEN_TO_THE_CUSTOMER
-            )
-            if given:
-                await self._charge_back(s, payment, amount, str(data.get("id") or event.reference))
+            else:
+                amount = amount or payment.received_kobo or payment.amount_kobo
+                ours = {
+                    "payment_id": payment.id,
+                    "order_id": payment.order_id or next(iter(_covered(payment.covers)), None),
+                    "customer_id": payment.customer_id,
+                }
+                if given:
+                    await self._charge_back(s, payment, amount, str(data.get("id") or event.reference))
             add_outbox_event(
                 s,
                 "payment.disputed",
                 {
-                    "payment_id": payment.id,
-                    "order_id": payment.order_id or next(iter(_covered(payment.covers)), None),
-                    "customer_id": payment.customer_id,
-                    "reference": payment.reference,
+                    **ours,
+                    "reference": str(event.reference),
                     "amount_kobo": amount,
                     "state": event.event_type.removeprefix("dispute."),
                     "category": data.get("category"),
@@ -2638,7 +2645,7 @@ class PaymentService:
                 },
             )
         await self.relay.relay_pending()
-        return payment.id
+        return ours["payment_id"]
 
     async def _charge_back(
         self, s: AsyncSession, payment: PaymentRecord, amount_kobo: int, dispute: str

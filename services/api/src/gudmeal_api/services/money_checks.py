@@ -19,7 +19,7 @@ from ..errors import DomainError, PaymentProviderError, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
-from ..ledger.tables import CheckRun, PaymentRecord, RefundRecord, new_id
+from ..ledger.tables import CheckRun, PaymentEvent, PaymentRecord, RefundRecord, new_id
 from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund, has_none
 from ..security.rbac import Permission, Principal, require
 from .payments import PaymentService, by_dispute
@@ -33,6 +33,8 @@ CATCH_UP = 7
 MISSED_AFTER = timedelta(hours=36)
 #: The provider's clock and ours say midnight a little apart.
 MARGIN = timedelta(hours=1)
+#: So many payments on one day, and the provider has told us of none of them: its messages go somewhere else.
+TOLD_OF_NONE = 3
 MOST_DETAILS = 200
 #: Our refunds that the provider was never asked to make, and what is the matter with them.
 NOT_SENT = {
@@ -94,7 +96,36 @@ class MoneyChecks:
             totals["days"] += 1
             for key in ("checked", "changed", "errors", "differences"):
                 totals[key] += int(run[key])
+        await self._is_told(yesterday)
         return totals
+
+    async def _is_told(self, day: date) -> None:
+        """Does the provider still tell us by itself? How a payment went we ask as well, so nobody would notice. But that a
+        customer's bank wants money back, only the provider tells, and it has to be answered in time."""
+        since, until = _bounds(day)
+        for name in self._listed():
+            here = PaymentRecord.provider == name, PaymentRecord.parent_id.is_(None)
+            paid = select(func.count(PaymentRecord.id)).where(
+                *here, PaymentRecord.paid_at >= since, PaymentRecord.paid_at < until
+            )
+            told = select(PaymentEvent.id).where(
+                PaymentEvent.provider == name,
+                PaymentEvent.source == "webhook",
+                PaymentEvent.received_at >= since,
+            )
+            async with self.db.session() as s:
+                many, heard = await s.scalar(paid) or 0, await s.scalar(select(told.exists()))
+            if heard:
+                await self.watch.books_agree(f"messages-{name}", "its messages reach us again")
+            elif many >= TOLD_OF_NONE:
+                there = name.capitalize()
+                await self.watch.books_differ(
+                    f"messages-{name}",
+                    f"{there} took {many} payments {on_day(since)} and told us of none of them. Orders go on all the same, "
+                    "because we ask as well. But we would not hear that a customer's bank wants money back. Check the "
+                    f"webhook address in the settings of {there}.",
+                    title="The payment provider's messages do not reach us",
+                )
 
     async def look_for_missed(self) -> int:
         """Of the sweep: is the job of the night still there? Without it nobody would notice that nothing is compared."""

@@ -18,6 +18,8 @@ STILL_COOKING = timedelta(minutes=5)
 NEXT_SHOP = timedelta(minutes=5)
 #: What was ready first does not wait longer than this for a rider because another shop takes longer.
 FIRST_WAITS = timedelta(minutes=10)
+#: For a package that is collected at a time, the search for a rider starts this long before it.
+PARCEL_DISPATCH_LEAD = timedelta(minutes=30)
 
 
 def ready_by(order: Order) -> datetime | None:

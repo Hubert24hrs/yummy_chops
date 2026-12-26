@@ -342,7 +342,8 @@ class Notifier:
         until: datetime | None = None,
         once: str | None = None,
     ) -> None:
-        """The shop's owner, and everybody who works there and lets their browser show notices."""
+        """The shop's owner and everybody who works there: in their list on the shops' website, and in the browsers that they
+        allowed to show notices."""
         for uid in await self._works_at(restaurant_id):
             await self.notify_user(
                 uid,
@@ -360,9 +361,15 @@ class Notifier:
             restaurant = await self.repos.restaurants.get(restaurant_id)
             if restaurant is not None and restaurant.owner_uid:
                 people.append(restaurant.owner_uid)
-            if self.sender is not None:
-                there = await self.repos.push_devices.find(where=[("shops", "array_contains", restaurant_id)])
-                people += [browser.uid for browser in there]
+            there = await self.repos.store.query(
+                "users", where=[("works_at", "array_contains", restaurant_id)]
+            )
+            people += [str(person["uid"]) for person in there]
+            if self.sender is not None:  # those from before the list knew who works where
+                browsers = await self.repos.push_devices.find(
+                    where=[("shops", "array_contains", restaurant_id)]
+                )
+                people += [browser.uid for browser in browsers]
         except Exception:
             logger.exception(
                 "shop's people not found", extra={"extra_fields": {"restaurant_id": restaurant_id}}
@@ -489,9 +496,17 @@ class Notifier:
             reason=reason,
         )
 
+    async def remember_shops(self, uid: str, shops: Iterable[str]) -> None:
+        """They have opened the shops' website, which knows from their sign-in where they work."""
+        now = sorted(shops)
+        known = await self.repos.get_user(uid) or {}
+        if (known.get("works_at") or []) != now:
+            await self.repos.upsert_user(uid, {"works_at": now})
+
     async def works_only_at(self, uid: str, shops: Iterable[str]) -> None:
-        """Somebody's roles have changed: no more news from a shop where they no longer work."""
+        """Somebody's roles have changed: news from the shops where they work now, and no more from the others."""
         still = set(shops)
+        await self.remember_shops(uid, still)
         for browser in await self.phones(uid, (PhoneApp.SHOP,)):
             left = [shop for shop in browser.shops if shop in still]
             if not left:

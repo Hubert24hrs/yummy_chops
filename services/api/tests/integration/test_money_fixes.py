@@ -741,8 +741,9 @@ async def test_checkouts_nobody_finished_are_given_up_after_a_day(flow, client, 
                 "ref": ref,
             },
         )
-    assert await container.payments.reconcile_stale() == {"checked": 1, "errors": 0, "abandoned": 1}
-    assert await container.payments.reconcile_stale() == {"checked": 0, "errors": 0, "abandoned": 0}
+    nothing = {"checked": 0, "errors": 0, "unanswered": 0, "abandoned": 0}
+    assert await container.payments.reconcile_stale() == nothing | {"checked": 1, "abandoned": 1}
+    assert await container.payments.reconcile_stale() == nothing
 
 
 async def test_a_checkout_paystack_calls_abandoned_is_asked_about_again(flow, client, container):

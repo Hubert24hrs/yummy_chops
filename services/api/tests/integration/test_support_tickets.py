@@ -78,6 +78,12 @@ async def test_a_complaint_names_the_things_and_reaches_the_shop(flow, client, c
     assert ticket["status_label"] == "Waiting for our team"
     assert ticket["answer_text"] == "We aim to answer within 24 hours."
     assert ticket["can"] == {"reply": True, "photo": True, "escalate": False, "reopen": False, "rate": False}
+    # They have it in writing, with its number, also when they asked in a chat or closed the page.
+    [note] = [n for n in container.notifier.sent if n.title == "We have your request"]
+    assert note.recipient_uid == PRINCIPALS["customer"].uid and note.data["ticket_id"] == ticket["id"]
+    assert note.body == (
+        f"Something is missing, number {ticket['reference']}. We aim to answer within 24 hours."
+    )
     assert not {"priority", "notes", "shop_response", "assigned_to", "opened_by"} & set(ticket)
 
     # The shop hears of it, and reads what was wrong without who the customer is.
@@ -177,7 +183,7 @@ async def test_an_answer_goes_to_where_it_was_asked(client):
             assert bool(got) == (app == role), (role, app)
             assert all(n["data"]["role"] == role for n in got)
         dot = await client.get("/v1/me/notifications/unread", params={"app": role}, headers=auth(who))
-        assert dot.json() == {"unread": 1}, role
+        assert dot.json() == {"unread": 2}, role  # that it arrived, and the answer
 
 
 async def test_alerts_about_money_are_not_for_the_help_desk(client, container):

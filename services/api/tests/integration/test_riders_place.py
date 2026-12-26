@@ -6,8 +6,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from test_what_stopped import fails_once
 
-from conftest import PRINCIPALS, auth, idem, who_is
+from conftest import LEKKI, PRINCIPALS, auth, idem, who_is
 
 JOLLOF = {"lat": 6.4478, "lng": 3.4723}
 HALFWAY = {"lat": 6.4440, "lng": 3.4650}
@@ -107,6 +108,27 @@ async def test_who_stands_at_the_shop_has_been_there_since_they_came(flow, clien
     await is_at(client, rider, JOLLOF)
     assert (await map_of(client, order_id))["phase"] == "at_shop"
     assert flow.told("owner").count("The rider is here") == 1
+
+
+async def test_almost_there_is_told_before_it_is_ticked_off(flow, client, container, monkeypatch):
+    """It was ticked off first and told afterwards: when the server stopped in between, nobody was told any more."""
+    order_id, rider = await taken(flow)
+    await flow.ready(order_id)
+    await flow.collect(order_id, rider)
+    close = {"lat": LEKKI["lat"] + 0.001, "lng": LEKKI["lng"]}
+    with monkeypatch.context() as m:
+        fails_once(m, container.notifier, "notify_user")
+        with pytest.raises(ConnectionError):
+            await is_at(client, rider, close)
+    assert (await flow.doc(order_id)).near_told_at is None
+    for _ in range(2):
+        await is_at(client, rider, close)
+    assert (await flow.doc(order_id)).near_told_at is not None
+    before = flow.told("customer")
+    # It stopped after telling them, and before it was ticked off.
+    await container.repos.orders.update(order_id, {"near_told_at": None})
+    await is_at(client, rider, close)
+    assert flow.told("customer") == before and before.count("Almost there") == 1
 
 
 # ---- jobs that are over ---------------------------------------------------------------------------------------------

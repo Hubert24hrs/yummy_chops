@@ -24,6 +24,7 @@ one request: the phone sent them twice, perhaps at the same moment. The same wor
 **2. Customers, riders and shops ask in the same way.** `role` says as what. A list shows the requests of one role only: somebody who
 rides and also orders does not see both mixed, and our answer goes to the app or website it was asked in. Only the customer of an order
 asks about it as a customer: a complaint counts for the shop or the rider it is about. A rider whose account is suspended can still ask.
+That it has arrived is told like an answer, with its number and when they hear from us.
 
 **3. In time means something.** The owner's settings say how soon each priority is answered and solved (`support` in the operations
 document: 15 minutes to 2 days for an answer). A request past its time is passed on once, by itself, with a line in the audit log, and

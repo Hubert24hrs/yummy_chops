@@ -81,6 +81,9 @@ REFUND_ANSWERS = timedelta(hours=1)
 REFUND_TAKES = timedelta(days=5)
 #: One that finance has to agree to and has not decided about in this time: a customer waits for it.
 REFUND_DECIDED = timedelta(days=1)
+#: A finished order whose money is still not on the books after this long: trying again every few minutes does not help.
+BOOKED_WITHIN = timedelta(hours=1)
+NOT_BOOKED = "watch-books_differ-order-"
 #: The same report of a rider reaches the customer again after this long.
 SAY_AGAIN = 300
 RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
@@ -154,7 +157,7 @@ class OrderWatch:
                 continue
             found |= raised
             news += opened
-        for look in (self._reviews, self._requests, self._money):
+        for look in (self._reviews, self._requests, self._money, self._not_booked):
             raised, opened = await look(now)
             found |= raised
             news += opened
@@ -504,7 +507,7 @@ class OrderWatch:
         if words.shop is not None:
             title, body = words.shop
             await self.notifier.notify_restaurant(
-                order.restaurant_id, title, body.format(**fill), {"order_id": order.id}
+                order.restaurant_id, title, body.format(**fill), {"order_id": order.id}, once=f"{again}:shop"
             )
         return {"ticket_id": alert_id, "text": words.next_step}
 
@@ -734,13 +737,47 @@ class OrderWatch:
             )
         return found, opened
 
+    async def _not_booked(self, now: datetime) -> tuple[set[str], int]:
+        """Finished orders that the books refuse: the shop and the rider see nothing of their money, and nobody would tell."""
+        found: set[str] = set()
+        opened = 0
+        for order in await self.orders.unsettled_completed(BOOKED_WITHIN):
+            assert order.completed_at is not None
+            found.add(alert_id := f"{NOT_BOOKED}{order.id}")
+            opened += await self._raise(
+                alert_id,
+                "books_differ",
+                "A finished order is not on the books",
+                f"Order {order.short_code} is finished, but what the shop and the rider earned with it is not on the books. "
+                "The server tries again every few minutes, and something is in its way: look at the payments and refunds on "
+                "the order's page.",
+                since=order.completed_at + BOOKED_WITHIN,
+                now=now,
+                order=order,
+                priority="high",
+            )
+        return found, opened
+
+    async def provider_asked(self, *, answered: int, unanswered: int) -> None:
+        """Every few minutes we ask how open payments went. When no answer comes, customers who have paid wait for an order
+        that does not go on, and nobody knows why."""
+        if unanswered and not answered:
+            await self.books_differ(
+                "provider",
+                "We asked how payments went and got no answer. Until it answers again, orders may be paid and not go on. Look "
+                "at the provider's status page, and whether it still takes our key.",
+                title="The payment provider does not answer",
+            )
+        elif answered:
+            await self._end("watch-books_differ-provider", "the payment provider answers again")
+
     async def on_disputed(self, payload: dict[str, Any]) -> None:
         """A customer asked their bank for the money back. The bank wants an answer in time, given on the provider's pages."""
-        now, state = utcnow(), str(payload["state"])
-        alert_id = f"watch-chargeback-{payload['payment_id']}"
+        now, state, known = utcnow(), str(payload["state"]), payload.get("payment_id")
+        alert_id = f"watch-chargeback-{known or payload['reference']}"
+        money = format_naira(int(payload["amount_kobo"])) if payload.get("amount_kobo") else "the money"
         if state == "closed":
             back = payload.get("taken_back")
-            money = format_naira(int(payload["amount_kobo"]))
             await self._end(
                 alert_id, f"the bank gave {money} to the customer" if back else "the money stays with us"
             )
@@ -751,13 +788,17 @@ class OrderWatch:
         order = await self.repos.orders.get(str(payload["order_id"])) if payload.get("order_id") else None
         by = payload.get("answer_by")
         until = f" Answer by {clock(_when(by))} {on_day(_when(by))}." if by else ""
+        how = (
+            "with what the order's page says about the delivery"
+            if known
+            else "and look up there what it was for: this payment is not on our books"
+        )
         await self._raise(
             alert_id,
             "chargeback",
             "A customer's bank wants the money back",
             f"The payment {payload['reference']}{f' for order {order.short_code}' if order else ''} is disputed: "
-            f"{format_naira(int(payload['amount_kobo']))}.{until} Answer on the payment provider's Disputes page, with "
-            "what the order's page says about the delivery.",
+            f"{money}.{until} Answer on the payment provider's Disputes page, {how}.",
             since=now,
             now=now,
             order=order,
@@ -808,11 +849,11 @@ class OrderWatch:
             title="A customer paid twice",
         )
 
-    async def books_agree(self, day: str) -> bool:
+    async def books_agree(
+        self, day: str, why: str = "the day was checked again, and everything matches"
+    ) -> bool:
         """A day was checked again, and is in order now."""
-        return await self._end(
-            f"watch-books_differ-{day}"[:120], "the day was checked again, and everything matches"
-        )
+        return await self._end(f"watch-books_differ-{day}"[:120], why)
 
     async def books_differ(
         self, what: str, text: str, *, title: str = "The books don't match the payment provider"
@@ -947,6 +988,8 @@ class OrderWatch:
         if alert.facts.get("stays"):
             return False
         if rule in ORDER_RULES or rule in MONEY_ENDS or rule in UNTIL_DECIDED:
+            return True
+        if alert.id.startswith(NOT_BOOKED):
             return True
         if rule == "rider_report" and order is not None and alert.id.endswith(ABOUT_THE_SHOP):
             return order.picked_up_at is not None

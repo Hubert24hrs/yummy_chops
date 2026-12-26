@@ -13,7 +13,7 @@ All money fields are integers in **kobo** and end with `_kobo`.
 
 | Collection | Key | Written by | Readable by | Notes |
 |---|---|---|---|---|
-| `users/{uid}` | uid | API | owner, staff | roles mirror of custom claims, display info; `staff` and `seen_at` for the team's list |
+| `users/{uid}` | uid | API | owner, staff | roles mirror of custom claims, display info; `staff` and `seen_at` for the team's list; `works_at`, the shops whose news are in their list |
 | `customer_profiles/{uid}` | uid | API | owner | dietary prefs, allergies, personalisation consent, `notices` (what they want to hear, [ADR-0044](../adr/0044-reaching-people.md)); `search_names` for finding them by name |
 | `blocked_customers/{uid}` | uid | API | API only | who can place no new orders, why and who decided ([ADR-0042](../adr/0042-support-requests.md)) |
 | `customer_profiles/{uid}/addresses/{id}` | auto | API | owner | saved delivery addresses |
