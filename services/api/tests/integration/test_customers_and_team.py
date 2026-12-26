@@ -91,7 +91,9 @@ async def test_the_page_of_a_customer(flow, client, container):
     assert page["customer"]["name"] == "Adaeze" and page["blocked"] is None
     assert page["counts"] == {"orders": 1, "completed": 0, "called_off_by_customer": 1}
     assert [o["code"] for o in page["orders"]] == [order["short_code"]]
-    assert [t["reference"] for t in page["tickets"]] == [r.json()["reference"]]
+    assert [(t["reference"], t["status_label"]) for t in page["tickets"]] == [
+        (r.json()["reference"], "Waiting for our team")
+    ]
     [refund] = page["refunds"]
     assert refund["order_code"] == order["short_code"]
     assert refund["amount_kobo"] == order["breakdown"]["total_kobo"]

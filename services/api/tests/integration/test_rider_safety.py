@@ -34,6 +34,8 @@ async def test_the_team_sees_who_where_when_and_which_order(flow: Flow, client: 
     assert r.status_code == 201, r.text
     assert set(r.json()) >= {"id", "status"}
     assert "assigned_to" not in r.json()
+    # In the rider's own list it is what they wrote, without our mark.
+    assert (r.json()["category_label"], r.json()["description"]) == ("Emergency", "A car hit my bike")
 
     for who in ("support", "ops", "admin"):
         [alert] = await _open(client, who)

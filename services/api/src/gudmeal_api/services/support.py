@@ -37,6 +37,8 @@ from ..domain.order_state import ActorType, OrderStatus
 from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
 from ..domain.support import (
     ACTIVE,
+    CLOSE_ACCOUNT,
+    EMERGENCY,
     ENDED,
     IN_WORDS,
     by_urgency,
@@ -71,7 +73,6 @@ from .payments import ENDED_REFUNDS, PaymentService
 
 logger = logging.getLogger(__name__)
 
-CLOSE_ACCOUNT = "[CLOSE ACCOUNT]"  # how the ticket of `request_closure` starts
 PHOTOS = {"image/jpeg", "image/png", "image/webp"}
 MESSAGES_PER_TICKET = 100
 #: The same words about the same order again within this time: the phone sent them twice.
@@ -556,7 +557,7 @@ class SupportService:
             name=rider.name if rider else principal.name,
             order_id=rider.active_order_ids[0] if rider is not None and rider.active_order_ids else None,
             category="rider",
-            description=f"[EMERGENCY] {description}",
+            description=f"{EMERGENCY}{description}",
             priority="urgent",
             status="escalated",
             escalated_at=now,
@@ -592,7 +593,7 @@ class SupportService:
                     "id": t.id,
                     "reference": reference_of(t),
                     "status": t.status,
-                    "description": t.description.removeprefix("[EMERGENCY] "),
+                    "description": t.description.removeprefix(EMERGENCY),
                     "created_at": t.created_at,
                     "order_id": t.order_id,
                     "location": t.location,

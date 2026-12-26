@@ -51,6 +51,9 @@ STATUS_IN_WORDS: dict[str, str] = {
     "resolved": "Solved",
     "closed": "Closed",
 }
+#: How the texts of a rider's emergency and of a request to close an account start: for our team, nobody typed them.
+EMERGENCY = "[EMERGENCY] "
+CLOSE_ACCOUNT = "[CLOSE ACCOUNT]"
 _NUMBERS = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 _EMAILS = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
@@ -207,6 +210,15 @@ def _shared(ticket: SupportTicket, *, names: bool = False) -> dict[str, Any]:
     }
 
 
+def _as_asked(ticket: SupportTicket) -> dict[str, Any]:
+    """The two requests that are made with a button, in the words of whoever pressed it."""
+    if ticket.emergency:
+        return {"category_label": "Emergency", "description": ticket.description.removeprefix(EMERGENCY)}
+    if ticket.description.startswith(CLOSE_ACCOUNT):
+        return {"category_label": "Closing my account", "description": "Please close my account."}
+    return {}
+
+
 def own_view(
     ticket: SupportTicket,
     targets: SupportTargets,
@@ -217,6 +229,7 @@ def own_view(
     """For the person who asked. How urgent the team finds it, its notes and what the shop says stay inside."""
     return {
         **_shared(ticket),
+        **_as_asked(ticket),
         "refund": refund,
         "answer_text": answer_text(ticket, targets, now),
         "can": can_do(ticket, targets, now),

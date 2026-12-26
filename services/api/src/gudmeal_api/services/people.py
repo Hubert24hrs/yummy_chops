@@ -16,7 +16,7 @@ from ..domain.order_state import OrderStatus
 from ..domain.people import name_matches, order_code, phone_forms, waybill_code
 from ..domain.reliability import shops_fault
 from ..domain.search import words_of
-from ..domain.support import IN_WORDS
+from ..domain.support import STATUS_IN_WORDS, label, reference_of
 from ..errors import NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories
@@ -200,10 +200,11 @@ class People:
             "tickets": [
                 {
                     "id": t.id,
-                    "reference": t.reference,
+                    "reference": reference_of(t),
                     "category": t.category,
-                    "category_label": IN_WORDS[t.category],
+                    "category_label": label(t),
                     "status": t.status,
+                    "status_label": STATUS_IN_WORDS[t.status],
                     "order_id": t.order_id,
                     "created_at": t.created_at,
                 }
