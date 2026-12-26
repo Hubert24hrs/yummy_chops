@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..errors import ValidationFailed
 from .models import Order, PriceBreakdown, WaybillStage
 from .money import allocate, apply_bps, format_naira
+from .order_state import OrderStatus
 
 Part = Literal["food", "delivery", "service", "vat"]
 PARTS: tuple[Part, ...] = get_args(Part)
@@ -417,6 +418,14 @@ def _paid_all_the_same(
         "shop_kobo": _percent(order.settlement.restaurant_earning_kobo, rule.pay_shop) if prepared else 0,
         "rider_kobo": _percent(order.settlement.rider_pay_kobo, rule.pay_rider) if came else 0,
     }
+
+
+def pay_for_coming(job: Order, rules: RefundConfig) -> int:
+    """The same for a waybill's rider job, which has no refund of its own: it was called off while the rider was there."""
+    came = job.rider_id is not None and job.arrived_at_shop_at is not None and job.picked_up_at is None
+    if job.status != OrderStatus.CANCELLED or not came:
+        return 0
+    return _percent(job.settlement.rider_pay_kobo, rules.rules["cancelled_after_preparation"].pay_rider)
 
 
 def long_haul(order: Order) -> int:

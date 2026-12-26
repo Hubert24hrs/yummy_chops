@@ -466,6 +466,35 @@ async def test_called_off_while_a_rider_brings_it_from_the_sender(flow, client, 
     assert sent["departed"] == []
 
 
+@pytest.mark.parametrize("how", ["the team", "the hub", "not there yet"])
+async def test_a_rider_who_came_for_nothing_is_paid(flow, client, container, how):
+    """The job is called off while the rider stands at the sender's door: the pay of a rider who came for any package."""
+    order = await book_and_pay(client, await quote(client))
+    leg_id = f"{order['id']}-fm"
+    rider = await accept_leg(client, container, leg_id)
+    uid = next(u for u, name in RIDERS.items() if name == rider)
+    if how != "not there yet":
+        r = await client.post(
+            f"/v1/rider/deliveries/{leg_id}/arrived", json={"where": "shop"}, headers=auth(rider)
+        )
+        assert r.status_code == 200, r.text
+    if how == "the hub":  # the sender was at the hub meanwhile
+        code = order["waybill"]["tracking_code"]
+        await hub(client, "receive", {"hub_id": "lagos-lekki", "tracking_code": code})
+    else:
+        await stop(client, order["id"], "refund_pending")
+    leg = await container.repos.orders.get(leg_id)
+    assert leg.status == "cancelled" and (await container.repos.riders.get(uid)).active_order_ids == []
+    pay = 0 if how == "not there yet" else leg.settlement.rider_pay_kobo
+    assert (await ledger(client)).get(f"liability:rider:{uid}", 0) == pay
+    assert (f"You are paid for order {leg.short_code}" in flow.told(rider)) is bool(pay)
+    jobs = (await client.get("/v1/rider/deliveries?active=false", headers=auth(rider))).json()
+    assert next(job["earned_kobo"] for job in jobs if job["id"] == leg_id) == pay
+    await container.waybills.on_called_off({"order_id": leg_id})  # the news comes twice
+    assert (await ledger(client)).get(f"liability:rider:{uid}", 0) == pay
+    assert flow.told(rider).count(f"You are paid for order {leg.short_code}") == bool(pay)
+
+
 @pytest.mark.parametrize("travelled", [True, False])
 async def test_the_carrier_is_owed_for_what_it_brought(client, container, travelled):
     """Our team gives the money back. Whoever drove the package to the other city is not to blame for that."""

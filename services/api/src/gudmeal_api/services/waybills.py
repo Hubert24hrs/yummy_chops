@@ -54,7 +54,8 @@ from ..domain.models import (
 from ..domain.notices import Notice
 from ..domain.order_state import ActorType, OrderStatus
 from ..domain.pricing import PricingConfig, PricingResult, compute_waybill_price, parcel_rider_pay
-from ..domain.wording import bring_to_hub, package_at_hub
+from ..domain.refunds import pay_for_coming
+from ..domain.wording import bring_to_hub, package_at_hub, paid_all_the_same
 from ..errors import (
     InvalidTransition,
     NotFound,
@@ -781,14 +782,29 @@ class WaybillService:
             await self._stop_riders(order)
 
     async def on_called_off(self, payload: dict[str, Any]) -> None:
-        """A waybill was refunded or cancelled."""
+        """A waybill was refunded or cancelled, or one of its rider jobs was."""
         order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is not None and order.is_leg:
+            await self._pay_for_coming(order)
         if order is None or order.waybill is None:
             return
         await self._stop_riders(order)
         if order.waybill.stage not in (W.DELIVERED, W.CANCELLED):
             open_stages: set[WaybillStage | None] = {None, *(set(W) - {W.DELIVERED, W.CANCELLED})}
             await self._milestone(order.id, W.CANCELLED, hub_id=None, allowed=open_stages)
+
+    async def _pay_for_coming(self, leg: Order) -> None:
+        """The rider stood at the door already when the job was called off: they are paid like the rider of any package."""
+        kobo = pay_for_coming(leg, (await self.repos.get_pricing_config()).refunds)
+        if leg.rider_id is None or not kobo:
+            return
+        await self.orders.payments.settle_leg(leg, kobo)
+        await self.notifier.notify_user(
+            leg.rider_id,
+            *paid_all_the_same(leg, kobo, "rider"),
+            kind=Notice.RIDER_PAYOUT,
+            once=f"{leg.id}:paid",
+        )
 
     async def on_completed(self, payload: dict[str, Any]) -> None:
         """Our team completed a waybill that it had stopped: the recipient has the package, so whoever was bringing it is

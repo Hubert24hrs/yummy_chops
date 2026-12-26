@@ -31,6 +31,8 @@ rules are part of the prices document (`/v1/admin/config/pricing`, `refunds.rule
 | Late | | 100 % | | Yummy Chops | no | |
 | Chargeback by the bank | all of it | | | Yummy Chops | the bank decided | |
 
+The last column also holds for the rider jobs of a waybill: called off while the rider stood at the door, the job is paid.
+
 An order that never arrives always gives everything back: the server refuses rules that say less. VAT goes back with the delivery
 and the fees that it was charged on. A discount lowers every item by its share. No refund is ever more than what earlier ones
 left, part by part and item by item. The voucher of an order that is called off before it was completed can be used again at once: it

@@ -3180,7 +3180,7 @@ class PaymentService:
 
     async def settle_completed_order(self, order: Order) -> bool:
         if order.is_leg:
-            return await self._settle_leg(order)
+            return await self.settle_leg(order, order.settlement.rider_pay_kobo)
         async with self.db.transaction() as s:
             # Locked: a bank that takes the money back at this moment has to know whether the order is settled.
             captured = list(
@@ -3252,17 +3252,17 @@ class PaymentService:
         await self.repos.orders.update(order.id, {"settled_at": utcnow()})
         return created
 
-    async def _settle_leg(self, order: Order) -> bool:
-        """A waybill's first- or last-mile rider job finished: the rider is paid now, as a cost of the shipment.
+    async def settle_leg(self, order: Order, pay_kobo: int) -> bool:
+        """A waybill's first- or last-mile rider job is over: the rider is paid now, as a cost of the shipment.
         The customer's money is recognised when the whole waybill completes."""
         created = False
-        if order.rider_id and order.settlement.rider_pay_kobo > 0:
+        if order.rider_id and pay_kobo > 0:
             async with self.db.transaction() as s:
                 _, created = await self.ledger.post(
                     s,
                     kind="waybill_leg",
                     idempotency_key=f"order:{order.id}:settlement",
-                    postings=postings.leg_rider_pay(order.rider_id, order.settlement.rider_pay_kobo),
+                    postings=postings.leg_rider_pay(order.rider_id, pay_kobo),
                     created_by="system",
                     reference=order.short_code,
                     order_id=order.leg_of,
