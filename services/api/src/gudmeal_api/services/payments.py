@@ -2262,9 +2262,8 @@ class PaymentService:
             payment = await s.get(PaymentRecord, rec.payment_id)
             assert payment is not None
             reference, _ = await self._at_provider(s, payment)
-            bank = await self._disputed(
-                s, reference
-            )  # its money can be there before we hear that it has decided
+            # The bank's money can be there before we hear that it has decided.
+            bank = await self._disputed(s, reference)
             same = await s.scalar(
                 select(func.count())
                 .select_from(RefundRecord)

@@ -1109,9 +1109,7 @@ class SupportTicket(Model):
     assigned_to: str | None = None
     resolution: str | None = None
     refund_id: str | None = None
-    refund_steps: list[str] = Field(
-        default_factory=list
-    )  # the order's steps that asked for money for this request
+    refund_steps: list[str] = Field(default_factory=list)  # the steps of the order that asked for its money
     # A rider's emergency: where they are and when that was known (None: the phone did not say when).
     emergency: bool = False
     location: GeoPoint | None = None
