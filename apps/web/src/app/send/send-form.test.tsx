@@ -108,6 +108,16 @@ describe("sending a package", () => {
     expect(api.parcels.quote.mock.calls[1]![0].dropoff.instructions).toBe("Call at the gate");
   });
 
+  it("a pickup for later is sent as that time in Nigeria, whatever the device is set to", async () => {
+    show();
+    fillIn();
+    type("Scheduled pickup time", "2026-12-27T10:00");
+    expect(screen.getByText(/between 7am and 9pm, Nigerian time/)).toBeTruthy();
+    seePrice();
+    await waitFor(() => expect(api.parcels.quote).toHaveBeenCalled());
+    expect(api.parcels.quote.mock.calls[0]![0].scheduled_for).toBe("2026-12-27T09:00:00.000Z");
+  });
+
   it("is booked and paid for on the payment page, with nothing collected at the door", async () => {
     show();
     expect(screen.queryByRole("checkbox")).toBeNull();
@@ -132,5 +142,16 @@ describe("sending a package", () => {
     fireEvent.click(book);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByRole("button", { name: "See price" })).toBeTruthy();
+  });
+
+  it("a blocked account hears why, and can write to our team", async () => {
+    show();
+    fillIn();
+    seePrice();
+    const text = "Your account can't place orders right now. Please write to us under Help, or to customercare@yummy247.com.";
+    api.parcels.book.mockRejectedValueOnce(new ApiError(403, "account_blocked", text));
+    fireEvent.click(await screen.findByRole("button", { name: /Book & pay/ }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Write to Support" }).getAttribute("href")).toBe("/support");
   });
 });

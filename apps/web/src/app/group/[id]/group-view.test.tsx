@@ -26,16 +26,23 @@ let group = ordered;
 const payment = { provider: "paystack", reference: "YC-G-1", authorization_url: "https://checkout.test/share", amount_kobo: 375_000 };
 const goTo = vi.fn();
 const api = {
-  groups: { get: vi.fn(async () => group), setReady: vi.fn(async (_id: string, _ready: boolean) => group), pay: vi.fn(async (_id: string, _key: string, _body: object) => ({ payment, group })) },
-  orders: { checkout: vi.fn(async (_id: string, _key: string) => ({ ...payment, order_id: "o1", status: "pending_payment", authorization_url: "https://checkout.test/o1" })) },
-  catalog: { restaurant: vi.fn() },
+  me: { profile: vi.fn(async (): Promise<object> => ({ if_unavailable: "ask" })) },
+  groups: { checkout: vi.fn(async (_id: string, _key: string, _body: object) => group), get: vi.fn(async () => group), setReady: vi.fn(async (_id: string, _ready: boolean) => group), pay: vi.fn(async (_id: string, _key: string, _body: object) => ({ payment, group })) },
+  orders: {
+    checkout: vi.fn(async (_id: string, _key: string) => ({ ...payment, order_id: "o1", status: "pending_payment", authorization_url: "https://checkout.test/o1" })),
+    refunds: vi.fn(async (_id: string): Promise<object[]> => []),
+  },
+  catalog: { restaurant: vi.fn(async (): Promise<object> => ({ sections: [], option_groups: {} })) },
 };
+const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/item-dialog", () => ({ ItemDialog: () => null }));
 
 const { GroupView } = await import("./group-view");
+/** For the first page of all, and for what comes only after two answers, on a computer with a lot to do. */
+const patient = { timeout: 8000 };
 
 function show(over: Partial<GroupOrder> = {}) {
   group = { ...ordered, ...over };
@@ -57,7 +64,7 @@ afterEach(() => {
 describe("paying for a group order", () => {
   it("a share, and the rest of the bill, are paid on the payment page", async () => {
     show();
-    const mine = await screen.findByRole("button", { name: "Pay my share · ₦3,750" });
+    const mine = await screen.findByRole("button", { name: "Pay my share · ₦3,750" }, patient);
     expect(screen.getByText("Card, bank transfer or USSD on a secure payment page")).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(document.body.textContent).not.toMatch(/wallet|cash/i);
@@ -86,7 +93,6 @@ describe("paying for a group order", () => {
   });
 
   it("says at once that a payment did not go out, and does not open the payment page by itself later", async () => {
-    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
     show();
     const mine = await screen.findByRole("button", { name: "Pay my share · ₦3,750" });
     onlineManager.setOnline(false); // the browser knows it
@@ -101,7 +107,6 @@ describe("paying for a group order", () => {
   });
 
   it("nor is a changed cart sent by itself later", async () => {
-    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
     show({ status: "open", order: null });
     const ready = await screen.findByRole("switch", { name: "I'm done choosing" });
     onlineManager.setOnline(false);
@@ -109,6 +114,107 @@ describe("paying for a group order", () => {
     fireEvent.click(ready);
     expect(await screen.findByText(offline.message)).toBeTruthy();
     expect(ready).toHaveProperty("disabled", false);
+  });
+});
+
+describe("before the group's order is placed", () => {
+  const choosing: Partial<GroupOrder> = { status: "open", order: null, can_pay: false, can_cover_rest: false, shares: [], my_share: null, lines: [{
+    id: "l1", member_uid: "cust-1", member: "Ada", item_id: "jollof", name: "Jollof", quantity: 1, selections: [], options: [], notes: null, line_total_kobo: 300_000, problem: null,
+  }] };
+  const place = () => screen.getByRole("button", { name: "Place group order" });
+
+  it("the host decides for everybody what happens if something is sold out; it is only sent when it was changed", async () => {
+    show(choosing);
+    const ask = await screen.findByRole<HTMLInputElement>("radio", { name: "Ask me" }, patient);
+    expect(ask.checked).toBe(true); // as the last time
+    expect(screen.getByText("This counts for everyone in the group.")).toBeTruthy();
+    api.groups.checkout.mockRejectedValueOnce(new ApiError(409, "item_unavailable", "Only 3 left of Chapman", { item_id: "chapman", left: 3 }));
+    fireEvent.click(place());
+    expect(await screen.findByText("Only 3 left of Chapman", undefined, patient)).toBeTruthy();
+    expect(api.groups.checkout).toHaveBeenLastCalledWith("g1", expect.stringMatching(/^group-/), { voucher_code: undefined, if_unavailable: undefined });
+
+    fireEvent.click(screen.getByRole("radio", { name: "Take it off and refund me" }));
+    act(() => { place().click(); place().click(); });
+    await waitFor(() => expect(api.groups.checkout).toHaveBeenCalledTimes(2), patient);
+    expect(api.groups.checkout).toHaveBeenLastCalledWith("g1", expect.stringMatching(/^group-/), { voucher_code: undefined, if_unavailable: "remove" });
+    expect(api.groups.checkout.mock.calls[1]![1]).not.toBe(api.groups.checkout.mock.calls[0]![1]); // another request
+  });
+
+  it("friends are not asked, and nobody is when the server does not know it", async () => {
+    show({ ...choosing, is_host: false });
+    expect(await screen.findByRole("button", { name: "Leave this group order" })).toBeTruthy();
+    expect(screen.queryByText("If something is sold out")).toBeNull();
+    expect(api.me.profile).not.toHaveBeenCalled();
+    cleanup();
+    api.me.profile.mockResolvedValueOnce({});
+    show(choosing);
+    await screen.findByRole("button", { name: "Place group order" });
+    await waitFor(() => expect(api.me.profile).toHaveBeenCalled());
+    expect(screen.queryByText("If something is sold out")).toBeNull();
+  });
+
+  it("the menu can be asked for again when it could not be read, also when the browser says that it is offline", async () => {
+    onlineManager.setOnline(false);
+    api.catalog.restaurant.mockRejectedValueOnce(offline);
+    show(choosing);
+    expect(await screen.findByText(offline.message, undefined, patient)).toBeTruthy();
+    api.catalog.restaurant.mockResolvedValue({
+      option_groups: {}, sections: [{ category: { id: "c", name: "Mains" }, items: [{ id: "chapman", name: "Chapman", price_kobo: 250_000, is_available: true }] }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Chapman/ }, patient)).toBeTruthy();
+    expect(screen.queryByText(offline.message)).toBeNull();
+  });
+});
+
+describe("the menu of a group order", () => {
+  it("says what is sold out and what is nearly gone, and is read again every two minutes while friends choose", async () => {
+    vi.useFakeTimers();
+    const menu = (...items: object[]) => ({ option_groups: {}, sections: [{ category: { id: "c", name: "Mains" }, items }] });
+    const chapman = { id: "chapman", name: "Chapman", price_kobo: 250_000, is_available: true }, suya = { id: "suya", name: "Suya", price_kobo: 450_000, is_available: true };
+    api.catalog.restaurant.mockResolvedValue(menu(chapman, suya));
+    show({ status: "open", order: null, shares: [], my_share: null, can_pay: false, can_cover_rest: false });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const dish = (name: RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+    expect([dish(/Chapman/).disabled, dish(/Suya/).disabled]).toEqual([false, false]);
+    expect(screen.queryByText(/Sold out|left/)).toBeNull();
+    api.catalog.restaurant.mockResolvedValue(menu({ ...chapman, is_available: false }, { ...suya, stock_left: 3 }));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(dish(/Chapman/).textContent).toContain("Sold out");
+    expect(dish(/Suya/).textContent).toContain("Only 3 left");
+    expect([dish(/Chapman/).disabled, dish(/Suya/).disabled]).toEqual([true, false]);
+  });
+});
+
+describe("when something is wrong with paying", () => {
+  it("a blocked account hears why, and can write to our team", async () => {
+    show();
+    const text = "Your account can't place orders right now. Please write to us under Help, or to customercare@yummy247.com.";
+    api.groups.pay.mockRejectedValueOnce(new ApiError(403, "account_blocked", text));
+    fireEvent.click(await screen.findByRole("button", { name: "Pay my share · ₦3,750" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Write to Support" }).getAttribute("href")).toBe("/support");
+  });
+
+  const off: Partial<GroupOrder> = {
+    is_host: false, status: "cancelled", cancel_reason: "Not everybody paid in time", can_pay: false, can_cover_rest: false,
+    order: { ...ordered.order!, status: "cancelled" }, my_share: { ...ordered.my_share!, status: "paid" },
+  };
+  const paidShare = { ...share, uid: "cust-2", name: "Bayo", me: true, amount_kobo: 375_000, status: "paid" as const };
+
+  it("a friend who paid sees here what comes back, because only the host can open the order", async () => {
+    api.orders.refunds.mockResolvedValue([{ id: "rf1", amount_kobo: 375_000, status: "needs_details", text: "Your bank did not take it back. Add your bank details." }]);
+    show({ ...off, shares: [paidShare] });
+    expect(await screen.findByRole("heading", { name: "Refund of ₦3,750" }, patient)).toBeTruthy();
+    expect(screen.getByText("Your bank did not take it back. Add your bank details.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add bank details" })).toBeTruthy();
+    expect(api.orders.refunds).toHaveBeenCalledWith("o1");
+  });
+
+  it("nothing is asked for whoever paid nothing themselves", async () => {
+    show({ ...off, shares: [{ ...paidShare, paid_by_host: true }] });
+    expect(await screen.findByText("Not everybody paid in time")).toBeTruthy();
+    expect(api.orders.refunds).not.toHaveBeenCalled();
   });
 });
 
@@ -170,7 +276,6 @@ describe("following a group order", () => {
   });
 
   it("keeps the page without a connection, and says so", async () => {
-    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
     const { lookAgain } = show(sent);
     expect(await screen.findByText("Sent to Jollof Junction")).toBeTruthy();
     api.groups.get.mockRejectedValueOnce(offline);

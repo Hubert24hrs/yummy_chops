@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiError } from "@gudmeal/api-client";
+import { ApiError, type Application } from "@gudmeal/api-client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, Card, Field, Input, Select } from "@gudmeal/ui";
 import { useMutation } from "@tanstack/react-query";
@@ -22,6 +22,9 @@ const schema = z.object({
   city: z.enum(["Lagos", "Enugu"]),
 });
 type Values = z.infer<typeof schema>;
+
+const underReview = (a: Application) => a.type === "rider" && (a.status === "submitted" || a.status === "in_review");
+const refused = (e: unknown) => e instanceof ApiError && e.status === 409;
 
 export default function RidePage() {
   return (
@@ -61,8 +64,9 @@ function RiderForm() {
       try {
         await api.applications.rider(v);
       } catch (e) {
-        // "Already under review": an earlier try got through and only its answer was lost. Carry on to the KYC.
-        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        // An earlier try may have got through and only its answer was lost: then the sign-up is there, and the KYC is next.
+        // Somebody who rides already, or whose rider account is suspended, is refused as well and reads why.
+        if (!refused(e) || !(await api.applications.mine()).some(underReview)) throw e;
       }
       await refreshToken(); // the account is now a rider: its sign-in token must say so for the KYC
     },
@@ -111,7 +115,14 @@ function RiderForm() {
             <option value="Enugu">Enugu</option>
           </Select>
         </Field>
-        {submit.error && <p role="alert" className="text-sm text-danger">{(submit.error as Error).message}</p>}
+        {submit.error && (
+          <div className="text-sm">
+            <p role="alert" className="text-danger">{submit.error.message}</p>
+            {refused(submit.error) && (
+              <Link href="/support/new" className="inline-flex min-h-11 items-center font-bold text-primary underline">Contact support</Link>
+            )}
+          </div>
+        )}
         <Button type="submit" size="lg" loading={submit.isPending}>Sign up as a rider</Button>
       </form>
     </Card>

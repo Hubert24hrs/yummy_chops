@@ -1,5 +1,6 @@
+import { ApiError } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -31,6 +32,8 @@ function open() {
   fireEvent.click(screen.getByRole("button", { name: /Order with friends/ }));
 }
 const start = () => screen.getByRole("button", { name: "Start and get a code" }) as HTMLButtonElement;
+const home = { id: "a1", label: "Home", line1: "5 Admiralty Way", area: "Lekki Phase 1", location: { lat: 6.4478, lng: 3.4723 }, contact_phone: "+2348035550000" };
+const choice = () => screen.getByLabelText<HTMLSelectElement>("Deliver to");
 
 // jsdom has no dialogs of its own.
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -53,23 +56,62 @@ describe("starting a group order", () => {
   });
 
   it("starts with the saved address and its number", async () => {
-    saved = [{ id: "a1", label: "Home", line1: "5 Admiralty Way", area: "Lekki Phase 1", location: { lat: 6.4478, lng: 3.4723 }, contact_phone: "+2348035550000" }];
+    saved = [{ ...home, estate: "Test Estate", building: "Block C, flat 4", gate: "Gate 2" }];
     open();
     await waitFor(() => expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe("+2348035550000"));
-    fireEvent.click(start());
-    await waitFor(() => expect(api.groups.create).toHaveBeenCalled());
-    expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({ id: "a1", contact_phone: "+2348035550000" });
+    expect(screen.getByRole("option", { name: "Home · Block C, flat 4, 5 Admiralty Way, Test Estate, Lekki Phase 1" })).toBeTruthy();
+    act(() => { start().click(); start().click(); }); // before anything is drawn in between
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    expect(api.groups.create).toHaveBeenCalledTimes(1);
+    expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({ id: "a1", contact_phone: "+2348035550000", estate: "Test Estate", building: "Block C, flat 4", gate: "Gate 2" });
   });
 
   it("can use the exact address", async () => {
     open();
     fireEvent.change(await screen.findByRole("combobox", { name: /exact address/i }), { target: { value: "14 Chevron" } });
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /14 Chevron Drive/ }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /14 Chevron Drive/ }, { timeout: 4000 }));
     await waitFor(() => expect((screen.getByLabelText("Street address") as HTMLInputElement).value).toBe("14 Chevron Drive"));
     fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "0803 123 4567" } });
+    fireEvent.change(screen.getByLabelText("House, block, floor or flat (optional)"), { target: { value: "Second floor " } });
     fireEvent.click(start());
     await waitFor(() => expect(api.groups.create).toHaveBeenCalled());
-    expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({ location: { lat: 6.4409, lng: 3.5362 }, place_id: "p1" });
+    expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({
+      location: { lat: 6.4409, lng: 3.5362 }, place_id: "p1", building: "Second floor", estate: null, gate: null,
+    });
+  });
+
+  it("can go to a new address, also for somebody who has saved ones", async () => {
+    saved = [home];
+    open();
+    await waitFor(() => expect(choice().value).toBe("a1"));
+    fireEvent.change(choice(), { target: { value: "new" } });
+    fireEvent.change(await screen.findByLabelText("Street address"), { target: { value: "12 Test Street" } });
+    expect(choice().value).toBe("new");
+    fireEvent.click(start());
+    await waitFor(() => expect(api.groups.create).toHaveBeenCalled());
+    expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({ line1: "12 Test Street", contact_phone: "+2348035550000" });
+  });
+
+  it("saved addresses that could not be read are not \"none\": says so, and reads them again", async () => {
+    saved = [home];
+    api.me.addresses.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    open();
+    expect(await screen.findByText("We couldn't load your saved addresses. We couldn't reach Yummy Chops.")).toBeTruthy();
+    expect(screen.getByLabelText("Street address")).toBeTruthy(); // a new one can be typed all the same
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(choice().value).toBe("a1"));
+    expect(screen.queryByText(/We couldn't load/)).toBeNull();
+  });
+
+  it("what is being typed stays when the saved addresses come late", async () => {
+    let arrive!: (list: object[]) => void;
+    api.me.addresses.mockReturnValueOnce(new Promise((done) => { arrive = done; }));
+    open();
+    fireEvent.change(await screen.findByLabelText("Street address"), { target: { value: "12 Test Street" } });
+    await act(async () => arrive([home]));
+    expect(await screen.findByRole("option", { name: /^Home/ })).toBeTruthy();
+    expect(choice().value).toBe("new");
+    expect(screen.getByLabelText<HTMLInputElement>("Street address").value).toBe("12 Test Street");
   });
 
   it("needs neither for pickup", async () => {

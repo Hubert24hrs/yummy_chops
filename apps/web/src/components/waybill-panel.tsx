@@ -1,7 +1,7 @@
 "use client";
 
 import type { Order } from "@gudmeal/api-client";
-import { Button, Card, Skeleton } from "@gudmeal/ui";
+import { Card, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Link2, Printer } from "lucide-react";
 import Link from "next/link";
@@ -10,6 +10,7 @@ import { publicApi } from "@/lib/api";
 import { WaybillTimeline } from "./waybill-timeline";
 
 const LIVE = new Set(["paid", "in_transit", "delivered"]);
+const ACTION = "inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-center text-sm font-semibold hover:bg-surface-muted";
 
 /** Tracking, label and share link for an interstate waybill on the customer's order page. */
 export function WaybillPanel({ order }: { order: Order }) {
@@ -17,7 +18,7 @@ export function WaybillPanel({ order }: { order: Order }) {
   const [copied, setCopied] = useState(false);
   const tracking = useQuery({
     queryKey: ["waybill-track", code, order.status, order.waybill?.stage],
-    queryFn: () => publicApi.waybills.track(code!),
+    queryFn: () => publicApi.waybills.track(code!), networkMode: "always",
     enabled: Boolean(code) && order.status !== "draft" && order.status !== "pending_payment",
     refetchInterval: LIVE.has(order.status) ? 15_000 : false,
   });
@@ -35,14 +36,14 @@ export function WaybillPanel({ order }: { order: Order }) {
 
   return (
     <Card className="space-y-4 p-5">
-      {tracking.data ? <WaybillTimeline data={tracking.data} /> : <Skeleton className="h-40" />}
+      {tracking.data ? <WaybillTimeline data={tracking.data} /> : tracking.error ? (
+        <ErrorState message={tracking.error.message} onRetry={() => tracking.refetch()} />
+      ) : <Skeleton className="h-40" />}
       <div className="flex flex-wrap gap-2">
-        <Link href={`/orders/${order.id}/label`}>
-          <Button variant="outline" size="sm"><Printer className="size-4" aria-hidden="true" /> Print label</Button>
-        </Link>
-        <Button variant="outline" size="sm" onClick={share}>
-          <Link2 className="size-4" aria-hidden="true" /> {copied ? "Link copied" : "Copy tracking link"}
-        </Button>
+        <Link href={`/orders/${order.id}/label`} className={ACTION}><Printer className="size-4 shrink-0" aria-hidden="true" /> Print label</Link>
+        <button type="button" className={ACTION} onClick={share}>
+          <Link2 className="size-4 shrink-0" aria-hidden="true" /> {copied ? "Link copied" : "Copy tracking link"}
+        </button>
       </div>
       <p className="text-xs text-muted">
         Share the tracking link with the recipient. It shows progress only: no names, phone numbers or addresses.

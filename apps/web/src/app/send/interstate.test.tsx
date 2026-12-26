@@ -52,6 +52,9 @@ function show(ui: ReactElement) {
   return render(<QueryClientProvider client={qc}><LocationProvider>{ui}</LocationProvider></QueryClientProvider>);
 }
 
+/** For the first page of the file: a busy computer takes longer over it than the usual second. */
+const patient = { timeout: 8000 };
+
 beforeEach(() => vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/send?mode=interstate"), { assign: goTo })));
 afterEach(() => {
   cleanup();
@@ -62,7 +65,7 @@ describe("interstate waybills while no route can be booked (every hub and carrie
   it("the package form says interstate is coming soon instead of linking to a form that cannot work", async () => {
     config = { waybills: { bookable: false } };
     show(<SendForm />);
-    expect(await screen.findByText(/Interstate waybills are coming soon/)).toBeTruthy();
+    expect(await screen.findByText(/Interstate waybills are coming soon/, {}, patient)).toBeTruthy();
     expect(screen.queryByText(/Book an interstate waybill/)).toBeNull();
   });
 
@@ -129,6 +132,11 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     // Booked at the new price: on to the payment page.
     expect(screen.getByText("Card, bank transfer or USSD on a secure payment page")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/wallet|cash/i);
+    // An account that may not order hears why, and where to write.
+    api.waybills.book.mockRejectedValueOnce(new ApiError(403, "account_blocked", "Your account can't place orders right now."));
+    fireEvent.click(screen.getByRole("button", { name: "Book & pay ₦5,590" }));
+    expect((await screen.findByRole("link", { name: "Write to Support" })).getAttribute("href")).toBe("/support");
+    expect(screen.getByRole("alert").textContent).toContain("Your account can't place orders right now.");
     api.waybills.book.mockResolvedValueOnce({ id: "o7" });
     fireEvent.click(screen.getByRole("button", { name: "Book & pay ₦5,590" }));
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o7"));

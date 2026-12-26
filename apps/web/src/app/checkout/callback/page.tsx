@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ordersPaidTogether } from "@/components/payment-page";
+import { SignInAgain } from "@/components/require-auth";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -20,8 +21,9 @@ export default function CallbackPage() {
 }
 
 function CallbackGate() {
-  const { user, guestError } = useAuth();
+  const { user, guestError, sessionEnded } = useAuth();
   if (user) return <Callback />;
+  if (sessionEnded) return <SignInAgain />; // the payment is checked as soon as they are back
   if (!guestError) {
     // Firebase is still answering, or the guest is being signed in (ADR-0032).
     return <div className="container-page grid place-items-center py-20"><Spinner className="size-10 text-primary" /></div>;
@@ -95,9 +97,9 @@ function Callback() {
   /** Where to go from a payment that is not confirmed: back to what was being paid for. */
   const back = (
     <>
-      {orderId && <Link href={`/orders/${orderId}`}><Button variant="outline" block>View order</Button></Link>}
-      {groupId && <Link href={`/group/${groupId}`}><Button variant="outline" block>Back to the group order</Button></Link>}
-      {params.get("purpose") === "plus" && <Link href="/plus"><Button variant="outline" block>Back to Yummy Chops Plus</Button></Link>}
+      {orderId && <Link href={`/orders/${orderId}`}><Button variant="outline" size="lg" block>View order</Button></Link>}
+      {groupId && <Link href={`/group/${groupId}`}><Button variant="outline" size="lg" block>Back to the group order</Button></Link>}
+      {params.get("purpose") === "plus" && <Link href="/plus"><Button variant="outline" size="lg" block>Back to Yummy Chops Plus</Button></Link>}
     </>
   );
   return (
@@ -112,8 +114,8 @@ function Callback() {
             <p className="text-sm text-muted">
               The payment provider has not confirmed it yet. You do not need to pay again: your order updates by itself.
             </p>
-            <Button block loading={verify.isFetching} onClick={() => verify.refetch()}>Check again</Button>
-            <Link href="/orders"><Button variant="outline" block>Go to my orders</Button></Link>
+            <Button size="lg" block loading={verify.isFetching} onClick={() => verify.refetch()}>Check again</Button>
+            <Link href="/orders"><Button variant="outline" size="lg" block>Go to my orders</Button></Link>
           </>
         ) : verify.isLoading || status === "pending" || status === "initialized" ? (
           <>
@@ -147,7 +149,7 @@ function Callback() {
                 <h1 className="font-display text-2xl">Payment confirmed</h1>
                 <p className="text-sm text-muted">Your order has been sent. Opening your receipt…</p>
                 <Link href={`/orders/${paidOrderId}/receipt`}><Button size="lg" block>Print my receipt</Button></Link>
-                <Link href={`/orders/${paidOrderId}`}><Button variant="outline" block>Track my order</Button></Link>
+                <Link href={`/orders/${paidOrderId}`}><Button variant="outline" size="lg" block>Track my order</Button></Link>
               </>
             )}
           </>
@@ -172,7 +174,7 @@ function Callback() {
             <p className="text-sm text-muted">
               We received a payment that does not match this order, so our team is looking at it. Please do not pay again.
             </p>
-            <Link href="/support"><Button block>Contact support</Button></Link>
+            <Link href={`/support/new?payment=${encodeURIComponent(reference)}`}><Button size="lg" block>Contact support</Button></Link>
             {back}
           </>
         ) : (
@@ -190,7 +192,7 @@ function Callback() {
                 Paid in the Yummy Chops app? You can close this page: the app checks the payment by itself.
               </p>
             )}
-            <Button block loading={verify.isFetching} onClick={() => verify.refetch()}>Try again</Button>
+            <Button size="lg" block loading={verify.isFetching} onClick={() => verify.refetch()}>Try again</Button>
             {back}
           </>
         )}

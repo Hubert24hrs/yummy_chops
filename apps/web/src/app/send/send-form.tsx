@@ -19,11 +19,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
+import { BookingProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
+import { fromLagosField } from "@/lib/schedule";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
   { id: "small", label: "Small", hint: "Documents, phone, shoes · up to 5 kg" },
@@ -52,7 +54,7 @@ export function SendForm() {
   const [what, setWhat] = useState("");
   const [when, setWhen] = useState<string>("");
   const [quote, setQuote] = useState<ParcelQuote | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
@@ -99,10 +101,10 @@ export function SendForm() {
     try {
       setQuote(await api.parcels.quote({
         pickup: stop(pickup), dropoff: stop(dropoff), size, category, description: what.trim(),
-        scheduled_for: when ? new Date(when).toISOString() : null,
+        scheduled_for: when ? new Date(fromLagosField(when)).toISOString() : null,
       }));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t get a price. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t get a price. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -119,7 +121,7 @@ export function SendForm() {
       // The provider's own page: card details never touch Yummy Chops.
       goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t book the delivery. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t book the delivery. Please try again.");
       // This price cannot be booked any more: the button asks for a new one.
       if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) setQuote(null);
       setBusy(false);
@@ -199,7 +201,7 @@ export function SendForm() {
         <div className="flex flex-wrap gap-2">
           {(Object.keys(CATEGORIES) as ParcelCategory[]).map((c) => (
             <button key={c} type="button" aria-pressed={category === c} onClick={() => { setCategory(c); changed(); }}
-              className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
+              className={`min-h-11 rounded-full border px-4 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
               {CATEGORIES[c]}
             </button>
           ))}
@@ -213,14 +215,14 @@ export function SendForm() {
         <h2 className="flex items-center gap-2 text-lg font-extrabold"><Timer className="size-5 text-primary" aria-hidden="true" /> When?</h2>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" aria-pressed={!when} onClick={() => { setWhen(""); changed(); }}
-            className={`rounded-full border px-4 py-2 font-semibold ${!when ? "border-primary bg-primary-soft" : "border-border"}`}>Now</button>
+            className={`min-h-11 rounded-full border px-4 py-2 font-semibold ${!when ? "border-primary bg-primary-soft" : "border-border"}`}>Now</button>
           <label className="flex items-center gap-2 text-sm">
             <span className="font-semibold">Schedule</span>
             <input type="datetime-local" value={when} onChange={(e) => { setWhen(e.target.value); changed(); }}
-              className="rounded-md border border-border bg-surface px-3 py-2" aria-label="Scheduled pickup time" />
+              className="min-h-11 rounded-md border border-border bg-surface px-3 py-2" aria-label="Scheduled pickup time" />
           </label>
         </div>
-        <p className="text-xs text-muted">Scheduled pickups: 30 minutes to 7 days ahead, between 7am and 9pm.</p>
+        <p className="text-xs text-muted">Scheduled pickups: 30 minutes to 7 days ahead, between 7am and 9pm, Nigerian time.</p>
       </section>
 
       {interstateOpen === false ? (
@@ -251,7 +253,7 @@ export function SendForm() {
       {quote && <HowToPay className="px-4 text-sm font-semibold" />}
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-border bg-background/95 p-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
-        {error && <p role="alert" className="mb-2 text-sm font-semibold text-danger">{error}</p>}
+        {error && <BookingProblem error={error} />}
         <Button size="lg" block loading={busy} onClick={quote ? book : getPrice}>
           {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}` : "See price"}
         </Button>

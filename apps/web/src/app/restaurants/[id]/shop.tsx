@@ -7,8 +7,9 @@ import { Plus, Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { ItemDialog } from "@/components/item-dialog";
 import { EmptyBlock, SectionTitle, ServiceNote } from "@/components/storefront";
-import { cartKey, useCart } from "@/lib/cart";
+import { cartKey, roomFor, useCart } from "@/lib/cart";
 import { listPrice, serviceCopy } from "@/lib/services";
+import { takesOrders } from "@/lib/shop-state";
 
 /** Products shown per aisle before "View more". */
 export const AISLE_PREVIEW = 6;
@@ -40,13 +41,12 @@ export function searchProducts(sections: MenuSection[], query: string): MenuItem
 export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openItemId?: string }) {
   const shop = detail.restaurant;
   const service = serviceCopy(shop.vertical);
-  const canOrder = shop.is_open && shop.is_accepting_orders;
+  const canOrder = takesOrders(shop);
   const sections = useMemo(() => detail.sections.filter((s) => s.items.length > 0), [detail.sections]);
-  const [selected, setSelected] = useState<MenuItem | null>(() => {
-    if (!openItemId || !canOrder) return null;
-    const item = detail.sections.flatMap((s) => s.items).find((i) => i.id === openItemId);
-    return item?.is_available ? item : null;
-  });
+  const items = sections.flatMap((s) => s.items);
+  // By its id: the shelves are read again while the dialog is open, and their news belongs in there.
+  const [open, setOpen] = useState(() => (canOrder && items.some((i) => i.id === openItemId && i.is_available) ? openItemId : undefined));
+  const selected = items.find((i) => i.id === open);
   const [q, setQ] = useState("");
   const query = useDeferredValue(q.trim());
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -63,7 +63,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
    */
   function quickAdd(item: MenuItem) {
     if (item.option_group_ids.length > 0) {
-      setSelected(item);
+      setOpen(item.id);
       return;
     }
     add(shop.id, shop.name, {
@@ -73,8 +73,8 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
   }
 
   const card = (item: MenuItem, className?: string) => (
-    <ProductCard key={item.id} item={item} groups={detail.option_groups} canOrder={canOrder} inCart={inCart(item)}
-      onOpen={() => setSelected(item)} onAdd={() => quickAdd(item)} className={className} />
+    <ProductCard key={item.id} item={item} groups={detail.option_groups} canOrder={canOrder} inCart={inCart(item)} noMore={roomFor(cart, shop.id, item) < 1}
+      onOpen={() => setOpen(item.id)} onAdd={() => quickAdd(item)} className={className} />
   );
 
   return (
@@ -92,7 +92,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
           <div className="mt-6">
             <EmptyBlock icon={<Search className="size-8" aria-hidden="true" />} title={`Nothing matches “${query}”`}
               body="Check the spelling, or browse the aisles."
-              action={<button type="button" className="font-semibold text-primary" onClick={() => setQ("")}>Clear search</button>} />
+              action={<button type="button" className="min-h-11 px-3 font-semibold text-primary" onClick={() => setQ("")}>Clear search</button>} />
           </div>
         ) : (
           <>
@@ -116,7 +116,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
             <ul className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
               {sections.map((s) => (
                 <li key={s.category.id} className="shrink-0">
-                  <a href={`#aisle-${s.category.id}`} className="block whitespace-nowrap rounded-full bg-surface-muted px-4 py-2 text-sm font-semibold hover:bg-primary-soft">
+                  <a href={`#aisle-${s.category.id}`} className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-full bg-surface-muted px-4 text-sm font-semibold hover:bg-primary-soft">
                     {s.category.name} <span className="font-normal text-muted">{s.items.length}</span>
                   </a>
                 </li>
@@ -131,7 +131,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
               <section key={s.category.id} id={`aisle-${s.category.id}`} aria-label={s.category.name} className="scroll-mt-24">
                 <SectionTitle
                   action={s.items.length > AISLE_PREVIEW ? (
-                    <button type="button" aria-expanded={open} className="text-sm font-semibold text-primary hover:underline"
+                    <button type="button" aria-expanded={open} className="min-h-11 text-sm font-semibold text-primary hover:underline"
                       onClick={() => setExpanded((e) => ({ ...e, [s.category.id]: !open }))}>
                       {open ? "Show less" : `View more (${s.items.length})`}
                     </button>
@@ -147,8 +147,8 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
       )}
 
       {selected && (
-        <ItemDialog item={selected} groups={detail.option_groups} restaurantId={shop.id} restaurantName={shop.name}
-          notesFor={service.notesFor} notesHint={service.notesHint} onClose={() => setSelected(null)} />
+        <ItemDialog key={selected.id} item={selected} groups={detail.option_groups} restaurantId={shop.id} restaurantName={shop.name}
+          notesFor={service.notesFor} notesHint={service.notesHint} onClose={() => setOpen(undefined)} />
       )}
       {count > 0 && (
         <div className="fixed inset-x-0 bottom-4 z-20 px-4 lg:hidden">
@@ -161,9 +161,10 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
   );
 }
 
-/** A product on the shelf: picture, name, brand and size, price ("From" when a choice changes it), stock. */
-export function ProductCard({ item, groups, canOrder, inCart, onOpen, onAdd, className }: {
-  item: MenuItem; groups: Record<string, OptionGroup>; canOrder: boolean; inCart: number; onOpen: () => void; onAdd: () => void; className?: string;
+/** A product on the shelf: picture, name, brand and size, price ("From" when a choice changes it), stock. `noMore`: all that is left is in the cart. */
+export function ProductCard({ item, groups, canOrder, inCart, noMore = false, onOpen, onAdd, className }: {
+  item: MenuItem; groups: Record<string, OptionGroup>; canOrder: boolean; inCart: number; noMore?: boolean;
+  onOpen: () => void; onAdd: () => void; className?: string;
 }) {
   const price = listPrice(item, groups);
   const meta = [item.brand, item.unit_label].filter(Boolean).join(" · ");
@@ -185,11 +186,16 @@ export function ProductCard({ item, groups, canOrder, inCart, onOpen, onAdd, cla
         <span className="mt-1.5 line-clamp-2 block text-sm font-semibold leading-snug">{item.name}</span>
         {meta && <span className="block truncate text-xs text-muted">{meta}</span>}
         <span className="block text-sm font-bold">{price.from ? "From " : ""}{formatNaira(price.kobo)}</span>
+        {item.is_available && item.stock_left != null && <span className="block text-xs font-semibold text-warning">Only {item.stock_left} left</span>}
       </button>
       {buyable && (
-        <button type="button" onClick={onAdd} aria-label={inCart > 0 ? `Add another ${item.name} (${inCart} in your order)` : `Add ${item.name}`}
-          className={cn("absolute right-1.5 top-1.5 grid size-8 place-items-center rounded-full text-sm font-bold shadow", inCart > 0 ? "bg-primary text-on-primary" : "bg-white text-primary-strong hover:bg-primary hover:text-on-primary")}>
-          {inCart > 0 ? <span className="tabular-nums">{inCart}</span> : <Plus className="size-4" aria-hidden="true" />}
+        <button type="button" onClick={onAdd} disabled={noMore}
+          aria-label={noMore ? `${item.name}: all that is left is in your order (${inCart})` : inCart > 0 ? `Add another ${item.name} (${inCart} in your order)` : `Add ${item.name}`}
+          className="group absolute right-0 top-0 grid size-11 place-items-center">
+          <span className={cn("grid size-8 place-items-center rounded-full text-sm font-bold shadow",
+            inCart > 0 ? "bg-primary text-on-primary" : "bg-white text-primary-strong group-hover:bg-primary group-hover:text-on-primary")}>
+            {inCart > 0 ? <span className="tabular-nums">{inCart}</span> : <Plus className="size-4" aria-hidden="true" />}
+          </span>
         </button>
       )}
     </div>

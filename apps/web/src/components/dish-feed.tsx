@@ -5,7 +5,8 @@ import { ErrorState } from "@gudmeal/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Flame, Sparkles, Star, Store } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { publicApi } from "@/lib/api";
+import { publicApi, useApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useLocation } from "@/lib/location";
 import { DishOrbitCarousel } from "./dish-orbit-carousel";
 import { FilterPill } from "./storefront";
@@ -38,22 +39,31 @@ function FeedPlaceholder() {
 }
 
 /**
- * Discover's dish feed: section chips (most loved, new kitchens, top rated) over the dish orbit carousel.
- * Dishes, prices, delivery fees and times come from GET /v1/discover/dishes for the chosen area.
+ * Discover's dish feed: section chips (for you, most loved, new kitchens, top rated) over the dish orbit carousel.
+ * Dishes, prices, delivery fees and times come from GET /v1/discover/dishes for the chosen area. "For you" (GET
+ * /v1/me/for-you) comes first when there is something in it; without it the others are still there.
  * If the feed can't load, the stores list below the carousel still works.
  */
 export function DishFeed() {
   const { area } = useLocation();
+  const { user } = useAuth();
+  const api = useApi();
   const [sectionId, setSectionId] = useState<DiscoverSectionId | null>(null);
   const feed = useQuery({
-    queryKey: ["discover-dishes", area.name],
-    queryFn: () => publicApi.catalog.discover({ city: area.city, ...area.location, limit: 8 }),
-    // keep the current dishes on screen while another area loads, so the carousel can swing to the new ones
+    queryKey: ["discover-dishes", area.name, user?.uid],
+    queryFn: async () => {
+      const near = { city: area.city, ...area.location, limit: 8 };
+      const [forEveryone, forYou] = await Promise.all([publicApi.catalog.discover(near), user ? api.me.forYou(near).catch(() => null) : null]);
+      return { sections: forYou ? [forYou, ...forEveryone.sections] : forEveryone.sections };
+    },
+    // Keep the current dishes on screen while another area loads, or while a guest is being signed in, so the carousel can
+    // swing to the new ones.
     placeholderData: keepPreviousData,
   });
 
   if (feed.isPending) return <FeedPlaceholder />;
-  if (feed.isError) {
+  // A later refresh that fails keeps the dishes that are there.
+  if (!feed.data) {
     return (
       <div className="mt-6">
         <ErrorState message="We couldn’t load today’s dishes. The stores below still work." onRetry={() => void feed.refetch()} />

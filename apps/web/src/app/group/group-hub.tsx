@@ -35,19 +35,19 @@ export function GroupHub() {
               <Input id="group-code" value={code} onChange={(e) => setCode(e.target.value)} className="font-mono uppercase tracking-widest" autoComplete="off" />
             </Field>
           </div>
-          <Button type="submit" loading={join.isPending} disabled={!code.trim()}>Join</Button>
+          <Button type="submit" className="min-h-11" loading={join.isPending} disabled={!code.trim()}>Join</Button>
         </form>
         {join.error && <p className="text-sm text-danger" role="alert">{errorText(join.error)}</p>}
       </Card>
 
       <section className="space-y-3" aria-label="Your group orders">
         <h2 className="text-lg font-extrabold">Your group orders</h2>
-        {groups.isLoading ? <Skeleton className="h-24" /> : groups.error ? (
+        {groups.isLoading ? <Skeleton className="h-24" /> : !groups.data ? (
           <ErrorState message={errorText(groups.error)} onRetry={() => groups.refetch()} />
-        ) : !groups.data?.length ? (
+        ) : !groups.data.length ? (
           <EmptyState icon={<Users className="size-8 text-primary" aria-hidden="true" />} title="No group orders yet"
             body="Open any restaurant or beauty shop and tap “Order with friends” to start one, then share the code."
-            action={<Link href="/food"><Button variant="outline">Find a store</Button></Link>} />
+            action={<Link href="/food"><Button variant="outline" className="min-h-11">Find a store</Button></Link>} />
         ) : (
           <ul className="space-y-2">
             {groups.data.map((g) => (

@@ -9,6 +9,7 @@ import { useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { RequireAuth } from "@/components/require-auth";
+import { addressLine } from "@/lib/address";
 import { useAgentsApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, rememberedPhone } from "@/lib/contact-phone";
@@ -120,7 +121,7 @@ function ChatInner() {
         <GudyArt blink className="size-11 shrink-0" />
         <div>
           <h1 className="text-2xl font-extrabold">Yummy</h1>
-          <p className="text-xs text-muted">AI assistant · replies in your language · delivering to {addresses.data?.[0]?.line1 ?? area.name} · you approve every order before paying</p>
+          <p className="text-xs text-muted">AI assistant · replies in your language · delivering to {addresses.data?.[0] ? addressLine(addresses.data[0]) : area.name} · you approve every order before paying</p>
         </div>
       </div>
 

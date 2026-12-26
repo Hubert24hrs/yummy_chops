@@ -1,16 +1,23 @@
 "use client";
 
-import { formatDateTime, formatTime, formatWhen, isMeasured, type Order, type OrderEvent, type Tracking } from "@gudmeal/api-client";
-import { Button, Card, ErrorState, MapView, Skeleton, cn, type MapPin } from "@gudmeal/ui";
+import { directionsUrl, formatDateTime, formatTime, formatWhen, isMeasured, type Order, type OrderEvent, type Tracking } from "@gudmeal/api-client";
+import { Badge, Button, Card, ErrorState, MapView, Skeleton, cn, type MapPin } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bike, Check, CloudOff, Hourglass, Phone } from "lucide-react";
+import { Bike, Camera, Check, CloudOff, Headset, Hourglass, KeyRound, Navigation, Phone, Store } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
+import { PrivatePhoto } from "@/components/private-photo";
 import { useApi } from "@/lib/api";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
-import { arrival, isInProgress, isPackage, orderSteps, riderName, riderNews, type Timed } from "@/lib/orders";
+import { arrival, codeHint, isInProgress, isPackage, orderSteps, riderName, riderNews, type Timed } from "@/lib/orders";
 
 /** For buttons whose label may need two lines with large letters on a narrow phone; by itself a button has one line. */
 export const LONG_LABEL = "h-auto! whitespace-normal! py-2";
+
+/** Why the server refused what was pressed, in its words, next to the button. */
+export function Problem({ error }: { error: Error | null }) {
+  return error && <p role="alert" className="text-sm text-danger">{error.message}</p>;
+}
 
 /** The last refresh failed: the page keeps what it knew, and says what is wrong and from when that is. */
 export function StaleNote({ error, since, onRetry }: { error: Error; since: number; onRetry: () => Promise<unknown> }) {
@@ -106,6 +113,85 @@ export function RiderCard({ order: o, tracking }: { order: Order; tracking?: Tra
             <Phone className="size-4 shrink-0" aria-hidden="true" /> Call {riderName(o)}
           </a>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** The code that the order is handed over with, and who needs it. */
+export function HandoverCode({ order: o, code }: { order: Order; code: string }) {
+  const name = o.waybill ? (o.waybill.last_mile === "door" ? "Delivery code" : "Collection code") : o.fulfillment === "delivery" ? "Delivery code" : "Pickup code";
+  return (
+    <div className="flex items-center gap-4">
+      <KeyRound className="size-6 shrink-0 text-primary" aria-hidden="true" />
+      <div className="min-w-0 text-sm">
+        <p className="font-semibold">{name}: <span className="font-display text-2xl tracking-[0.3em]">{code}</span></p>
+        <p className="text-muted">{codeHint(o)}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Where an order that the customer collects themselves is, and the way there. */
+export function CollectAt({ order: o }: { order: Order }) {
+  return (
+    <div className="flex items-start gap-4 text-sm">
+      <Store className="mt-0.5 size-6 shrink-0 text-primary" aria-hidden="true" />
+      <div className="min-w-0 space-y-1">
+        <p className="text-muted">Collect it at</p>
+        <p className="font-semibold">{o.restaurant_name}</p>
+        {o.restaurant_address && <p className="break-words">{o.restaurant_address}</p>}
+        {o.restaurant_location && (
+          <a href={directionsUrl(o.restaurant_location)} target="_blank" rel="noreferrer"
+            className="inline-flex min-h-11 items-center gap-2 font-bold text-primary underline">
+            <Navigation className="size-4 shrink-0" aria-hidden="true" /> Show it on the map
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The rider's photo of what they handed over, for instance to a neighbour. It is only loaded when the customer asks for it. */
+export function DeliveryPhoto({ order: o }: { order: Order }) {
+  const api = useApi();
+  const [open, setOpen] = useState(false);
+  if (!o.photo_at) return null;
+  return (
+    <Card className="space-y-4 p-5 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <Camera className="size-6 shrink-0 text-primary" aria-hidden="true" />
+        <div className="min-w-0 flex-1 basis-40">
+          <p className="font-semibold">The rider took a photo</p>
+          <p className="text-muted">{formatWhen(o.photo_at)}</p>
+        </div>
+        <Button variant="outline" className={cn("min-h-11", LONG_LABEL)} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide the photo" : "Show the photo"}
+        </Button>
+      </div>
+      {open && <PrivatePhoto id={["order", o.id, o.photo_at]} load={() => api.orders.photo(o.id)} alt="What the rider handed over" />}
+    </Card>
+  );
+}
+
+/** The newest request to our team about this order, also the one that the server opens after "I did not receive this order". */
+export function OrderRequest({ order: o }: { order: Order }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const mine = useQuery({
+    queryKey: ["my-tickets"], queryFn: () => api.support.mine("customer"), networkMode: "always", enabled: Boolean(o.actions),
+  });
+  useEffect(() => { void qc.invalidateQueries({ queryKey: ["my-tickets"] }); }, [qc, o.id, o.status]);
+  const request = mine.data?.find((t) => t.order_id === o.id); // the newest is the first
+  if (!request) return null;
+  return (
+    <Card className="flex items-start gap-3 p-5 text-sm">
+      <Headset className="size-6 shrink-0 text-primary" aria-hidden="true" />
+      <div className="min-w-0 space-y-1">
+        <p className="font-semibold">Your request {request.reference}</p>
+        {request.status_label && <Badge tone="info">{request.status_label}</Badge>}
+        {request.answer_text && <p className="text-muted">{request.answer_text}</p>}
+        <Link href={`/support/${request.id}`} className="inline-flex min-h-11 items-center font-bold text-primary underline">Open your request</Link>
       </div>
     </Card>
   );

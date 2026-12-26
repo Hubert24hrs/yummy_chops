@@ -1,6 +1,8 @@
 "use client";
 
-import { ApiError, formatNaira, formatTime, idempotentCalls, type CartLine, type GroupOrder, type MenuItem, type SplitMode } from "@gudmeal/api-client";
+import {
+  ApiError, formatNaira, formatTime, idempotentCalls, type CartLine, type GroupOrder, type IfUnavailable, type SplitMode,
+} from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, Field, Input, Price, Skeleton, Toggle, cn } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, LockOpen, Plus, Users } from "lucide-react";
@@ -8,9 +10,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CodeChip, GroupBill, GroupItems, groupIsUnpaid, groupStatusLabel, groupStatusTone, ShareButton } from "@/components/growth";
+import { IfUnavailableChoice } from "@/components/if-unavailable";
 import { ItemDialog } from "@/components/item-dialog";
-import { ArrivalTime, StaleNote } from "@/components/order-parts";
+import { ArrivalTime, LONG_LABEL, StaleNote } from "@/components/order-parts";
+import { PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
+import { RefundCards } from "@/components/refund-cards";
 import { useApi } from "@/lib/api";
 import { useAction } from "@/lib/order-actions";
 import { arrival, isInProgress, type Timed } from "@/lib/orders";
@@ -42,9 +47,15 @@ export function GroupView({ id }: { id: string }) {
     queryKey: ["restaurant", g?.restaurant.id],
     enabled: Boolean(g && g.status === "open"),
     queryFn: () => api.catalog.restaurant(g!.restaurant.id),
-    staleTime: 60_000,
+    // Things sell out while friends choose: read again every two minutes and when somebody comes back to the page.
+    staleTime: 60_000, networkMode: "always", refetchInterval: 120_000, refetchOnWindowFocus: true,
   });
-  const [selected, setSelected] = useState<MenuItem | null>(null);
+  const beforeOrder = g?.status === "open" || g?.status === "locked";
+  // What the host chose the last time. It is only sent when they choose something else here.
+  const profile = useQuery({ queryKey: ["profile"], queryFn: () => api.me.profile(), enabled: Boolean(g?.is_host && beforeOrder) });
+  const [ifSoldOut, setIfSoldOut] = useState<IfUnavailable | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const chosen = menu.data?.sections.flatMap((s) => s.items).find((i) => i.id === selected); // as the menu has it now
   const [voucher, setVoucher] = useState("");
   // One sender for each kind of payment. A request keeps its key only until the API answers it: another voucher, or
   // trying again after a refusal, is a new request (see `idempotentCalls`).
@@ -59,10 +70,13 @@ export function GroupView({ id }: { id: string }) {
   const split = useAction({ mutationFn: (mode: SplitMode) => api.groups.setSplitMode(id, mode), onSuccess: set });
   const place = useAction({
     mutationFn: () => {
-      const body = { voucher_code: voucher.trim() || undefined };
+      const body = { voucher_code: voucher.trim() || undefined, if_unavailable: ifSoldOut ?? undefined };
       return send.checkout(body, (key) => api.groups.checkout(id, key, body));
     },
-    onSuccess: set,
+    onSuccess: (next) => {
+      set(next);
+      void qc.invalidateQueries({ queryKey: ["profile"] }); // the choice is remembered there
+    },
   });
   const pay = useAction({
     mutationFn: (rest: boolean) => {
@@ -96,7 +110,8 @@ export function GroupView({ id }: { id: string }) {
   }
 
   const me = g.members.find((m) => m.me);
-  const beforeOrder = g.status === "open" || g.status === "locked";
+  const lastTime = profile.data?.if_unavailable;
+  const iPaid = g.shares.some((s) => s.me && s.status === "paid" && !s.paid_by_host);
   const error = [lines, ready, lock, split, place, pay, hostPays, cancel, leave].map((m) => m.error).find(Boolean);
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const timed: Timed | null = g.order?.progress
@@ -129,6 +144,11 @@ export function GroupView({ id }: { id: string }) {
         )}
         {g.cancel_reason && <p className="text-sm font-semibold text-danger">{g.cancel_reason}</p>}
       </Card>
+      {/* Only the host can open the order itself: everybody sees here what comes back of their own share. */}
+      {g.order && iPaid && (
+        <RefundCards orderId={g.order.id} news={g}
+          expected={g.status === "cancelled" || ["refund_pending", "partially_refunded", "refunded"].includes(g.order.status)} />
+      )}
 
       {g.status === "open" && (
         <Card className="space-y-3 p-5">
@@ -140,9 +160,14 @@ export function GroupView({ id }: { id: string }) {
                   <h3 className="mb-2 text-sm font-bold text-muted">{s.category.name}</h3>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {s.items.map((item) => (
-                      <button key={item.id} type="button" disabled={!item.is_available || lines.isPending} onClick={() => setSelected(item)}
+                      <button key={item.id} type="button" disabled={!item.is_available || lines.isPending} onClick={() => setSelected(item.id)}
                         className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-left text-sm hover:border-primary disabled:opacity-50">
-                        <span className="min-w-0"><span className="block font-semibold">{item.name}</span><Price kobo={item.price_kobo} className="text-muted" /></span>
+                        <span className="min-w-0">
+                          <span className="block font-semibold">{item.name}</span>
+                          <Price kobo={item.price_kobo} className="text-muted" />
+                          {!item.is_available ? <span className="block font-semibold">Sold out</span>
+                            : item.stock_left != null && <span className="block font-semibold text-warning">Only {item.stock_left} left</span>}
+                        </span>
                         <Plus className="size-4 shrink-0 text-primary" aria-hidden="true" />
                         <span className="sr-only">Add {item.name}</span>
                       </button>
@@ -151,11 +176,11 @@ export function GroupView({ id }: { id: string }) {
                 </section>
               ))}
             </div>
-          ) : <ErrorState message="The menu isn't available right now." onRetry={() => menu.refetch()} />}
+          ) : <ErrorState message={menu.error?.message ?? "The menu isn't available right now."} onRetry={() => menu.refetch()} />}
         </Card>
       )}
-      {selected && menu.data && (
-        <ItemDialog item={selected} groups={menu.data.option_groups} restaurantId={g.restaurant.id} restaurantName={g.restaurant.name}
+      {chosen && menu.data && (
+        <ItemDialog key={chosen.id} item={chosen} groups={menu.data.option_groups} restaurantId={g.restaurant.id} restaurantName={g.restaurant.name}
           onClose={() => setSelected(null)} onAdd={(line) => lines.mutate([...myCartLines(g), line])} />
       )}
 
@@ -179,15 +204,19 @@ export function GroupView({ id }: { id: string }) {
               </button>
             ))}
           </div>
+          {lastTime && (
+            <IfUnavailableChoice heading="h3" className="font-semibold" note="This counts for everyone in the group." value={ifSoldOut ?? lastTime}
+              disabled={place.isPending} onChange={setIfSoldOut} />
+          )}
           <Field label="Voucher (optional)" htmlFor="group-voucher">
             <Input id="group-voucher" value={voucher} onChange={(e) => setVoucher(e.target.value)} className="uppercase" autoComplete="off" />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" loading={lock.isPending} onClick={() => lock.mutate(g.status === "open")}>
+            <Button variant="outline" className="min-h-11" loading={lock.isPending} onClick={() => lock.mutate(g.status === "open")}>
               {g.status === "open" ? <><Lock className="size-4" aria-hidden="true" /> Lock the cart</> : <><LockOpen className="size-4" aria-hidden="true" /> Unlock</>}
             </Button>
-            <Button loading={place.isPending} disabled={!g.lines.length} onClick={() => place.mutate()}>Place group order</Button>
-            <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel group order</Button>
+            <Button className="min-h-11" loading={place.isPending} disabled={!g.lines.length} onClick={() => place.mutate()}>Place group order</Button>
+            <Button variant="ghost" className="min-h-11" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel group order</Button>
           </div>
           <p className="text-xs text-muted">
             {g.members.filter((m) => m.ready).length} of {g.members.length} ready. Lock the cart when everyone has chosen so nothing
@@ -196,7 +225,7 @@ export function GroupView({ id }: { id: string }) {
         </Card>
       )}
       {!g.is_host && beforeOrder && (
-        <Button variant="ghost" loading={leave.isPending} onClick={() => leave.mutate()}>Leave this group order</Button>
+        <Button variant="ghost" className={cn("min-h-11", LONG_LABEL)} loading={leave.isPending} onClick={() => leave.mutate()}>Leave this group order</Button>
       )}
 
       {g.status === "ordered" && (
@@ -210,7 +239,7 @@ export function GroupView({ id }: { id: string }) {
                 </Button>
               )}
               {g.can_cover_rest && (
-                <Button block variant="outline" loading={pay.isPending && pay.variables === true} onClick={() => pay.mutate(true)}>
+                <Button block variant="outline" className="min-h-11" loading={pay.isPending && pay.variables === true} onClick={() => pay.mutate(true)}>
                   Pay the rest · {formatNaira(g.remaining_kobo)}
                 </Button>
               )}
@@ -225,11 +254,11 @@ export function GroupView({ id }: { id: string }) {
               <Button block size="lg" loading={hostPays.isPending} onClick={() => hostPays.mutate()}>Pay {formatNaira(g.total_kobo)}</Button>
             </div>
           )}
-          {g.is_host && g.order && <Link href={`/orders/${g.order.id}`} className="inline-block text-sm font-bold text-primary underline">Track the order</Link>}
+          {g.is_host && g.order && <Link href={`/orders/${g.order.id}`} className="inline-flex min-h-11 items-center text-sm font-bold text-primary underline">Track the order</Link>}
         </GroupBill>
       )}
 
-      {error && <p className="text-sm font-semibold text-danger" role="alert">{errorText(error)}</p>}
+      {error && (error instanceof ApiError ? <PayProblem error={error} /> : <p className="text-sm font-semibold text-danger" role="alert">{errorText(error)}</p>)}
     </div>
   );
 }

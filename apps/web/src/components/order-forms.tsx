@@ -3,20 +3,19 @@
 import { formatWhen, type Order } from "@gudmeal/api-client";
 import { Button, Card, Field, Input, Textarea, cn } from "@gudmeal/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { Star } from "lucide-react";
 import { useState } from "react";
-import { LONG_LABEL } from "@/components/order-parts";
+import { DoorFields } from "@/components/address-fields";
+import { LONG_LABEL, Problem } from "@/components/order-parts";
 import { Sheet } from "@/components/sheet";
+import { Stars } from "@/components/stars";
+import { doorOf, type Door } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { INVALID_PHONE, normaliseNigerianPhone } from "@/lib/contact-phone";
 import { useAction, useOrderAction } from "@/lib/order-actions";
 import { isPackage } from "@/lib/orders";
 
-function Problem({ error }: { error: Error | null }) {
-  return error && <p role="alert" className="text-sm text-danger">{error.message}</p>;
-}
-
-type Change = { instructions?: string; contact_phone?: string };
+type Change = { instructions?: string; contact_phone?: string } & Partial<Door>;
+const DOOR = ["estate", "building", "gate"] as const;
 
 /** How the rider finds the door. The customer can change it while the server allows it, and the rider hears of it. */
 export function DeliveryInstructions({ order: o }: { order: Order }) {
@@ -24,6 +23,7 @@ export function DeliveryInstructions({ order: o }: { order: Order }) {
   const [open, setOpen] = useState(false);
   const save = useOrderAction(o.id, (change: Change) => api.orders.updateInstructions(o.id, change), () => setOpen(false));
   const address = o.delivery_address;
+  const door = [address?.building, address?.estate].filter(Boolean).join(", ");
   return (
     <>
       {o.actions?.edit_instructions && address && (
@@ -34,9 +34,11 @@ export function DeliveryInstructions({ order: o }: { order: Order }) {
               Change
             </Button>
           </div>
-          <p className={cn("whitespace-pre-line break-words", !address.instructions && "text-muted")}>
-            {address.instructions || "None yet. A gate code, a landmark or the floor helps the rider."}
-          </p>
+          {door && <p className="break-words">{door}</p>}
+          {address.gate && <p className="break-words">Gate: {address.gate}</p>}
+          {address.instructions
+            ? <p className="whitespace-pre-line break-words">{address.instructions}</p>
+            : !door && !address.gate && <p className="text-muted">None yet. A gate code, a landmark or the floor helps the rider.</p>}
           {address.contact_phone && <p className="text-muted">The rider calls {address.contact_phone}</p>}
           {save.isSuccess && <p role="status" className="font-semibold text-secondary">Saved</p>}
         </Card>
@@ -50,13 +52,17 @@ function InstructionsSheet({ order, save, onClose }: {
   order: Order; save: { mutate: (change: Change) => void; isPending: boolean; error: Error | null }; onClose: () => void;
 }) {
   // As it was when the sheet opened: the page keeps reading the order, and that must not change what is being typed.
-  const [before] = useState({ instructions: order.delivery_address?.instructions ?? "", phone: order.delivery_address?.contact_phone ?? "" });
+  const [before] = useState({
+    instructions: order.delivery_address?.instructions ?? "", phone: order.delivery_address?.contact_phone ?? "", door: doorOf(order.delivery_address),
+  });
   const [instructions, setInstructions] = useState(before.instructions);
+  const [door, setDoor] = useState(before.door);
   const [phone, setPhone] = useState(before.phone);
   const [wrongPhone, setWrongPhone] = useState(false);
 
   function submit() {
     const change: Change = {};
+    for (const field of DOOR) if (door[field].trim() !== before.door[field].trim()) change[field] = door[field].trim();
     if (instructions.trim() !== before.instructions.trim()) change.instructions = instructions.trim();
     if (phone.trim() !== before.phone) {
       const number = normaliseNigerianPhone(phone);
@@ -72,6 +78,8 @@ function InstructionsSheet({ order, save, onClose }: {
     <Sheet open onClose={onClose} title="Instructions for the rider"
       footer={<Button block size="lg" loading={save.isPending} onClick={submit}>Save</Button>}>
       <div className="space-y-4">
+        {/* Where a package goes has only its street, and the instructions. */}
+        {!order.parcel && <DoorFields id="order" value={door} onChange={setDoor} />}
         <Field label="Delivery instructions" htmlFor="order-instructions">
           <Textarea id="order-instructions" value={instructions} maxLength={300} onChange={(e) => setInstructions(e.target.value)}
             placeholder="Gate code, landmark, floor…" />
@@ -86,6 +94,13 @@ function InstructionsSheet({ order, save, onClose }: {
       </div>
     </Sheet>
   );
+}
+
+/** What somebody should do first who says that their order never came. */
+export function askAroundFirst(order: Order): string {
+  return isPackage(order)
+    ? "Please ask the recipient and the people around them first. If nobody has it, tell us and our team will look into it."
+    : "Please ask around first: a neighbour, the gate or the reception may have it. If nobody does, tell us and our team will look into it.";
 }
 
 /**
@@ -126,11 +141,7 @@ export function NotReceived({ order: o }: { order: Order }) {
             </>
           }>
           <div className="space-y-4">
-            <p className="text-sm">
-              {forSomeoneElse
-                ? "Please ask the recipient and the people around them first. If nobody has it, tell us and our team will look into it."
-                : "Please ask around first: a neighbour, the gate or the reception may have it. If nobody does, tell us and our team will look into it."}
-            </p>
+            <p className="text-sm">{askAroundFirst(o)}</p>
             <Field label="What happened?" htmlFor="not-received" error={empty ? "Tell us in a few words what happened" : undefined}>
               <Textarea id="not-received" value={reason} maxLength={500} onChange={(e) => { setReason(e.target.value); setEmpty(false); }}
                 placeholder="e.g. nobody called and nothing came" />
@@ -160,14 +171,7 @@ export function ReviewForm({ order: o }: { order: Order }) {
       {o.actions?.review && (
         <Card className="space-y-3 p-5">
           <h2 className="font-semibold">How was it?</h2>
-          <div className="flex" role="radiogroup" aria-label="Rating">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} type="button" role="radio" aria-checked={rating === n} aria-label={n === 1 ? "1 star" : `${n} stars`} onClick={() => setRating(n)}
-                className="grid h-11 min-w-0 max-w-11 flex-1 place-items-center rounded-full">
-                <Star className={cn("size-7 max-w-full", n <= rating ? "fill-accent text-accent" : "text-border")} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
+          <Stars label="Rating" value={rating} onChange={setRating} />
           <Textarea aria-label="Your review" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000}
             placeholder={isPackage(o) ? "Tell us how it went (optional)" : "Tell others what you loved (optional)"} />
           <Button className="min-h-11" onClick={() => review.mutate()} loading={review.isPending}>Submit review</Button>

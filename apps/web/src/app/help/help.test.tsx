@@ -20,6 +20,17 @@ it("says how to pay, and that refunds go back the same way", async () => {
   expect(screen.getByText(/Approved refunds go back the way you paid\.$/)).toBeTruthy();
 });
 
+it("says until when an order can be cancelled, and when a refund needs a bank account", async () => {
+  publicConfig.mockResolvedValueOnce({});
+  render(await HelpPage());
+  const answer = (question: string) => screen.getByText(question).nextElementSibling?.textContent;
+  expect(answer("Can I cancel?")).toMatch(/until the shop accepts it, a package until a rider takes it\. If we find no rider for a long time we tell you, and you can cancel then too\. Each time you get back everything you paid\./);
+  expect(answer("When do I get my refund?")).toMatch(/If the bank can't tell which account you paid from, we ask you there for your bank account/);
+  expect(answer("What if the shop can't fulfil my order?")).toMatch(/nothing is replaced without your yes: you can take what the shop offers instead, leave it out, or cancel the order\./);
+  expect(answer("What is the delivery code?")).toMatch(/If you collect the order yourself, show the shop your pickup code\.$/);
+  expect(screen.getByRole("link", { name: "write to our team" }).getAttribute("href")).toBe("/support/new");
+});
+
 it("explains the fees with the rates of the settings, not rates typed into the page", async () => {
   publicConfig.mockResolvedValueOnce({ fees_text: "A 4% service fee applies." });
   render(await HelpPage());

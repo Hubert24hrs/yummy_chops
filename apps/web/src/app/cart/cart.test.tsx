@@ -42,7 +42,7 @@ vi.mock("next/link", () => ({
 }));
 
 const { default: CartPage } = await import("./page");
-const { CartProvider } = await import("@/lib/cart");
+const { CartProvider, useCart } = await import("@/lib/cart");
 
 const line = (restaurant_id: string, restaurant_name: string, item_id: string, name: string, quantity = 1) => ({
   key: `${restaurant_id}/${item_id}##`, restaurant_id, restaurant_name, item_id, name, unit_price_kobo: 150_000, quantity,
@@ -51,9 +51,14 @@ const line = (restaurant_id: string, restaurant_name: string, item_id: string, n
 const saveCart = (items: ReturnType<typeof line>[]) => window.localStorage.setItem("gudmeal.cart.v2", JSON.stringify({ items }));
 const saved = () => JSON.parse(window.localStorage.getItem("gudmeal.cart.v2")!).items as ReturnType<typeof line>[];
 
-function show() {
+/** Stands for the page that sent the customer here. */
+const Told = ({ text, keys }: { text: string; keys: string[] }) => {
+  const { tell } = useCart();
+  return <button onClick={() => tell({ text, keys })}>tell</button>;
+};
+function show(before?: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}><CartProvider><CartPage /></CartProvider></QueryClientProvider>);
+  return render(<QueryClientProvider client={qc}><CartProvider>{before}<CartPage /></CartProvider></QueryClientProvider>);
 }
 
 beforeAll(() => {
@@ -102,6 +107,56 @@ describe("cart page", () => {
     // The bar at the bottom: the items' total and the way to checkout.
     expect(screen.getByText("₦4,500")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Go to checkout/ }).getAttribute("href")).toBe("/checkout");
+  });
+
+  it("marks what can't be ordered as it is, by the shop's menu", async () => {
+    restaurant.mockImplementation(async (id: string) => (id === "p1" ? { ...menus.p1!, sections: [] } : {
+      ...menus.r1!, sections: [{ category: menus.r1!.sections[0]!.category, items: [item("water", "Table water", { stock_left: 1 }), item("gone", "Sold-out stew", { is_available: false }), item("ofada", "Ofada rice")] }],
+    }));
+    saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), line("r1", "Ofada Hub", "water", "Table water", 2), line("r1", "Ofada Hub", "gone", "Sold-out stew"), line("p1", "MedPlus", "para", "Paracetamol")]);
+    show();
+    const row = (name: string) => within(screen.getByText(name).closest("li")!);
+    expect(await screen.findByText("Not sold any more")).toBeTruthy();
+    expect(row("Paracetamol").getByText("Not sold any more")).toBeTruthy();
+    expect(row("Table water").getByText("Only 1 left")).toBeTruthy();
+    expect(row("Sold-out stew").getByText("Sold out")).toBeTruthy();
+    expect(row("Ofada rice").queryByText(/Sold out|Not sold|left/)).toBeNull();
+    fireEvent.click(row("Table water").getByRole("button", { name: "Remove one Table water" }));
+    expect(screen.queryByText("Only 1 left")).toBeNull();
+    expect(row("Table water").getByRole<HTMLButtonElement>("button", { name: "Add one Table water" }).disabled).toBe(true); // there is no more of it
+    expect(row("Ofada rice").getByRole<HTMLButtonElement>("button", { name: "Add one Ofada rice" }).disabled).toBe(false);
+    restaurant.mockImplementation(async (id: string) => menus[id]!);
+  });
+
+  it("says which shop takes no orders now: one that makes a pause is not called closed", async () => {
+    const at = (id: string, over: Partial<RestaurantDetail["restaurant"]>) => ({ ...menus[id]!, restaurant: { ...menus[id]!.restaurant, ...over } });
+    restaurant.mockImplementation(async (id: string) => at(id, id === "r1" ? { is_accepting_orders: false } : { is_open: false }));
+    show();
+    const section = async (name: string) => within(await screen.findByRole("region", { name }));
+    expect(await (await section("Ofada Hub")).findByText("Not taking orders right now")).toBeTruthy();
+    expect(await (await section("MedPlus")).findByText("Closed now")).toBeTruthy();
+    restaurant.mockImplementation(async (id: string) => menus[id]!);
+  });
+
+  it("says why the shop can't make the order, marks what it is about, and forgets it once that was changed", async () => {
+    const text = "Table water is sold out at Ofada Hub now. Please order again without it.";
+    show(<Told text={text} keys={["r1/water##"]} />);
+    await screen.findByText(/4 products from/);
+    expect(screen.queryByText("Please check")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "tell" }));
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getAllByText("Please check")).toHaveLength(1); // a neutral mark: this menu does not say that it is sold out
+    expect(screen.getByText("Please check").closest("li")!.textContent).toContain("Table water");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add one Ofada rice" }));
+    expect(screen.getByText(text)).toBeTruthy(); // it was not about this one
+    fireEvent.click(screen.getByRole("button", { name: "Remove one Table water" }));
+    expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByText("Please check")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "tell" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+    expect(screen.queryByText(text)).toBeNull();
   });
 
   it("empties the cart only after the customer confirms", async () => {

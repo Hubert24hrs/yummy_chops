@@ -36,11 +36,24 @@ const position = {
 };
 const completed = { ...cooking, status: "completed", progress: progress(5, "Completed") };
 const address = { line1: "1 Test Street", area: "Yaba", location: { lat: 6.5, lng: 3.38 }, instructions: "Blue gate", contact_phone: "+2348000000002" };
+const waybill = {
+  origin_city_name: "Lagos", destination_city_name: "Enugu", origin_hub_name: "Test Hub Lagos", destination_hub_name: "Test Hub Enugu", tracking_code: "WB-1",
+  recipient: { name: "Chidi Test", phone: "+2348000000004" }, last_mile: "hub", first_mile: "dropoff", stops: [], events: [], weight_kg: 2, description: "Books",
+};
+/** Something is sold out, and the customer has eight minutes to choose. */
+const question = {
+  id: "c1", item_id: "chapman", name: "Chapman", options: [], quantity: 2, allergies: [], note: "The mix is finished", state: "waiting",
+  asked_at: "2026-12-25T12:29:00Z", answer_by: "2026-12-25T12:38:00Z", answered_at: null, answered_by: null, refund_kobo: 0, replacement: null,
+  text: "Chapman is sold out at Ofada Hub.", choices: [{ answer: "remove", refund_kobo: 526_875 }, { answer: "cancel_order", refund_kobo: 1_772_000 }],
+};
+const refund = { id: "rf1", amount_kobo: 526_875, status: "on_the_way", text: "It is on its way to the card you paid with.", destination: "card", parts: [], requested_at: "2026-12-25T12:31:00Z", completed_at: null };
 const parcel = {
   size: "small", category: "documents", description: "Papers",
   pickup: { name: "Ada Test", phone: "+2348000000003", line1: "2 Test Street", area: "Ikeja" },
   dropoff: { name: "Ngozi Test", phone: "+2348000000002", line1: "1 Test Street", area: "Yaba" },
 };
+/** What the shop still sells of the order. */
+const stillSold = { restaurant_id: "r1", restaurant_name: "Ofada Hub", vertical: "food", lines: [{ item_id: "ofada", quantity: 2, selections: [], notes: null }], missing: ["Chapman"] };
 const refused = (code: string, message: string) => new ApiError(409, code, message);
 const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
 
@@ -53,10 +66,17 @@ const api = {
       order_id: "o1", status: "pending_payment", provider: "paystack", reference: "ref-2", authorization_url: "https://checkout.test/o1",
       amount_kobo: 450_000, payment_status: "pending",
     })),
-    cancel: vi.fn(), updateInstructions: vi.fn(), dispute: vi.fn(), review: vi.fn(), reorder: vi.fn(),
+    cancel: vi.fn(), updateInstructions: vi.fn(), dispute: vi.fn(), review: vi.fn(), reorderLines: vi.fn(),
+    refunds: vi.fn(async (_id: string): Promise<object[]> => []), answerChange: vi.fn(), photo: vi.fn(),
   },
+  support: { mine: vi.fn(async (_role: string): Promise<object[]> => []) },
+  me: { notifications: vi.fn(async (_app: string): Promise<object[]> => []), readNotifications: vi.fn(async (_ids: string[], _app: string) => ({ unread: 0 })) },
 };
-vi.mock("@/lib/api", () => ({ useApi: () => api }));
+const menu = {
+  restaurant: { id: "r1", name: "Ofada Hub" }, option_groups: {},
+  sections: [{ category: {}, items: [{ id: "ofada", name: "Ofada rice", price_kobo: 360_000, is_available: true, option_group_ids: [] }] }],
+};
+vi.mock("@/lib/api", () => ({ useApi: () => api, publicApi: { catalog: { restaurant: async () => menu } } }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/orders/o1" }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
@@ -81,6 +101,7 @@ async function show(over: object) {
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const noButton = (name: string | RegExp) => expect(screen.queryByRole("button", { name })).toBeNull();
+const inCart = () => (JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { items: object[] }).items;
 /** Both clicks come before React has drawn anything in between. */
 const pressTwice = (el: HTMLElement) => act(() => { el.click(); el.click(); });
 
@@ -98,6 +119,10 @@ afterEach(() => {
   api.orders.codes.mockImplementation(async () => ({ delivery_code: "1234", pickup_code: "5678" }));
   api.orders.tracking.mockImplementation(async () => position);
   api.orders.events.mockImplementation(async () => []);
+  api.orders.refunds.mockImplementation(async () => []);
+  api.support.mine.mockImplementation(async () => []);
+  api.me.notifications.mockImplementation(async () => []);
+  api.me.readNotifications.mockImplementation(async () => ({ unread: 0 }));
   api.orders.checkout.mockImplementation(async () => ({
     order_id: "o1", status: "pending_payment", provider: "paystack", reference: "ref-2", authorization_url: "https://checkout.test/o1",
     amount_kobo: 450_000, payment_status: "pending",
@@ -150,10 +175,130 @@ describe("the order page and paying", () => {
     expect(await screen.findByText("1234")).toBeTruthy();
   });
 
-  it("says what was refunded", async () => {
-    await show({ status: "refunded", payment: { ...paid, status: "refunded" }, refund_total_kobo: 450_000, progress: progress(-1, "Refunded") });
-    expect((await screen.findAllByText(/^Refunded/)).some((e) => e.textContent === "Refunded ₦4,500")).toBe(true);
-    expect(document.body.textContent).not.toMatch(/wallet/i);
+  it("a blocked account hears it in the server's words, with the way to our team", async () => {
+    await show({ actions: { ...nothing, pay: true } });
+    api.orders.checkout.mockRejectedValue(new ApiError(403, "account_blocked", "Your account can't place orders right now. Please write to us under Help."));
+    fireEvent.click(await screen.findByRole("button", { name: "Complete payment" }));
+    expect(await screen.findByText("Your account can't place orders right now. Please write to us under Help.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Write to Support" }).getAttribute("href")).toBe("/support");
+    expect(goTo).not.toHaveBeenCalled();
+  });
+
+  it("nobody pays for what was sold out in the meantime: the rest can be ordered again without it", async () => {
+    const text = "Chapman is sold out at Ofada Hub now. Please order again without it.";
+    await show({ actions: { ...nothing, pay: true } });
+    noButton("Order again");
+    api.orders.checkout.mockRejectedValue(new ApiError(409, "no_longer_available", text, { items: ["Chapman"] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Complete payment" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    noButton("Back to the cart"); // the cart it came from is empty by now
+    expect(goTo).not.toHaveBeenCalled();
+
+    api.orders.reorderLines.mockResolvedValue(stillSold);
+    fireEvent.click(button("Order again"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/cart"));
+    expect(inCart()).toEqual([expect.objectContaining({ item_id: "ofada", quantity: 2 })]);
+  });
+
+  it("a shop that takes no orders now has nothing to order again", async () => {
+    await show({ actions: { ...nothing, pay: true } });
+    api.orders.checkout.mockRejectedValue(new ApiError(409, "no_longer_available", "Ofada Hub is not taking orders right now.", { items: [] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Complete payment" }));
+    expect(await screen.findByText("Ofada Hub is not taking orders right now.")).toBeTruthy();
+    noButton("Order again");
+  });
+});
+
+/** What is above and what is below, in the order in which it is read. */
+const before = (first: HTMLElement, second: HTMLElement) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe("money that comes back", () => {
+  it("has a card for each refund right under the status, with the server's words", async () => {
+    api.orders.refunds.mockResolvedValue([refund, { ...refund, id: "rf2", amount_kobo: 80_000, status: "paid_back", text: "It is back on your card." }]);
+    await show({ status: "refunded", payment: { ...paid, status: "refunded" }, refund_total_kobo: 606_875, progress: progress(-1, "Refunded") });
+    const first = await screen.findByRole("heading", { name: "Refund of ₦5,268.75" });
+    expect(before(screen.getByRole("heading", { level: 1 }), first)).toBe(true);
+    expect(before(first, screen.getByRole("heading", { name: "What happened" }))).toBe(true);
+    expect(screen.getByText("It is on its way to the card you paid with.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Refund of ₦800" })).toBeTruthy();
+    expect(screen.getByText("It is back on your card.")).toBeTruthy();
+    expect(api.orders.refunds).toHaveBeenCalledWith("o1");
+    expect(document.body.textContent).not.toMatch(/wallet|working day|\d days/i); // no promise of our own
+  });
+
+  it("says what the bank took back of an order that was delivered long ago", async () => {
+    const text = "Paid back on 25 December to the card you paid with. Your bank can take up to 10 working days to show it.";
+    api.orders.refunds.mockResolvedValue([{ ...refund, amount_kobo: 450_000, status: "paid_back", text, completed_at: "2026-12-25T12:32:00Z" }]);
+    await show({ ...completed, refund_total_kobo: 450_000 }); // the order itself stays as it is
+    const card = await screen.findByRole("heading", { name: "Refund of ₦4,500" });
+    expect(before(screen.getByRole("heading", { level: 1 }), card)).toBe(true);
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByText("Paid back")).toBeTruthy();
+    noButton("Add bank details");
+  });
+
+  it("is not asked about before anything was paid", async () => {
+    await show({ actions: { ...nothing, pay: true } });
+    await screen.findByRole("button", { name: "Complete payment" });
+    expect(api.orders.refunds).not.toHaveBeenCalled();
+  });
+
+  it("is there for a waybill too, which is still at the first step when it was paid", async () => {
+    api.orders.refunds.mockResolvedValue([{ ...refund, amount_kobo: 80_000, text: "We could not collect it. ₦800 goes back to your card." }]);
+    await show({ vertical: "waybill", waybill, status: "paid", payment: paid, progress: progress(0, "Drop it off at the hub"), actions: { ...nothing } });
+    expect(await screen.findByText("We could not collect it. ₦800 goes back to your card.")).toBeTruthy();
+  });
+});
+
+describe("something is sold out", () => {
+  const asking = { ...cooking, changes: [question], actions: { ...nothing, cancel: true } };
+
+  it("the question comes before everything else, and the page goes on asking the server", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-25T12:30:00Z") });
+    await show(asking);
+    const heading = await screen.findByRole("heading", { name: "Please choose" });
+    expect(before(heading, screen.getByRole("heading", { level: 1 }))).toBe(true);
+    expect(screen.getByText("The shop says: The mix is finished")).toBeTruthy();
+    expect(screen.getByText("1:38 PM").parentElement!.textContent).toBe("Please choose until 1:38 PM · 8 minutes left");
+    expect(api.orders.get).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() => expect(api.orders.get).toHaveBeenCalledTimes(2));
+  });
+
+  it("stays first when the page can't be read again", async () => {
+    const { lookAgain } = await show(asking);
+    const heading = await screen.findByRole("heading", { name: "Please choose" });
+    api.orders.get.mockRejectedValueOnce(offline);
+    await lookAgain();
+    expect(before(heading, await screen.findByText(offline.message))).toBe(true);
+  });
+
+  it("the answer goes to the server once; then the things, the total and the refund are what they are now", async () => {
+    await show(asking);
+    const text = "Chapman was sold out: it was taken off, and ₦5,268.75 is on its way back to you.";
+    api.orders.answerChange.mockImplementation(async () => {
+      api.orders.refunds.mockResolvedValue([refund]);
+      return (order = { ...order, breakdown: { ...base.breakdown, total_kobo: 300_000 }, refund_total_kobo: 526_875, changes: [{ ...question, state: "removed", choices: [], text }] });
+    });
+    pressTwice(await screen.findByRole("button", { name: /Leave it out/ }));
+    const lines = await screen.findByRole("list", { name: "Changes to your order" });
+    expect(lines.textContent).toBe(text);
+    expect(api.orders.answerChange.mock.calls).toEqual([["o1", "c1", "remove"]]);
+    expect(screen.queryByRole("heading", { name: "Please choose" })).toBeNull();
+    expect(screen.getByText("₦3,000")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Refund of ₦5,268.75" })).toBeTruthy();
+  });
+
+  it("somebody else has decided it: the page says what became of it", async () => {
+    await show(asking);
+    const text = "Chapman was sold out: we took it off, because we had no answer.";
+    api.orders.answerChange.mockImplementation(async () => {
+      order = { ...order, changes: [{ ...question, state: "removed", choices: [], text }] };
+      throw refused("already_decided", "This was decided already.");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Leave it out/ }));
+    expect((await screen.findAllByText(text)).length).toBe(2); // where the question was, and under the things
+    expect(screen.queryByRole("heading", { name: "Please choose" })).toBeNull();
   });
 });
 
@@ -208,6 +353,134 @@ describe("where the order is and when it arrives", () => {
     expect(await screen.findByText("5678")).toBeTruthy();
     expect(screen.queryByText("Delivered")).toBeNull();
   });
+
+  it("only says when it arrives once nobody knows the minutes any more", async () => {
+    api.orders.tracking.mockResolvedValue({ ...position, eta_minutes: null, eta_source: null, rider_location: null });
+    await show(onTheWay);
+    expect(await screen.findByText(/updated 1:29 PM/)).toBeTruthy();
+    expect(screen.getByText("2:20 PM").parentElement!.textContent).toBe("Arrives about 2:20 PM");
+    expect(screen.queryByText(/In about|null/)).toBeNull();
+  });
+});
+
+describe("collecting it", () => {
+  const collect = { ...cooking, fulfillment: "pickup", restaurant_address: "10 Test Road, Yaba", restaurant_location: { lat: 6.51, lng: 3.37 } };
+
+  it("says where the shop is, with the way there, and shows the pickup code", async () => {
+    const { lookAgain } = await show(collect);
+    expect(await screen.findByText("5678")).toBeTruthy();
+    expect(screen.getByText(/^Pickup code:/)).toBeTruthy();
+    expect(screen.getByText("Collect it at").parentElement!.textContent).toContain("Ofada Hub10 Test Road, Yaba");
+    const map = new URL(screen.getByRole("link", { name: "Show it on the map" }).getAttribute("href")!);
+    expect(map.hostname).toMatch(/google\.com$/);
+    expect(map.search).toContain("6.51");
+    expect(screen.queryByText("1234")).toBeNull();
+
+    await lookAgain({ status: "completed", progress: progress(5, "Collected") });
+    await waitFor(() => expect(screen.queryByText("Collect it at")).toBeNull());
+  });
+
+  it("already says where it is while it is not paid, and does without an address that is not there", async () => {
+    await show({ actions: { ...nothing, pay: true }, fulfillment: "pickup", restaurant_address: "10 Test Road, Yaba", restaurant_location: null });
+    expect(await screen.findByText("10 Test Road, Yaba")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Show it on the map" })).toBeNull();
+    cleanup();
+    await show({ ...cooking, fulfillment: "pickup" });
+    expect((await screen.findByText("Collect it at")).parentElement!.textContent).toBe("Collect it atOfada Hub");
+  });
+
+  it("a waybill never shows the hub where it was handed in as the place to collect, and has its history", async () => {
+    api.orders.events.mockResolvedValue([{ id: "e1", at: "2026-12-25T12:01:00Z", kind: "step", text: "Handed in at Test Hub Lagos" }]);
+    await show({
+      ...collect, vertical: "waybill", waybill, status: "in_transit", restaurant_name: "Interstate", restaurant_address: "1 Hub Road, Lagos",
+      progress: progress(3, "On the road"), estimated_delivery_at: null,
+    });
+    expect(await screen.findByText("Handed in at Test Hub Lagos")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What happened" })).toBeTruthy();
+    expect(screen.queryByText("Collect it at")).toBeNull();
+    expect(document.body.textContent).not.toContain("1 Hub Road, Lagos");
+  });
+});
+
+describe("the rider's photo", () => {
+  const withPhoto = { ...completed, photo_at: "2026-12-25T13:19:00Z" };
+
+  it("is only loaded when the customer asks for it, and let go again", async () => {
+    const picture = new Blob(["test"], { type: "image/jpeg" });
+    const make = vi.fn(() => "blob:test-1");
+    const free = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: make, revokeObjectURL: free }));
+    api.orders.photo.mockRejectedValueOnce(offline).mockResolvedValue(picture);
+    await show(withPhoto);
+    expect(await screen.findByText("The rider took a photo")).toBeTruthy();
+    expect(screen.getByText("2:19 PM")).toBeTruthy();
+    expect(api.orders.photo).not.toHaveBeenCalled();
+
+    fireEvent.click(button("Show the photo"));
+    expect(await screen.findByText(offline.message)).toBeTruthy();
+    fireEvent.click(button("Try again"));
+    expect((await screen.findByRole("img", { name: "What the rider handed over" })).getAttribute("src")).toBe("blob:test-1");
+    expect(api.orders.photo).toHaveBeenLastCalledWith("o1");
+    expect(make).toHaveBeenCalledWith(picture);
+    expect(free).not.toHaveBeenCalled();
+    fireEvent.click(button("Hide the photo"));
+    expect(screen.queryByRole("img", { name: "What the rider handed over" })).toBeNull();
+    expect(free).toHaveBeenCalledWith("blob:test-1");
+  });
+
+  it("is not spoken of when there is none", async () => {
+    await show(completed);
+    await screen.findByRole("heading", { level: 1, name: "Completed" });
+    expect(screen.queryByText("The rider took a photo")).toBeNull();
+  });
+});
+
+describe("the request about this order", () => {
+  const request = { id: "t2", reference: "HELP-7K3F2", order_id: "o1", status: "open", status_label: "We are looking into it", answer_text: "We answer within a day." };
+
+  it("names the newest one of this order", async () => {
+    api.support.mine.mockResolvedValue([{ ...request, id: "t3", order_id: "o9", reference: "HELP-OTHER" }, request, { ...request, id: "t1", reference: "HELP-OLDER" }]);
+    await show(completed);
+    const card = (await screen.findByText("Your request HELP-7K3F2")).parentElement!;
+    expect(within(card).getByText("We are looking into it")).toBeTruthy();
+    expect(within(card).getByText("We answer within a day.")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "Open your request" }).getAttribute("href")).toBe("/support/t2");
+    expect(screen.queryByText(/HELP-O/)).toBeNull();
+    expect(api.support.mine).toHaveBeenCalledWith("customer");
+  });
+
+  it("also of an order that is not paid yet: somebody may have paid all the same", async () => {
+    api.support.mine.mockResolvedValue([request]);
+    await show({ actions: { ...nothing, pay: true, report_problem: false } });
+    expect(await screen.findByText("Your request HELP-7K3F2")).toBeTruthy();
+  });
+
+  it("also the one that the server opens after \"I did not receive this order\"", async () => {
+    await show({ ...completed, actions: { ...nothing, not_received: true } });
+    fireEvent.click(await screen.findByRole("button", { name: "I did not receive this order" }));
+    expect(screen.queryByText(/^Your request/)).toBeNull();
+    api.orders.dispute.mockImplementation(async () => {
+      api.support.mine.mockResolvedValue([{ ...request, category: "not_received" }]);
+      return (order = { ...order, status: "disputed", progress: progress(-1, "Under review"), actions: nothing });
+    });
+    fireEvent.change(screen.getByLabelText("What happened?"), { target: { value: "Nobody came" } });
+    fireEvent.click(button("Yes, it did not arrive"));
+    expect(await screen.findByText("Your request HELP-7K3F2")).toBeTruthy();
+  });
+});
+
+describe("the news about it", () => {
+  it("is read by whoever has the page open: the bell keeps no dot for it", async () => {
+    const news = (id: string, order_id: string, read_at: string | null = null) => ({ id, kind: "order", title: "On the way", body: "", data: { order_id }, created_at: "2026-12-25T12:20:00Z", read_at });
+    api.me.notifications.mockResolvedValue([news("n1", "o1"), news("n2", "o2"), news("n3", "o1", "2026-12-25T12:21:00Z")]);
+    const { lookAgain } = await show({ updated_at: "2026-12-25T12:20:00Z" });
+    await waitFor(() => expect(api.me.readNotifications).toHaveBeenCalledWith(["n1"], "customer"));
+    api.me.notifications.mockResolvedValue([news("n4", "o1"), news("n1", "o1", "2026-12-25T12:30:00Z")]);
+    await lookAgain(); // nothing has happened
+    expect(api.me.notifications).toHaveBeenCalledTimes(1);
+    await lookAgain({ updated_at: "2026-12-25T12:31:00Z" });
+    await waitFor(() => expect(api.me.readNotifications).toHaveBeenLastCalledWith(["n4"], "customer"));
+  });
 });
 
 describe("waiting for a rider", () => {
@@ -240,7 +513,7 @@ describe("waiting for a rider", () => {
     api.orders.get.mockRejectedValue(offline); // the server's answer counts, also when the next look at the order fails
     pressTwice(button("Yes, cancel it"));
     expect(await screen.findByText("You cancelled this order.")).toBeTruthy();
-    expect(api.orders.cancel).toHaveBeenCalledTimes(1);
+    expect(api.orders.cancel.mock.calls).toEqual([["o1", undefined]]); // no reason given: we don't make one up
     expect(screen.getByRole("heading", { level: 1, name: "Refund in progress" })).toBeTruthy();
   });
 
@@ -274,6 +547,20 @@ describe("cancelling", () => {
     await lookAgain({ actions: nothing, cancel_note: "The restaurant has started on it. Write to us if something is wrong." });
     expect(await screen.findByText("The restaurant has started on it. Write to us if something is wrong.")).toBeTruthy();
     noButton("Cancel order");
+  });
+
+  it("asks why, and sends only what the customer chose or wrote", async () => {
+    await show({ ...cooking, status: "submitted_to_restaurant", actions: { ...nothing, cancel: true } });
+    api.orders.cancel.mockRejectedValue(offline);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+    fireEvent.click(screen.getByRole("radio", { name: "It takes too long" }));
+    fireEvent.click(button("Yes, cancel it"));
+    expect(await screen.findByText(offline.message)).toBeTruthy();
+    fireEvent.click(button("Cancel order"));
+    fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
+    fireEvent.change(screen.getByLabelText("Why are you cancelling?"), { target: { value: " My guests are not coming " } });
+    fireEvent.click(button("Yes, cancel it"));
+    await waitFor(() => expect(api.orders.cancel.mock.calls).toEqual([["o1", "It takes too long"], ["o1", "My guests are not coming"]]));
   });
 
   it("says why an order was called off", async () => {
@@ -343,6 +630,23 @@ describe("delivery instructions", () => {
     fireEvent.click(button("Save"));
     expect(await screen.findByText("The rider calls +2348000000009")).toBeTruthy();
     expect(api.orders.updateInstructions).toHaveBeenLastCalledWith("o1", { contact_phone: "+2348000000009" });
+  });
+
+  it("has the estate, the house and the gate, and can clear them", async () => {
+    const there = { ...address, estate: "Friends Colony Estate", building: "Block C, flat 4", gate: "Gate 2" };
+    await show({ ...editable, delivery_address: there });
+    const card = (await screen.findByText("Block C, flat 4, Friends Colony Estate")).parentElement!;
+    expect(within(card).getByText("Gate: Gate 2")).toBeTruthy();
+    expect(within(card).getByText("Blue gate")).toBeTruthy();
+    expect(screen.getByText("Delivering to Block C, flat 4, 1 Test Street, Friends Colony Estate, Yaba")).toBeTruthy();
+    api.orders.updateInstructions.mockImplementation(async (_id: string, change: object) => (order = { ...order, delivery_address: { ...there, ...change } }));
+    await open();
+    fireEvent.change(screen.getByLabelText("House, block, floor or flat (optional)"), { target: { value: " Block D, flat 1 " } });
+    fireEvent.change(screen.getByLabelText("Gate or entrance (optional)"), { target: { value: " " } });
+    fireEvent.click(button("Save"));
+    expect(await screen.findByText("Block D, flat 1, Friends Colony Estate")).toBeTruthy();
+    expect(api.orders.updateInstructions.mock.calls).toEqual([["o1", { building: "Block D, flat 1", gate: "" }]]);
+    expect(screen.queryByText(/^Gate:/)).toBeNull();
   });
 
   it("does not send a number that cannot be called, or nothing at all", async () => {
@@ -417,6 +721,16 @@ describe("I did not receive this order", () => {
 });
 
 describe("after the order", () => {
+  it("a guest is not asked to sign in, neither while it is on its way nor once they have it (ADR-0032)", async () => {
+    const asks = () => screen.queryAllByText(/sign in|save your account|continue with/i);
+    const { lookAgain } = await show(onTheWay);
+    await screen.findByRole("heading", { level: 1, name: "On the way to you" });
+    expect(asks()).toEqual([]);
+    await lookAgain(completed);
+    await screen.findByRole("heading", { level: 1, name: "Completed" });
+    expect(asks()).toEqual([]);
+  });
+
   it("can be reviewed once", async () => {
     await show({ ...completed, actions: { ...nothing, review: true } });
     fireEvent.click(await screen.findByRole("radio", { name: "4 stars" }));
@@ -431,53 +745,18 @@ describe("after the order", () => {
     expect(api.orders.review).toHaveBeenLastCalledWith("o1", { food_rating: 4, delivery_rating: 4, comment: undefined });
   });
 
-  it("can be ordered again: everything goes into the cart, at the prices the server gives", async () => {
+  it("can be ordered again: what the shop still sells goes into the cart, at today's prices", async () => {
     await show({ ...completed, actions: { ...nothing, reorder: true } });
-    const again = await screen.findByRole("button", { name: "Order again" });
-    api.orders.reorder.mockRejectedValueOnce(refused("restaurant_unavailable", "Ofada Hub is not taking orders right now."));
-    fireEvent.click(again);
-    expect(await screen.findByText("Ofada Hub is not taking orders right now.")).toBeTruthy();
-    expect(push).not.toHaveBeenCalled();
-
-    api.orders.reorder.mockResolvedValue({
-      id: "q1", restaurant_id: "r1", restaurant_name: "Ofada Hub",
-      lines: [{
-        item_id: "ofada", name: "Ofada rice", kind: "dish", quantity: 2, unit_price_kobo: 360_000, options_unit_price_kobo: 50_000, line_total_kobo: 820_000,
-        selections: [{ group_id: "g", choice_ids: ["beef"] }], selection_labels: ["Beef"], notes: "Allergies: peanuts · less pepper",
-      }],
-    });
-    pressTwice(button("Order again"));
+    api.orders.reorderLines.mockResolvedValue(stillSold);
+    pressTwice(await screen.findByRole("button", { name: "Order again" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/cart"));
-    expect(button("Order again").hasAttribute("disabled")).toBe(true); // busy until the cart is open
-    expect(api.orders.reorder).toHaveBeenCalledTimes(2);
-    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { items: object[] };
-    expect(saved.items).toEqual([expect.objectContaining({
-      restaurant_id: "r1", restaurant_name: "Ofada Hub", item_id: "ofada", quantity: 2, unit_price_kobo: 410_000,
-      selections: [{ group_id: "g", choice_ids: ["beef"] }], selection_labels: ["Beef"], notes: "Allergies: peanuts · less pepper",
-    })]);
+    expect(api.orders.reorderLines.mock.calls).toEqual([["o1"]]);
+    expect(inCart()).toEqual([expect.objectContaining({ restaurant_id: "r1", item_id: "ofada", name: "Ofada rice", quantity: 2, unit_price_kobo: 360_000 })]);
   });
 
-  it("says what the shop no longer sells, and puts the rest into the cart", async () => {
-    await show({ ...completed, actions: { ...nothing, reorder: true } });
-    api.orders.reorder.mockResolvedValue({
-      id: "q1", restaurant_id: "r1", restaurant_name: "Ofada Hub", missing: ["Chapman", "Chapman", "Puff puff"],
-      lines: [{
-        item_id: "ofada", name: "Ofada rice", kind: "dish", quantity: 1, unit_price_kobo: 360_000, options_unit_price_kobo: 0, line_total_kobo: 360_000,
-        selections: [], selection_labels: [], notes: null,
-      }],
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "Order again" }));
-    expect((await screen.findByText(/Not sold any more/)).textContent).toBe("Not sold any more: Chapman, Puff puff.");
-    expect(screen.getByRole("link", { name: "Open your cart" }).getAttribute("href")).toBe("/cart");
-    expect(push).not.toHaveBeenCalled(); // the customer opens the cart after reading it
-    noButton("Order again"); // it would all go into the cart a second time
-    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { items: { item_id: string }[] };
-    expect(saved.items.map((i) => i.item_id)).toEqual(["ofada"]);
-  });
-
-  it("a problem is reported on the support page, with the order chosen", async () => {
+  it("a problem is reported on its own page, with the order chosen", async () => {
     await show(completed);
-    expect((await screen.findByRole("link", { name: "Report a problem" })).getAttribute("href")).toBe("/support?order=o1");
+    expect((await screen.findByRole("link", { name: "Report a problem" })).getAttribute("href")).toBe("/support/new?order=o1");
     expect(screen.queryByRole("link", { name: /Need help/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Print my receipt" }).getAttribute("href")).toBe("/orders/o1/receipt");
   });
@@ -526,7 +805,7 @@ describe("when something is missing", () => {
   it("an answer without the new fields shows the order, and no button that the server did not allow", async () => {
     await show({ status: "rider_assigned", payment: paid, progress: progress(3, "Rider on the way to restaurant"), rider_name: "Musa", delivery_address: address });
     expect(await screen.findByText("Musa is on the way to Ofada Hub")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Need help with this order?" }).getAttribute("href")).toBe("/support?order=o1");
+    expect(screen.getByRole("link", { name: "Need help with this order?" }).getAttribute("href")).toBe("/support/new?order=o1");
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByRole("link", { name: /Call|Report/ })).toBeNull();
   });
@@ -548,6 +827,7 @@ describe("a package", () => {
     fireEvent.click(button("Keep my booking"));
     fireEvent.click(button("Change the delivery instructions"));
     expect(screen.getByLabelText("Recipient's phone number")).toBeTruthy();
+    expect(screen.queryByLabelText(/Estate|House|Gate or entrance/)).toBeNull(); // the drop-off of a package has none of them
     fireEvent.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
 
     await lookAgain({ status: "rider_assigned", progress: progress(2, "Rider heading to pickup"), actions: nothing, rider: onTheWay.rider });

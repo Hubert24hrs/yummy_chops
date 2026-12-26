@@ -2,14 +2,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const auth = { user: null as null | { uid: string }, loading: false, isGuest: false, guestError: null as unknown };
+const auth = {
+  user: null as null | { uid: string }, loading: false, isGuest: false, guestError: null as unknown, sessionEnded: false, continueAsGuest: vi.fn(),
+};
 const verify = vi.fn();
 const replace = vi.fn();
+const push = vi.fn();
 vi.mock("@/lib/auth", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/api", () => ({ useApi: () => ({ payments: { verify } }) }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("order_id=o1&reference=YC-ABC123"),
-  useRouter: () => ({ replace }),
+  useRouter: () => ({ replace, push }),
 }));
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
@@ -26,6 +29,7 @@ afterEach(() => {
   cleanup();
   verify.mockReset();
   replace.mockReset();
+  push.mockReset();
 });
 
 describe("payment return page", () => {
@@ -46,6 +50,18 @@ describe("payment return page", () => {
     expect(screen.queryByRole("link", { name: /Sign in/ })).toBeNull();
     expect(verify).not.toHaveBeenCalled();
     auth.guestError = null;
+  });
+
+  it("somebody whose sign-in ended while they were paying signs in again and comes back to this payment", () => {
+    auth.user = null;
+    auth.sessionEnded = true;
+    window.history.replaceState(null, "", "/checkout/callback?order_id=o1&reference=YC-ABC123");
+    show();
+    expect(screen.getByRole("heading", { name: "Sign in again to see your orders" })).toBeTruthy();
+    expect(verify).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(push).toHaveBeenCalledWith(`/login?next=${encodeURIComponent("/checkout/callback?order_id=o1&reference=YC-ABC123")}`);
+    auth.sessionEnded = false;
   });
 
   it("a guest whose check fails (an app payment opened here) is told the app checks it", async () => {
@@ -137,6 +153,8 @@ describe("payment return page", () => {
     expect(await screen.findByRole("heading", { name: "We are checking your payment" })).toBeTruthy();
     expect(screen.getByText(/Please do not pay again/)).toBeTruthy();
     expect(screen.queryByText(/not been charged|amount_mismatch/)).toBeNull();
+    // Our team needs the number of the payment to find it: the form has it already.
+    expect(screen.getByRole("link", { name: "Contact support" }).getAttribute("href")).toBe("/support/new?payment=YC-ABC123");
   });
 
   it("asks again every 2 s while the payment is still pending, then opens the orders", async () => {

@@ -80,6 +80,27 @@ describe("MapView with Google's tiles", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("a tap on a shop's pin does what the page wants now, not what it wanted when the map was built", async () => {
+    const taps: (() => void)[] = [];
+    class FakeMap { fitBounds() {} setCenter() {} setZoom() {} }
+    class Bounds { extend() {} }
+    class Pin { setMap() {} addListener(_: string, on: () => void) { taps.push(on); } getPosition() { return null; } }
+    vi.stubGlobal("google", { maps: { Map: FakeMap, LatLngBounds: Bounds, Marker: Pin, Polyline: Pin } });
+    try {
+      const pins = [{ point: { lat: 6.4478, lng: 3.4723 }, kind: "place" as const, label: "Suya Lane", id: "s1" }];
+      const [first, now] = [vi.fn(), vi.fn()];
+      const view = render(<MapView googleKey="test-key" pins={pins} onPinClick={first} />);
+      await waitFor(() => expect(taps).toHaveLength(1));
+      expect(screen.getByRole("group", { name: "Map showing Suya Lane" })).toBeTruthy(); // not a picture: it can be used
+      view.rerender(<MapView googleKey="test-key" pins={[...pins]} onPinClick={now} />);
+      taps[0]!();
+      expect(first).not.toHaveBeenCalled();
+      expect(now).toHaveBeenCalledWith("s1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("MapView", () => {
@@ -96,11 +117,29 @@ describe("MapView", () => {
         ]}
       />,
     );
-    const map = screen.getByRole("img", { name: "Map showing Suya Lane, You, Musa" });
+    // A group and not a picture: the pins in it can be pressed.
+    const map = screen.getByRole("group", { name: "Map showing Suya Lane, You, Musa" });
     expect(map.querySelector("polyline")).not.toBeNull();
     expect(screen.getByText("Map preview · not to scale")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Suya Lane" }));
     expect(onPinClick).toHaveBeenCalledWith("k");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Suya Lane" }), { key: "Enter" });
+    expect(onPinClick).toHaveBeenCalledTimes(2);
+    // Beside the pin counts, too: a finger needs 44 px. Only the pin that can be pressed has such a circle.
+    const around = map.querySelectorAll('circle[stroke-width="44"]');
+    expect(around).toHaveLength(1);
+    fireEvent.click(around[0]!);
+    expect(onPinClick).toHaveBeenCalledTimes(3);
+  });
+
+  it("names a few places, and only counts many", () => {
+    const pins = Array.from({ length: 9 }, (_, i) => ({ point: { lat: 6.4 + i / 100, lng: 3.4 }, kind: "place" as const, label: `Shop ${i}`, id: `s${i}` }));
+    render(<MapView pins={pins} onPinClick={() => undefined} />);
+    expect(screen.getByRole("group", { name: "Map showing 9 places" })).toBeTruthy();
+    expect(screen.getAllByRole("button")).toHaveLength(9);
+    cleanup();
+    render(<MapView pins={pins.slice(0, 2)} />);
+    expect(screen.getByRole("img", { name: "Map showing Shop 0, Shop 1" })).toBeTruthy(); // nothing to press: a picture
   });
 
   it("keeps north up and every pin inside the box", () => {

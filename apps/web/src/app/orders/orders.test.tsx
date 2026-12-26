@@ -9,8 +9,12 @@ const order = (status: string, over: object = {}) => ({
   breakdown: { total_kobo: 450_000 }, created_at: "2026-11-24T12:00:00Z", progress: { step: 2, total_steps: 5, label: "Preparing your food" },
   estimated_delivery_at: null, ...over,
 });
-const api = { orders: { list: vi.fn(async () => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorder: vi.fn() } };
-vi.mock("@/lib/api", () => ({ useApi: () => api }));
+const api = { orders: { list: vi.fn(async () => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorderLines: vi.fn() } };
+const menu = {
+  restaurant: { id: "r1", name: "Ofada Hub" }, option_groups: {},
+  sections: [{ category: {}, items: [{ id: "ofada", name: "Ofada rice", price_kobo: 350_000, is_available: true, option_group_ids: [] }] }],
+};
+vi.mock("@/lib/api", () => ({ useApi: () => api, publicApi: { catalog: { restaurant: async () => menu } } }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/orders" }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
@@ -97,17 +101,26 @@ describe("orders page", () => {
     expect(screen.queryByRole("button", { name: "Order again" })).toBeNull(); // only when the server allows it
   });
 
+  it("marks an order that waits for the customer's choice, and only while it does", async () => {
+    const change = { id: "c1", name: "Chapman", state: "waiting", text: "Chapman is sold out at Ofada Hub." };
+    api.orders.list.mockResolvedValue([
+      order("restaurant_accepted", { changes: [change] }), order("preparing", { id: "o2", restaurant_name: "Decided Kitchen", changes: [{ ...change, state: "removed" }] }),
+    ]);
+    show();
+    const mark = await screen.findByText("Please choose"); // one of the two
+    expect(mark.closest("a")!.getAttribute("href")).toBe("/orders/o1");
+  });
+
   it("orders a finished one again from the list", async () => {
     api.orders.list.mockResolvedValue([order("completed", { actions: { reorder: true } })]);
-    api.orders.reorder.mockResolvedValue({
-      restaurant_id: "r1", restaurant_name: "Ofada Hub",
-      lines: [{ item_id: "ofada", name: "Ofada rice", quantity: 1, unit_price_kobo: 350_000, options_unit_price_kobo: 0, selections: [], selection_labels: [], notes: null }],
+    api.orders.reorderLines.mockResolvedValue({
+      restaurant_id: "r1", restaurant_name: "Ofada Hub", vertical: "food", lines: [{ item_id: "ofada", quantity: 1, selections: [], notes: null }], missing: [],
     });
     show();
     fireEvent.click(await screen.findByRole("tab", { name: "History" }));
     fireEvent.click(await screen.findByRole("button", { name: "Order again" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/cart"));
-    expect(api.orders.reorder).toHaveBeenCalledWith("o1");
+    expect(api.orders.reorderLines).toHaveBeenCalledWith("o1");
   });
 
   it("keeps the list when it cannot be read again, and says so", async () => {

@@ -4,6 +4,7 @@ import { formatDateTime, formatNaira, formatTime, ORDER_STATUS, type GroupOrder,
 import { Badge, Button, Card, cn } from "@gudmeal/ui";
 import { BadgeCheck, Check, Copy, Crown, Gift, Share2, Trash2, Users } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { Breakdown } from "@/components/breakdown";
 
 /** Copy or share text (Web Share where the browser has it, else the clipboard). */
 export function ShareButton({ text, url, label = "Share" }: { text: string; url?: string; label?: string }) {
@@ -23,7 +24,7 @@ export function ShareButton({ text, url, label = "Share" }: { text: string; url?
     }
   }
   return (
-    <Button type="button" variant="outline" size="sm" onClick={share}>
+    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={share}>
       {done ? <Check className="size-4" aria-hidden="true" /> : <Share2 className="size-4" aria-hidden="true" />}
       {done ? "Copied" : label}
     </Button>
@@ -91,7 +92,7 @@ export function RewardsSummary({ data, onRedeem, redeeming = false }: {
           <h2 className="text-lg font-extrabold">Turn points into a voucher</h2>
           <div className="flex flex-wrap gap-2">
             {Array.from({ length: steps }, (_, i) => (i + 1) * redeem.step_points).map((p) => (
-              <Button key={p} type="button" variant={p === redeem.step_points ? "primary" : "outline"} disabled={redeeming} onClick={() => onRedeem(p)}>
+              <Button key={p} type="button" className="min-h-11" variant={p === redeem.step_points ? "primary" : "outline"} disabled={redeeming} onClick={() => onRedeem(p)}>
                 {p.toLocaleString()} points → {formatNaira((p / redeem.step_points) * redeem.step_value_kobo)}
               </Button>
             ))}
@@ -185,14 +186,15 @@ export function GroupItems({ group, onRemove, busy = false }: { group: GroupOrde
           {lines.length === 0 ? <p className="text-sm text-muted">Nothing yet</p> : (
             <ul className="mt-1 space-y-1">
               {lines.map((l) => (
-                <li key={l.id} className="flex items-start gap-2 text-sm">
+                <li key={l.id} className="flex items-center gap-2 text-sm">
                   <span className="min-w-0 flex-1">{l.quantity} × {l.name}
                     {l.options.length > 0 && <span className="block text-xs text-muted">{l.options.join(" · ")}</span>}
                     {l.problem && <span className="block text-xs font-semibold text-danger">{l.problem}</span>}
                   </span>
                   <span>{formatNaira(l.line_total_kobo)}</span>
                   {m.me && onRemove && (
-                    <button type="button" disabled={busy} onClick={() => onRemove(l.id)} className="text-muted hover:text-danger" aria-label={`Remove ${l.name}`}>
+                    <button type="button" disabled={busy} onClick={() => onRemove(l.id)} aria-label={`Remove ${l.name}`}
+                      className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-muted hover:text-danger">
                       <Trash2 className="size-4" aria-hidden="true" />
                     </button>
                   )}
@@ -206,7 +208,7 @@ export function GroupItems({ group, onRemove, busy = false }: { group: GroupOrde
   );
 }
 
-/** The bill after the host placed the order: everyone's share and who has paid. */
+/** The bill after the host placed the order: what it is made of, everyone's share and who has paid. */
 export function GroupBill({ group, children }: { group: GroupOrder; children?: ReactNode }) {
   const each = group.split_mode === "each";
   return (
@@ -215,7 +217,10 @@ export function GroupBill({ group, children }: { group: GroupOrder; children?: R
         <h2 className="text-lg font-extrabold">{each ? "Who pays what" : `${group.host_name} is paying`}</h2>
         <strong className="text-lg">{formatNaira(group.total_kobo)}</strong>
       </div>
-      <p className="text-xs text-muted">Each person pays for their own items. Delivery, fees, VAT and any discount are shared in proportion to what each person ordered.</p>
+      {group.order?.breakdown && <Breakdown orders={[{ fulfillment: group.fulfillment, breakdown: group.order.breakdown }]} compact />}
+      <p className="text-xs text-muted">
+        {each && "Each person pays for their own items. "}Delivery, fees, VAT and any discount are shared in proportion to what each person ordered.
+      </p>
       <ul className="divide-y divide-border" aria-label="Shares">
         {group.shares.map((s) => (
           <li key={s.uid} className="flex items-center justify-between gap-3 py-2 text-sm">
@@ -246,7 +251,7 @@ export function CodeChip({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button type="button" onClick={() => navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}
-      className="inline-flex items-center gap-2 rounded-lg border-2 border-dashed border-primary px-3 py-1.5 font-mono text-lg font-black tracking-widest"
+      className="inline-flex min-h-11 items-center gap-2 rounded-lg border-2 border-dashed border-primary px-3 py-1.5 font-mono text-lg font-black tracking-widest"
       aria-label={`Group code ${code}, copy`}>
       {code}{copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
     </button>

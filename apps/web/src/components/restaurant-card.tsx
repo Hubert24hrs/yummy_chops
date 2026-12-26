@@ -5,6 +5,8 @@ import { Clock, Star } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { ratingStars } from "@/lib/ratings";
+import { whyNoOrders } from "@/lib/shop-state";
+import { FavouriteHeart } from "./favourite-heart";
 
 const PALETTES = [
   ["#E0040B", "#F5A21A"], ["#2E8B1E", "#A8D98E"], ["#B4442A", "#F28C5B"], ["#6B2410", "#E8C468"],
@@ -45,41 +47,42 @@ export function RestaurantArt({ card, className, label = true }: { card: Pick<Ca
 }
 
 export function RestaurantCard({ card }: { card: Card }) {
-  const unavailable = !card.is_open || !card.is_accepting_orders;
+  const closed = whyNoOrders(card);
   return (
-    <Link href={`/restaurants/${card.id}`} className="group block focus-visible:outline-none">
-      <article className={cn("overflow-hidden rounded-lg border border-border bg-surface shadow-card transition-transform group-hover:-translate-y-0.5 group-focus-visible:ring-2 group-focus-visible:ring-primary", unavailable && "opacity-75")}>
-        <div className="relative">
-          <RestaurantArt card={card} className="aspect-[16/9]" />
-          {card.is_featured && <Badge tone="warning" className="absolute left-3 top-3 bg-accent text-text">Featured</Badge>}
-          {unavailable && (
-            <span className="absolute inset-0 grid place-items-center bg-black/45 text-sm font-semibold text-white">
-              {card.is_open ? "Not taking orders" : "Closed now"}
-            </span>
-          )}
-        </div>
-        <div className="space-y-1.5 p-4">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="font-display text-lg leading-tight">{card.name}</h3>
-            <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">
-              {card.rating > 0 && <Star className="size-4 fill-accent text-accent" aria-hidden="true" />}
-              {ratingStars(card.rating)}
-              {card.rating > 0 && <span className="sr-only">out of 5</span>}
-            </span>
-          </div>
-          <p className="text-sm text-muted">{card.cuisines.join(" · ")} · {card.area}</p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-sm">
-            {card.eta_minutes !== null && (
-              <span className="flex items-center gap-1"><Clock className="size-4 text-muted" aria-hidden="true" /> {card.eta_minutes} min</span>
+    <div className="relative">
+      <Link href={`/restaurants/${card.id}`} className="group block focus-visible:outline-none">
+        <article className={cn("overflow-hidden rounded-lg border border-border bg-surface shadow-card transition-transform group-hover:-translate-y-0.5 group-focus-visible:ring-2 group-focus-visible:ring-primary", closed && "opacity-75")}>
+          <div className="relative">
+            <RestaurantArt card={card} className="aspect-[16/9]" />
+            {card.is_featured && <Badge tone="warning" className="absolute left-3 top-3 bg-accent text-text">Featured</Badge>}
+            {closed && (
+              <span className="absolute inset-0 grid place-items-center bg-black/60 p-3 text-center text-sm font-semibold text-white">{closed}</span>
             )}
-            {card.delivers_to_location === false ? (
-              <span className="text-muted">Pickup only for your area</span>
-            ) : card.delivery_fee_kobo !== null ? (
-              <span>{formatNaira(card.delivery_fee_kobo)} delivery</span>
-            ) : null}
           </div>
-        </div>
-      </article>
-    </Link>
+          <div className="space-y-1.5 p-4">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display text-lg leading-tight">{card.name}</h3>
+              <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">
+                {card.rating > 0 && <Star className="size-4 fill-accent text-accent" aria-hidden="true" />}
+                {ratingStars(card.rating)}
+                {card.rating > 0 && <span className="sr-only">out of 5</span>}
+              </span>
+            </div>
+            <p className="text-sm text-muted">{card.cuisines.join(" · ")} · {card.area}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-sm">
+              {card.eta_minutes !== null && (
+                <span className="flex items-center gap-1"><Clock className="size-4 text-muted" aria-hidden="true" /> {card.eta_minutes} min</span>
+              )}
+              {card.delivers_to_location === false ? (
+                <span className="text-muted">Pickup only for your area</span>
+              ) : card.delivery_fee_kobo !== null ? (
+                <span>{formatNaira(card.delivery_fee_kobo)} delivery</span>
+              ) : null}
+            </div>
+          </div>
+        </article>
+      </Link>
+      <FavouriteHeart shop={card} className="absolute right-3 top-3" />
+    </div>
   );
 }

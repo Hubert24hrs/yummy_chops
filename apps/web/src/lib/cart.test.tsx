@@ -1,8 +1,10 @@
-import type { MenuItem, OptionGroup } from "@gudmeal/api-client";
-import { fireEvent, render, screen } from "@testing-library/react";
+import type { CartLine, MenuItem, OptionGroup, RestaurantDetail } from "@gudmeal/api-client";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { validateSelections } from "@/components/item-dialog";
-import { CartProvider, cartKey, cartReducer, cartShops, migrateCart, subtotal, toCartLines, useCart, type CartState } from "./cart";
+import {
+  CartProvider, cartItemFrom, cartKey, cartReducer, cartShops, lineProblem, migrateCart, subtotal, toCartLines, useCart, withAllergies, type CartItem, type CartState,
+} from "./cart";
 
 const EMPTY: CartState = { items: [] };
 const sel = [{ group_id: "p", choice_ids: ["chicken"] }];
@@ -63,6 +65,49 @@ describe("cart reducer", () => {
   });
 });
 
+describe("a line and the shop's menu", () => {
+  const choices = (over: object = {}) => [{ id: "chicken", name: "Chicken", price_delta_kobo: 0, is_available: true }, { id: "beef", name: "Beef", price_delta_kobo: 50_000, is_available: true, ...over }];
+  const menu = (item: object = {}, group: object[] = choices()) => ({
+    restaurant: { id: "r1", name: "R1" }, option_groups: { p: { id: "p", name: "Protein", choices: group } },
+    sections: [{ category: {}, items: [{ id: "jj", name: "Jollof", price_kobo: 560_000, is_available: true, ...item }] }],
+  }) as unknown as RestaurantDetail;
+  const line: CartItem = { ...jollof(3), restaurant_id: "r1", restaurant_name: "R1", selections: [{ group_id: "p", choice_ids: ["beef"] }] };
+
+  it("says why it can't be ordered as it is, and nothing while the menu is not there", () => {
+    expect(lineProblem(line, menu())).toBeNull();
+    expect(lineProblem(line, undefined)).toBeNull();
+    expect(lineProblem({ ...line, item_id: "gone" }, menu())).toBe("Not sold any more");
+    expect(lineProblem(line, menu({ is_available: false }))).toBe("Sold out");
+    expect(lineProblem(line, menu({ stock_left: 2 }))).toBe("Only 2 left");
+    expect(lineProblem(line, menu({ stock_left: 3 }))).toBeNull();
+    expect(lineProblem(line, menu({ stock_left: null }))).toBeNull();
+    expect(lineProblem(line, menu({}, choices({ is_available: false })))).toBe("What you chose for it is sold out");
+    expect(lineProblem(line, menu({}, []))).toBe("What you chose for it is sold out");
+  });
+
+  it("an old order's line comes back with today's name and price, or not at all", () => {
+    const old: CartLine = { item_id: "jj", quantity: 2, selections: [{ group_id: "p", choice_ids: ["beef"] }], notes: "less pepper" };
+    expect(cartItemFrom(old, menu())).toEqual({
+      key: "r1/jj#p:beef#less pepper", item_id: "jj", name: "Jollof", unit_price_kobo: 610_000, quantity: 2,
+      selections: old.selections, selection_labels: ["Protein: Beef"], notes: "less pepper",
+    });
+    expect(cartItemFrom({ ...old, item_id: "gone" }, menu())).toBeNull();
+    expect(cartItemFrom(old, menu({}, []))).toBeNull();
+  });
+});
+
+describe("withAllergies", () => {
+  const lines = (notes: string | null): CartLine[] => [{ item_id: "jj", quantity: 1, selections: [], notes }];
+  it("does not say the same allergy twice when it came back with an old order", () => {
+    expect(withAllergies(lines("Allergies: egg · less pepper"), "egg")[0]!.notes).toBe("Allergies: egg · less pepper");
+    expect(withAllergies(lines("Allergies: egg"), " egg ")[0]!.notes).toBe("Allergies: egg");
+  });
+  it("never takes another allergy for this one", () => {
+    expect(withAllergies(lines("Allergies: eggplant"), "egg")[0]!.notes).toBe("Allergies: egg · Allergies: eggplant");
+    expect(withAllergies(lines("Allergies: milk"), "egg")[0]!.notes).toBe("Allergies: egg · Allergies: milk");
+  });
+});
+
 describe("option validation mirrors the API", () => {
   const group: OptionGroup = { id: "p", restaurant_id: "r1", name: "Protein", min_select: 1, max_select: 1,
     choices: [{ id: "chicken", name: "Chicken", price_delta_kobo: 0, is_available: true }] };
@@ -77,6 +122,29 @@ function Harness() {
   const { count, add } = useCart();
   return <button onClick={() => add("r1", "R1", jollof())}>items: {count}</button>;
 }
+
+describe("the message in the cart", () => {
+  it("goes once every line it is about was changed, and with an empty cart", () => {
+    const { result, unmount } = renderHook(() => useCart(), { wrapper: CartProvider });
+    act(() => {
+      result.current.add("r1", "R1", jollof(2));
+      result.current.add("p1", "P1", paracetamol(1));
+      result.current.tell({ text: "Sold out", keys: [jollof().key, paracetamol().key] });
+    });
+    act(() => result.current.setQuantity(jollof().key, 1));
+    expect(result.current.notice).toEqual({ text: "Sold out", keys: [paracetamol().key] });
+    act(() => result.current.remove(paracetamol().key));
+    expect(result.current.notice).toBeNull();
+
+    act(() => result.current.tell({ text: "Not sold any more: Chapman", keys: [] }));
+    act(() => result.current.setQuantity(jollof().key, 2));
+    expect(result.current.notice?.text).toBe("Not sold any more: Chapman"); // about nothing that is in the cart: read, then closed
+    act(() => result.current.clear());
+    expect(result.current.notice).toBeNull();
+    unmount();
+    window.localStorage.clear();
+  });
+});
 
 describe("CartProvider", () => {
   it("keeps a saved cart across reloads (StrictMode double effects)", async () => {

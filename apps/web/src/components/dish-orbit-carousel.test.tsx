@@ -76,7 +76,7 @@ describe("dish carousel helpers", () => {
     expect(dishDetails(DISHES[1]!)).toBe("Ikeja GRA · Outside your delivery area");
     expect(dishDetails(DISHES[2]!)).toBe("Lekki Phase 1 · Closed now · ₦1,700 delivery");
     expect(dishDetails(dish({ is_accepting_orders: false, is_available: false, eta_minutes: null, delivery_fee_kobo: null })))
-      .toBe("Victoria Island · Paused · Sold out");
+      .toBe("Victoria Island · Not taking orders right now · Sold out");
     expect(dishHighlights({ tags: ["suya", "Beef"], dietary: ["beef"], allergens: ["peanuts"] })).toEqual(["suya", "Beef", "contains peanuts"]);
     expect([980, 1000, 1500, 12_400].map(compactCount)).toEqual(["980", "1k", "1.5k", "12k"]);
   });

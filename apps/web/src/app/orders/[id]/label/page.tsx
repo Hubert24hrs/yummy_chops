@@ -17,21 +17,20 @@ export default function LabelPage({ params }: { params: Promise<{ id: string }> 
 /** A printable waybill label. If there's no printer, writing the tracking number on the package is enough. */
 function WaybillLabel({ id }: { id: string }) {
   const api = useApi();
-  const order = useQuery({ queryKey: ["order", id], queryFn: () => api.orders.get(id) });
+  const order = useQuery({ queryKey: ["order", id], queryFn: () => api.orders.get(id), networkMode: "always" });
   const o = order.data;
   if (order.isLoading) return <div className="container-page max-w-xl py-8"><Skeleton className="h-96" /></div>;
-  if (order.error || !o?.waybill) {
-    return <div className="container-page max-w-xl py-8"><ErrorState message="This order has no waybill label." /></div>;
-  }
+  if (!o) return <div className="container-page max-w-xl py-8"><ErrorState message={order.error?.message ?? "Not found"} onRetry={() => order.refetch()} /></div>;
+  if (!o.waybill) return <div className="container-page max-w-xl py-8"><ErrorState message="This order has no waybill label." /></div>;
   const w = o.waybill;
   const size = `${w.size[0]!.toUpperCase()}${w.size.slice(1)}`;
   return (
     <div className="container-page max-w-xl py-6">
       <div className="mb-4 flex items-center justify-between gap-3 print:hidden">
-        <Link href={`/orders/${o.id}`} className="inline-flex items-center gap-1 text-sm font-semibold text-muted hover:text-text">
+        <Link href={`/orders/${o.id}`} className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-muted hover:text-text">
           <ArrowLeft className="size-4" aria-hidden="true" /> Back to the order
         </Link>
-        <Button onClick={() => window.print()}><Printer className="size-4" aria-hidden="true" /> Print label</Button>
+        <Button className="min-h-11" onClick={() => window.print()}><Printer className="size-4" aria-hidden="true" /> Print label</Button>
       </div>
       <article className="print-area space-y-4 rounded-xl border-2 border-text bg-white p-5 text-black">
         <header className="flex items-start justify-between gap-3 border-b-2 border-black pb-3">

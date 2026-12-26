@@ -12,7 +12,9 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function PharmacyPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
-  const { category } = await searchParams;
-  return <VerticalPage vertical="pharmacy" initialCategory={category} />;
+/** What was chosen stands in the address, so the page is drawn for each visit. */
+export const dynamic = "force-dynamic";
+
+export default function PharmacyPage() {
+  return <VerticalPage vertical="pharmacy" />;
 }

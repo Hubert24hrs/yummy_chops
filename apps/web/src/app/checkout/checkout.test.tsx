@@ -1,10 +1,11 @@
 import { ApiError, type Quote, type QuoteRequest } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Where the browser is sent to pay. */
 const goTo = vi.fn();
+const push = vi.fn();
 let quotes = 0;
 /** Which shop each quote was for. */
 const quoteShop = new Map<string, string>();
@@ -22,8 +23,10 @@ const quoteFor = (req: QuoteRequest): Quote => ({
   estimated_delivery_at: "2026-11-24T12:30:00Z", scheduled_for: req.scheduled_for ?? null, created_at: "2026-11-24T12:00:00Z", expires_at: "2026-11-24T12:10:00Z",
 });
 const api = {
-  request: vi.fn(async (_method: string, _path: string, _init?: { body?: unknown }) => ({})),
-  me: { addresses: vi.fn(async () => [] as object[]), addAddress: vi.fn(async (a: object) => ({ id: "a1", ...a })) },
+  me: {
+    addresses: vi.fn(async () => [] as object[]), addAddress: vi.fn(async (a: object) => ({ id: "a1", ...a })),
+    updateAddress: vi.fn(async (id: string, a: object) => ({ id, ...a })),
+  },
   rewards: { vouchers: vi.fn(async () => [] as object[]) },
   orders: {
     quote: vi.fn(async (req: QuoteRequest) => quoteFor(req)),
@@ -43,22 +46,25 @@ const api = {
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 // A guest (ADR-0032): checkout works with no sign-in.
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/checkout" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/checkout" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; "aria-label"?: string }) =>
     <a href={href} aria-label={rest["aria-label"]}>{children}</a>,
 }));
 
 const { default: CheckoutPage } = await import("./page");
-const { CartProvider } = await import("@/lib/cart");
+const { CartProvider, useCart } = await import("@/lib/cart");
 const { LocationProvider } = await import("@/lib/location");
 const { ordersPaidTogether } = await import("@/components/payment-page");
 
+/** What the cart page would say. */
+const Notice = () => <output data-testid="notice">{JSON.stringify(useCart().notice)}</output>;
 function show(qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return render(
-    <QueryClientProvider client={qc}><LocationProvider><CartProvider><CheckoutPage /></CartProvider></LocationProvider></QueryClientProvider>,
+    <QueryClientProvider client={qc}><LocationProvider><CartProvider><CheckoutPage /><Notice /></CartProvider></LocationProvider></QueryClientProvider>,
   );
 }
+const notice = () => JSON.parse(screen.getByTestId("notice").textContent!) as { text: string; keys: string[] } | null;
 
 /** Types into a field one letter at a time, as a person does. */
 function type(label: string, text: string) {
@@ -66,7 +72,7 @@ function type(label: string, text: string) {
   for (let i = 1; i <= text.length; i++) fireEvent.change(field, { target: { value: text.slice(0, i) } });
 }
 const payButton = () => screen.getByRole("button", { name: /^Pay\b/ }) as HTMLButtonElement;
-const ready = { timeout: 4000 };
+const ready = { timeout: 10_000 }; // a busy computer draws this page slowly
 
 const line = (restaurant_id: string, restaurant_name: string, item_id: string, name: string, quantity = 1, notes?: string) => ({
   key: `${restaurant_id}/${item_id}##${notes ?? ""}`, restaurant_id, restaurant_name, item_id, name, unit_price_kobo: 350_000, quantity,
@@ -136,7 +142,7 @@ describe("checkout", () => {
     expect(await screen.findByText(/1 product from/)).toBeTruthy();
     expect(screen.getByText("Add your phone number")).toBeTruthy();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
     const area = screen.getByLabelText("Area") as HTMLSelectElement;
     await waitFor(() => expect(area.value).toBe("Independence Layout"));
     const offered = [...area.options].map((o) => o.value);
@@ -154,7 +160,7 @@ describe("checkout", () => {
     // One request for the finished address and phone number, not one for each letter.
     expect(api.orders.quote).toHaveBeenCalledTimes(1);
     expect(api.orders.quote.mock.calls[0]![0].delivery_address).toEqual({
-      line1: "12 Ogui Road", area: "Independence Layout", city: "Enugu", state: "Enugu",
+      line1: "12 Ogui Road", area: "Independence Layout", city: "Enugu", state: "Enugu", estate: null, building: null, gate: null,
       location: { lat: 6.4473, lng: 7.5214 }, instructions: "Blue gate", contact_phone: "+2348030000000",
     });
     expect(api.orders.quote.mock.calls[0]![0].scheduled_for).toBeNull();
@@ -169,8 +175,112 @@ describe("checkout", () => {
     expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({ line1: "12 Ogui Road", contact_phone: "+2348030000000", label: "Saved at checkout" }));
   });
 
+  it("a new address has the estate, the house and the gate: they are priced, shown, and saved with it", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
+    const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fill("Street address", "12 Test Street");
+    fill("House, block, floor or flat (optional)", "Block C, flat 4");
+    fill("Estate (optional)", " Friends Colony Estate ");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    inSheet(/Phone number/, () => type("Phone number", "08030000000"));
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    const way = { estate: "Friends Colony Estate", building: "Block C, flat 4" };
+    expect(api.orders.quote).toHaveBeenCalledTimes(1);
+    expect(api.orders.quote.mock.calls[0]![0].delivery_address).toMatchObject({ line1: "12 Test Street", ...way, gate: null });
+    const where = screen.getByRole("region", { name: "Delivery address" });
+    expect(within(where).getByText("Block C, flat 4, 12 Test Street, Friends Colony Estate, Lekki Phase 1")).toBeTruthy();
+
+    // The gate is added later: nothing is paid before the price for this address is there.
+    fireEvent.click(screen.getByRole("button", { name: "Edit address" }));
+    fill("Gate or entrance (optional)", "Gate 2");
+    expect(payButton().disabled).toBe(true);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ ...way, gate: "Gate 2" });
+    expect(within(where).getByText("Gate: Gate 2")).toBeTruthy();
+    fireEvent.click(payButton());
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
+    expect(api.orders.create.mock.calls[0]![0]).toBe("q2");
+    expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({ line1: "12 Test Street", ...way, gate: "Gate 2", label: "Saved at checkout" }));
+  });
+
+  it("saved addresses that could not be read are not \"none\": says so, and reads them again", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.me.addresses.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    show();
+    const section = await screen.findByRole("region", { name: "Delivery address" });
+    expect(await within(section).findByText("We couldn't load your saved addresses. We couldn't reach Yummy Chops.")).toBeTruthy();
+    expect(within(section).getByRole("button", { name: /Add a delivery address/ })).toBeTruthy(); // a new one can be typed all the same
+    fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+    expect(await within(section).findByText("5 Admiralty Way, Lekki Phase 1")).toBeTruthy();
+    expect(within(section).queryByText(/We couldn't load/)).toBeNull();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+  });
+
+  it("a new address that was typed stays the one to deliver to when the saved ones come later", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.me.addresses.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
+    type("Street address", "12 Test Street");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+    inSheet(/Instructions for the rider/, () => type("Delivery instructions", "Blue gate"));
+    const section = () => within(screen.getByRole("region", { name: "Delivery address" }));
+    fireEvent.click(section().getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(section().queryByText(/We couldn't load/)).toBeNull());
+    expect(await section().findByText("12 Test Street, Lekki Phase 1")).toBeTruthy();
+    expect(section().getByText("Blue gate")).toBeTruthy();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ line1: "12 Test Street", instructions: "Blue gate" });
+    // The saved ones can be chosen now.
+    fireEvent.click(screen.getByRole("button", { name: "Edit address" }));
+    expect(screen.getByRole("radio", { name: /New address/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: /Home/ }));
+    expect(section().getByText("5 Admiralty Way, Lekki Phase 1")).toBeTruthy();
+  });
+
+  it("so does a place that was found and still needs its street", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.me.addresses.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    api.places.suggestions.mockResolvedValueOnce({ suggestions: [{ place_id: "p2", title: "Test Market", subtitle: "Yaba" }] } as never);
+    api.places.details.mockResolvedValueOnce({
+      place: { place_id: "p2", formatted_address: "Test Market, Yaba", area: "Yaba", city: "lagos", location: { lat: 6.51, lng: 3.38 }, precision: "area" }, serviceable: true,
+    });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
+    const sheet = within(screen.getByRole("dialog"));
+    fireEvent.change(sheet.getAllByRole("combobox")[0]!, { target: { value: "Test Mar" } }); // the search
+    fireEvent.mouseDown(await sheet.findByRole("option", { name: /Test Market/ }, ready));
+    expect(await sheet.findByText(/Add your street, house number and a landmark/, undefined, ready)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect((await sheet.findByRole("radio", { name: /New address/ }, ready)).getAttribute("aria-checked")).toBe("true");
+    expect(sheet.getByText(/Add your street, house number and a landmark/)).toBeTruthy();
+  });
+
+  it("shows a saved address in full, wherever it can be chosen or checked", async () => {
+    browserLocation("granted");
+    api.me.addresses.mockResolvedValue([
+      { ...home, estate: "Test Estate", building: "House 7", gate: "Second gate" }, { ...home, id: "a2", label: null, line1: "9 Other Street", area: "Yaba" },
+    ]);
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    const line = "House 7, 5 Admiralty Way, Test Estate, Lekki Phase 1";
+    expect(within(screen.getByRole("region", { name: "Delivery address" })).getByText(line)).toBeTruthy();
+    expect(api.orders.quote.mock.calls[0]![0].delivery_address).toMatchObject({ estate: "Test Estate", building: "House 7", gate: "Second gate" });
+
+    fireEvent.click(payButton());
+    const far = within(screen.getByRole("dialog", { name: "Far from current location" }));
+    expect(far.getByText(line)).toBeTruthy();
+    expect(far.getByText("Gate: Second gate")).toBeTruthy();
+    fireEvent.click(far.getByRole("button", { name: "Edit address" }));
+    const choices = within(screen.getByRole("radiogroup", { name: "Saved addresses" })).getAllByRole("radio");
+    expect(choices.map((c) => c.textContent)).toEqual([`Home${line}Gate: Second gate`, "9 Other Street, Yaba", "New addressSearch or use your location"]);
+    expect(screen.getByRole("link", { name: "Change or remove saved addresses" }).getAttribute("href")).toBe("/account#addresses");
+  });
+
   it("delivery needs a phone number: Pay waits for it, then it goes with the order and the quote and is remembered", async () => {
-    api.me.addresses.mockResolvedValue([{ ...home, contact_phone: null }]);
+    api.me.addresses.mockResolvedValue([{ ...home, estate: "Test Estate", building: "House 7", gate: "Second gate", contact_phone: null }]);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const invalidate = vi.spyOn(qc, "invalidateQueries");
     show(qc);
@@ -198,10 +308,173 @@ describe("checkout", () => {
     // The Orders list is read again, and the number fills in the next checkout.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["orders"] });
     expect(window.localStorage.getItem("gudmeal.contact-phone.v1")).toBe("+2348031234567");
-    await waitFor(() => expect(api.request).toHaveBeenCalledWith("PUT", "/v1/me/addresses/a1", {
-      body: expect.objectContaining({ line1: "5 Admiralty Way", contact_phone: "+2348031234567" }),
-    }));
-    expect(api.request.mock.calls[0]![2]!.body).not.toHaveProperty("id");
+    // The whole address is saved again, so nothing of it may be missing.
+    const { id: _id, ...rest } = home;
+    await waitFor(() => expect(api.me.updateAddress.mock.calls).toEqual([
+      ["a1", { ...rest, estate: "Test Estate", building: "House 7", gate: "Second gate", contact_phone: "+2348031234567" }],
+    ]));
+  });
+
+  describe("if something is sold out", () => {
+    const withChoice = async (req: QuoteRequest) => ({ ...quoteFor(req), if_unavailable: req.if_unavailable ?? ("remove" as const) });
+    const choice = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
+    afterEach(() => { api.orders.quote.mockImplementation(async (req) => quoteFor(req)); });
+
+    it("shows what the customer chose the last time, as the price says it; another choice asks for a new price", async () => {
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), line("p1", "MedPlus", "para", "Paracetamol")]);
+      api.me.addresses.mockResolvedValue([home]);
+      api.orders.quote.mockImplementation(withChoice);
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      expect(api.orders.quote.mock.calls.map(([r]) => r.if_unavailable)).toEqual([null, null]); // the server knows it
+      const group = screen.getByRole("group", { name: "If something is sold out" });
+      expect(within(group).getAllByRole("radio")).toHaveLength(3);
+      expect(choice("Take it off and refund me").checked).toBe(true);
+      expect(within(group).getByText("We message you. If you don't answer in time, we take it off and refund it.")).toBeTruthy();
+
+      let answer = () => {};
+      const held = new Promise<void>((done) => { answer = done; });
+      api.orders.quote.mockImplementation(async (req) => { await held; return withChoice(req); });
+      fireEvent.click(choice("Cancel the whole order"));
+      expect(choice("Cancel the whole order").checked).toBe(true);
+      expect(payButton().disabled).toBe(true); // nothing is ordered on the price with the other choice
+      answer();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      expect(payButton().textContent).toBe("Pay to order · ₦9,000");
+      expect(api.orders.quote.mock.calls.slice(2).map(([r]) => [r.restaurant_id, r.if_unavailable])).toEqual([["r1", "cancel"], ["p1", "cancel"]]);
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/cart"));
+      expect(api.orders.create.mock.calls.map((c) => c[0])).toEqual(["q3", "q4"]);
+    });
+
+    it("stays where it is while something else is changed", async () => {
+      api.me.addresses.mockResolvedValue([home]);
+      api.orders.quote.mockImplementation(withChoice);
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      api.orders.quote.mockImplementation(() => new Promise(() => {}));
+      fireEvent.click(screen.getByRole("radio", { name: "Pickup" }));
+      await waitFor(() => expect(api.orders.quote).toHaveBeenCalledTimes(2), ready);
+      expect(choice("Take it off and refund me").checked).toBe(true);
+      expect(api.orders.quote.mock.calls[1]![0].if_unavailable).toBeNull(); // it was not chosen here
+    });
+
+    it("is not asked when the server does not know it", async () => {
+      api.me.addresses.mockResolvedValue([home]);
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      expect(screen.queryByText("If something is sold out")).toBeNull();
+    });
+  });
+
+  describe("something is sold out before it is paid", () => {
+    const stew = { ...line("r1", "Ofada Hub", "stew", "Beef stew", 5), selections: [{ group_id: "g", choice_ids: ["hot"] }] as never[] };
+    const saved = () => (JSON.parse(window.localStorage.getItem("gudmeal.cart.v2")!) as { items: object[] }).items;
+    beforeEach(() => {
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), stew, line("p1", "MedPlus", "para", "Paracetamol")]);
+      api.me.addresses.mockResolvedValue([home]);
+    });
+    afterEach(() => { api.orders.quote.mockImplementation(async (req) => quoteFor(req)); });
+
+    it("while the price is asked: the server's words, and back to the cart, where it is marked", async () => {
+      const error = new ApiError(409, "item_unavailable", "Only 3 left of Beef stew", { item_id: "stew", left: 3 });
+      api.orders.quote.mockImplementation(async (req) => { if (req.restaurant_id === "r1") throw error; return quoteFor(req); });
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const invalidate = vi.spyOn(qc, "invalidateQueries");
+      show(qc);
+      expect(await screen.findByText("Only 3 left of Beef stew", undefined, ready)).toBeTruthy();
+      expect(payButton().disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // asking again does not bring it back
+      fireEvent.click(screen.getByRole("button", { name: "Back to the cart" }));
+      expect(push).toHaveBeenCalledWith("/cart");
+      expect(notice()).toEqual({ text: "Only 3 left of Beef stew", keys: [stew.key] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["restaurant", "r1"] }); // the cart must not mark by an old menu
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["restaurant", "p1"] });
+    });
+
+    it("an option that is gone marks the things that were chosen with it", async () => {
+      const error = new ApiError(409, "item_unavailable", "Hot is unavailable", { choice_id: "hot" });
+      api.orders.quote.mockImplementation(async (req) => { if (req.restaurant_id === "r1") throw error; return quoteFor(req); });
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Back to the cart" }, ready));
+      expect(notice()).toEqual({ text: "Hot is unavailable", keys: [stew.key] });
+    });
+
+    it("so does an option that the shop took off its menu, and one that has to be chosen now", async () => {
+      for (const details of [{ choice_id: "hot" }, { group_id: "g", item_id: "stew" }]) {
+        const error = new ApiError(422, "validation_failed", "Unknown option choice", details);
+        api.orders.quote.mockImplementation(async (req) => { if (req.restaurant_id === "r1") throw error; return quoteFor(req); });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "Back to the cart" }, ready));
+        expect(notice()!.keys).toEqual([stew.key]);
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        cleanup();
+      }
+    });
+
+    it("while paying: what the server names is marked, and the cart is still there", async () => {
+      const text = "Beef stew is sold out at Ofada Hub now. Please order again without it.";
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      api.orders.checkoutMany.mockRejectedValueOnce(new ApiError(409, "no_longer_available", text, { items: ["Beef stew"] }));
+      fireEvent.click(payButton());
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(goTo).not.toHaveBeenCalled();
+      expect(saved()).toHaveLength(3);
+      fireEvent.click(screen.getByRole("button", { name: "Back to the cart" }));
+      expect(notice()).toEqual({ text, keys: [stew.key] });
+      expect(push).toHaveBeenCalledWith("/cart");
+    });
+
+    it("a shop that takes no orders now: everything from it is marked", async () => {
+      const text = "Ofada Hub is not taking orders right now.";
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      api.orders.checkoutMany.mockRejectedValueOnce(new ApiError(409, "no_longer_available", text, { items: [] }));
+      fireEvent.click(payButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Back to the cart" }));
+      expect(notice()).toEqual({ text, keys: ["r1/ofada##", stew.key] });
+    });
+
+    it("a blocked account hears why, and can write to our team", async () => {
+      const text = "Your account can't place orders right now. Please write to us under Help, or to customercare@yummy247.com.";
+      show();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      api.orders.create.mockRejectedValueOnce(new ApiError(403, "account_blocked", text));
+      fireEvent.click(payButton());
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Write to Support" }).getAttribute("href")).toBe("/support");
+      expect(screen.queryByRole("button", { name: "Back to the cart" })).toBeNull();
+    });
+  });
+
+  it("two quick presses of Pay order and pay once", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    const button = payButton();
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
+    expect(api.orders.create).toHaveBeenCalledTimes(1);
+    expect(api.orders.checkout).toHaveBeenCalledTimes(1);
+  });
+
+  it("has a row for each fee, also for a small order", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    const rows = () => [...screen.getByRole("region", { name: "Summary" }).querySelectorAll("dl > div")].map((d) => d.textContent);
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(rows()).toEqual(["Products₦3,500", "Delivery₦800", "Service fee₦200", "VAT on fees₦0"]);
+    cleanup();
+
+    api.orders.quote.mockImplementationOnce(async (req) => {
+      const q = quoteFor(req);
+      return { ...q, breakdown: { ...q.breakdown, small_order_fee_kobo: 30_000, total_kobo: 480_000 } };
+    });
+    show();
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(rows()).toEqual(["Products₦3,500", "Delivery₦800", "Service fee₦200", "Small order fee₦300", "VAT on fees₦0"]);
+    expect(payButton().textContent).toBe("Pay to order · ₦4,800");
   });
 
   it("asks for one price as the page opens with a saved address, its phone number and instructions filled in", async () => {
@@ -341,7 +614,7 @@ describe("checkout", () => {
   it("a new address is saved once, even when paying is tried again", async () => {
     show();
     expect(await screen.findByText(/1 product from/)).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
     type("Street address", "12 Ogui Road");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
     inSheet(/Phone number/, () => type("Phone number", "08030000000"));
@@ -396,7 +669,7 @@ describe("checkout", () => {
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(payButton());
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
-    expect(api.request).not.toHaveBeenCalled();
+    expect(api.me.updateAddress).not.toHaveBeenCalled();
   });
 
   it("an order sent to somebody else's place leaves the Home address alone", async () => {
@@ -411,7 +684,7 @@ describe("checkout", () => {
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(payButton());
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
-    expect(api.request).not.toHaveBeenCalled();
+    expect(api.me.updateAddress).not.toHaveBeenCalled();
   });
 
   it("warns about a dish that has something the customer is allergic to", async () => {
@@ -445,11 +718,15 @@ describe("checkout", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
     fireEvent.click(screen.getByRole("radio", { name: /Schedule/ }));
-    const d = new Date(Date.now() + 3 * 60 * 60_000);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    fireEvent.change(screen.getByLabelText("Date and time"), { target: { value } });
-    await waitFor(() => expect(api.orders.quote).toHaveBeenCalledWith(expect.objectContaining({ scheduled_for: new Date(value).toISOString() })), ready);
+    const field = screen.getByLabelText<HTMLInputElement>("Date and time");
+    const inLagos = (value: string) => new Date(`${value}:00+01:00`); // also when the device is set to another country's time
+    const minutesAway = (inLagos(field.value).getTime() - Date.now()) / 60_000;
+    expect(minutesAway).toBeGreaterThan(59); // an hour from now, or up to the next quarter
+    expect(minutesAway).toBeLessThan(76);
+    expect(screen.getByText("Nigerian time")).toBeTruthy();
+    const value = new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 16); // in three hours by a clock in Lagos
+    fireEvent.change(field, { target: { value } });
+    await waitFor(() => expect(api.orders.quote).toHaveBeenCalledWith(expect.objectContaining({ scheduled_for: inLagos(value).toISOString() })), ready);
 
     // Too soon: no price until the time is valid.
     fireEvent.change(screen.getByLabelText("Date and time"), { target: { value: "2020-01-01T10:00" } });

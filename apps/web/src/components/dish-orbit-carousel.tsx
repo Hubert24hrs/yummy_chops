@@ -16,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ratingStars } from "@/lib/ratings";
+import { whyNoOrders } from "@/lib/shop-state";
 import { plateImage } from "./plate-art";
 import "./dish-orbit-carousel.css";
 
@@ -139,13 +140,13 @@ export function dishHighlights(d: Pick<DiscoverDish, "tags" | "dietary" | "aller
 export function dishDetails(d: DiscoverDish): string {
   const parts: string[] = [];
   if (d.area) parts.push(d.area);
-  if (!d.is_open) parts.push("Closed now");
-  else if (!d.is_accepting_orders) parts.push("Paused");
+  const closed = whyNoOrders(d);
+  if (closed) parts.push(closed);
   if (!d.is_available) parts.push("Sold out");
   if (d.delivers_to_location === false) {
     parts.push("Outside your delivery area");
   } else {
-    if (d.eta_minutes != null && d.is_open) parts.push(`${d.eta_minutes} min`);
+    if (d.eta_minutes != null && !closed) parts.push(`${d.eta_minutes} min`);
     if (d.delivery_fee_kobo != null) parts.push(`${formatNaira(d.delivery_fee_kobo)} delivery`);
   }
   return parts.join(" · ");

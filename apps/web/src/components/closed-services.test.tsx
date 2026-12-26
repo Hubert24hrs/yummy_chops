@@ -1,22 +1,23 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** What the Command Centre → Config closes: pharmacies wait for a licence (ADR-0036). */
 let features: Record<string, boolean> | undefined;
 let shops: RestaurantCard[] = [];
-const restaurants = vi.fn(async (q: { category?: string }) => (q.category ? [] : shops));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("@/lib/api", () => ({
+  useApi: () => ({}),
   publicApi: {
     catalog: {
       publicConfig: async () => ({ features }),
       categories: async () => [{ id: "pain", name: "Pain relief", emoji: "💊", merchants: 1 }],
-      restaurants, search: async () => ({ items: [], restaurants: [] }),
+      restaurants: async () => shops, search: async () => ({ items: [], restaurants: [] }),
     },
   },
 }));
@@ -59,15 +60,5 @@ describe("a service that is not open yet", () => {
     show(<VerticalPage vertical="pharmacy" />);
     expect(await screen.findByText("No pharmacies near you yet")).toBeTruthy();
     expect(screen.queryByText("Clear filters")).toBeNull();
-  });
-
-  it("filters that leave nothing can be cleared", async () => {
-    shops = [card];
-    show(<VerticalPage vertical="pharmacy" />);
-    expect((await screen.findAllByText("Admiralty Pharmacy")).length).toBeGreaterThan(0);
-    fireEvent.click(await screen.findByRole("button", { name: /Pain relief/ }));
-    expect(await screen.findByText("No matches nearby")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect((await screen.findAllByText("Admiralty Pharmacy")).length).toBeGreaterThan(0);
   });
 });

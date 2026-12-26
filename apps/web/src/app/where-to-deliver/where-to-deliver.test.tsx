@@ -1,6 +1,6 @@
 import type { PlaceLookup } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const replace = vi.fn();
@@ -24,7 +24,7 @@ const api = {
 };
 const auth = { signIn: vi.fn(async () => undefined), signUp: vi.fn(), signInWithGoogle: vi.fn(), user: { uid: "u1" }, loading: false };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
-vi.mock("@/lib/auth", () => ({ useAuth: () => auth, authErrorMessage: (e: Error) => e.message }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => auth, authErrorMessage: (e: Error) => e.message, APPLE_SIGN_IN: false }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams("next=/orders"),
@@ -60,17 +60,20 @@ describe("Where should we deliver? (after signing in)", () => {
     expect((screen.getByLabelText("Street and house number") as HTMLInputElement).value).toBe("5 Admiralty Way, Lekki Phase 1, Lagos");
 
     fireEvent.change(screen.getByLabelText("Landmark or directions (optional)"), { target: { value: "Blue gate" } });
+    fireEvent.change(screen.getByLabelText("Estate (optional)"), { target: { value: "Test Estate" } });
+    fireEvent.change(screen.getByLabelText("House, block, floor or flat (optional)"), { target: { value: "Block C, flat 4" } });
     // The number the rider calls is asked for here too: checkout, group orders and Yummy all take it from the address.
     fireEvent.change(screen.getByLabelText("Phone number for the rider"), { target: { value: "0803 12" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this address" }));
     expect(screen.getByRole("alert").textContent).toMatch(/Enter a Nigerian phone number/);
     fireEvent.change(screen.getByLabelText("Phone number for the rider"), { target: { value: "0803 123 4567" } });
-    fireEvent.click(screen.getByRole("button", { name: "Use this address" }));
+    act(() => { screen.getByRole("button", { name: "Use this address" }).click(); screen.getByRole("button", { name: "Use this address" }).click(); });
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders"));
+    expect(api.me.addAddress).toHaveBeenCalledTimes(1); // two quick presses: one address
     expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({
       label: "Home", line1: "5 Admiralty Way, Lekki Phase 1, Lagos", area: "Lekki Phase 1",
       location: { lat: 6.4478, lng: 3.4723 }, place_id: "ChIJ-admiralty", instructions: "Blue gate",
-      contact_phone: "+2348031234567",
+      contact_phone: "+2348031234567", estate: "Test Estate", building: "Block C, flat 4", gate: null,
     }));
     expect(window.localStorage.getItem("gudmeal.area.v1")).toBe("Lekki Phase 1"); // Home shows that area now
   });

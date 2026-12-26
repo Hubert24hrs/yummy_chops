@@ -2,10 +2,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CancelOrderButton } from "./cancel-order-button";
 
-// jsdom has no <dialog> methods; the shared Dialog calls them.
-HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
-HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
-
 afterEach(cleanup);
 
 describe("CancelOrderButton", () => {
@@ -22,13 +18,36 @@ describe("CancelOrderButton", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, cancel it" }));
-    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls).toEqual([[undefined]]); // why is asked, and need not be said
+  });
+
+  it("passes on why, from the list or in the customer's own words", () => {
+    const onConfirm = vi.fn();
+    render(<CancelOrderButton shortCode="BZ8TH3" onConfirm={onConfirm} pending={false} />);
+    const cancel = (answer: () => void) => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
+      expect(screen.getAllByRole<HTMLInputElement>("radio").some((r) => r.checked)).toBe(false); // nothing is said for them
+      answer();
+      fireEvent.click(screen.getByRole("button", { name: "Yes, cancel it" }));
+    };
+    cancel(() => fireEvent.click(screen.getByRole("radio", { name: "It takes too long" })));
+    cancel(() => {
+      fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
+      fireEvent.change(screen.getByLabelText("Why are you cancelling?"), { target: { value: " My guests can't come " } });
+    });
+    cancel(() => {
+      fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Why are you cancelling?").value).toBe("");
+    });
+    expect(onConfirm.mock.calls).toEqual([["It takes too long"], ["My guests can't come"], [undefined]]);
   });
 
   it("speaks of a booking for packages, and takes other words for its button", () => {
     render(<CancelOrderButton shortCode="BZ8TH3" onConfirm={vi.fn()} pending={false} thing="booking" label="Cancel and refund" />);
     fireEvent.click(screen.getByRole("button", { name: "Cancel and refund" }));
-    expect(screen.getByRole("heading", { name: "Cancel this booking?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Cancel this booking?" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "I don't need to send it any more" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /order/i })).toBeNull();
     expect(screen.getByText("Booking #BZ8TH3 will be cancelled. This cannot be undone.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep my booking" })).toBeTruthy();
   });

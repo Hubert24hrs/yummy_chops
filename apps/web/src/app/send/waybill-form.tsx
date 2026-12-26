@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Building2, Home, Package, Truck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BookingProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
@@ -72,7 +73,7 @@ export function WaybillForm() {
   const [category, setCategory] = useState<ParcelCategory>("clothing");
   const [what, setWhat] = useState("");
   const [quote, setQuote] = useState<WaybillQuote | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("waybill"));
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
@@ -126,7 +127,7 @@ export function WaybillForm() {
         size, weight_kg: Number(weight), category, description: what.trim(),
       }));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t get a price. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t get a price. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -142,7 +143,7 @@ export function WaybillForm() {
       const order = await sendBooking({ quote: quote.id }, (key) => api.waybills.book(quote.id, key));
       goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t book the waybill. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t book the waybill. Please try again.");
       // The price is no longer held: the button goes back to asking for a new one.
       if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) setQuote(null);
       setBusy(false);
@@ -179,7 +180,7 @@ export function WaybillForm() {
       <div role="status" className="space-y-3 rounded-2xl border border-border bg-surface p-6 text-center">
         <p className="text-lg font-extrabold">Coming soon</p>
         <p className="text-muted">{INTERSTATE_COMING_SOON} Within Lagos or Enugu, you can send a package today.</p>
-        <Link href="/send" className="inline-flex rounded-full bg-primary px-4 py-2 text-sm font-bold text-on-primary">
+        <Link href="/send" className="inline-flex min-h-11 items-center rounded-full bg-primary px-4 text-sm font-bold text-on-primary">
           Send within the city
         </Link>
       </div>
@@ -270,7 +271,7 @@ export function WaybillForm() {
         <div className="flex flex-wrap gap-2">
           {(Object.keys(CATEGORIES) as ParcelCategory[]).map((c) => (
             <button key={c} type="button" aria-pressed={category === c} onClick={() => { setCategory(c); changed(); }}
-              className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
+              className={`min-h-11 rounded-full border px-4 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
               {CATEGORIES[c]}
             </button>
           ))}
@@ -297,7 +298,7 @@ export function WaybillForm() {
       {quote && <HowToPay className="px-4 text-sm font-semibold" />}
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-border bg-background/95 p-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
-        {error && <p role="alert" className="mb-2 text-sm font-semibold text-danger">{error}</p>}
+        {error && <BookingProblem error={error} />}
         <Button size="lg" block loading={busy} onClick={quote ? book : getPrice}>
           {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}` : "See price"}
         </Button>

@@ -1,19 +1,28 @@
 "use client";
 
-import type { GeoPoint, SavedAddress } from "@gudmeal/api-client";
+import type { CustomerProfile, GeoPoint, IfUnavailable, SavedAddress } from "@gudmeal/api-client";
 import { Button, Card, Field, Input, MapView, Skeleton, Toggle } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AddressText } from "@/components/address-fields";
+import { ConfirmEmail } from "@/components/confirm-email";
 import { DeleteAccount } from "@/components/delete-account";
+import { IfUnavailableChoice } from "@/components/if-unavailable";
+import { NoticeChoices } from "@/components/notice-choices";
+import { Problem } from "@/components/order-parts";
 import { RequireAuth } from "@/components/require-auth";
 import { SaveAccountButtons } from "@/components/save-account";
+import { AddressSheet, SavedAddresses } from "@/components/saved-addresses";
+import { WaysToSignIn } from "@/components/ways-to-sign-in";
 import { WhatsAppConnect } from "@/components/whatsapp-connect";
+import { isHome } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { INVALID_PHONE, normaliseNigerianPhone, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
+import { useAction } from "@/lib/order-actions";
 
 export default function AccountPage() {
   return <RequireAuth><Account /></RequireAuth>;
@@ -23,26 +32,17 @@ const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 function Account() {
   const api = useApi();
-  const qc = useQueryClient();
   const { user, isGuest, signOut } = useAuth();
   const profile = useQuery({ queryKey: ["profile"], queryFn: () => api.me.profile() });
-  const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses() });
-  const [allergens, setAllergens] = useState("");
-  const [dietary, setDietary] = useState("");
-  const [personalise, setPersonalise] = useState(true);
-
-  useEffect(() => {
-    if (!profile.data) return;
-    setAllergens(profile.data.allergens.join(", "));
-    setDietary(profile.data.dietary.join(", "));
-    setPersonalise(profile.data.personalisation_consent);
-  }, [profile.data]);
-
-  const save = useMutation({
-    mutationFn: () => api.me.updateProfile({ allergens: split(allergens), dietary: split(dietary), personalisation_consent: personalise }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["profile"] }),
+  const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses(), networkMode: "always" });
+  const download = useAction({
+    mutationFn: async () => {
+      const data = await api.request<unknown>("GET", "/v1/me/export");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      Object.assign(document.createElement("a"), { href: url, download: "yummy-chops-my-data.json" }).click();
+      URL.revokeObjectURL(url);
+    },
   });
-  const remove = useMutation({ mutationFn: (id: string) => api.me.deleteAddress(id), onSuccess: () => qc.invalidateQueries({ queryKey: ["addresses"] }) });
 
   const name = isGuest ? undefined : user?.displayName?.trim();
   const soon = (msg: string) => () => window.alert(msg);
@@ -51,7 +51,7 @@ function Account() {
       <div className="bg-gradient-to-b from-[#F25C22] to-primary pb-10 pt-6 text-white">
         <div className="container-page max-w-3xl">
           <div className="flex justify-end">
-            <Link href="/support" className="rounded-full bg-secondary px-4 py-2 text-sm font-bold text-white">Help</Link>
+            <Link href="/support" className="inline-flex min-h-11 items-center rounded-full bg-secondary px-4 text-sm font-bold text-white">Help</Link>
           </div>
           <div className="mt-2 flex items-center gap-4">
             <span className="grid size-16 place-items-center rounded-full bg-[#FDE7E6] text-3xl font-extrabold text-[#B3050B]" aria-hidden="true">
@@ -76,7 +76,9 @@ function Account() {
             <SaveAccountButtons />
           </Card>
         )}
-        <HomeAddress addresses={addresses.data} loading={addresses.isLoading} />
+        <ConfirmEmail />
+        {/* When they can't be read, "Saved addresses" says so: a second Home is not saved then. */}
+        {!(addresses.isError && !addresses.data) && <HomeAddress addresses={addresses.data} />}
         <h2 className="text-2xl font-black">Profile</h2>
         <nav aria-label="Profile" className="divide-y divide-border rounded-2xl border border-border">
           <Link href="/orders" className="flex items-center justify-between p-4 hover:bg-surface-muted">
@@ -84,6 +86,9 @@ function Account() {
           </Link>
           <Link href="/receipts" className="flex items-center justify-between p-4 hover:bg-surface-muted">
             <span className="font-medium">My receipts</span><span aria-hidden="true">›</span>
+          </Link>
+          <Link href="/favourites" className="flex items-center justify-between p-4 hover:bg-surface-muted">
+            <span className="font-medium">Favourites</span><span aria-hidden="true">›</span>
           </Link>
           <Link href="/food?category=promotions" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Promo codes and deals</span><span aria-hidden="true">›</span></Link>
           <button type="button" onClick={soon("Pay by card, bank transfer or USSD on a secure payment page. Yummy Chops never stores your card.")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Payment methods</span><span aria-hidden="true">›</span></button>
@@ -97,59 +102,95 @@ function Account() {
             <button type="button" onClick={() => signOut()} className="w-full p-4 text-left font-medium text-danger hover:bg-surface-muted">Sign out</button>
           )}
         </nav>
+        <WaysToSignIn />
         <WhatsAppConnect />
+      {profile.data?.notices && <NoticeChoices chosen={profile.data.notices} />}
       <Card className="space-y-4 p-5">
         <h2 className="font-semibold">Food preferences</h2>
         {profile.isLoading ? <Skeleton className="h-28" /> : !profile.data ? (
           // Nothing to edit until what is saved has been read: saving an empty form would wipe the allergies.
           <div className="space-y-3 text-sm">
             <p role="alert">{(profile.error as Error | null)?.message ?? "We couldn't load your food preferences."}</p>
-            <Button variant="outline" onClick={() => profile.refetch()} loading={profile.isFetching}>Try again</Button>
+            <Button variant="outline" className="min-h-11" onClick={() => profile.refetch()} loading={profile.isFetching}>Try again</Button>
           </div>
-        ) : (
-          <>
-            <Field label="Allergies" htmlFor="allergens" hint="Comma separated, e.g. peanuts, shellfish. Yummy Chops' assistant never recommends these.">
-              <Input id="allergens" value={allergens} onChange={(e) => setAllergens(e.target.value)} />
-            </Field>
-            <Field label="Dietary preferences" htmlFor="dietary" hint="e.g. vegetarian, halal">
-              <Input id="dietary" value={dietary} onChange={(e) => setDietary(e.target.value)} />
-            </Field>
-            <Toggle checked={personalise} onChange={setPersonalise} label="Personalise recommendations using my orders and preferences" />
-            <div className="flex items-center gap-3">
-              <Button onClick={() => save.mutate()} loading={save.isPending}>Save preferences</Button>
-              {save.isSuccess && <span className="text-sm text-secondary">Saved</span>}
-              {save.error && <span role="alert" className="text-sm text-danger">{(save.error as Error).message}</span>}
-            </div>
-          </>
-        )}
+        ) : <FoodPreferences saved={profile.data} />}
       </Card>
-      <Card className="space-y-3 p-5">
-        <h2 className="font-semibold">Saved addresses</h2>
-        {addresses.data?.length ? addresses.data.map((a) => (
-          <div key={a.id} className="flex items-center justify-between rounded-md border border-border p-3 text-sm">
-            <span>{a.label && <strong>{a.label} · </strong>}{a.line1}, {a.area}</span>
-            <button className="text-danger" onClick={() => remove.mutate(a.id)}>Remove</button>
-          </div>
-        )) : <p className="text-sm text-muted">Addresses you use at checkout are saved here.</p>}
-        {remove.error && <p role="alert" className="text-sm text-danger">{remove.error.message}</p>}
-      </Card>
+      {profile.data?.if_unavailable && <IfSoldOut chosen={profile.data.if_unavailable} />}
+      <SavedAddresses addresses={addresses} />
       <Card className="space-y-2 p-5 text-sm">
         <h2 className="font-semibold">Your data</h2>
         <p className="text-muted">
           Under the Nigeria Data Protection Act you can get a copy of your data or delete your account.{" "}
           <Link href="/privacy" className="font-semibold text-primary">Privacy policy</Link>
         </p>
-        <Button variant="outline" size="sm" onClick={async () => {
-          const data = await api.request<unknown>("GET", "/v1/me/export");
-          const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-          const a = Object.assign(document.createElement("a"), { href: url, download: "yummy-chops-my-data.json" });
-          a.click();
-          URL.revokeObjectURL(url);
-        }}>Download my data</Button>
+        <Button variant="outline" className="min-h-11" loading={download.isPending} onClick={() => download.mutate()}>Download my data</Button>
+        <Problem error={download.error} />
       </Card>
       {!isGuest && <DeleteAccount />}
       </div>
     </div>
+  );
+}
+
+/** Allergies and tastes. It starts from what is saved, never empty: an empty form can be saved too, and wipes the allergies. */
+function FoodPreferences({ saved }: { saved: CustomerProfile }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [allergens, setAllergens] = useState(saved.allergens.join(", "));
+  const [dietary, setDietary] = useState(saved.dietary.join(", "));
+  const [personalise, setPersonalise] = useState(saved.personalisation_consent);
+  // They were changed somewhere else (on the phone): that counts. Something else in the profile leaves what is typed here alone.
+  useEffect(() => setAllergens(saved.allergens.join(", ")), [saved.allergens]);
+  useEffect(() => setDietary(saved.dietary.join(", ")), [saved.dietary]);
+  useEffect(() => setPersonalise(saved.personalisation_consent), [saved.personalisation_consent]);
+
+  const save = useAction<CustomerProfile, Parameters<typeof api.me.updateProfile>[0]>({
+    mutationFn: (food) => api.me.updateProfile(food),
+    onSuccess: async () => {
+      qc.removeQueries({ queryKey: ["discover-dishes"] }); // "For you" there follows these choices
+      await qc.invalidateQueries({ queryKey: ["profile"] });
+    },
+  });
+  return (
+    <>
+      <Field label="Allergies" htmlFor="allergens" hint="Comma separated, e.g. peanuts, shellfish. Yummy Chops' assistant never recommends these.">
+        <Input id="allergens" value={allergens} onChange={(e) => setAllergens(e.target.value)} />
+      </Field>
+      <Field label="Dietary preferences" htmlFor="dietary" hint="e.g. vegetarian, halal">
+        <Input id="dietary" value={dietary} onChange={(e) => setDietary(e.target.value)} />
+      </Field>
+      <Toggle checked={personalise} onChange={setPersonalise} label="Personalise recommendations using my orders and preferences" />
+      <div className="flex items-center gap-3">
+        <Button className="min-h-11" loading={save.isPending}
+          onClick={() => save.mutate({ allergens: split(allergens), dietary: split(dietary), personalisation_consent: personalise })}>
+          Save preferences
+        </Button>
+        {save.isSuccess && <span role="status" className="text-sm text-secondary">Saved</span>}
+        {save.error && <span role="alert" className="text-sm text-danger">{save.error.message}</span>}
+      </div>
+    </>
+  );
+}
+
+/** What happens when a shop runs out of something: the same choice as at checkout, saved as soon as it is made. */
+function IfSoldOut({ chosen }: { chosen: IfUnavailable }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const save = useMutation<CustomerProfile, Error, IfUnavailable>({
+    mutationFn: (if_unavailable) => api.me.updateProfile({ if_unavailable }),
+    scope: { id: "if-unavailable" }, // one after the other: the last choice is the one that stays
+    onSuccess: (profile) => {
+      qc.setQueryData(["profile"], profile);
+      qc.removeQueries({ queryKey: ["quote"] }); // prices asked for before still say the old choice
+    },
+  });
+  return (
+    <Card className="space-y-3 p-5">
+      <IfUnavailableChoice heading="h2" className="font-semibold" note="For your next orders. You can also change it when you pay."
+        value={save.isPending ? save.variables : chosen} onChange={(value) => save.mutate(value)} />
+      {save.isSuccess && <p role="status" className="text-sm text-secondary">Saved</p>}
+      {save.error && <p role="alert" className="text-sm font-semibold text-danger">{save.error.message}</p>}
+    </Card>
   );
 }
 
@@ -176,11 +217,11 @@ function RiderNumber({ address }: { address: SavedAddress }) {
   const qc = useQueryClient();
   const [phone, setPhone] = useState(() => rememberedPhone() ?? "");
   const contact = normaliseNigerianPhone(phone);
-  const save = useMutation({
+  const save = useAction({
     mutationFn: async () => {
       if (!contact) throw new Error(INVALID_PHONE);
       const { id, ...rest } = address;
-      await api.request("PUT", `/v1/me/addresses/${id}`, { body: { ...rest, contact_phone: contact } });
+      await api.me.updateAddress(id, { ...rest, contact_phone: contact });
       rememberPhone(contact);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["addresses"] }),
@@ -190,66 +231,61 @@ function RiderNumber({ address }: { address: SavedAddress }) {
       <Field label="Phone number for the rider" htmlFor="home-phone">
         <Input id="home-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0803 000 0000" inputMode="tel" autoComplete="tel" maxLength={20} />
       </Field>
-      <Button type="submit" variant="outline" loading={save.isPending} disabled={!phone.trim()}>Save number</Button>
-      {save.error && <p role="alert" className="w-full text-sm text-danger">{(save.error as Error).message}</p>}
+      <Button type="submit" variant="outline" className="min-h-11" loading={save.isPending} disabled={!phone.trim()}>Save number</Button>
+      {save.error && <p role="alert" className="w-full text-sm text-danger">{save.error.message}</p>}
     </form>
   );
 }
 
-/** Home address by GPS (ADR-0032): the browser's position, looked up, shown on the map and saved as "Home". */
-function HomeAddress({ addresses, loading }: { addresses: SavedAddress[] | undefined; loading: boolean }) {
+/**
+ * Home address by GPS (ADR-0032): the browser's position, looked up, shown on the map and saved as "Home". Changing it is
+ * changing a saved address like any other, which can also be moved to where the customer is.
+ */
+function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
   const api = useApi();
   const qc = useQueryClient();
   const { setArea } = useLocation();
-  const home = addresses?.find((a) => a.label?.toLowerCase() === "home");
+  const home = addresses?.find(isHome);
   const [changing, setChanging] = useState(false);
 
-  const locate = useMutation({
+  const locate = useAction<SavedAddress>({
     mutationFn: async () => {
       const point = await currentPosition();
       const found = await api.places.reverse(point);
       if (!found.serviceable) throw new Error(`Yummy Chops doesn't deliver to ${found.place.formatted_address} yet.`);
       const city = found.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
-      const saved = await api.me.addAddress({
+      return api.me.addAddress({
         label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point)?.name ?? null,
-        city, state: city, location: point, place_id: found.place.place_id,
-        // The rider's number kept on the old Home stays with the new one; otherwise the one last used here.
-        contact_phone: home?.contact_phone ?? normaliseNigerianPhone(rememberedPhone()),
+        city, state: city, location: point, place_id: found.place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone()),
       });
-      if (home) await api.me.deleteAddress(home.id).catch(() => undefined); // the new Home replaces the old one
-      return saved;
     },
     onSuccess: async (saved) => {
-      setChanging(false);
       const near = nearestArea(saved.location);
       if (near) setArea(near.name);
       await qc.invalidateQueries({ queryKey: ["addresses"] });
     },
   });
 
-  const error = locate.error ? (locate.error as Error).message : null;
   return (
     <Card className="space-y-3 p-5">
       <h2 className="font-semibold">Home address</h2>
-      {loading ? <Skeleton className="h-16" /> : home && !changing ? (
+      {!addresses ? <Skeleton className="h-16" /> : home ? (
         <>
           <MapView height={180} pins={[{ point: home.location, kind: "home", label: "Home" }]} googleKey={GOOGLE_MAPS_BROWSER_KEY} />
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span><strong>Home · </strong>{home.line1}{home.area && !home.line1.includes(home.area) ? `, ${home.area}` : ""}</span>
-            <Button variant="outline" size="sm" onClick={() => { locate.reset(); setChanging(true); }}>Change</Button>
+          <div className="flex items-center justify-between gap-3">
+            <AddressText address={home} />
+            <Button variant="outline" className="min-h-11 shrink-0" onClick={() => setChanging(true)}>Change</Button>
           </div>
           {!home.contact_phone && <RiderNumber address={home} />}
+          {changing && <AddressSheet address={home} onClose={() => setChanging(false)} />}
         </>
       ) : (
         <>
           <p className="text-sm text-muted">Save where you live so checkout fills it in. We ask your browser for your location only when you press the button.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => locate.mutate()} loading={locate.isPending}>Use my location</Button>
-            {changing && <Button variant="ghost" onClick={() => setChanging(false)}>Cancel</Button>}
-          </div>
+          <Button className="min-h-11" onClick={() => locate.mutate()} loading={locate.isPending}>Use my location</Button>
+          {locate.error && <p role="alert" className="text-sm text-danger">{locate.error.message}</p>}
         </>
       )}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </Card>
   );
 }

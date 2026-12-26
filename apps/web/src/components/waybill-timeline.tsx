@@ -13,9 +13,9 @@ export function WaybillTimeline({ data }: { data: WaybillTracking }) {
         <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-xs">{data.tracking_code}</span>
       </div>
       {!cancelled && (
-        <ol className="grid grid-cols-5 gap-2" aria-label="Shipment progress">
+        <ol className="flex flex-wrap gap-x-2 gap-y-3" aria-label="Shipment progress">
           {data.steps.map((label, i) => (
-            <li key={label} className="space-y-1.5">
+            <li key={label} aria-current={i === data.step ? "step" : undefined} className="min-w-min flex-1 basis-0 space-y-1.5">
               <div className={cn("h-1.5 rounded-full", i < data.step || data.delivered ? "bg-secondary" : i === data.step ? "bg-primary" : "bg-border")} />
               <p className={cn("text-[11px] sm:text-xs", i <= data.step ? "font-semibold" : "text-muted")}>{label}</p>
             </li>

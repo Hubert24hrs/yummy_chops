@@ -1,18 +1,21 @@
 "use client";
 
-import type { DeliveryAddress, GeoPoint, PlaceLookup } from "@gudmeal/api-client";
+import type { DeliveryAddress, GeoPoint, PlaceLookup, SavedAddress } from "@gudmeal/api-client";
 import { AddressSearch, Button, Card, Field, Input, MapView } from "@gudmeal/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Map as MapIcon, XCircle } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import { DoorFields } from "@/components/address-fields";
 import { RequireAuth } from "@/components/require-auth";
+import { doorFields, NO_DOOR } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { INVALID_PHONE, normaliseNigerianPhone, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 import { safeNext } from "@/lib/next-path";
+import { useAction } from "@/lib/order-actions";
 
 /**
  * Right after signing in (or on a fresh guest's first visit, ADR-0032), a customer with no saved address chooses where to deliver, as in the app: "Use my current
@@ -37,6 +40,7 @@ function WhereToDeliver() {
   const [pin, setPin] = useState<GeoPoint | null>(null);
   const [onMap, setOnMap] = useState(false);
   const [line1, setLine1] = useState("");
+  const [door, setDoor] = useState(NO_DOOR);
   const [landmark, setLandmark] = useState("");
   const { user } = useAuth();
   /** The number the rider calls: kept with the address, so checkout and Yummy need not ask again. */
@@ -59,15 +63,15 @@ function WhereToDeliver() {
     onError: (e) => setError((e as Error).message),
   });
 
-  const save = useMutation({
-    mutationFn: (address: DeliveryAddress) => api.me.addAddress(address),
+  const save = useAction<SavedAddress, DeliveryAddress>({
+    mutationFn: (address) => api.me.addAddress(address),
     onSuccess: async (_saved, address) => {
       await queryClient.invalidateQueries({ queryKey: ["addresses"] });
       const near = nearestArea(address.location);
       if (near) setArea(near.name);
       router.replace(next);
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError(e.message),
   });
 
   function confirm() {
@@ -84,7 +88,7 @@ function WhereToDeliver() {
     if (contact) rememberPhone(contact);
     const city = picked.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
     save.mutate({
-      label: "Home", line1: line1.trim(), area: picked.place.area ?? nearestArea(pin)?.name ?? null, city, state: city,
+      label: "Home", line1: line1.trim(), ...doorFields(door), area: picked.place.area ?? nearestArea(pin)?.name ?? null, city, state: city,
       location: pin, place_id: picked.place.place_id, instructions: landmark.trim() || null, contact_phone: contact,
     });
   }
@@ -108,14 +112,15 @@ function WhereToDeliver() {
               <span>{picked.serviceable ? "Yummy Chops delivers here" : "Outside our delivery area for now"} · {picked.place.formatted_address}</span>
             </p>
             <Field label="Street and house number" htmlFor="line1"><Input id="line1" value={line1} onChange={(e) => setLine1(e.target.value)} /></Field>
-            <Field label="Landmark or directions (optional)" htmlFor="landmark"><Input id="landmark" value={landmark} onChange={(e) => setLandmark(e.target.value)} /></Field>
+            <DoorFields id="home" value={door} onChange={setDoor} />
+            <Field label="Landmark or directions (optional)" htmlFor="landmark"><Input id="landmark" value={landmark} maxLength={300} onChange={(e) => setLandmark(e.target.value)} /></Field>
             <Field label="Phone number for the rider" htmlFor="phone" hint="The rider calls this number about your delivery.">
               <Input id="phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0803 000 0000" inputMode="tel" autoComplete="tel" maxLength={20} />
             </Field>
             {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button onClick={confirm} disabled={!picked.serviceable} loading={save.isPending}>Use this address</Button>
-              <Button variant="outline" onClick={() => { setPicked(null); setError(null); }}>Choose another</Button>
+              <Button className="min-h-11" onClick={confirm} disabled={!picked.serviceable} loading={save.isPending}>Use this address</Button>
+              <Button variant="outline" className="min-h-11" onClick={() => { setPicked(null); setError(null); }}>Choose another</Button>
             </div>
           </div>
         ) : onMap ? (
@@ -125,8 +130,8 @@ function WhereToDeliver() {
               googleKey={GOOGLE_MAPS_BROWSER_KEY} onPinMoved={setPin} />
             {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => spot.mutate(pin ?? area.location)} loading={spot.isPending}>Use this spot</Button>
-              <Button variant="outline" onClick={() => setOnMap(false)}>Back</Button>
+              <Button className="min-h-11" onClick={() => spot.mutate(pin ?? area.location)} loading={spot.isPending}>Use this spot</Button>
+              <Button variant="outline" className="min-h-11" onClick={() => setOnMap(false)}>Back</Button>
             </div>
           </div>
         ) : (
@@ -139,13 +144,13 @@ function WhereToDeliver() {
               onPicked={(found) => onPicked(found)}
             />
             {GOOGLE_MAPS_BROWSER_KEY && (
-              <Button variant="outline" block onClick={() => { setPin(area.location); setOnMap(true); }}>
+              <Button variant="outline" block className="min-h-11" onClick={() => { setPin(area.location); setOnMap(true); }}>
                 <MapIcon className="size-4" aria-hidden="true" /> Choose on the map
               </Button>
             )}
             {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
             <div className="text-center">
-              <Button variant="ghost" onClick={() => router.replace(next)}>Not now</Button>
+              <Button variant="ghost" className="min-h-11" onClick={() => router.replace(next)}>Not now</Button>
             </div>
           </div>
         )}

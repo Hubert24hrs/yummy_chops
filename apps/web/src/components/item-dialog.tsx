@@ -3,16 +3,22 @@
 import type { CartLine, MenuItem, OptionGroup, OptionSelection } from "@gudmeal/api-client";
 import { formatNaira } from "@gudmeal/api-client";
 import { Button, Dialog, Textarea, cn } from "@gudmeal/ui";
-import { Minus, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { cartKey, useCart } from "@/lib/cart";
+import { cartKey, roomFor, useCart } from "@/lib/cart";
+import { Stepper } from "./stepper";
+
+/** The most of one thing that is added at once. */
+const AT_ONCE = 20;
 
 /** Validates option groups exactly as the API does (min/max per group, available choices only). */
 export function validateSelections(item: MenuItem, groups: Record<string, OptionGroup>, chosen: Record<string, string[]>): string | null {
   for (const gid of item.option_group_ids) {
     const g = groups[gid];
     if (!g) return "Some options are unavailable";
+    if (g.choices.filter((c) => c.is_available).length < g.min_select) return `Nothing is left for “${g.name}”`;
+    const gone = g.choices.find((c) => !c.is_available && chosen[gid]?.includes(c.id));
+    if (gone) return `${gone.name} is sold out now. Take it off or choose something else`;
     const n = (chosen[gid] ?? []).length;
     if (n < g.min_select || n > g.max_select) {
       return g.min_select === g.max_select ? `Choose ${g.min_select} for “${g.name}”` : `Choose ${g.min_select}–${g.max_select} for “${g.name}”`;
@@ -30,17 +36,24 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
   /** After "Add to cart" the customer lands on the cart page (false: stay where they are, e.g. on the cart itself). */
   goToCart?: boolean;
 }) {
-  const { add } = useCart();
+  const { add, cart } = useCart();
   const router = useRouter();
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
-  const [quantity, setQuantity] = useState(1);
+  const [wanted, setWanted] = useState(1);
   const [notes, setNotes] = useState("");
 
   const itemGroups = item.option_group_ids.map((id) => groups[id]).filter((g): g is OptionGroup => Boolean(g));
   const extras = useMemo(() => itemGroups.reduce((sum, g) =>
     sum + (chosen[g.id] ?? []).reduce((s, cid) => s + (g.choices.find((c) => c.id === cid)?.price_delta_kobo ?? 0), 0), 0), [chosen, itemGroups]);
   const unit = item.price_kobo + extras;
-  const error = validateSelections(item, groups, chosen);
+  const left = item.stock_left ?? null;
+  // What is in this cart already counts. A group order has its own basket: the server counts that one.
+  const room = onAdd ? left ?? Infinity : roomFor(cart, restaurantId, item);
+  // The menu is read again while this is open: there may be less of it by now, or none.
+  const quantity = Math.max(1, Math.min(wanted, room));
+  const error = !item.is_available ? "Sold out"
+    : room < 1 ? (left === 1 ? "The last one is in your cart already" : `The last ${left} are in your cart already`)
+    : validateSelections(item, groups, chosen);
 
   function toggle(g: OptionGroup, choiceId: string) {
     setChosen((prev) => {
@@ -74,13 +87,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
   return (
     <Dialog open onClose={onClose} title={item.name} footer={
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-1">
-          <button className="grid size-9 place-items-center rounded-full border border-border" aria-label="Decrease quantity"
-            onClick={() => setQuantity((q) => Math.max(1, q - 1))}><Minus className="size-4" /></button>
-          <span className="w-8 text-center tabular-nums" aria-live="polite">{quantity}</span>
-          <button className="grid size-9 place-items-center rounded-full border border-border" aria-label="Increase quantity"
-            onClick={() => setQuantity((q) => Math.min(20, q + 1))}><Plus className="size-4" /></button>
-        </div>
+        <Stepper name={item.name} value={quantity} max={Math.min(AT_ONCE, room)} onChange={setWanted} />
         <Button block size="lg" onClick={addToCart} disabled={Boolean(error)}>
           {onAdd ? "Add" : "Add to cart"} · {formatNaira(unit * quantity)}
         </Button>
@@ -90,6 +97,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
         {(item.brand || item.unit_label) && (
           <p className="text-sm font-semibold">{[item.brand, item.unit_label].filter(Boolean).join(" · ")}</p>
         )}
+        {left !== null && item.is_available && <p className="text-sm font-semibold text-warning">Only {left} left</p>}
         {item.description && <p className="text-sm text-muted">{item.description}</p>}
         {item.allergens.length > 0 && <p className="text-xs text-muted">Contains: {item.allergens.join(", ")}</p>}
         {itemGroups.map((g) => (
@@ -103,15 +111,17 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
             {g.choices.map((c) => {
               const checked = (chosen[g.id] ?? []).includes(c.id);
               return (
-                <label key={c.id} className={cn("flex cursor-pointer items-center justify-between rounded-md border px-3 py-2.5 text-sm",
-                  checked ? "border-primary bg-primary-soft" : "border-border", !c.is_available && "cursor-not-allowed opacity-50")}>
+                <label key={c.id} className={cn("flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-sm",
+                  checked ? "border-primary bg-primary-soft" : "border-border", !c.is_available && "cursor-not-allowed opacity-60")}>
                   <span className="flex items-center gap-2">
-                    {/* A radio button cannot be switched off again, so only a choice that must be made is one. */}
-                    <input type={g.max_select === 1 && g.min_select > 0 ? "radio" : "checkbox"} name={g.id} checked={checked} disabled={!c.is_available}
+                    {/* A radio button cannot be switched off again, so only a choice that must be made is one. What has
+                        sold out since it was chosen can still be taken off. */}
+                    <input type={g.max_select === 1 && g.min_select > 0 ? "radio" : "checkbox"} name={g.id} checked={checked}
+                      disabled={!c.is_available && !checked}
                       onChange={() => toggle(g, c.id)} className="accent-[var(--gm-primary)]" />
                     {c.name}
                   </span>
-                  {c.price_delta_kobo > 0 && <span className="text-muted">+{formatNaira(c.price_delta_kobo)}</span>}
+                  {c.is_available ? c.price_delta_kobo > 0 && <span className="text-muted">+{formatNaira(c.price_delta_kobo)}</span> : <span className="font-semibold">Sold out</span>}
                 </label>
               );
             })}
@@ -121,7 +131,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
           Notes for {notesFor} (optional)
           <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} placeholder={notesHint} />
         </label>
-        {error && <p className="text-sm text-muted">{error}</p>}
+        {error && <p role="status" className="text-sm text-muted">{error}</p>}
       </div>
     </Dialog>
   );

@@ -28,7 +28,8 @@ export function Sheet({ open, onClose, title, children, footer, hideTitle, class
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
-      before?.focus?.();
+      // What opened it can be gone by now ("It is not solved" goes away once it is said): then the page has the focus.
+      (before?.isConnected ? before : document.getElementById("main"))?.focus();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it opens or closes
   }, [open]);

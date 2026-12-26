@@ -1,4 +1,4 @@
-import { formatWhen, type Order } from "@gudmeal/api-client";
+import { formatWhen, type Order, type OrderChange } from "@gudmeal/api-client";
 import { serviceCopy } from "./services";
 
 const OVER = new Set<Order["status"]>(["completed", "cancelled", "partially_refunded", "refunded"]);
@@ -16,6 +16,17 @@ export function isWaitingForItsTime(o: Pick<Order, "status" | "parcel" | "waybil
 /** A package or a waybill: it was booked, no shop makes it, and it goes to somebody else. */
 export function isPackage(o: Pick<Order, "parcel" | "waybill">): boolean {
   return Boolean(o.parcel || o.waybill);
+}
+
+/** The customer collects it at the shop. (A waybill collected at a hub is a "pickup" too, but the address in it is the hub
+ * where it was handed in.) */
+export function isCollected(o: Pick<Order, "fulfillment" | "parcel" | "waybill">): boolean {
+  return o.fulfillment === "pickup" && !isPackage(o);
+}
+
+/** Something is sold out and waits for the customer's answer: it comes before everything else about the order. */
+export function openQuestions(o: Pick<Order, "changes">): OrderChange[] {
+  return o.changes?.filter((c) => c.state === "waiting") ?? [];
 }
 
 /** What an order is called: its shop, or who the package goes to. */
@@ -74,7 +85,7 @@ export function riderNews(
  * What the customer is told about the delivery (or collection) code, by who needs it: for a package, the recipient
  * gives it to the rider, so the sender must pass it on (as the app says).
  */
-export function codeHint(o: Pick<Order, "parcel" | "waybill">): string {
+export function codeHint(o: Pick<Order, "parcel" | "waybill" | "fulfillment">): string {
   const waybill = o.waybill ?? null;
   if (waybill) {
     return waybill.last_mile === "door"
@@ -82,5 +93,6 @@ export function codeHint(o: Pick<Order, "parcel" | "waybill">): string {
       : `Send it to ${waybill.recipient.name}: they show it at ${waybill.destination_hub_name} to collect the package.`;
   }
   if (o.parcel) return `Send it to ${o.parcel.dropoff.name}: the rider needs it to complete the delivery. Yummy Chops will never ask for it by phone.`;
+  if (o.fulfillment === "pickup") return "Show it at the shop when you collect your order. Yummy Chops will never ask for it by phone.";
   return "Share it only when you have your order. Yummy Chops will never ask for it by phone.";
 }

@@ -6,6 +6,7 @@ import { Footer } from "@/components/footer";
 import { GudyFab } from "@/components/gudy-fab";
 import { Header } from "@/components/header";
 import { Providers } from "@/components/providers";
+import { SwitchedNote } from "@/components/switched-note";
 import "./globals.css";
 
 // Headings: a heavy rounded face, like the lettering of the Yummy Chops logo.
@@ -38,7 +39,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             Skip to content
           </a>
           <Header />
-          <main id="main" className="min-h-[60vh]">{children}</main>
+          <SwitchedNote />
+          <main id="main" tabIndex={-1} className="min-h-[60vh] outline-none">{children}</main>
           <Footer />
           <BottomNav />
           <GudyFab />

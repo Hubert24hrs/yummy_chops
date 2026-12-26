@@ -98,10 +98,22 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
       expect.stringContaining("Paid by Ada"),
     ]);
     expect(screen.getByRole("status").textContent).toContain("₦6,769.23 to go");
+    expect(screen.getByText(/^Each person pays for their own items\. Delivery, fees/)).toBeTruthy();
     cleanup();
     render(<GroupBill group={{ ...group, split_mode: "host" }} />);
     expect(screen.getByRole("heading", { name: "Ada is paying" })).toBeTruthy();
     expect(screen.queryByText("Not paid yet")).toBeNull();
+    expect(screen.queryByText(/Each person pays/)).toBeNull(); // one person pays for everybody
+    expect(screen.getByText(/^Delivery, fees, VAT and any discount are shared/)).toBeTruthy();
+  });
+
+  it("shows what the bill is made of, every fee in its own row", () => {
+    const rows = () => screen.getAllByRole("definition").map((d) => d.parentElement!.textContent);
+    render(<GroupBill group={{ ...group, order: { ...group.order!, breakdown: { ...group.order!.breakdown, small_order_fee_kobo: 30_000 } } }} />);
+    expect(rows()).toEqual(["Products₦19,500", "Delivery₦1,500", "Service fee₦975", "Small order fee₦300", "VAT on fees₦185.63"]);
+    cleanup();
+    render(<GroupBill group={{ ...group, fulfillment: "pickup" }} />); // collected: nobody brings it, and no fee of 0
+    expect(rows()).toEqual(["Products₦19,500", "Service fee₦975", "VAT on fees₦185.63"]);
   });
 
   it("lists everyone's items and lets you remove only your own", () => {

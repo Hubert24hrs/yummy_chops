@@ -1,6 +1,6 @@
 import type { Order } from "@gudmeal/api-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { arrival, codeHint, isInProgress, orderSteps, orderTitle, riderNews } from "./orders";
+import { arrival, codeHint, isCollected, isInProgress, openQuestions, orderSteps, orderTitle, riderNews } from "./orders";
 
 const parcel = { dropoff: { name: "Ngozi Test" } } as Order["parcel"];
 const waybill = { recipient: { name: "Obi Test" } } as Order["waybill"];
@@ -11,6 +11,22 @@ describe("isInProgress", () => {
       expect(isInProgress({ status })).toBe(true);
     }
     for (const status of ["completed", "cancelled", "partially_refunded", "refunded"] as const) expect(isInProgress({ status })).toBe(false);
+  });
+});
+
+describe("isCollected", () => {
+  it("is what the customer fetches at the shop, never a package that waits at a hub", () => {
+    expect(isCollected({ fulfillment: "pickup", parcel: null, waybill: null })).toBe(true);
+    expect(isCollected({ fulfillment: "delivery", parcel: null, waybill: null })).toBe(false);
+    expect(isCollected({ fulfillment: "pickup", parcel: null, waybill })).toBe(false);
+  });
+});
+
+describe("openQuestions", () => {
+  it("are the things that wait for an answer; an answer from before has none", () => {
+    const changes = [{ id: "1", state: "removed" }, { id: "2", state: "waiting" }, { id: "3", state: "withdrawn" }] as Order["changes"];
+    expect(openQuestions({ changes }).map((c) => c.id)).toEqual(["2"]);
+    expect(openQuestions({})).toEqual([]);
   });
 });
 
@@ -101,8 +117,13 @@ describe("codeHint", () => {
       "Share it only when you have your order. Yummy Chops will never ask for it by phone.");
   });
 
+  it("is shown at the shop when the customer collects it there", () => {
+    expect(codeHint({ parcel: null, waybill: null, fulfillment: "pickup" })).toBe(
+      "Show it at the shop when you collect your order. Yummy Chops will never ask for it by phone.");
+  });
+
   it("names the hub for a waybill collected there", () => {
-    const o = { parcel: null, waybill: { last_mile: "collect", recipient: { name: "Obi" }, destination_hub_name: "Enugu hub" } } as unknown as H;
+    const o = { parcel: null, fulfillment: "pickup", waybill: { last_mile: "collect", recipient: { name: "Obi" }, destination_hub_name: "Enugu hub" } } as unknown as H;
     expect(codeHint(o)).toBe("Send it to Obi: they show it at Enugu hub to collect the package.");
   });
 });

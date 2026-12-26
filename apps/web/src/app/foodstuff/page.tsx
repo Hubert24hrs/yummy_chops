@@ -7,7 +7,9 @@ export const metadata: Metadata = {
   alternates: { canonical: "/foodstuff" },
 };
 
-export default async function FoodstuffPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
-  const { category } = await searchParams;
-  return <VerticalPage vertical="market" initialCategory={category} />;
+/** What was chosen stands in the address, so the page is drawn for each visit. */
+export const dynamic = "force-dynamic";
+
+export default function FoodstuffPage() {
+  return <VerticalPage vertical="market" />;
 }

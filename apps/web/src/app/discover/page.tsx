@@ -1,20 +1,24 @@
 "use client";
 
-import { formatNaira, type RestaurantCard } from "@gudmeal/api-client";
-import { Skeleton } from "@gudmeal/ui";
+import type { RestaurantCard } from "@gudmeal/api-client";
+import { ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Bike, Search, ThumbsUp } from "lucide-react";
+import { Bike, Search, ShoppingBag, ThumbsUp } from "lucide-react";
 import Link from "next/link";
-import { useDeferredValue, useState } from "react";
+import { Suspense } from "react";
 import { DishFeed } from "@/components/dish-feed";
+import { SearchHit } from "@/components/search-hit";
 import { deliveryLabel, EmptyBlock, MerchantArt, PromoTag, SectionTitle } from "@/components/storefront";
 import { publicApi } from "@/lib/api";
-import { useLocation } from "@/lib/location";
+import { CITY_NAMES, useLocation } from "@/lib/location";
 import { ratingPercent } from "@/lib/ratings";
-import { SERVICES, serviceCopy } from "@/lib/services";
+import { serviceCopy } from "@/lib/services";
+import { useSearchBox } from "@/lib/shop-filters";
+import { takesOrders, whyNoOrders } from "@/lib/shop-state";
 
 function DemandRow({ card }: { card: RestaurantCard }) {
   const fee = deliveryLabel(card);
+  const closed = whyNoOrders(card);
   return (
     <Link href={`/restaurants/${card.id}`} className="flex items-center gap-4 rounded-2xl border border-border bg-surface p-3.5 shadow-card hover:border-primary">
       <MerchantArt card={card} compact className="size-[72px] shrink-0 rounded-xl" />
@@ -24,6 +28,7 @@ function DemandRow({ card }: { card: RestaurantCard }) {
           {card.rating > 0 && <ThumbsUp className="size-4 text-secondary" aria-hidden="true" />} {ratingPercent(card.rating)}
           {fee && <span className="flex items-center gap-1">· <Bike className="size-4" aria-hidden="true" /> {fee}</span>}
         </p>
+        {closed && <p className="mt-1 text-sm font-semibold">{closed}</p>}
         {card.promotions?.[0] && <div className="mt-1.5"><PromoTag>{card.promotions[0].label}</PromoTag></div>}
         {card.vertical !== "food" && <p className="mt-1 text-xs font-bold text-secondary">{serviceCopy(card.vertical).title}</p>}
       </div>
@@ -31,24 +36,83 @@ function DemandRow({ card }: { card: RestaurantCard }) {
   );
 }
 
-/** The icon of the service a search hit belongs to. */
-function HitIcon({ vertical }: { vertical?: string }) {
-  const Icon = (SERVICES.find((s) => s.id === vertical) ?? SERVICES[0]!).icon;
-  return <Icon className="size-5 text-primary" aria-hidden="true" />;
+/** The shops that people order from most, in every service. Those that take orders now come first. */
+function MostInDemand() {
+  const { area } = useLocation();
+  const shops = useQuery({
+    queryKey: ["demand", "all", area.name],
+    queryFn: () => publicApi.catalog.restaurants({ ...area.location, city: area.city, sort: "rating", vertical: "all", limit: 100 }),
+  });
+  const known = (s: RestaurantCard) => s.rating * Math.min(s.rating_count, 2000);
+  const demand = [...(shops.data ?? [])].sort((a, b) => Number(takesOrders(b)) - Number(takesOrders(a)) || known(b) - known(a)).slice(0, 12);
+  return (
+    <>
+      <SectionTitle>Most in demand</SectionTitle>
+      <p className="-mt-2 mb-4 text-muted">Where everyone’s ordering</p>
+      {shops.isPending ? <Skeleton className="h-40" /> : !shops.data ? (
+        <ErrorState message={shops.error.message} onRetry={() => shops.refetch()} />
+      ) : demand.length === 0 ? (
+        <EmptyBlock icon={<ShoppingBag className="size-8" aria-hidden="true" />} title="No shops near you yet"
+          body={`We are adding partners in ${CITY_NAMES[area.city]}. Try another area, or check back soon.`} />
+      ) : <div className="grid gap-3 md:grid-cols-2">{demand.map((r) => <DemandRow key={r.id} card={r} />)}</div>}
+    </>
+  );
+}
+
+/** What a search finds in every service, near the chosen address. */
+function Found({ words }: { words: string }) {
+  const { area } = useLocation();
+  const results = useQuery({
+    queryKey: ["search", "all", words, area.name], queryFn: () => publicApi.catalog.search(words, area.location, undefined, area.city),
+  });
+  if (results.isPending) return <Skeleton className="mt-6 h-40" />;
+  if (!results.data) return <div className="mt-6"><ErrorState message={results.error.message} onRetry={() => results.refetch()} /></div>;
+  const shops = results.data.restaurants.slice(0, 6);
+  const items = results.data.items.slice(0, 10);
+  if (shops.length + items.length === 0) {
+    return (
+      <div className="mt-6">
+        <EmptyBlock icon={<Search className="size-8" aria-hidden="true" />} title={`Nothing found for “${words}”`} body="Try a dish, a product or the name of a shop." />
+      </div>
+    );
+  }
+  return (
+    <>
+      {shops.length > 0 && (
+        <>
+          <SectionTitle>Shops</SectionTitle>
+          <div className="grid gap-3 md:grid-cols-2">{shops.map((r) => <DemandRow key={r.id} card={r} />)}</div>
+        </>
+      )}
+      {items.length > 0 && (
+        <>
+          <SectionTitle>Dishes and products</SectionTitle>
+          <ul className="divide-y divide-border rounded-2xl border border-border">
+            {items.map((h) => <SearchHit key={`${h.restaurant_id}/${h.item.id}`} hit={h} vertical={h.vertical} />)}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The search box over the dishes and shops. What is typed stands in the address: it is still there after a look at a shop. */
+function Discover() {
+  const search = useSearchBox();
+  return (
+    <>
+      <label className="-mt-2 flex items-center gap-2 rounded-full bg-surface-muted px-4 py-3 focus-within:ring-2 focus-within:ring-primary">
+        <Search className="size-5 text-muted" aria-hidden="true" />
+        <span className="sr-only">Search Yummy Chops</span>
+        <input type="search" value={search.text} onChange={(e) => search.type(e.target.value)} maxLength={60} placeholder="Search Yummy Chops"
+          className="w-full bg-transparent outline-none placeholder:text-muted" />
+      </label>
+      {search.words ? <Found words={search.words} /> : <><DishFeed /><MostInDemand /></>}
+    </>
+  );
 }
 
 export default function DiscoverPage() {
-  const { area } = useLocation();
-  const [q, setQ] = useState("");
-  const query = useDeferredValue(q.trim());
-  const base = { ...area.location, city: area.city, sort: "rating" };
-  // Every kind of shop near the customer, in one request.
-  const shops = useQuery({ queryKey: ["demand", "all", area.name], queryFn: () => publicApi.catalog.restaurants({ ...base, vertical: "all", limit: 100 }) });
-  const results = useQuery({ queryKey: ["discover", query, area.name], queryFn: () => publicApi.catalog.search(query, area.location), enabled: query.length >= 2 });
-  const demand = [...(shops.data ?? [])]
-    .sort((a, b) => b.rating * Math.min(b.rating_count, 2000) - a.rating * Math.min(a.rating_count, 2000))
-    .slice(0, 12);
-
   return (
     <div className="pb-28 md:pb-12">
       <div className="gm-hero">
@@ -57,53 +121,7 @@ export default function DiscoverPage() {
           <Search className="size-16 text-white/70" aria-hidden="true" />
         </div>
       </div>
-      <div className="container-page">
-        <label className="-mt-2 flex items-center gap-2 rounded-full bg-surface-muted px-4 py-3">
-          <Search className="size-5 text-muted" aria-hidden="true" />
-          <span className="sr-only">Search Yummy Chops</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Yummy Chops" className="w-full bg-transparent outline-none placeholder:text-muted" />
-        </label>
-
-        {query.length >= 2 ? (
-          results.isLoading ? <Skeleton className="mt-6 h-40" /> : (results.data?.items.length ?? 0) + (results.data?.restaurants.length ?? 0) === 0 ? (
-            <div className="mt-6"><EmptyBlock icon={<Search className="size-8" aria-hidden="true" />} title="No results" body="Try a dish, a product or a store name." /></div>
-          ) : (
-            <>
-              {(results.data?.restaurants.length ?? 0) > 0 && (
-                <>
-                  <SectionTitle>Stores</SectionTitle>
-                  <div className="grid gap-3 md:grid-cols-2">{results.data!.restaurants.slice(0, 6).map((r) => <DemandRow key={r.id} card={r} />)}</div>
-                </>
-              )}
-              {(results.data?.items.length ?? 0) > 0 && (
-                <>
-                  <SectionTitle>Dishes & products</SectionTitle>
-                  <ul className="divide-y divide-border rounded-2xl border border-border">
-                    {results.data!.items.slice(0, 10).map((h) => (
-                      <li key={h.item.id}>
-                        <Link href={`/restaurants/${h.restaurant_id}`} className="flex items-center gap-3 p-3 hover:bg-surface-muted">
-                          <HitIcon vertical={h.vertical} />
-                          <span className="flex-1"><span className="block font-semibold">{h.item.name}</span><span className="text-sm text-muted">{h.restaurant_name}</span></span>
-                          <span className="font-bold">{formatNaira(h.item.price_kobo)}</span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </>
-          )
-        ) : (
-          <>
-            <DishFeed />
-            <SectionTitle info="Where everyone is ordering, available now">Most in demand</SectionTitle>
-            <p className="-mt-2 mb-4 text-muted">Where everyone’s ordering, available now</p>
-            {shops.isLoading ? <Skeleton className="h-40" /> : (
-              <div className="grid gap-3 md:grid-cols-2">{demand.map((r) => <DemandRow key={r.id} card={r} />)}</div>
-            )}
-          </>
-        )}
-      </div>
+      <div className="container-page"><Suspense><Discover /></Suspense></div>
     </div>
   );
 }

@@ -9,7 +9,7 @@ const link = "font-semibold text-primary";
 /** When the app and the website let a customer cancel, and what comes back (OrderService.cancel_by_customer). */
 const CANCELLING: [what: string, until: string, refund: string][] = [
   ["An order you have not paid for yet", "Any time", "Nothing to refund. An unpaid order is cancelled by itself after 30 minutes."],
-  ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it", "Everything you paid, automatically"],
+  ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it, and again when we have found no rider for a long time", "Everything you paid, automatically"],
   ["A package within the city", "Until a rider is assigned to it", "Everything you paid, automatically"],
   ["An interstate waybill", "Until a rider is assigned to collect it, or until you drop it off at the hub", "Everything you paid, automatically"],
   ["Yummy Chops Plus", "It ends by itself if you do not renew it", "No refund for the current period; your benefits last until it ends"],
@@ -34,7 +34,7 @@ export default function RefundsPage() {
             delivery fee, the service fee, the small-order fee and the VAT. We never charge a cancellation fee.
           </li>
           <li>If something is missing or wrong with a delivered order, report it within 48 hours: we review every report and refund what was affected if we agree.</li>
-          <li>Every refund goes back the way you paid.</li>
+          <li>Every refund goes back the way you paid. If the bank cannot tell which account that was, we ask you for your bank account.</li>
         </ul>
       </PolicySection>
 
@@ -62,8 +62,13 @@ export default function RefundsPage() {
           </table>
         </div>
         <p>
-          After that, the shop has started on your order or a rider is on the way, so the app no longer offers to cancel.
-          Contact us: if we cancel the order before it is delivered, you get back everything you paid.
+          Your order shows whether you can still cancel it. After that, the shop has started on your order or a rider is on
+          the way, so the app no longer offers to cancel. Contact us: if we cancel the order before it is delivered, you get
+          back everything you paid.
+        </p>
+        <p>
+          <strong className="text-text">If we find no rider:</strong> when we have looked for a long time, we tell you. You can
+          keep waiting while we go on looking, or cancel the order on its page.
         </p>
         <p>A cart with items from several shops is one order per shop: each one is cancelled and refunded on its own.</p>
       </PolicySection>
@@ -72,6 +77,12 @@ export default function RefundsPage() {
         <p>
           If a shop declines your order, cancels it after accepting it, or does not confirm it in time (currently 8
           minutes), the order is cancelled and you get back everything you paid, automatically: you do not need to ask.
+        </p>
+        <p>
+          If only something in your order is sold out, nothing is replaced without your yes. At checkout you choose what
+          should happen then: we ask you, leave it out, or cancel the order. When we ask, you can take what the shop offers
+          instead, leave it out, or cancel the order; without your answer in time (currently 8 minutes) it is left out. What
+          you do not get is refunded automatically, and you never pay more than before.
         </p>
       </PolicySection>
 
@@ -86,9 +97,9 @@ export default function RefundsPage() {
       <PolicySection id="problems" title="Something missing, wrong or damaged">
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            Tell us within 48 hours of delivery: open the order and press &ldquo;Report an issue&rdquo; on the website or
-            &ldquo;Report a problem&rdquo; in the app, or email us. Say what was missing, wrong or damaged; we may ask for
-            a photo. Our answer appears in Support, under your tickets.
+            Tell us within 48 hours of delivery: open the order in the app or on the website and press &ldquo;Report a
+            problem&rdquo;, or email us. Say what was missing, wrong or damaged, with photos if you can. Our answer appears
+            under Support, with your request.
           </li>
           <li>
             Our support team reviews every report. If we agree, we refund the items affected, or the whole order if all
@@ -113,9 +124,14 @@ export default function RefundsPage() {
         <ul className="list-disc space-y-1 pl-5">
           <li>
             <strong className="text-text">Card, bank transfer and USSD payments</strong> are refunded through our
-            payment provider (Paystack, or Flutterwave) to the card or account you paid with. Your bank decides how
-            quickly the money shows; it can take some days.{" "}
+            payment provider (Paystack, or Flutterwave) to the card or account you paid with. Your bank can take up to 10
+            working days to show the money. You can follow each refund on the order&apos;s page.{" "}
             <Decision name="refundTiming" />
+          </li>
+          <li>
+            <strong className="text-text">If we need your bank account:</strong> sometimes the bank cannot tell which account a
+            payment came from. We then tell you, and the refund waits until you add your bank account on the order&apos;s page.
+            You see the name the bank has for that account before you say yes.
           </li>
           <li>
             <strong className="text-text">Group orders paid in shares:</strong> each person&apos;s part goes back to the

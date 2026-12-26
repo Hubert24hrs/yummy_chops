@@ -112,7 +112,7 @@ describe("reporting one of Yummy's answers", () => {
 });
 
 describe("where Yummy delivers to", () => {
-  const home = { id: "a1", label: "Home", line1: "5 Admiralty Way", area: "Lekki Phase 1", location: { lat: 6.4478, lng: 3.4723 }, contact_phone: null };
+  const home = { id: "a1", label: "Home", line1: "5 Admiralty Way", area: "Lekki Phase 1", building: "Flat 4", location: { lat: 6.4478, lng: 3.4723 }, contact_phone: null };
   const asked = () => agents.chat.mock.calls.map((call) => (call as unknown as [{ delivery_address?: Record<string, unknown> }])[0].delivery_address);
 
   it("goes with every message, from the saved address, with the number the rider calls", async () => {
@@ -124,10 +124,11 @@ describe("where Yummy delivers to", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" })); // before the address book has arrived
     arrive([home]);
     expect(await screen.findByText("Jollof with chicken.")).toBeTruthy();
+    expect(screen.getByText(/delivering to Flat 4, 5 Admiralty Way, Lekki Phase 1 ·/)).toBeTruthy(); // to the door, as it is saved
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Order it" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(agents.chat).toHaveBeenCalledTimes(2));
-    for (const address of asked()) expect(address).toMatchObject({ line1: "5 Admiralty Way", contact_phone: "+2348031234567" });
+    for (const address of asked()) expect(address).toMatchObject({ line1: "5 Admiralty Way", building: "Flat 4", contact_phone: "+2348031234567" });
     window.localStorage.clear();
   });
 });

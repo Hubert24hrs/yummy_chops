@@ -3,7 +3,7 @@
 import { formatDateTime, formatNaira, ORDER_STATUS, type Order, type OrderSummary } from "@gudmeal/api-client";
 import { Badge, ErrorState, Price, Skeleton, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Package, Receipt, ShoppingBag, ShoppingCart, Truck } from "lucide-react";
+import { CircleHelp, Package, Receipt, ShoppingBag, ShoppingCart, Truck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { OrderAgainButton } from "@/components/order-again-button";
@@ -12,7 +12,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { EmptyBlock } from "@/components/storefront";
 import { useApi } from "@/lib/api";
 import { useCart } from "@/lib/cart";
-import { arrival, isInProgress, orderTitle } from "@/lib/orders";
+import { arrival, isInProgress, openQuestions, orderTitle } from "@/lib/orders";
 import { SERVICE_NAMES as SERVICE, serviceCopy } from "@/lib/services";
 
 /** How often the list looks again while an order is in progress: its status moves on by itself. */
@@ -119,13 +119,16 @@ function OrderRow({ o }: { o: Order }) {
                 ? `${parcel.pickup.area ?? parcel.pickup.line1} → ${parcel.dropoff.area ?? parcel.dropoff.line1}`
                 : o.lines.map((l) => `${l.quantity}× ${l.name}`).join(", ")}
           </p>
-          <Badge tone={ORDER_STATUS[o.status].tone}>{o.progress.label}</Badge>
+          <div className="flex flex-wrap gap-2">
+            {openQuestions(o).length > 0 && <Badge tone="danger"><CircleHelp className="size-3.5 shrink-0" aria-hidden="true" /> Please choose</Badge>}
+            <Badge tone={ORDER_STATUS[o.status].tone}>{o.progress.label}</Badge>
+          </div>
           {arrival(o) && <p className="text-sm"><ArrivalTime order={o} /></p>}
           {o.cancellation && <p className="text-sm text-muted">{o.cancellation.text}</p>}
           <p className="text-xs text-muted">#{o.short_code} · {formatDateTime(o.created_at)}</p>
         </div>
       </Link>
-      {o.actions?.reorder && <div className="px-4 pb-4"><OrderAgainButton orderId={o.id} /></div>}
+      {o.actions?.reorder && <div className="px-4 pb-4"><OrderAgainButton order={o} /></div>}
     </li>
   );
 }

@@ -29,7 +29,7 @@ export function RewardsView() {
   });
 
   if (rewards.isLoading) return <div className="container-page max-w-2xl py-8"><Skeleton className="h-80" /></div>;
-  if (rewards.error || !rewards.data) {
+  if (!rewards.data) {
     return <div className="container-page max-w-2xl py-8"><ErrorState message={errorText(rewards.error)} onRetry={() => rewards.refetch()} /></div>;
   }
   const data = rewards.data;
@@ -52,7 +52,7 @@ export function RewardsView() {
                 <Input id="ref-code" value={code} onChange={(e) => setCode(e.target.value)} className="uppercase" autoComplete="off" />
               </Field>
             </div>
-            <Button type="submit" loading={apply.isPending} disabled={!code.trim()}>Apply</Button>
+            <Button type="submit" className="min-h-11" loading={apply.isPending} disabled={!code.trim()}>Apply</Button>
           </form>
           {apply.error && <p className="text-sm text-danger" role="alert">{errorText(apply.error)}</p>}
         </Card>

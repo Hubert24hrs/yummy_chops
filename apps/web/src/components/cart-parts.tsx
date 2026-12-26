@@ -1,9 +1,11 @@
 "use client";
 
 import type { MenuItem, OptionGroup, RestaurantDetail } from "@gudmeal/api-client";
-import { cn } from "@gudmeal/ui";
-import { Minus, Plus, Trash2, UtensilsCrossed } from "lucide-react";
+import { Price, cn } from "@gudmeal/ui";
+import { TriangleAlert, UtensilsCrossed } from "lucide-react";
 import type { CartItem, CartShop } from "@/lib/cart";
+import { takesOrders } from "@/lib/shop-state";
+import { Stepper } from "./stepper";
 
 /** How many suggestions "You might also like" shows. */
 const SUGGESTIONS = 10;
@@ -33,29 +35,27 @@ export function Thumb({ item, className }: { item?: Pick<MenuItem, "image_url" |
   );
 }
 
-/** − / quantity / + in a pill; at one, the − becomes a bin that takes the line out. */
-export function Stepper({ item, onQuantity, onRemove }: {
-  item: CartItem; onQuantity: (key: string, quantity: number) => void; onRemove: (key: string) => void;
+/** One line of the cart. `problem`: why it can't be ordered as it is. `max`: what there is of it. */
+export function CartRow({ item, product, problem, max, onQuantity, onRemove }: {
+  item: CartItem; product?: MenuItem; problem: string | null; max?: number;
+  onQuantity: (key: string, quantity: number) => void; onRemove: (key: string) => void;
 }) {
   return (
-    <div className="flex h-10 items-center rounded-full bg-surface-muted px-1">
-      {item.quantity <= 1 ? (
-        <button type="button" onClick={() => onRemove(item.key)} aria-label={`Remove ${item.name} from cart`}
-          className="grid size-8 place-items-center rounded-full hover:bg-border hover:text-danger">
-          <Trash2 className="size-4" aria-hidden="true" />
-        </button>
-      ) : (
-        <button type="button" onClick={() => onQuantity(item.key, item.quantity - 1)} aria-label={`Remove one ${item.name}`}
-          className="grid size-8 place-items-center rounded-full hover:bg-border">
-          <Minus className="size-4" aria-hidden="true" />
-        </button>
-      )}
-      <span className="w-7 text-center font-bold tabular-nums" aria-live="polite">{item.quantity}</span>
-      <button type="button" onClick={() => onQuantity(item.key, item.quantity + 1)} aria-label={`Add one ${item.name}`}
-        className="grid size-8 place-items-center rounded-full hover:bg-border">
-        <Plus className="size-4" aria-hidden="true" />
-      </button>
-    </div>
+    <li className="flex items-center gap-4">
+      <Thumb item={product} className="size-16 sm:size-20" />
+      <div className="min-w-0 flex-1">
+        <p className="break-words font-semibold leading-snug">{item.name}</p>
+        {problem && (
+          <p className="flex items-start gap-1 text-sm font-semibold text-danger">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> {problem}
+          </p>
+        )}
+        {item.selection_labels.length > 0 && <p className="text-xs text-muted">{item.selection_labels.join(" · ")}</p>}
+        {item.notes && <p className="text-xs italic text-muted">“{item.notes}”</p>}
+        <Price kobo={item.unit_price_kobo * item.quantity} className="mt-1 block font-semibold" />
+      </div>
+      <Stepper name={item.name} value={item.quantity} max={max} onChange={(quantity) => onQuantity(item.key, quantity)} onRemove={() => onRemove(item.key)} />
+    </li>
   );
 }
 
@@ -64,7 +64,7 @@ export interface Suggestion { item: MenuItem; shop: RestaurantDetail }
 /** Popular, available products of the shops in the cart that are not in it yet, most popular first. */
 export function suggestions(details: RestaurantDetail[], inCart: Set<string>, limit = SUGGESTIONS): Suggestion[] {
   return details
-    .filter((d) => d.restaurant.is_open && d.restaurant.is_accepting_orders)
+    .filter((d) => takesOrders(d.restaurant))
     .flatMap((shop) => shop.sections.flatMap((s) => s.items).map((item) => ({ item, shop })))
     .filter(({ item, shop }) => item.is_available && item.is_active && !item.requires_prescription
       && !inCart.has(`${shop.restaurant.id}/${item.id}`))

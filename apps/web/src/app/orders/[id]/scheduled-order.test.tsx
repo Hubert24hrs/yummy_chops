@@ -14,7 +14,11 @@ const scheduled = {
   cancel_note: "You get all your money back.",
 };
 const api = {
-  orders: { get: vi.fn(async () => scheduled), codes: vi.fn(async () => ({ delivery_code: "1234", pickup_code: "5678" })), tracking: vi.fn(), events: vi.fn(async () => []), cancel: vi.fn() },
+  orders: {
+    get: vi.fn(async () => scheduled), codes: vi.fn(async () => ({ delivery_code: "1234", pickup_code: "5678" })), tracking: vi.fn(), events: vi.fn(async () => []), cancel: vi.fn(),
+    refunds: vi.fn(async () => []),
+  },
+  support: { mine: vi.fn(async () => []) },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api, publicApi: { catalog: { publicConfig: async () => ({}) } } }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
