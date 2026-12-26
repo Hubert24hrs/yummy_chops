@@ -241,9 +241,13 @@ async def test_only_the_id_card_lets_a_new_rider_go_online(client, container):
     await container.repos.riders.update("cust-2", {"status": "pending"})
     assert (await client.post(**decide)).status_code == 200
     # A verified rider can be suspended and brought back; so can one from before there were checks.
-    for uid in ("cust-2", "demo-rider-1"):
+    for uid, who in (("cust-2", "new_rider"), ("demo-rider-1", "rider1")):
         assert (await set_status(client, uid, "suspended")).status_code == 204
+        assert (await client.get("/v1/rider/kyc", headers=auth(who))).json()["suspended"] is True
         assert (await set_status(client, uid, "active")).status_code == 204
+        assert (await client.get("/v1/rider/kyc", headers=auth(who))).json()["suspended"] is False
+        titles = [n.title for n in container.notifier.sent if n.recipient_uid == uid]
+        assert titles[-2:] == ["Your rider account is suspended", "You can take deliveries again"]
 
 
 async def test_a_sign_up_that_stops_half_way_can_simply_be_sent_again(client, container, monkeypatch):

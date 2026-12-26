@@ -106,9 +106,10 @@ def _summary(order: Order) -> list[str]:
         if w.tracking_code:
             out.append(f"Tracking number {w.tracking_code}")
         return out
-    # The bank shows the first amount and what went back; the total here is what is left of it.
+    # The bank shows the first amount and what comes back; the total here is what is left of it. Whether it is there yet
+    # is on the order's page.
     return [
-        f"{c.quantity} × {c.name}: sold out, {format_naira(c.refund_kobo)} refunded separately"
+        f"{c.quantity} × {c.name}: sold out, {format_naira(c.refund_kobo)} goes back to you separately"
         for c in order.changes
         if c.refund_kobo
     ]

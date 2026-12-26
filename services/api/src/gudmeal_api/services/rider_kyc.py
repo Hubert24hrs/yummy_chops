@@ -150,8 +150,12 @@ class RiderKycService:
     # ------------------------------------------------------------------------------------------------ the rider
 
     async def mine(self, principal: Principal) -> dict[str, Any]:
+        """`suspended`: they can't work, whatever became of their ID card. (Somebody whose sign-up was turned down reads that.)"""
         require_rider(principal)
-        return self.view(await self._get(principal.uid, create=True))
+        kyc = await self._get(principal.uid, create=True)
+        rider = await self.repos.riders.get(principal.uid)
+        stopped = rider is not None and rider.status == RiderStatus.SUSPENDED and kyc.status != "rejected"
+        return {**self.view(kyc), "suspended": stopped}
 
     async def update(self, principal: Principal, data: KycInput) -> dict[str, Any]:
         require_rider(principal)

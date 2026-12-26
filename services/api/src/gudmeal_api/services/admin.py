@@ -26,6 +26,7 @@ from ..domain.order_state import OrderStatus
 from ..domain.pricing import PricingConfig, check_prices
 from ..domain.reliability import acceptance_rate
 from ..domain.watch import WAITING_FOR_RIDER, WATCHED
+from ..domain.wording import account_news
 from ..errors import Conflict, NotFound, ValidationFailed
 from ..ledger import ledger as postings
 from ..ledger.audit import AuditLog
@@ -375,7 +376,8 @@ class AdminService:
         self, principal: Principal, restaurant_id: str, status: RestaurantStatus, reason: str
     ) -> None:
         require(principal, Permission.RESTAURANTS_MANAGE)
-        if await self.repos.restaurants.get(restaurant_id) is None:
+        shop = await self.repos.restaurants.get(restaurant_id)
+        if shop is None:
             raise NotFound("Restaurant not found")
         await self.repos.restaurants.update(restaurant_id, {"status": status.value})
         stopped = (
@@ -391,6 +393,10 @@ class AdminService:
             resource_id=restaurant_id,
             details={"status": status.value, "reason": reason, "branches_suspended": stopped},
         )
+        branches = await self.repos.restaurants.get_many(stopped)
+        for each, was in ((shop, shop.status.value), *((b, "active") for b in branches.values())):
+            if words := account_news(status.value, was, shop=each.name):
+                await self.notifier.notify_restaurant(each.id, *words)
 
     async def set_commission(
         self, principal: Principal, restaurant_id: str, commission_bps: int | None, reason: str
@@ -469,6 +475,8 @@ class AdminService:
                 resource_id=uid,
                 details={"status": status.value, "reason": reason},
             )
+        if words := account_news(status.value, rider.status.value):
+            await self.notifier.notify_user(uid, *words, kind=Notice.RIDER_KYC)
 
     async def set_roles(self, principal: Principal, uid: str, data: RolesInput) -> dict[str, Any]:
         require(principal, Permission.USERS_MANAGE_ROLES)

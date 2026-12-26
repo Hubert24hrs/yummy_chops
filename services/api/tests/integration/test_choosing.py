@@ -163,12 +163,14 @@ async def test_the_way_to_the_door(flow, client, container):
     await flow.collect(order["id"], rider)
     seen = await flow.get(order["id"])
     assert "already has it" in seen["cancel_note"] and not seen["actions"]["cancel"]
+    over = {"params": {"active": False}, "headers": auth(rider)}
+    assert (await client.get("/v1/rider/deliveries", **over)).json() == []  # it is still in hand
     code = (await flow.codes(order["id"]))["delivery_code"]
     r = await client.post(
         f"/v1/rider/deliveries/{order['id']}/deliver", json={"code": code}, headers=auth(rider)
     )
     assert r.status_code == 200, r.text
-    [past] = (await client.get("/v1/rider/deliveries", params={"active": False}, headers=auth(rider))).json()
+    [past] = (await client.get("/v1/rider/deliveries", **over)).json()
     door = past["delivery_address"]  # over: only the area is left
     assert (door["building"], door["gate"], door["instructions"]) == (None, None, None)
     assert (await flow.get(order["id"]))["estimated_delivery_at"] is None  # nothing is on its way any more

@@ -688,6 +688,33 @@ REFUND_STEP: dict[str, RefundStep] = {
 }
 
 
+def account_news(now: str, was: str, *, shop: str | None = None) -> Words | None:
+    """What a shop, or a rider, hears when our team suspends them, and when that is over. (Why is on our team's records: they
+    ask us, and somebody answers.)"""
+    if now == was:
+        return None
+    if now == "suspended":
+        ask = "To know why, or if you think this is a mistake, write to our team under Help."
+        if shop:
+            return (
+                f"{shop} is suspended",
+                f"Customers can't order from it for now. The orders you have already go on. {ask}",
+            )
+        return "Your rider account is suspended", f"You can't take deliveries for now. {ask}"
+    if was != "suspended":
+        return None
+    if shop:
+        if now != "active":
+            return None
+        return (
+            f"{shop} can take orders again",
+            "The suspension is over. Customers can order while it is open.",
+        )
+    if now == "active":
+        return "You can take deliveries again", "The suspension is over. Go online when you are ready."
+    return "Your suspension is over", "You can go online once our team has checked your ID card."
+
+
 def back_to(channel: str | None, sent_to: str | None = None) -> str:
     """Where a refund goes: "the card you paid with", "GTBank ••••6789"."""
     if sent_to:

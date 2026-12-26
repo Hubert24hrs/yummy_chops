@@ -87,7 +87,7 @@ do not repeat the rules.
 | `GET /v1/orders/{id}` | customer | Also `actions` (`pay`, `cancel`, `edit_instructions`, `reorder`, `review`, `report_problem`, `not_received`), `cancel_note`, `cancellation` (`by`, `text`), `rider` (`name`, `phone` while they have the order, `vehicle`), `waiting` (still looking for a rider), `late`, `estimated_delivery_at` (kept up to date) and `promised_delivery_at` |
 | `GET /v1/orders/{id}/events` | customer, shop, rider, team | The history: `kind` (`step` or `note`) and `text`, ready to show |
 | `GET /v1/admin/orders/{id}` | `orders:read_all` | Also `moves` (the steps that are possible, with `needs_confirmation`), `rider_actions` (`choose`, `take_off`) for those with `dispatch:manual`, and `events` with the same `kind` and `text` |
-| `GET /v1/rider/deliveries?…` | rider | `can_collect`: whether they can take it with them now; `scheduled_for`: for a package, when its sender wants it to be collected (a rider is called half an hour before); `restaurant_phone`; `called_back` with `called_back_text`: the package goes to the hub instead. Past ones carry `delivered_at` |
+| `GET /v1/rider/deliveries?…` | rider | `can_collect`: whether they can take it with them now; `scheduled_for`: for a package, when its sender wants it to be collected (a rider is called half an hour before); `restaurant_phone`; `called_back` with `called_back_text`: the package goes to the hub instead. `active=false`: the last hundred that are over, the newest first; they carry `delivered_at` |
 | `GET /v1/orders/{id}/tracking` | customer, team | Also `phase` (`to_shop`, `at_shop`, `to_you`), `rider`, `estimated_delivery_at`; `eta_minutes` counts down between two positions, and is null when nothing was heard of the rider for some minutes. For the rider the customer's place is there while they are on the job |
 | `PATCH /v1/orders/{id}/instructions` `{"instructions"?, "contact_phone"?}` | customer | Until it is delivered; the rider is told |
 | `POST /v1/partner/restaurants/{id}/orders/{order}/more-time` `{"minutes", "ready_by"?}` | shop | Moves the time it is ready and the arrival, tells the customer and the rider; `shops.more_time_max_minutes` at most in all. With `ready_by`, the time that was on the shop's screen, a second press adds nothing |
@@ -326,10 +326,13 @@ answers 409 and opening the shop for orders 422.
 
 **Rider sign-up** ([ADR-0039](adr/0039-riders-one-id-card.md)): `PUT /v1/rider/kyc` `{"id_type"}` says which ID card it
 is (`national_id`, `drivers_licence`, `voters_card` or `passport`), `POST /v1/rider/kyc/documents/id_card` `{"data"}`
-sends its photo, `POST /v1/rider/kyc/submit` hands it to the team. `GET /v1/admin/rider-kyc` lists them for the team,
+sends its photo, `POST /v1/rider/kyc/submit` hands it to the team; `GET /v1/rider/kyc` also says `suspended`, whatever became
+of the card. `GET /v1/admin/rider-kyc` lists them for the team,
 and `POST /v1/admin/rider-kyc/{uid}/decision` `{"approve", "note"}` answers (a note is needed when it is not approved).
 `PUT /v1/admin/riders/{uid}/status` `{"status": "active"}` ends a suspension; whose ID card was never checked is `pending` then,
 not `active`. A suspended rider who signs up again gets 409, one who goes online 403, both with words that lead to our team.
+A rider hears when they are suspended and when that is over, and so do the people of a shop (`PUT
+/v1/admin/restaurants/{id}/status`); why is on the audit log only.
 
 **Prices, promo codes and commission**
 

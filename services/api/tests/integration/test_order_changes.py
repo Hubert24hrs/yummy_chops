@@ -875,7 +875,7 @@ async def test_receipts_and_points_are_about_what_they_got(flow, client, contain
     assert receipt["total_kobo"] == TOTAL - FOR_BOTH and [x["name"] for x in receipt["lines"]] == [
         "Party Jollof Rice"
     ]
-    assert receipt["summary"] == ["2 × Chapman: sold out, ₦5,268.75 refunded separately"]
+    assert receipt["summary"] == ["2 × Chapman: sold out, ₦5,268.75 goes back to you separately"]
     assert receipt["refunded_kobo"] == 0
     assert (receipt["print_count"], receipt["issued_at"]) == (1, printed["issued_at"])
     kept = (await client.get("/v1/receipts", headers=auth("customer"))).json()

@@ -248,6 +248,37 @@ async def test_two_equal_refunds_never_share_a_number(flow, client, container, m
     assert [r["id"] for r in fake.made] == [100, 101]
 
 
+@pytest.mark.parametrize("overtaken", ["before it asks", "after it asked"])
+async def test_a_slow_sweep_gives_a_refund_no_second_number(flow, client, container, monkeypatch, overtaken):
+    """Both answers got lost. A sweep has read both refunds, and before it comes to the first one, somebody else finds out
+    which number that has. What is left on the list belongs to the other."""
+    fake = Bank()
+    fake.silent = True
+    order, _, first = await half_paid_back(flow, client, container, fake)
+    second = await another(container, order["id"])
+    await ago(container, fake, 70)
+    asks, seen = container.payments._ask_about, []
+
+    async def slowly(rec, given=None):
+        if rec.id != first.id or seen:
+            return await asks(rec, given)
+        seen.append(rec.id)
+        if overtaken == "before it asks":
+            await container.payments.look_at_refund(first.id)
+            return await asks(rec, given)
+        answer = await asks(rec, given)
+        fake.made[1]["status"] = "processed"  # so that is the one the other finds
+        await container.payments.look_at_refund(first.id)
+        return answer
+
+    monkeypatch.setattr(container.payments, "_ask_about", slowly)
+    await flow.sweep()
+    assert seen
+    now = {r.id: r for r in await refunds(container, order["id"])}
+    assert {now[first.id].provider_refund_id, now[second.id].provider_refund_id} == {"100", "101"}
+    assert [r.former_numbers for r in now.values()] == [None, None]
+
+
 async def test_a_refund_made_on_paystacks_own_pages_gets_on_the_books(flow, client, container):
     fake = Bank()
     order, ref = await paid_by_paystack(flow, client, container, fake)

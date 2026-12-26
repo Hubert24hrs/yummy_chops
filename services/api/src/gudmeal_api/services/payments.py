@@ -1836,7 +1836,9 @@ class PaymentService:
                 )
             await self._stands(refund_id, "failed", "the payment provider knows of no such refund")
         else:
-            await self._stands(refund_id, result.status, number=result.provider_refund_id)
+            await self._stands(
+                refund_id, result.status, number=result.provider_refund_id, given=rec.status == "failed"
+            )
             if result.status == "needs_attention":
                 raise StillRunning(
                     "The payment provider waits for the customer's bank details. Ask the customer to add them, or "
@@ -1880,6 +1882,7 @@ class PaymentService:
             assert payment is not None
             reference, _ = await self._at_provider(s, payment)
             others = await self._numbers_of_charge(s, payment)
+            rec = await s.get(RefundRecord, rec.id) or rec  # it may have got its number since it was read
         provider = self.provider(payment.provider)
         number = rec.provider_refund_id
         if number is None and provider.supports_lists:
@@ -2127,12 +2130,14 @@ class PaymentService:
         note: str | None = None,
         *,
         number: str | None = None,
+        given: bool = False,
         at_once: bool = False,
     ) -> bool:
         """The only place where a refund that was sent goes on: it stands as the provider says. Made, still going on
         (`pending`), `failed`, or stopped until the customer names a bank account (`needs_attention`: a bank transfer does
-        not always tell which account the money came from). Whether that is news. `number`: what the provider calls it.
-        `at_once`: its answer when we sent it. A message can have been faster, and is newer."""
+        not always tell which account the money came from). Whether that is news. `number`: what the provider calls it,
+        `given`: by finance, for one that has another. `at_once`: its answer when we sent it. A message can have been
+        faster, and is newer."""
         async with self.db.transaction() as s:
             rec = await locked(s, RefundRecord, refund_id)
             if rec is None:
@@ -2141,12 +2146,13 @@ class PaymentService:
             assert payment is not None
             sent = rec.status in (*SENT_REFUNDS, "failed")
             before = [*(rec.former_numbers or ()), *filter(None, [rec.provider_refund_id])]
-            if (
-                number is not None
-                and number not in before
-                and number in await self._numbers_of_charge(s, payment)
-            ):
-                return False  # another refund of the same payment turned out to be this one a moment ago
+            if number is not None and number not in before:
+                # Two refunds of the same payment can be of the same amount: a number that was looked up a moment ago is not
+                # for one that has its own by now, and not a second one's either.
+                if (rec.provider_refund_id and not given) or number in await self._numbers_of_charge(
+                    s, payment
+                ):
+                    return False
             if (
                 number is not None
                 and number != rec.provider_refund_id

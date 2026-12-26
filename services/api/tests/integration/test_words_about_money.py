@@ -81,12 +81,13 @@ async def test_where_to_say_the_account_when_there_is_no_order(flow, client, con
     """A payment for no single order has no page with a form: they tell our team, and finance enters it."""
     fake = Bank()
     use_paystack(container, fake)
+    ids = [order["id"] for order in await two_orders(flow)] if what == "cart" else []
     if what == "plus":
         r = await client.post(
             "/v1/plus/subscribe", json={"provider": "paystack"}, headers={**auth("customer"), **idem()}
         )
     else:
-        r = await pay_all(client, [order["id"] for order in await two_orders(flow)], "paystack")
+        r = await pay_all(client, ids, "paystack")
     assert r.status_code < 300, r.text
     [ref] = fake.amounts
     fake.arrived = came = fake.amounts[ref] - 5_000
@@ -102,6 +103,9 @@ async def test_where_to_say_the_account_when_there_is_no_order(flow, client, con
     fake.made[0]["status"] = "needs-attention"
     await paystack_event(client, "refund.needs-attention", refund_event(ref, came, "needs-attention"))
     assert "Tell us your bank account under Help" in news(container, "customer")
+    for order_id in ids:  # an order that can still be paid is in the way as well
+        r = await client.post(f"/v1/orders/{order_id}/cancel", json={}, headers=auth("customer"))
+        assert r.status_code == 200, r.text
     r = await client.delete("/v1/me", headers=auth("customer"))
     assert r.status_code == 409 and "tell us your bank account under Help" in r.json()["error"]["message"]
     await flow.sweep()

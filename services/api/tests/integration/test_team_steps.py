@@ -219,6 +219,25 @@ async def test_a_suspended_rider_loses_the_jobs_they_have_not_collected(flow, cl
     offer = await flow.offer(order["id"])
     assert offer is not None and offer.rider_id != uid
     assert "rider_suspended" not in await flow.alerts()  # nothing of ours is in their hands
+    assert flow.told(rider)[-1] == "Your rider account is suspended"
+
+
+async def test_a_suspended_shop_hears_of_it_and_when_it_is_over(flow, client, container):
+    async def set_to(status: str) -> str:
+        r = await client.put(
+            "/v1/admin/restaurants/r-jollof-junction/status",
+            json={"status": status, "reason": "Called them on the phone"},
+            headers=auth("ops"),
+        )
+        assert r.status_code == 204, r.text
+        return flow.told("owner")[-1]
+
+    assert await set_to("suspended") == "Jollof Junction is suspended"
+    [note] = [n for n in container.notifier.sent if n.title == "Jollof Junction is suspended"]
+    assert "Called them" not in note.body and note.data["restaurant_id"] == "r-jollof-junction"
+    assert await set_to("suspended") == "Jollof Junction is suspended"
+    assert flow.told("owner").count("Jollof Junction is suspended") == 1  # nothing changed
+    assert await set_to("active") == "Jollof Junction can take orders again"
 
 
 async def test_where_a_suspended_rider_was_is_not_kept(flow, client, container):
