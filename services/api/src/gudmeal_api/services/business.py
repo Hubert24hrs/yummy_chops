@@ -113,28 +113,41 @@ class BusinessService:
         branches: list[BranchInput] | None = None,
     ) -> Business:
         """A business for `main` (already saved): its ID goes on the main branch and every item, and each extra
-        branch becomes a merchant selling the main branch's menu. The owner manages them all."""
+        branch becomes a merchant selling the main branch's menu. The owner manages them all. What an earlier try had
+        made before it stopped is not made again."""
         await self._check_room(owner_uid, [main.id, *_new_ids(len(branches or []))])
-        business = Business(
-            id=await self.new_id(),
-            name=main.name,
-            owner_uid=owner_uid,
-            vertical=main.vertical,
-            phone=main.phone,
-            email=email,
-            main_restaurant_id=main.id,
-            created_at=utcnow(),
+        before = await self.repos.businesses.find(where=[("main_restaurant_id", "==", main.id)], limit=1)
+        business = (
+            before[0]
+            if before
+            else Business(
+                id=await self.new_id(),
+                name=main.name,
+                owner_uid=owner_uid,
+                vertical=main.vertical,
+                phone=main.phone,
+                email=email,
+                main_restaurant_id=main.id,
+                created_at=utcnow(),
+            )
         )
-        await self.repos.businesses.create(business)
+        if not before:
+            await self.repos.businesses.create(business)
         await self.repos.restaurants.update(
             main.id,
             {"business_id": business.id, "branch_name": main.branch_name or main.area or "Main branch"},
         )
         for item in await self.repos.list_items(main.id):
             await self.repos.items.update(item.id, {"business_id": business.id})
+        there = [
+            r.id
+            for r in await self.repos.restaurants.find(where=[("business_id", "==", business.id)], limit=100)
+            if r.id != main.id
+        ]
         # Branches from the sign-up form were checked by the team with the application.
-        created = [await self._new_branch(business, main, b, strict=False) for b in branches or []]
-        await self._grant(owner_uid, [main.id, *(r.id for r in created)])
+        for branch in (branches or [])[len(there) :]:
+            there.append((await self._new_branch(business, main, branch, strict=False)).id)
+        await self._grant(owner_uid, [main.id, *there])
         return business
 
     async def _new_branch(

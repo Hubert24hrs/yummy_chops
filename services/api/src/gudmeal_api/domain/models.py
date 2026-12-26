@@ -1136,6 +1136,7 @@ class Application(Model):
     data: dict[str, Any] = Field(default_factory=dict)
     document_paths: list[str] = Field(default_factory=list, max_length=20)
     submitted_at: datetime
+    deciding_since: datetime | None = None  # somebody of the team pressed Approve or Turn down just now
     decided_at: datetime | None = None
     decided_by: str | None = None
     decision_reason: str | None = None

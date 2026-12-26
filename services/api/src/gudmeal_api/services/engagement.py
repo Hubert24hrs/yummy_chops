@@ -595,6 +595,10 @@ class RiderApplicationInput(BaseModel):
     document_paths: list[str] = Field(default_factory=list, max_length=10)
 
 
+#: As long as a decision about an application takes at most. One that is older stopped on the way.
+DECIDING = timedelta(minutes=2)
+
+
 class ApplicationService:
     def __init__(
         self,
@@ -672,22 +676,12 @@ class ApplicationService:
         self, principal: Principal, application_id: str, *, approve: bool, reason: str | None
     ) -> Application:
         require(principal, Permission.APPLICATIONS_REVIEW)
-        app = await self.repos.applications.get(application_id)
-        if app is None:
-            raise NotFound("Application not found")
-        if app.status not in ("submitted", "in_review"):
-            raise InvalidTransition(f"Application already {app.status}")
-        entity_id: str | None = None
-        if app.type == "rider" and self.kyc is not None:
-            # Riders are verified on their ID card: approving needs it sent; turning down stops them going online.
-            if approve:
-                entity_id = await self.kyc.verify(app.applicant_uid, reviewer_uid=principal.uid, note=reason)
-            else:
-                await self.kyc.reject(app.applicant_uid, reviewer_uid=principal.uid, note=reason)
-        elif approve:
-            entity_id = await (
-                self._approve_restaurant(app) if app.type == "restaurant" else self._approve_rider(app)
-            )
+        app = await self._take(application_id)
+        try:
+            entity_id = await self._carry_out(app, reviewer_uid=principal.uid, approve=approve, reason=reason)
+        except Exception:
+            await self.repos.applications.update(app.id, {"deciding_since": None})
+            raise
         decided = app.model_copy(
             update={
                 "status": "approved" if approve else "rejected",
@@ -715,9 +709,63 @@ class ApplicationService:
         )
         return decided
 
+    async def _take(self, application_id: str) -> Application:
+        """One decision at a time: two people, or two quick presses, would make two shops out of one application."""
+        now, path = utcnow(), self.repos.applications.path(application_id)
+
+        async def fn(tx: Transaction) -> Application:
+            doc = await tx.get(path)
+            if doc is None:
+                raise NotFound("Application not found")
+            app = Application.model_validate(doc)
+            if app.status not in ("submitted", "in_review"):
+                raise InvalidTransition(f"Application already {app.status}")
+            if app.deciding_since is not None and now - app.deciding_since < DECIDING:
+                raise Conflict(
+                    "Somebody is deciding about this application right now. Look again in a moment."
+                )
+            tx.update(path, {"deciding_since": now})
+            return app
+
+        return await self.repos.store.run_transaction(fn)
+
+    async def _carry_out(
+        self, app: Application, *, reviewer_uid: str, approve: bool, reason: str | None
+    ) -> str | None:
+        """Safe to repeat: after a stop on the way, the next press goes on with the same shop. The shop or rider."""
+        if app.type == "rider" and self.kyc is not None:
+            # Riders are verified on their ID card: approving needs it sent; turning down stops them going online.
+            if approve:
+                return await self.kyc.verify(app.applicant_uid, reviewer_uid=reviewer_uid, note=reason)
+            await self.kyc.reject(app.applicant_uid, reviewer_uid=reviewer_uid, note=reason)
+            return None
+        if not approve:
+            return None
+        return await (self._approve_restaurant(app) if app.type == "restaurant" else self._approve_rider(app))
+
     async def _approve_restaurant(self, app: Application) -> str:
+        rid = app.id[:20]
+        restaurant = await self.repos.restaurants.get(rid)
+        if restaurant is None:
+            restaurant = await self._open_shop(app, rid)
         d = app.data
-        rid = uuid.uuid4().hex[:20]
+        if self.businesses is not None:
+            # A business with its unique ID and every branch it signed up with (the owner manages them all).
+            await self.businesses.create(
+                owner_uid=app.applicant_uid,
+                main=restaurant,
+                email=d.get("email"),
+                branches=[BranchInput.model_validate(b) for b in d.get("branches") or []],
+            )
+            return rid
+        claims = await self.identity.get_claims(app.applicant_uid)
+        roles = set(claims.get("roles", [])) | {Role.RESTAURANT_OWNER.value}
+        restaurant_roles = {**claims.get("restaurant_roles", {}), rid: "owner"}
+        await self.identity.set_claims(app.applicant_uid, sorted(roles), restaurant_roles)
+        return rid
+
+    async def _open_shop(self, app: Application, rid: str) -> Restaurant:
+        d = app.data
         location = GeoPoint.model_validate(d["location"])
         vertical = Vertical(d.get("vertical", "food"))
         zone = (await self.repos.get_pricing_config()).zone_for(location)
@@ -739,23 +787,10 @@ class ApplicationService:
             phone=d.get("contact_phone"),
             created_at=utcnow(),
         )
-        await self.repos.restaurants.create(restaurant)
         shelf_id, shelf_name = FIRST_CATEGORY.get(vertical.value, FIRST_CATEGORY["food"])
         await self.repos.set_menu_categories(rid, [MenuCategory(id=shelf_id, name=shelf_name, position=0)])
-        if self.businesses is not None:
-            # A business with its unique ID and every branch it signed up with (the owner manages them all).
-            await self.businesses.create(
-                owner_uid=app.applicant_uid,
-                main=restaurant,
-                email=d.get("email"),
-                branches=[BranchInput.model_validate(b) for b in d.get("branches") or []],
-            )
-            return rid
-        claims = await self.identity.get_claims(app.applicant_uid)
-        roles = set(claims.get("roles", [])) | {Role.RESTAURANT_OWNER.value}
-        restaurant_roles = {**claims.get("restaurant_roles", {}), rid: "owner"}
-        await self.identity.set_claims(app.applicant_uid, sorted(roles), restaurant_roles)
-        return rid
+        await self.repos.restaurants.create(restaurant)  # last: whoever finds the shop finds its menu
+        return restaurant
 
     async def _approve_rider(self, app: Application) -> str:
         d = app.data

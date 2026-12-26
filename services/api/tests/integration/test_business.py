@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -91,6 +92,68 @@ async def test_signing_up_with_branches_gives_a_business_id_and_every_branch(cli
     listed = (await client.get("/v1/admin/businesses", headers=auth("ops"))).json()
     assert business["id"] in {b["id"] for b in listed}
     assert (await client.get("/v1/admin/businesses", headers=auth("ofada"))).status_code == 403
+
+
+async def one_shop(container) -> None:
+    """One business came of the sign-up, with its two branches, and its owner may open all three."""
+    shops = await container.repos.restaurants.find(where=[("owner_uid", "==", "cust-2")])
+    assert sorted(r.area for r in shops) == ["Enugu", "Ikeja", "Lekki Phase 1"]
+    businesses = await container.repos.businesses.find(where=[("owner_uid", "==", "cust-2")])
+    assert [b.id for b in businesses] * 3 == [r.business_id for r in shops]
+    roles = (await container.identity.get_claims("cust-2"))["restaurant_roles"]
+    assert set(roles) == {r.id for r in shops}
+
+
+async def sent(client) -> str:
+    r = await client.post("/v1/applications/restaurant", json=SIGN_UP, headers=auth("customer2"))
+    return f"/v1/admin/applications/{r.json()['id']}/decision"
+
+
+async def test_two_people_approve_at_the_same_moment(client, container, monkeypatch):
+    url, does = await sent(client), container.businesses.create
+
+    async def slowly(**kwargs):
+        await asyncio.sleep(0.05)  # the other one's request comes in between
+        return await does(**kwargs)
+
+    monkeypatch.setattr(container.businesses, "create", slowly)
+    answers = await asyncio.gather(
+        *(client.post(url, json={"approve": True}, headers=auth(who)) for who in ("ops", "admin"))
+    )
+    assert sorted(r.status_code for r in answers) == [200, 409], [r.text for r in answers]
+    await one_shop(container)
+
+
+@pytest.mark.parametrize("step", ["create", "new_id", "_new_branch", "_grant"])
+async def test_an_approval_that_stopped_on_the_way_goes_on(client, container, monkeypatch, step):
+    url, first = await sent(client), []
+    does = getattr(container.businesses, step)
+
+    async def stops(*args, **kwargs):
+        if not first or (step == "_new_branch" and len(first) == 1):
+            first.append(step)
+            if step != "_new_branch" or len(first) == 2:  # the second branch
+                raise RuntimeError("the server stopped")
+        return await does(*args, **kwargs)
+
+    monkeypatch.setattr(container.businesses, step, stops)
+    with pytest.raises(RuntimeError):
+        await client.post(url, json={"approve": True}, headers=auth("ops"))
+    r = await client.post(url, json={"approve": True}, headers=auth("ops"))
+    assert r.status_code == 200, r.text
+    await one_shop(container)
+
+
+async def test_a_decision_that_nobody_finished_can_be_taken_up_again(client, container):
+    url = await sent(client)
+    app_id = url.split("/")[-2]
+    for ago, status in ((1, 409), (3, 200)):
+        since = datetime.now(UTC) - timedelta(minutes=ago)
+        await container.repos.applications.update(app_id, {"deciding_since": since})
+        r = await client.post(url, json={"approve": True}, headers=auth("ops"))
+        assert r.status_code == status, r.text
+    await one_shop(container)
+    assert (await client.post(url, json={"approve": False}, headers=auth("ops"))).status_code == 409
 
 
 async def test_customers_see_the_nearest_branch_which_sells_the_main_menu(client, container):
