@@ -714,7 +714,9 @@ class GroupOrderService:
             own = next((s for s in shares if s.uid == payer), None)
             if own is not None and own.status == "unpaid" and own.amount_kobo <= left:
                 settle(own)
-            if payer == g.host_uid:  # the host paying the rest covers whatever is still unpaid
+            # The host paying the rest covers whatever is still unpaid. (An event from before it said so: every payment of
+            # the host. Now a second one for their own share goes back, like anybody's.)
+            if payer == g.host_uid and payload.get("rest", True):
                 for share in shares:
                     if share.status == "unpaid" and share.amount_kobo <= left:
                         settle(share)
@@ -767,12 +769,11 @@ class GroupOrderService:
                 g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": why})
             )
         for p in await self.payments.group_share_payments(order.id):
-            left = p["amount_kobo"] - p["refunded_kobo"]
-            if left > 0:
+            if p["left_kobo"] > 0:
                 await self._refund_payment(
                     order.id,
                     p["id"],
-                    left,
+                    p["left_kobo"],
                     key=f"group:{g.id}:cancelled:{p['id']}",
                     reason="Group order cancelled before everyone paid",
                     code="customer_cancelled",
