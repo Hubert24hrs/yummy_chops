@@ -1040,6 +1040,7 @@ class PaymentService:
     async def reconcile_stale(
         self, older_than: timedelta = timedelta(minutes=10), limit: int = 100
     ) -> dict[str, int]:
+        """`unanswered`: those we asked about a second time and heard nothing. Once can be a bad connection."""
         now = utcnow()
         cutoff = now - older_than
         columns = select(PaymentRecord.reference, PaymentRecord.created_at)
@@ -1077,7 +1078,8 @@ class PaymentService:
                 still_open = view["status"] in ("initialized", "pending")
             except Exception as exc:
                 errors += 1
-                unanswered += isinstance(exc, PaymentProviderError) and not has_none(exc)
+                silent = isinstance(exc, PaymentProviderError) and not has_none(exc)
+                unanswered += silent and _aware(created_at) < cutoff - older_than
                 logger.exception("reconcile failed", extra={"extra_fields": {"reference": ref}})
             # The oldest rows are asked about first: one that never gets an answer (the gateway does not know
             # it, or keeps failing) would hold its place for ever and newer payments would never be reached.

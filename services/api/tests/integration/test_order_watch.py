@@ -247,8 +247,11 @@ async def test_the_payment_provider_does_not_answer(flow, client, container, mon
         f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
     )
     assert r.status_code == 200, r.text
-    async with container.db.session() as s, s.begin():
-        await s.execute(update(PaymentRecord).values(created_at=datetime.now(UTC) - timedelta(minutes=15)))
+
+    async def begun(minutes: int) -> None:
+        async with container.db.session() as s, s.begin():
+            at = datetime.now(UTC) - timedelta(minutes=minutes)
+            await s.execute(update(PaymentRecord).values(created_at=at))
 
     async def ask_again() -> dict:
         r = await client.post(
@@ -262,8 +265,13 @@ async def test_the_payment_provider_does_not_answer(flow, client, container, mon
 
     with monkeypatch.context() as m:
         m.setattr(container.sandbox, "verify", silent)
-        assert await ask_again() == {"checked": 0, "errors": 1, "unanswered": 1, "abandoned": 0}
-        await ask_again()
+        nothing = {"checked": 0, "errors": 1, "unanswered": 0, "abandoned": 0}
+        await begun(15)
+        assert await ask_again() == nothing  # once can be a bad connection
+        assert "books_differ" not in await flow.alerts("finance")
+        await begun(25)
+        for _ in range(2):
+            assert await ask_again() == nothing | {"unanswered": 1}
         await flow.sweep()
         alert = (await flow.alerts("finance"))["books_differ"]
         assert alert["title"] == "The payment provider does not answer" and alert["priority"] == "high"
