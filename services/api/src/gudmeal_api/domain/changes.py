@@ -117,6 +117,7 @@ def decided(
             c.model_copy(update={"line": c.line - 1}) if c.state == "waiting" and c.line > change.line else c
             for c in changes
         ]
+    total = left.breakdown.total_kobo
     held = _without(order.stock_taken, [change]) or {}
     for item_id, number in (taken or {}).items():
         held[item_id] = held.get(item_id, 0) + number
@@ -128,6 +129,8 @@ def decided(
         "change_due_at": next_step(changes),
         "updated_at": now,
         **({"stock_taken": held} if held or order.stock_taken is not None else {}),
+        # Their bank took more back before: it says how much of the price is gone, and that is smaller now.
+        **({"refund_total_kobo": total} if order.refund_total_kobo > total else {}),
     }
 
 

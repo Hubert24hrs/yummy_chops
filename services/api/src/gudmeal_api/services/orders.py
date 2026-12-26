@@ -1019,6 +1019,15 @@ class OrderService:
                 },
             )
             return
+        if order.status in NOT_PAID and payload.get("payment_id"):
+            left = await self.payments.left_of(str(reference))
+            if left is not None and left < int(payload["amount_kobo"]):
+                # Their bank took it back before we heard of it. The order can still be paid, or its time runs out.
+                logger.warning(
+                    "a payment went back before its order heard of it",
+                    extra={"extra_fields": {"order_id": order_id}},
+                )
+                return
         if order.status == S.DRAFT:
             order = await self.transition(
                 order_id, S.PENDING_PAYMENT, actor_type=A.SYSTEM, actor_id="payments"
@@ -2281,6 +2290,8 @@ class OrderService:
         twice = await self.repos.orders.get_many(
             await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
         )
+        # One that has not heard yet that it is paid keeps the first payment it hears of: which one, nobody knows now.
+        twice = {o.id: o for o in twice.values() if o.status not in NOT_PAID}
         orders |= twice
         held += [
             p

@@ -115,6 +115,20 @@ async def test_with_something_sold_out_on_the_same_order(flow, client, container
     assert not any(after[a] for a in ("cash:paystack", FUNDS, "liability:vat", "revenue:service_fee"))
 
 
+async def test_something_is_sold_out_after_the_bank_took_everything(flow, client, container):
+    """The order says how much of its price went back. It costs less now, and never says that more than that went back."""
+    order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
+    order_id, total = order["id"], order["breakdown"]["total_kobo"]
+    await flow.accept(order_id)
+    await bank_takes(client, ref, total)
+    assert (await flow.doc(order_id)).refund_total_kobo == total
+    change = await reported(client, order_id)
+    await answered(client, order_id, change["id"], "remove")
+    now = await flow.doc(order_id)
+    assert now.refund_total_kobo == now.breakdown.total_kobo < total
+    assert [r.reason_code for r in await refunds(container, order_id)] == ["chargeback"]
+
+
 async def test_the_second_payment_of_an_order(flow, client, container):
     """It had nothing to do with the order: that one is paid, and stays so."""
     fake = FakePaystack()

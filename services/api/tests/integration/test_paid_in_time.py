@@ -8,6 +8,8 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from sqlalchemy import select
+from test_chargebacks import bank_takes
 from test_group_orders import card, pay, place, three_friends
 from test_mixed_cart import pay_all, two_orders
 from test_money_fixes import FakePaystack, make_older, paystack_event, refunds, use_paystack
@@ -83,6 +85,53 @@ async def test_paid_on_both_pages(flow, client, container, pubsub, paystack):
     await client.post(f"/v1/dev/sandbox-checkout/{other}/complete?outcome=success")
     status, back = await time_is_up(container, pubsub, order["id"])
     assert (status, [reason for reason, _ in back]) == (GOES_ON, ["duplicate_payment"])
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["the first page first", "the last page first"])
+@pytest.mark.parametrize("cart", [False, True], ids=["an order", "a cart"])
+async def test_the_sweep_is_faster_than_the_news_of_two_payments(
+    flow, client, container, pubsub, paystack, cart, last
+):
+    """Two pages were open and both were paid, and the news of it is late. One payment goes back, never both."""
+    ids = [order["id"] for order in (await two_orders(flow) if cart else [await flow.order()])]
+    pages = []
+    for _ in range(2):
+        whole = (await pay_all(client, ids, "paystack")).json() if cart else None
+        pages.append(whole["reference"] if whole else await page(client, ids[0]))
+        await make_older(
+            container, PaymentRecord, "created_at", timedelta(hours=1)
+        )  # or the page is the same one
+    assert len(set(pages)) == 2
+    for ref in pages:
+        r = await paystack_event(client, "charge.success", {"id": paystack.number(ref), "reference": ref})
+        assert r.status_code == 200, r.text
+    if last:
+        pubsub.waiting.reverse()
+    for _ in range(3):
+        await container.orders.repair_lost_events(timedelta(seconds=-60))
+        await pubsub.deliver()
+    for order_id in ids:
+        order, back = await container.repos.orders.get(order_id), await refunds(container, order_id)
+        async with container.db.session() as s:
+            of_it = PaymentRecord.order_id == order_id, PaymentRecord.status == "succeeded"
+            paid = {p.id: p.reference for p in await s.scalars(select(PaymentRecord).where(*of_it))}
+        [second] = [r.payment_id for r in back]
+        [kept] = [ref for payment_id, ref in paid.items() if payment_id != second]
+        assert (order.status, order.payment.reference) == (GOES_ON, kept)
+
+
+async def test_the_bank_was_faster_than_the_news(flow, client, container, pubsub, paystack):
+    """A payment that went back pays for nothing any more. The customer can pay again."""
+    order = await flow.order()
+    for taken in (True, False):
+        ref = await page(client, order["id"])
+        await paystack_event(client, "charge.success", {"id": paystack.number(ref), "reference": ref})
+        if taken:
+            await bank_takes(client, ref, order["breakdown"]["total_kobo"])
+        await pubsub.deliver()
+        now = await flow.get(order["id"])
+        assert now["status"] == ("pending_payment" if taken else GOES_ON)
+    assert now["payment"]["reference"] == ref
 
 
 async def test_a_cart_of_two_shops(flow, client, container, pubsub, paystack):
