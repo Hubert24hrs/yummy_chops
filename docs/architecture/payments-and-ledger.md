@@ -49,14 +49,16 @@ customer's bank took it back meanwhile).
   person has to agree. Rules live in the prices document (`refunds.rules`). `domain/refunds.py` is the only place that turns
   them into amounts.
 - The person who asks for a refund is never the one who agrees to it, as long as somebody else on the team may.
-- `succeeded` is written only after the provider said so: by its message, by its answer to the sweep (which asks about a refund
-  an hour after it was sent, and then once an hour), or when finance looks and the provider confirms. The order's status, the
-  ledger and the customer's notice follow from that one step.
+- `succeeded` is written only after the provider said so: when we ask because of its message, by its answer to the sweep (which asks
+  about a refund an hour after it was sent, and then once an hour), or when finance looks and the provider confirms. A message counts by
+  itself only when nothing else explains it, because it names the payment and the amount, not the refund. The order's status, the ledger
+  and the customer's notice follow from that one step.
 - One refund is one transfer: it is sent under one key. A refund that waits for bank details goes on with them and is never
   replaced by a new one. A failed one that is tried again gets a new number; the old ones stay in `former_numbers`, and the provider is
   asked about all of them first.
-- The bank takes a payment back: that is a refund with the reason `chargeback`, booked for what was really left. The shop and the rider
-  of an order that arrives are paid all the same.
+- The bank takes a payment back: that is a refund with the reason `chargeback`, booked for what was really left. It counts first for what
+  we owed the customer apart from the order, then for its price. A refund that no longer fits is called off; what is still owed of it
+  becomes a refund of its own. The shop and the rider of an order that arrives are paid all the same.
 - An order with several refunds (a group, a mixed cart, a payment that came twice) goes on when the last of them has ended.
 - **Something was sold out** (`item_removed`, [ADR-0046](../adr/0046-sold-out-after-the-order.md)) is no rule and nobody asks for it: the order became
   smaller, and the difference goes back. It stands next to the order's other refunds: they start from the smaller order.
@@ -137,6 +139,7 @@ Balanced because `T = S + F + V + X − Dr − Dp`.
 
 **Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`. The refund for something that was sold out after the order
 is always booked like this, also when it is made after the delivery: the completion only ever settled the smaller order.
+Whatever had gone back before, from us or from the customer's bank, is our loss at any time: Dr `expense:refunds` / Cr `cash:<provider>`.
 
 **Refund after completion**: Cr `cash:<provider>`, and each part is taken from where the completion put it:
 
@@ -151,7 +154,12 @@ So a shop gives back what it earned on the food, not our commission on top. Refu
 0008) are one amount: Dr `liability:restaurant:{id}` or `expense:refunds`.
 
 **Paid all the same** (an order that ended early, not through the shop's or the rider's fault): Dr `expense:compensation` / Cr
-`liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to.
+`liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to, once for an order. When the order arrives after all, the
+same entries go back, and the completion pays the shop and the rider in full.
+
+**Chargeback before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`, like any refund. When the order arrives all the same, its
+completion takes the whole price from `liability:customer_funds`, so what the bank had taken of it is put back there by us, part by part as in
+the table above (borne by Yummy Chops): Dr `expense:refunds`, `revenue:service_fee`, `liability:vat` / Cr `liability:customer_funds`.
 
 **Provider's fee**: Dr `expense:provider_fees` / Cr `cash:<provider>`.
 **Payout**: Dr `liability:restaurant:{id}`, `liability:rider:{id}` or `liability:carrier:{id}` / Cr `cash:bank`.

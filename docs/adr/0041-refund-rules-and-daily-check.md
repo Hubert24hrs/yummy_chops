@@ -48,6 +48,11 @@ again: that is a new attempt with a new number, the numbers of the attempts befo
 provider is asked about every one of them. While it cannot be asked, nothing is sent. A number that somebody types in counts only
 when the provider says that it is a refund of the same payment and the same amount.
 
+**3a. A message is a reason to ask.** The provider's messages about refunds name the payment and the amount, not the refund. So the
+refund is looked up first, by its number or on the provider's list. A message is believed by itself only when nothing else on our books
+explains it: another refund of the same amount, an attempt before, or a bank that is taking the payment back. What cannot be told apart
+waits for the hourly question.
+
 **4. Bank details are asked for only when the provider needs them.** The customer (or finance, for them) gives a bank and an account
 number, sees the name the bank has for it, and says yes. We keep the bank's name and the last four digits.
 
@@ -56,9 +61,11 @@ when it is exactly right, or gives back what arrived. A payment for an order tha
 and a bank's chargeback are found and settled by the same rules. Before paying, the shop must still be open and every item still
 be sold (409 `no_longer_available`). After a payment that did not fit went back, the customer can pay again.
 
-**5a. What a bank takes back is ours to bear.** A chargeback is booked against what is really left of the payment. A refund that still
-waited and no longer fits is called off (`called_off`): nobody is paid twice. What went back twice all the same is told to the team. An
-order that is on its way goes on: the shop and the rider are paid for it.
+**5a. What a bank takes back is ours to bear.** A chargeback is booked against what is really left of the payment. It counts first for what
+we owed the customer apart from the order (a second payment, a payment that came too late, something that was sold out), and only
+then for the price of the order. A refund that still waited and no longer fits is called off (`called_off`), and when the bank took only a
+part, the rest that is still owed becomes a refund of its own: nobody is paid twice, and nobody gets less. What went back twice all the
+same is our loss, and the team is told. An order that is on its way goes on: the shop and the rider are paid for it.
 
 **5b. An order goes on when the last part of its refund has ended.** A group's order, a mixed cart and an order that was paid twice have
 several refunds. The order waits for all of them, however each one ends, and then moves once: `refunded` when everything went back,
@@ -67,7 +74,8 @@ when nothing went back.
 
 **6. Each part of a refund is booked where its money was** (see [payments-and-ledger](../architecture/payments-and-ledger.md)). When the
 shop bears a refund, our commission on it goes back too, and so does a voucher that we paid for. What a shop or a rider is paid
-although the order came to nothing is `expense:compensation`.
+although the order came to nothing is `expense:compensation`. They are paid like that once for an order, however often its refund is asked
+for; when the order arrives after all and is settled, it goes back, because the settlement pays them in full.
 
 **7. The daily check** (`services/money_checks.py`, every night) compares yesterday with the provider's own lists of payments and
 refunds, both ways: what the provider has and we don't, and what we have and the provider doesn't. It puts right what the provider
