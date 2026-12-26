@@ -89,6 +89,11 @@ check is started from outside: when none ran for 36 hours, the sweep tells finan
 an hour, those not asked for the longest time first, and a round ends after 20 seconds: a provider that does not answer costs one
 round, not the riders and late orders that the same sweep looks after.
 
+**7b. What somebody does on the provider's own pages gets on our books too.** A refund made there is found (its webhook, or the daily
+check) and an alert says so. Somebody asks for the same refund here, and whoever approves it gives its number at the provider: the
+provider has to confirm it, and nothing is sent. Two refunds of the same amount never share a number. When a page of the provider brings
+money a second time, the team is told; the second payment is no payment of an order and goes back by hand.
+
 **8. A report for the accountant** (`/v1/admin/reports/money`): income, costs, VAT, what is owed, for any period, and every line of
 the books as a CSV file.
 
