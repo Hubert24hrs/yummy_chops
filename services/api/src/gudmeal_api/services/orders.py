@@ -1146,13 +1146,18 @@ class OrderService:
         An order that never arrived and was not paid back in full goes to review: our team asks for the refund again, or
         completes the order if it did arrive (it cannot go back to the shop or the rider, who were told it is off)."""
         order = await self.get(order_id)
-        if order.status != S.REFUND_PENDING or not (await self._refund_asked(order))[1]:
+        if order.status != S.REFUND_PENDING:
+            return False
+        event, on_record = await self._refund_asked(order)
+        if not on_record:
             return False
         money = await self.payments.gone_back(order)
         if money.under_way:
             return False
         if money.in_full:
             to = S.REFUNDED
+            if event is not None:
+                await self.payments.make_good(order.id, event.id, event.metadata)
         elif order.completed_at is None and (money.ended or not money.amount_kobo):
             to = S.DISPUTED
         else:

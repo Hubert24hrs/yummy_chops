@@ -1093,8 +1093,7 @@ class PaymentService:
         parts: Mapping[str, int] | None = None,
     ) -> dict[str, Any] | None:
         """The refund that an order's status change asked for, or the money of a payment that no order needs. The customer's
-        bank can have taken money back meanwhile: then only what is left goes back from us, and None says that nothing was.
-        The shop that cooked the order and the rider who came for it are paid in any case."""
+        bank can have taken money back meanwhile: then only what is left goes back from us, and None says that nothing was."""
         order = await self.repos.orders.get(str(wanted.order_id))
         if order is None:
             raise NotFound("Order not found")
@@ -1108,18 +1107,42 @@ class PaymentService:
                 there = left_of(order, await self._taken(s, order))
                 parts = None if payment_id else spread(min(most, sum(there.values())), there)
                 amount_kobo = most
-        if amount_kobo > 0:
-            return await self._refund(
-                wanted,
-                amount_kobo,
-                idempotency_key,
-                auto_approve=auto_approve,
-                payment_id=payment_id,
-                parts=parts,
-            )
+        if amount_kobo <= 0:
+            return None
+        return await self._refund(
+            wanted,
+            amount_kobo,
+            idempotency_key,
+            auto_approve=auto_approve,
+            payment_id=payment_id,
+            parts=parts,
+        )
+
+    async def make_good(self, order_id: str, event_id: str, asked: Mapping[str, Any]) -> None:
+        """All of the money for an order that ended early is back with the customer. Their bank can have been first: then the
+        refund that this step `asked` for was never written down, and nobody agreed to it. The shop that cooked the order and
+        the rider who came are paid all the same, unless finance said no."""
+        shop_kobo = int(asked.get("refund_shop_kobo") or 0)
+        rider_kobo = int(asked.get("refund_rider_kobo") or 0)
+        if not (shop_kobo or rider_kobo):
+            return
         async with self.db.transaction() as s:
-            await self._pay_all_the_same(s, wanted, idempotency_key)
-        return None
+            # Locked as for the settlement, which pays them when the order arrives after all.
+            await s.execute(
+                select(PaymentRecord.id)
+                .where(PaymentRecord.order_id == order_id)
+                .order_by(PaymentRecord.created_at)
+                .with_for_update()
+            )
+            refused = await s.scalar(
+                select(RefundRecord.id)
+                .where(_asked_for_with(refund_key(order_id, event_id)), RefundRecord.status == "rejected")
+                .limit(1)
+            )
+            if refused is None:
+                await self._pay_all_the_same(
+                    s, order_id, shop_kobo, rider_kobo, reason_code=asked.get("refund_reason_code")
+                )
 
     async def _on_record(
         self, s: AsyncSession, order: Order, key: str, payment_id: str | None = None
@@ -1127,12 +1150,7 @@ class PaymentService:
         """What is on record of the refund with this key, by payment, whatever became of it; and how much is left of the
         payments that it could still go back to."""
         rows = await s.execute(
-            select(RefundRecord.payment_id, RefundRecord.amount_kobo).where(
-                or_(
-                    RefundRecord.idempotency_key == key,
-                    RefundRecord.idempotency_key.startswith(f"{key}:", autoescape=True),  # per share
-                )
-            )
+            select(RefundRecord.payment_id, RefundRecord.amount_kobo).where(_asked_for_with(key))
         )
         recorded = {pid: int(kobo) for pid, kobo in rows}
         payments = await s.scalars(
@@ -1295,7 +1313,14 @@ class PaymentService:
             },
         )
         if approved:
-            await self._pay_all_the_same(s, refund, f"refund:{refund.id}", refund_id=refund.id)
+            await self._pay_all_the_same(
+                s,
+                refund.order_id,
+                refund.shop_kobo,
+                refund.rider_kobo,
+                refund_id=refund.id,
+                reason_code=refund.reason_code,
+            )
             if wanted.reason_code in OTHER_PAYMENT:
                 await self._news(s, "refund.approved", refund)  # nobody expects this one: they are told
         return refund
@@ -1311,23 +1336,31 @@ class PaymentService:
         return payment.amount_kobo - payment.refunded_kobo - int(held or 0)
 
     async def _pay_all_the_same(
-        self, s: AsyncSession, refund: RefundRecord | Wanted, key: str, **facts: str
+        self, s: AsyncSession, order_id: str | None, shop_kobo: int, rider_kobo: int, **facts: str | None
     ) -> None:
         """The shop that cooked an order which came to nothing, and the rider who came for it: they are paid as soon as
-        the refund is agreed to, and don't wait for the customer's bank."""
-        if not (refund.shop_kobo or refund.rider_kobo) or refund.order_id is None:
+        the refund is agreed to, and don't wait for the customer's bank. An order's refund can be asked for more than once
+        (a part was refused, or a bank took some of the money first), and they are paid for the order once. Called with a
+        payment of the order locked, like its settlement."""
+        if not (shop_kobo or rider_kobo) or order_id is None:
             return
-        order = await self.repos.orders.get(refund.order_id)
-        rider_kobo = refund.rider_kobo if order and order.rider_id else 0
-        if order is None or not (refund.shop_kobo or rider_kobo):
+        order = await self.repos.orders.get(order_id)
+        if order is None or await self.ledger.credited(s, f"order:{order.id}:settlement"):
+            return  # it did arrive, and they were paid for it
+        has = await self.ledger.compensated(s, order.id)
+        shop_has = has.get(f"liability:restaurant:{order.restaurant_id}", 0)
+        rider_has = has.get(postings.rider_account(order.rider_id), 0) if order.rider_id else 0
+        shop_kobo = max(0, shop_kobo - shop_has)
+        rider_kobo = max(0, rider_kobo - rider_has) if order.rider_id else 0
+        if not (shop_kobo or rider_kobo):
             return
         await self.ledger.post(
             s,
             kind="compensation",
-            idempotency_key=f"{key}:compensation",
+            idempotency_key=f"order:{order.id}:compensation:{shop_has + shop_kobo}:{rider_has + rider_kobo}",
             postings=postings.paid_all_the_same(
                 restaurant_id=order.restaurant_id,
-                shop_kobo=refund.shop_kobo,
+                shop_kobo=shop_kobo,
                 rider_id=order.rider_id,
                 rider_kobo=rider_kobo,
             ),
@@ -1335,7 +1368,7 @@ class PaymentService:
             reference=order.short_code,
             order_id=order.id,
             description=f"Order {order.short_code} ended early: paid all the same",
-            metadata={**facts, "reason_code": refund.reason_code},
+            metadata=facts,
         )
 
     async def _news(self, s: AsyncSession, topic: str, rec: RefundRecord, **more: Any) -> None:
@@ -1487,7 +1520,14 @@ class PaymentService:
             )
             send = approve and await self._fits(s, rec, payment)
             if approve:
-                await self._pay_all_the_same(s, rec, f"refund:{rec.id}", refund_id=rec.id)
+                await self._pay_all_the_same(
+                    s,
+                    rec.order_id,
+                    rec.shop_kobo,
+                    rec.rider_kobo,
+                    refund_id=rec.id,
+                    reason_code=rec.reason_code,
+                )
             if send:
                 await self._news(s, "refund.approved", rec)
             elif approve:
@@ -2664,6 +2704,17 @@ class PaymentService:
                         commission_kobo=order.settlement.commission_kobo,
                     )
                 )
+            if paid := await self.ledger.compensated(s, order.id):
+                await self.ledger.post(
+                    s,
+                    kind="compensation",
+                    idempotency_key=f"order:{order.id}:compensation:returned",
+                    postings=postings.compensation_returned(paid),
+                    created_by="system",
+                    reference=order.short_code,
+                    order_id=order.id,
+                    description=f"Order {order.short_code} did arrive: paid for as usual, not all the same",
+                )
             shares = await self._shares(order)
             await self._bear_chargebacks(s, order, [p.id for p in captured if _for_order(p, order, shares)])
         await self.repos.orders.update(order.id, {"settled_at": utcnow()})
@@ -2697,6 +2748,14 @@ def share_key(order_id: str | None, uid: str, key: str) -> str:
 def refund_key(order_id: str, event_id: str) -> str:
     """The refund that this step of the order asked for."""
     return f"order:{order_id}:refund:{event_id}"
+
+
+def _asked_for_with(key: str) -> ColumnElement[bool]:
+    """Every refund that was asked for with this key: on a split bill there is one per payer."""
+    return or_(
+        RefundRecord.idempotency_key == key,
+        RefundRecord.idempotency_key.startswith(f"{key}:", autoescape=True),
+    )
 
 
 def _for_order(payment: PaymentRecord, order: Order, shares: Sequence[GroupShare]) -> int:

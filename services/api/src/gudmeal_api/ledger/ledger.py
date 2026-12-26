@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -238,6 +238,19 @@ def paid_all_the_same(
     return result
 
 
+def compensation_returned(paid: Mapping[str, int]) -> list[Posting]:
+    """An order that had ended early did arrive: its settlement pays the shop and the rider in full, so what they were paid
+    all the same (`paid`, by account) goes back."""
+    result = net(
+        [
+            *(Posting(account, "debit", kobo) for account, kobo in paid.items()),
+            Posting("expense:compensation", "credit", sum(paid.values())),
+        ]
+    )
+    validate_postings(result)
+    return result
+
+
 def provider_fee(provider: str, amount_kobo: int) -> list[Posting]:
     """What the payment provider kept of a payment for itself."""
     return [
@@ -424,6 +437,24 @@ class LedgerService:
         )
         return {code: int(kobo) for code, kobo in rows}
 
+    async def compensated(self, session: AsyncSession, order_id: str) -> dict[str, int]:
+        """What a shop and a rider have of an order that ended early, by account."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        rows = await session.execute(
+            select(FinancialAccount.code, func.sum(signed))
+            .join(LedgerEntry, LedgerEntry.account_id == FinancialAccount.id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(
+                FinancialTransaction.kind == "compensation",
+                FinancialTransaction.order_id == order_id,
+                FinancialAccount.type == "liability",
+            )
+            .group_by(FinancialAccount.code)
+        )
+        return {code: int(kobo) for code, kobo in rows if kobo}
+
     async def lock_account(self, session: AsyncSession, code: str) -> None:
         """Serialise money movements on one account (row lock on PostgreSQL; SQLite locks the database)."""
         await self._ensure_accounts(session, {code})
@@ -482,13 +513,20 @@ class LedgerService:
         return total if acct.type in DEBIT_NORMAL else -total
 
     async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
-        """Everything added to an account since a moment (a rider's earnings of the last week)."""
+        """Everything added to an account since a moment (a rider's earnings of the last week). Pay for an order that ended
+        early, which arrived after all and was settled, counts once."""
+        returned = and_(LedgerEntry.direction == "debit", FinancialTransaction.kind == "compensation")
         total = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0))
+            select(
+                func.coalesce(
+                    func.sum(case((returned, -LedgerEntry.amount_kobo), else_=LedgerEntry.amount_kobo)), 0
+                )
+            )
             .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
             .where(
                 FinancialAccount.code == code,
-                LedgerEntry.direction == "credit",
+                or_(LedgerEntry.direction == "credit", returned),
                 LedgerEntry.created_at >= since,
             )
         )
