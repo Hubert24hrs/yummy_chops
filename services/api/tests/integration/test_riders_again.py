@@ -122,6 +122,28 @@ async def test_a_suspension_that_stopped_half_way_is_finished(flow, client, cont
     assert offer is not None and offer.rider_id != uid
 
 
+async def test_who_waits_for_the_check_of_their_id_card_keeps_no_order(flow, client, container, monkeypatch):
+    """The same twice: also the end of the suspension stopped half-way. This rider is from before the checks: nobody has seen
+    their ID card, so they are not active after it, and the order must not stay with them."""
+    order_id = (await flow.paid_order())["id"]
+    await flow.accept(order_id)
+    rider = await flow.take(order_id)
+    uid = PRINCIPALS[rider].uid
+    r = await client.get(
+        "/v1/rider/kyc", headers=auth(rider)
+    )  # the app asked once: there is an empty record now
+    assert r.status_code == 200, r.text
+    for status in ("suspended", "active"):
+        fails_once(monkeypatch, container.dispatch, "stop_rider")
+        with pytest.raises(ConnectionError):
+            await set_status(client, uid, status)
+    assert (await container.repos.riders.get(uid)).status == "pending"
+    assert await has(flow, order_id) == rider
+    await flow.sweep()
+    assert await has(flow, order_id) is None
+    assert (await container.repos.riders.get(uid)).active_order_ids == []
+
+
 async def test_what_a_suspended_rider_still_has_is_news_once(flow, client, container, monkeypatch):
     order_id, rider = await out(flow, client)
     fails_once(monkeypatch, container.watch, "rider_stopped")
