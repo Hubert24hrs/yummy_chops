@@ -129,6 +129,16 @@ Future<void> _pump(WidgetTester tester, Widget home, {List overrides = const [],
 
 Finder get page => find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
 
+const _config = AppConfig(
+  apiUrl: 'http://fake',
+  agentsUrl: 'http://fake',
+  useEmulators: false,
+  firebaseApiKey: 'k',
+  firebaseAppId: 'a',
+  firebaseProjectId: 'p',
+  firebaseMessagingSenderId: 's',
+);
+
 final _notAWayToPay = RegExp('wallet|pay on delivery|cash', caseSensitive: false);
 
 void main() {
@@ -417,6 +427,31 @@ void main() {
       expect(find.textContaining(id), findsOneWidget, reason: id);
     }
     expect(find.textContaining(RegExp('guarantor|plate|permit', caseSensitive: false)), findsNothing);
+  });
+
+  testWidgets('a guest saves the account before signing up: it becomes the login of the rider app or the shops\' site', (tester) async {
+    const guest = GmUser(uid: 'g1', isAnonymous: true);
+    for (final (form, login, send) in [
+      (const BusinessApplyScreen(), 'your Yummy Chops Partner login', 'Send application'),
+      (const RiderApplyScreen(), 'your Yummy Chops Rider login', 'Sign up as a rider'),
+    ]) {
+      final auth = FakeAuthRepository(guest);
+      await _pump(tester, form, auth: auth, tall: true, overrides: [configProvider.overrideWithValue(_config)]);
+      expect(find.text('Save your account first'), findsOneWidget);
+      expect(find.textContaining('$login, so save it with Google or email before'), findsOneWidget);
+      expect(find.text(send), findsNothing);
+      expect(find.byType(TextFormField), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('link-google')));
+      await tester.pumpAndSettle();
+      expect(auth.currentUser!.uid, 'g1', reason: 'the same account, with its orders');
+      expect(find.text(send), findsOneWidget);
+      expect(find.text('google.user@example.com'), findsOneWidget, reason: 'the form opens with what the account knows');
+      await tester.pumpWidget(const SizedBox());
+    }
+    await _pump(tester, const RiderApplyScreen(), auth: FakeAuthRepository(guest), overrides: [configProvider.overrideWithValue(_config)]);
+    await tester.tap(find.text('Other ways to sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('PAGE /sign-in'), findsOneWidget);
   });
 
   testWidgets('the sign-ups fit a small phone with large letters, also what is missing', (tester) async {

@@ -13,8 +13,9 @@
   `roles: [..]`, `restaurant_roles: {restaurantId: "owner"|"manager"|"staff"}`.
 - Roles: `customer`, `restaurant_owner`, `restaurant_manager`, `restaurant_staff`, `rider`,
   `support_agent`, `operations_manager`, `finance_manager`, `marketing_manager`, `hub_agent`, `super_admin`.
-- The API verifies ID tokens with the Firebase Admin SDK (`check_revoked=True` for privileged routes)
-  and maps roles to fine-grained permissions in `security/rbac.py` (deny by default).
+- The API verifies ID tokens with the Firebase Admin SDK, on every route also whether the sign-in was ended since
+  (`CHECK_TOKEN_REVOCATION`, required online), and maps roles to fine-grained permissions in `security/rbac.py` (deny by
+  default).
 - **WhatsApp channel tokens** ([ADR-0017](../adr/0017-assistant-on-whatsapp.md)). A WhatsApp message has no ID
   token, so for a linked number the API mints a short-lived token for Yummy:
   - HMAC-SHA256 signed with `CHANNEL_TOKEN_SECRET`, valid 10 minutes, with a unique id

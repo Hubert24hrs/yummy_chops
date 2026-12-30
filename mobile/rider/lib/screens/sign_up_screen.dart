@@ -83,7 +83,12 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
       'city': _city,
     };
     try {
-      if (!hasAccount) await auth.signUpWithEmail(_name.text.trim(), _email.text.trim(), _password.text);
+      if (!hasAccount) {
+        await auth.signUpWithEmail(_name.text.trim(), _email.text.trim(), _password.text);
+        // Nobody waits for it, and "Ways to sign in" can send it again. Without a confirmed address a rider who typed it
+        // wrong finds out when they need a new password.
+        auth.sendEmailConfirmation().ignore();
+      }
       String? known;
       try {
         await api.applyAsRider(application);

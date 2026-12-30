@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../widgets.dart' show WholeText;
+import '../profile/account_section.dart' show SaveAccountCard;
 
 // Screens the website already had and the app did not: the help centre, the two sign-ups (sell on Yummy Chops,
 // ride with Yummy Chops) and tracking a package by its number. The words match the website's pages.
@@ -186,16 +187,46 @@ const businessKinds = [
   (id: 'market', label: 'Market shopper (Buy Foodstuff)', example: 'Foodstuff, pepper & vegetables, meat & fish'),
 ];
 
+/// The two sign-ups, for somebody with an account of their own: it becomes the login of the rider app or the shops' site,
+/// where a guest can't sign in. A guest saves theirs first (ADR-0032, as on the website); then the form opens.
+class _WithAccount extends ConsumerWidget {
+  const _WithAccount({required this.title, required this.why, required this.next, required this.form});
+  final String title, why, next;
+  final Widget form;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authStateProvider).value ?? ref.read(authRepositoryProvider).currentUser;
+    if (user != null && !user.isAnonymous) return form;
+    return Scaffold(
+      appBar: AppBar(title: WholeText(title)),
+      body: ListView(children: [SaveAccountCard(title: 'Save your account first', why: why, next: next)]),
+    );
+  }
+}
+
 /// "Add your business": a restaurant or shop of any kind applies to sell on Yummy Chops (the website's
 /// /partner-with-us). A pharmacy also gives its PCN premises licence number.
-class BusinessApplyScreen extends ConsumerStatefulWidget {
+class BusinessApplyScreen extends StatelessWidget {
   const BusinessApplyScreen({super.key});
 
   @override
-  ConsumerState<BusinessApplyScreen> createState() => _BusinessApplyState();
+  Widget build(BuildContext context) => const _WithAccount(
+        title: 'Register your business',
+        why: 'Your account becomes your Yummy Chops Partner login, so save it with Google or email before you apply.',
+        next: '/partner-with-us',
+        form: _BusinessForm(),
+      );
 }
 
-class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
+class _BusinessForm extends ConsumerStatefulWidget {
+  const _BusinessForm();
+
+  @override
+  ConsumerState<_BusinessForm> createState() => _BusinessFormState();
+}
+
+class _BusinessFormState extends ConsumerState<_BusinessForm> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _sells = TextEditingController();
@@ -372,14 +403,26 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
 
 /// "Become our rider" (the website's /ride; ADR-0039): the sign-up. The photo of one valid ID card follows in the
 /// Yummy Chops Rider app, or on the website.
-class RiderApplyScreen extends ConsumerStatefulWidget {
+class RiderApplyScreen extends StatelessWidget {
   const RiderApplyScreen({super.key});
 
   @override
-  ConsumerState<RiderApplyScreen> createState() => _RiderApplyState();
+  Widget build(BuildContext context) => const _WithAccount(
+        title: 'Become our rider',
+        why: 'Your account becomes your Yummy Chops Rider login, so save it with Google or email before you sign up.',
+        next: '/ride',
+        form: _RiderForm(),
+      );
 }
 
-class _RiderApplyState extends ConsumerState<RiderApplyScreen> {
+class _RiderForm extends ConsumerStatefulWidget {
+  const _RiderForm();
+
+  @override
+  ConsumerState<_RiderForm> createState() => _RiderFormState();
+}
+
+class _RiderFormState extends ConsumerState<_RiderForm> {
   static const _vehicles = {'motorcycle': 'Motorcycle', 'bicycle': 'Bicycle', 'car': 'Car'};
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();

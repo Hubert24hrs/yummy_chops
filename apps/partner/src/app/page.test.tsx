@@ -37,8 +37,7 @@ describe("choosing a shop", () => {
     api.partner.restaurants.mockImplementationOnce(async () => []);
     show();
     expect(await screen.findByText("No shop or restaurant is linked to this account")).toBeTruthy();
-    // Owners can't add anybody themselves.
-    expect(screen.getByText("Our team adds people to a shop: its owner can ask for you under Help. Or apply as a new partner.")).toBeTruthy();
+    expect(screen.getByText(/^Sign in with the account that the shop applied with: its Google account, or its email address and password\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
   });
 });

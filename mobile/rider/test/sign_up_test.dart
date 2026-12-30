@@ -63,6 +63,11 @@ class _SlowAuth extends FakeAuthRepository {
   }
 }
 
+class _NoLinks extends FakeAuthRepository {
+  @override
+  Future<void> sendEmailConfirmation() async => throw StateError('no connection');
+}
+
 Future<void> _open(WidgetTester tester, FakeAuthRepository auth, _Api api) async {
   tester.view.physicalSize = const Size(1080, 3200);
   tester.view.devicePixelRatio = 2.6;
@@ -108,6 +113,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(api.applications.single['full_name'], 'Bayo Rider');
     expect(auth.tokenRefreshes, 1);
+    expect(auth.confirmationsSent, 1, reason: 'the link that confirms the e-mail address');
     expect(find.text('Your KYC'), findsOneWidget);
     expect(find.text('International passport'), findsOneWidget); // the ID card can be sent straight away
     await tester.pageBack(); // or later: the dashboard is one step back
@@ -165,6 +171,20 @@ void main() {
     api.refuse = ApiException(409, 'conflict', 'You already have an application under review');
     await tester.tap(find.byKey(const ValueKey('sign-up')));
     await tester.pumpAndSettle();
+    expect(find.text('Your KYC'), findsOneWidget);
+    expect(auth.confirmationsSent, 1, reason: 'the account is made once');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a link that could not be sent stops nobody', (tester) async {
+    final auth = _NoLinks();
+    final api = _Api();
+    await _open(tester, auth, api);
+    await tester.tap(find.byKey(const ValueKey('become-a-rider')));
+    await tester.pumpAndSettle();
+    await _fillAndSignUp(tester);
+    expect(tester.takeException(), isNull);
+    expect(api.applications, hasLength(1));
     expect(find.text('Your KYC'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

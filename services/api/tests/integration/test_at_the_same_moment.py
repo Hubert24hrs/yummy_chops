@@ -334,7 +334,8 @@ async def test_a_shops_statement_is_paid_twice(flow, client, container):
             for who in ("finance", "admin")
         )
     )
-    assert went_through(answers) == [200, 200], [r.text for r in answers]
+    # Whoever was slower hears that the money is sent, and with which reference.
+    assert went_through(answers) == [200, 409], [r.text for r in answers]
     assert ((await booked(container))["restaurant_payout"], await owed(container)) == (1, 0)
 
 

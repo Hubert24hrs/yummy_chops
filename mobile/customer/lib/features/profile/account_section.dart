@@ -17,7 +17,17 @@ import '../security/app_lock.dart';
 /// guest to that account, so the same customer keeps their orders. Email and phone sign-in sit behind "Other ways to
 /// sign in" (staff and testers use email accounts).
 class SaveAccountCard extends ConsumerStatefulWidget {
-  const SaveAccountCard({super.key});
+  const SaveAccountCard({
+    super.key,
+    this.title = 'Save your account',
+    this.why = 'Save your account to keep your orders, addresses and points on any phone.',
+    this.next = '/profile',
+  });
+
+  final String title, why;
+
+  /// Where they go on after "Other ways to sign in".
+  final String next;
 
   @override
   ConsumerState<SaveAccountCard> createState() => _SaveAccountCardState();
@@ -73,12 +83,9 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Save your account', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+            Text(widget.title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
-            Text(
-              "Save your account to keep your orders, addresses and points on any phone.",
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-            ),
+            Text(widget.why, style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 12),
             OutlinedButton.icon(
               key: const ValueKey('link-google'),
@@ -100,7 +107,7 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
             Align(
               child: TextButton(
                 key: const ValueKey('other-sign-in'),
-                onPressed: _busy ? null : () => context.push('/sign-in?next=/profile'),
+                onPressed: _busy ? null : () => context.push('/sign-in?next=${widget.next}'),
                 child: const Text('Other ways to sign in'),
               ),
             ),

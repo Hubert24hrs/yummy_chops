@@ -94,6 +94,21 @@ async def test_signing_up_with_branches_gives_a_business_id_and_every_branch(cli
     assert (await client.get("/v1/admin/businesses", headers=auth("ofada"))).status_code == 403
 
 
+async def test_an_applicant_reads_what_was_decided_and_where_it_goes_on(client, container, flow):
+    container.notifier.partner_url = "https://partner.yummy247.com"
+    for approve in (False, True):
+        assert (
+            await client.post(await sent(client), json={"approve": approve}, headers=auth("ops"))
+        ).is_success
+    no, yes = [(n.title, n.body) for n in container.notifier.sent if n.recipient_uid == "cust-2"]
+    assert no == ("Application update", "Your application for Ofada Hub was not approved")
+    assert yes == (
+        "Your business is approved",
+        "Sign in at partner.yummy247.com with the Google account or the email address and password that you use here. "
+        "Add the menu of Ofada Hub there and open for orders.",
+    )
+
+
 async def one_shop(container) -> None:
     """One business came of the sign-up, with its two branches, and its owner may open all three."""
     shops = await container.repos.restaurants.find(where=[("owner_uid", "==", "cust-2")])

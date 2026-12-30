@@ -11,7 +11,8 @@ to stand up each environment; every billable step is yours to run and approve.
 1. Create GCP projects `yummy-chops-dev`, `yummy-chops-staging`, `yummy-chops-prod` and **add Firebase** to each.
 2. Link billing and create a **budget alert** (the bootstrap script prints the command).
 3. In Firebase Console:
-   - enable Authentication providers (Phone, Email/Password, Google)
+   - enable Authentication providers: **Anonymous** (every customer starts as a guest: without it nobody can order before
+     signing in, and the apps say that they can't connect), Phone, Email/Password and Google
    - register the Android and iOS apps (bundle `com.yummy247.app` / `com.yummy247.rider`)
    - register **one Web app** for the three websites; its `apiKey` and `appId` become GitHub Environment
      variables (section 3)

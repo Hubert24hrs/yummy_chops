@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -703,14 +704,24 @@ class ApplicationService:
             resource_id=app.id,
             details={"type": app.type, "entity_id": entity_id, "reason": reason},
         )
+        title, body = self._news(app, approve=approve)
         await self.notifier.notify_user(
-            app.applicant_uid,
-            "Application update",
-            f"Your {app.type} application was {'approved' if approve else 'not approved'}",
-            {"application_id": app.id},
-            kind=Notice.APPLICATION,
+            app.applicant_uid, title, body, {"application_id": app.id}, kind=Notice.APPLICATION
         )
         return decided
+
+    def _news(self, app: Application, *, approve: bool) -> tuple[str, str]:
+        """What the applicant reads. A shop learns where it goes on, and that a phone number alone does not open it."""
+        if app.type != "restaurant":
+            return "Application update", f"Your rider application was {'' if approve else 'not '}approved"
+        name = app.data.get("business_name") or "Your business"
+        if not approve:
+            return "Application update", f"Your application for {name} was not approved"
+        site = urlsplit(self.notifier.partner_url).netloc
+        return "Your business is approved", (
+            f"Sign in at {site} with the Google account or the email address and password that you use here. "
+            f"Add the menu of {name} there and open for orders."
+        )
 
     async def _take(self, application_id: str) -> Application:
         """One decision at a time: two people, or two quick presses, would make two shops out of one application."""
