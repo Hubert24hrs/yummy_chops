@@ -2013,10 +2013,14 @@ class OrderService:
         ask: str,
         linked: Sequence[str] = (),
     ) -> None:
-        """Check a confirmation code; too many wrong tries lock it. `linked` orders (the rest of a trip) that have
-        the same code share its tries and its lock. `ask` is what to do about a wrong one."""
+        """Check a confirmation code; too many wrong tries lock it, and only it: tries at the shop's counter don't count at
+        the customer's door. `linked` orders (the rest of a trip) that have the same code share its tries and its lock.
+        `ask` is what to do about a wrong one."""
         path = self.repos.codes_path(order_id)
         max_attempts = self.code_max_attempts
+        tries, lock = (
+            ("attempts", "locked") if field == "delivery_code" else ("pickup_attempts", "pickup_locked")
+        )
 
         async def fn(tx: Transaction) -> str:
             doc = await tx.get(path)
@@ -2029,15 +2033,15 @@ class OrderService:
                 other = await tx.get(other_path)
                 if other and str(other.get(field) or "") == expected:
                     others[other_path] = other
-            if doc.get("locked") or any(o.get("locked") for o in others.values()):
+            if doc.get(lock) or any(o.get(lock) for o in others.values()):
                 return "locked"
             if same_code(expected, code):
                 for p in (path, *others):
-                    tx.update(p, {"attempts": 0})
+                    tx.update(p, {tries: 0})
                 return "ok"
-            attempts = max(int(d.get("attempts", 0)) for d in (doc, *others.values())) + 1
+            attempts = max(int(d.get(tries, 0)) for d in (doc, *others.values())) + 1
             for p in (path, *others):
-                tx.update(p, {"attempts": attempts, "locked": attempts >= max_attempts})
+                tx.update(p, {tries: attempts, lock: attempts >= max_attempts})
             return "wrong"
 
         outcome = await self.repos.store.run_transaction(fn)

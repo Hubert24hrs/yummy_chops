@@ -112,9 +112,11 @@ class _HandoverPhotoState extends ConsumerState<HandoverPhoto> with AutomaticKee
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (has)
-            const JobLine(
+            JobLine(
               icon: Icons.photo_camera_back_rounded,
-              text: 'Photo added. The customer can see it.',
+              text: widget.orders.any((order) => order.legKind != null)
+                  ? 'Photo added. Our team can see it.' // the way of a waybill from the hub: its sender has another order
+                  : 'Photo added. The customer can see it.',
               news: true,
             )
           else

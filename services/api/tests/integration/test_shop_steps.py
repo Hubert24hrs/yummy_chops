@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+from test_money_fixes import staff_move
+
 from conftest import PRINCIPALS, auth
 
 SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
@@ -211,12 +213,34 @@ async def test_the_shop_reads_the_rider_a_code_when_the_team_wants_that(flow, cl
     codes = container.repos.codes_path(order["id"])
     r = await client.post(path, headers=auth(rider))  # they have to ask for it; that is not a wrong try
     assert r.status_code == 422 and "Ask the shop" in r.json()["error"]["message"]
-    assert not (await container.repos.store.get(codes)).get("attempts")
+    assert not (await container.repos.store.get(codes)).get("pickup_attempts")
     wrong = f"{(int(card['pickup_code']) + 1) % 10_000:04d}"
     r = await client.post(path, json={"code": wrong}, headers=auth(rider))
     assert r.status_code == 422 and r.json()["error"]["code"] == "incorrect_code"
-    assert (await container.repos.store.get(codes))["attempts"] == 1
+    assert (await container.repos.store.get(codes))["pickup_attempts"] == 1
     r = await client.post(path, json={"code": card["pickup_code"]}, headers=auth(rider))
     assert r.status_code == 200 and r.json()["status"] == "picked_up"
     cards = (await client.get(SHOP, headers=auth("kitchen"))).json()
     assert next(o for o in cards if o["id"] == order["id"])["pickup_code"] is None  # used
+
+
+async def test_wrong_codes_at_the_counter_lock_nobodys_door(flow, client, container):
+    await flow.limits(riders={"pickup_code": True})
+    order = await flow.paid_order()
+    card = await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    await flow.ready(order["id"])
+    wrong = {"code": f"{(int(card['pickup_code']) + 1) % 10_000:04d}"}
+    at_the_shop = f"/v1/rider/deliveries/{order['id']}/pickup"
+    for _ in range(5):
+        r = await client.post(at_the_shop, json=wrong, headers=auth(rider))
+        assert r.status_code == 422, r.text
+        container.rate_limiter.give_back(f"code:{PRINCIPALS[rider].uid}", capacity=5)  # they waited a while
+    r = await client.post(at_the_shop, json={"code": card["pickup_code"]}, headers=auth(rider))
+    assert r.status_code == 403 and "Too many incorrect codes" in r.text
+    r = await staff_move(client, order["id"], "picked_up")  # the shop says that the rider has it
+    assert r.status_code == 200, r.text
+    code = (await flow.codes(order["id"]))["delivery_code"]
+    at_the_door = f"/v1/rider/deliveries/{order['id']}/deliver"
+    r = await client.post(at_the_door, json={"code": code}, headers=auth(rider))
+    assert r.status_code == 200, r.text

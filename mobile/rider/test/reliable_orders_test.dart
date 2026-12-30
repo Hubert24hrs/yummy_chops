@@ -969,6 +969,24 @@ void main() {
     });
   });
 
+  testWidgets('a photo of an interstate package at the door is for our team: its sender has another order', (tester) async {
+    final server = FakeServer([
+      {
+        ...packageJson(),
+        'restaurant_name': 'Waybill YCW7K3P9Q2X (from the hub)',
+        'status': 'in_transit',
+        'leg_kind': 'last_mile',
+        'hub_handover': false,
+        'photo_at': FakeServer.then,
+      },
+    ]);
+    await openApp(tester, server);
+    await press(tester, find.text('Waybill YCW7K3P9Q2X (from the hub) · #PK12GE'));
+    expect(find.text('Photo added. Our team can see it.'), findsOneWidget);
+    expect(find.text('Photo added. The customer can see it.'), findsNothing);
+    await closeApp(tester);
+  });
+
   testWidgets('an interstate package that is stopped on the way goes to the hub', (tester) async {
     const stopped = 'This delivery was stopped. Please bring the package to the hub';
     const where = 'The sender has stopped this delivery. Take the package back to Yummy Chops Hub, Enugu.';
