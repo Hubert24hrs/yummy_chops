@@ -687,9 +687,10 @@ class GudMealApi {
   Future<GroupOrder> lockGroup(String id, bool locked) =>
       _call(() => _dio.post('/v1/group-orders/$id/${locked ? 'lock' : 'unlock'}'), (d) => GroupOrder.fromJson(_map(d)));
   Future<void> leaveGroup(String id, String uid) => _call(() => _dio.delete('/v1/group-orders/$id/members/$uid'), (_) {});
-  Future<GroupOrder> checkoutGroup(String id, String idempotencyKey, {String? voucher, String? ifUnavailable}) => _call(
+  /// [contactPhone]: for a group that collects its order. A delivery has its number with the address.
+  Future<GroupOrder> checkoutGroup(String id, String idempotencyKey, {String? voucher, String? ifUnavailable, String? contactPhone}) => _call(
       () => _dio.post('/v1/group-orders/$id/checkout',
-          data: {'voucher_code': ?voucher, 'if_unavailable': ?ifUnavailable, 'channel': 'app'},
+          data: {'voucher_code': ?voucher, 'if_unavailable': ?ifUnavailable, 'contact_phone': ?contactPhone, 'channel': 'app'},
           options: Options(headers: {'Idempotency-Key': idempotencyKey})),
       (d) => GroupOrder.fromJson(_map(d)));
   Future<({StartedPayment payment, GroupOrder group})> payGroupShare(String id, String idempotencyKey, {bool coverRest = false}) =>

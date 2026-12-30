@@ -242,6 +242,10 @@ const noteMaxLength = 200;
 /// The most the allergy note may hold: it goes into a line's note, with "Allergies: " before it.
 const allergiesMaxLength = noteMaxLength - 20;
 
+/// What was said about allergies with one of these lines, as [withAllergies] wrote it.
+String? allergiesSaid(List<CartLine> lines) =>
+    lines.map((l) => RegExp(r'^Allergies: (.+?)(?: · |$)').firstMatch(l.notes ?? '')?.group(1)).nonNulls.firstOrNull;
+
 /// The allergy note rides on one line of each shop, so every shop sees it with the order: the first one that has room for
 /// it and for the customer's own note about that line. When none has, it goes on the first and comes first there: what is
 /// cut to fit must never be the allergy. Lines that already have it (from "Order again") stay as they are.

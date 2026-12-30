@@ -137,7 +137,7 @@ class _Api extends GudMealApi {
   int refundReads = 0;
   final started = <(String way, String? to)>[];
 
-  final placed = <({String key, String? voucher, String? ifSoldOut})>[];
+  final placed = <({String key, String? voucher, String? ifSoldOut, String? phone})>[];
   final chosen = <List<CartLine>>[];
   final shares = <String>[];
 
@@ -167,8 +167,14 @@ class _Api extends GudMealApi {
   @override
   Future<GroupOrder> group(String id) async => _now();
   @override
-  Future<GroupOrder> checkoutGroup(String id, String idempotencyKey, {String? voucher, String? ifUnavailable}) {
-    placed.add((key: idempotencyKey, voucher: voucher, ifSoldOut: ifUnavailable));
+  Future<GroupOrder> checkoutGroup(
+    String id,
+    String idempotencyKey, {
+    String? voucher,
+    String? ifUnavailable,
+    String? contactPhone,
+  }) {
+    placed.add((key: idempotencyKey, voucher: voucher, ifSoldOut: ifUnavailable, phone: contactPhone));
     return _do(_now);
   }
 
@@ -292,6 +298,8 @@ void main() {
       expect(_choice(tester), 'remove');
       await _tap(tester, _place, twice: true);
       expect(api.placed.map((p) => (p.voucher, p.ifSoldOut)), [(null, null)], reason: 'the server knows it');
+      expect(api.placed.single.phone, isNull, reason: 'a delivery has its number with the address');
+      expect(find.byKey(const ValueKey('group-phone')), findsNothing);
       expect(api.profileReads, 2, reason: 'it may have remembered another choice');
 
       await _tap(tester, find.text('Ask me'));
@@ -319,6 +327,29 @@ void main() {
       expect(api.profileReads, 0);
       await _close(tester);
     });
+  });
+
+  testWidgets('a group that collects its order gives the shop a number, which most vouchers need as well', (tester) async {
+    final api = _Api(_group(more: {'fulfillment': 'pickup'}));
+    await _open(tester, api);
+    final number = find.byKey(const ValueKey('group-phone'));
+    expect(tester.widget<TextField>(number).controller!.text, '08031234567', reason: 'the one of the last checkout');
+    await tester.enterText(number, '0803 12');
+    await _tap(tester, _place);
+    expect(api.placed, isEmpty);
+    expect(find.text(invalidPhoneMessage), findsOneWidget);
+
+    await tester.enterText(number, '0803 000 0009');
+    await tester.enterText(find.widgetWithText(TextField, 'Voucher (optional)'), 'hello');
+    await _tap(tester, _place);
+    expect(find.text(invalidPhoneMessage), findsNothing);
+    expect(api.placed.map((p) => (p.voucher, p.phone)), [('HELLO', '+2348030000009')]);
+
+    await tester.enterText(number, '');
+    await _tap(tester, _place);
+    expect(api.placed.last.phone, isNull, reason: 'the server asks for it when it needs one');
+    expect(api.placed.last.key, isNot(api.placed.first.key));
+    await _close(tester);
   });
 
   testWidgets('who told their account about an allergy is warned at their own item', (tester) async {
@@ -511,6 +542,39 @@ void main() {
       expect(find.byType(ItemSheet), findsNothing);
       expect(find.text('Add items'), findsOneWidget);
       expect(find.text('“Less pepper”'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('what they are allergic to has a place of its own, and the shop is warned by it', (tester) async {
+      final api = _Api(
+        _group(
+          more: {
+            'lines': [
+              _line('l1', 'u1', 'Moi Moi', notes: 'Allergies: peanuts · No egg, please'),
+              _line('l2', 'u2', 'Chapman', notes: 'Allergies: fish'),
+            ],
+          },
+        ),
+      );
+      await _open(tester, api);
+      final allergies = find.widgetWithText(TextField, 'Any allergies? (optional)');
+      Future<void> choose() async {
+        await _tap(tester, find.text('Add items'));
+        await _tap(tester, find.text('Party Jollof Rice'));
+      }
+
+      await choose();
+      expect(tester.widget<TextField>(allergies).controller!.text, 'peanuts', reason: 'theirs, not their friend’s');
+      await tester.enterText(allergies, 'peanuts, shellfish');
+      await tester.enterText(find.widgetWithText(TextField, 'Notes for the kitchen (optional)'), 'Less pepper');
+      await _tap(tester, find.text('Add to cart · ₦5,500'));
+      expect(api.chosen.single.last.notes, 'Allergies: peanuts, shellfish · Less pepper');
+
+      await choose();
+      expect(tester.widget<TextField>(allergies).controller!.text, 'peanuts, shellfish', reason: 'said once is enough');
+      await tester.enterText(allergies, '');
+      await _tap(tester, find.text('Add to cart · ₦5,500'));
+      expect(api.chosen.last.last.notes, isNull);
       await _close(tester);
     });
 

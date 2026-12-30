@@ -8,7 +8,7 @@ import 'cart_widgets.dart';
 /// The grey "Summary" at the end of checkout: what each shop's order costs (from the server's quotes), the total
 /// to pay, and what the customer saves. While a price is being asked for it shows placeholders.
 class OrderSummaryPanel extends StatelessWidget {
-  const OrderSummaryPanel({super.key, required this.quotes, this.loading = false, this.message, this.problem, this.toCart, this.again});
+  const OrderSummaryPanel({super.key, required this.quotes, this.loading = false, this.message, this.problem, this.toCart, this.withoutVoucher, this.again});
 
   /// Shop name and its quote, in the cart's shop order. Null when there is no price yet.
   final List<(String, Quote)>? quotes;
@@ -20,6 +20,9 @@ class OrderSummaryPanel extends StatelessWidget {
   /// Why the server gives none, and the way back to the cart when something in it is sold out.
   final ApiException? problem;
   final VoidCallback? toCart;
+
+  /// Takes off the voucher that was refused.
+  final VoidCallback? withoutVoucher;
 
   /// Asks once more, when no answer came: nothing else on the page would do it.
   final Future<void> Function()? again;
@@ -42,7 +45,7 @@ class OrderSummaryPanel extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Summary', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 12),
-        PayProblem(problem, toCart: toCart),
+        PayProblem(problem, toCart: toCart, withoutVoucher: withoutVoucher),
         if (again case final again? when !(problem?.isFinalAnswer ?? true)) TryAgainButton(again),
         if (loading && quotes == null)
           const _Placeholders()

@@ -198,6 +198,8 @@ class ItemSheet extends ConsumerStatefulWidget {
     this.inCart = 0,
     this.whyNoOrders,
     this.onAdd,
+    this.allergies,
+    this.onAllergies,
     this.goToCart = true,
   });
   final MenuItem item;
@@ -218,6 +220,11 @@ class ItemSheet extends ConsumerStatefulWidget {
   /// was chosen and what is wrong, until it is done, and then closes with `true`.
   final Future<void> Function(CartLine line)? onAdd;
 
+  /// Group orders: what this person is allergic to. Checkout asks it, but only the host of a group gets there. What is typed
+  /// goes to [onAllergies], for their next dish.
+  final String? allergies;
+  final ValueChanged<String>? onAllergies;
+
   /// After adding, open the cart (false when the sheet was opened from the cart itself).
   final bool goToCart;
 
@@ -228,11 +235,13 @@ class ItemSheet extends ConsumerStatefulWidget {
 class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
   final Map<String, List<String>> _chosen = {};
   final _note = TextEditingController();
+  late final _allergies = TextEditingController(text: widget.allergies);
   int _qty = 1;
 
   @override
   void dispose() {
     _note.dispose();
+    _allergies.dispose();
     super.dispose();
   }
 
@@ -281,7 +290,7 @@ class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
     );
     if (widget.onAdd case final add?) {
       once(() async {
-        await add(line);
+        await add(withAllergies([line], _allergies.text).first);
         if (mounted && (ModalRoute.isCurrentOf(context) ?? false)) Navigator.pop(context, true);
       });
       return;
@@ -330,6 +339,20 @@ class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
                     ]),
                   ],
                 const SizedBox(height: 20),
+                if (widget.onAdd != null) ...[
+                  TextField(
+                    controller: _allergies,
+                    onChanged: widget.onAllergies,
+                    maxLength: allergiesMaxLength,
+                    decoration: const InputDecoration(
+                      label: WholeText('Any allergies? (optional)'),
+                      hintText: 'e.g. peanuts, shellfish',
+                      helperText: 'The shop gets a warning with it. Your group sees it too.',
+                      helperMaxLines: 3,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: _note,
                   minLines: 1,
@@ -338,8 +361,7 @@ class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
                     label: WholeText('Notes for ${service.notesFor} (optional)'),
-                    // A normal checkout asks about allergies; in a group each one's own note is the place for it.
-                    hintText: widget.onAdd == null ? service.notesHint : 'Allergic to something? Say it here',
+                    hintText: service.notesHint,
                   ),
                 ),
               ]),

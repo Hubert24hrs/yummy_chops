@@ -717,13 +717,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           loading: _quoting,
           problem: _quoteProblem?.$1,
           toCart: () => _showInCart(_quoteProblem!.$1, [_quoteProblem!.$2]),
+          withoutVoucher: () => _applyVoucher(''),
           again: _getQuote,
           message: delivery && _address == null ? 'Add your delivery address to see the total.' : null,
         ),
       ]),
       bottomNavigationBar: StickyBottomBar(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PayProblem(_payProblem, toCart: () => _showInCart(_payProblem!, shops)),
+          PayProblem(_payProblem, toCart: () => _showInCart(_payProblem!, shops), withoutVoucher: () => _applyVoucher('')),
           if (tooMany > 0)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -981,16 +982,19 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     ]);
   }
 
+  /// Asks for the price with this voucher ('' = without any).
+  void _applyVoucher(String code) {
+    _voucher.text = code;
+    _appliedVoucher = code.trim().toUpperCase();
+    FocusScope.of(context).unfocus();
+    _changed(now: true);
+  }
+
   List<Widget> _promo(BuildContext context, List<CartShop> shops) {
     final theme = Theme.of(context);
     final vouchers = ref.watch(myVouchersProvider).asData?.value ?? const <RewardVoucher>[];
-    final applied = _quotes?.first.$2.breakdown.voucherCode;
-    void apply(String code) {
-      _voucher.text = code;
-      _appliedVoucher = code.trim().toUpperCase();
-      FocusScope.of(context).unfocus();
-      _changed(now: true);
-    }
+    // What was refused with the order is not applied, whatever its price said.
+    final applied = _payProblem?.code == 'voucher_invalid' ? null : _quotes?.first.$2.breakdown.voucherCode;
 
     return [
       ActionRow(
@@ -1011,11 +1015,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   controller: _voucher,
                   textCapitalization: TextCapitalization.characters,
                   decoration: const InputDecoration(label: WholeText('Promo or voucher code')),
-                  onSubmitted: apply,
+                  onSubmitted: _applyVoucher,
                 ),
               ),
               const SizedBox(width: 8),
-              SoftPillButton(label: 'Apply', onPressed: _busy ? null : () => apply(_voucher.text)),
+              SoftPillButton(label: 'Apply', onPressed: _busy ? null : () => _applyVoucher(_voucher.text)),
             ]),
             if (shops.length > 1)
               Padding(
@@ -1026,7 +1030,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Wrap(spacing: 8, children: [
-                  for (final v in vouchers) ActionChip(label: Text('${formatNaira(v.valueKobo)} off · ${v.code}'), onPressed: () => apply(v.code)),
+                  for (final v in vouchers) ActionChip(label: Text('${formatNaira(v.valueKobo)} off · ${v.code}'), onPressed: () => _applyVoucher(v.code)),
                 ]),
               ),
           ]),

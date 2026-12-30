@@ -131,11 +131,15 @@ bool isAboutTheCart(ApiException problem) =>
 /// Why an order can't be priced, placed or paid, in the server's words, with the way on: back to the cart when it has to
 /// change, to our team when this account can't order. Nothing without a [problem].
 class PayProblem extends StatelessWidget {
-  const PayProblem(this.problem, {super.key, this.toCart, this.busy = false});
+  const PayProblem(this.problem, {super.key, this.toCart, this.withoutVoucher, this.busy = false});
   final ApiException? problem;
 
   /// Back to the cart the order came from. Null when there is none.
   final VoidCallback? toCart;
+
+  /// Takes off the voucher that was refused. Some are refused with the price, and some only when the order is made: with the
+  /// phone number on it, or used up.
+  final VoidCallback? withoutVoucher;
   final bool busy;
 
   @override
@@ -144,6 +148,7 @@ class PayProblem extends StatelessWidget {
     if (problem == null) return const SizedBox.shrink();
     final (String, VoidCallback)? wayOn = switch (toCart) {
       _ when problem.isAccountBlocked => ('Write to Support', () => context.go('/support')),
+      _ when problem.code == 'voucher_invalid' && withoutVoucher != null => ('Continue without it', withoutVoucher!),
       final toCart? when isAboutTheCart(problem) => ('Back to the cart', toCart),
       _ => null,
     };

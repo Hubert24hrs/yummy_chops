@@ -1186,6 +1186,27 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('one that is refused only with the order can be taken off beside the Pay button', (tester) async {
+      final refused = ApiException(422, 'voucher_invalid', 'This voucher was used with this phone number already.');
+      final api = _Api();
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'hello');
+      expect(find.text('HELLO applied'), findsOneWidget);
+      api.noOrder = refused;
+      await _tap(tester, _pay);
+      expect(find.text(refused.message), findsOneWidget);
+      expect(find.text('HELLO applied'), findsNothing);
+      expect(api.paid, isEmpty);
+
+      api.noOrder = null;
+      await _tap(tester, find.text('Continue without it'));
+      expect(find.text(refused.message), findsNothing);
+      expect(api.asked.last.voucher, isNull);
+      await _tap(tester, _pay);
+      expect(api.paid, hasLength(1));
+      await _close(tester);
+    });
+
     testWidgets('a voucher that comes while the app is away can be picked, too', (tester) async {
       final api = _Api();
       await _open(tester, api, at: '/checkout');

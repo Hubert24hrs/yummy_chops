@@ -10,6 +10,7 @@ import '../../providers.dart';
 import '../../shops.dart';
 import '../../ui/payment_picker.dart';
 import '../../widgets.dart';
+import '../cart/cart_controller.dart' show allergiesSaid;
 import '../cart/contact_phone.dart';
 import '../cart/widgets/order_summary.dart' show FeeRows;
 import '../cart/widgets/sold_out_choice.dart';
@@ -327,9 +328,18 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   /// time counts, and the server knows it.
   String? _ifSoldOut;
 
+  /// What this person typed here about their allergies. Until then what they said with an item of theirs.
+  String? _allergies;
+
+  /// For a group that collects its order: a delivery has its number with the address.
+  final _phone = TextEditingController();
+  String? _phoneProblem;
+
   @override
   void initState() {
     super.initState();
+    final account = ref.read(authRepositoryProvider).currentUser;
+    _phone.text = ref.read(contactPhoneStoreProvider).phoneFor(account?.uid) ?? account?.phone ?? '';
     // Others are adding items and paying at the same time: refresh every few seconds. A slow answer is waited for:
     // asking again would throw it away.
     _poll = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -344,6 +354,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   void dispose() {
     _poll?.cancel();
     _voucher.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
@@ -376,15 +387,25 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
     }
   }
 
-  /// One order for everybody. A retry keeps the key; another voucher or choice, or a "no" from the server (an item sold
-  /// out, say), makes the next attempt a new request.
-  Future<void> _place(GroupOrder g) => _act((api) async {
-        final typed = _voucher.text.trim();
-        final voucher = typed.isEmpty ? null : typed.toUpperCase();
-        final ifSoldOut = _ifSoldOut;
-        await _checkoutKey.send((voucher, ifSoldOut), (key) => api.checkoutGroup(g.id, key, voucher: voucher, ifUnavailable: ifSoldOut));
-        if (mounted) ref.invalidate(profileChoicesProvider); // the server remembers the choice for the next time
-      });
+  /// One order for everybody. A retry keeps the key; another voucher, choice or number, or a "no" from the server (an item
+  /// sold out, say), makes the next attempt a new request.
+  Future<void> _place(GroupOrder g) async {
+    final phone = g.fulfillment == 'pickup' ? riderContactPhone(_phone.text) : null;
+    if (g.fulfillment == 'pickup' && phone == null && _phone.text.trim().isNotEmpty) {
+      setState(() => _phoneProblem = invalidPhoneMessage);
+      return;
+    }
+    await _act((api) async {
+      final typed = _voucher.text.trim();
+      final voucher = typed.isEmpty ? null : typed.toUpperCase();
+      final ifSoldOut = _ifSoldOut;
+      await _checkoutKey.send((voucher, ifSoldOut, phone),
+          (key) => api.checkoutGroup(g.id, key, voucher: voucher, ifUnavailable: ifSoldOut, contactPhone: phone));
+      if (!mounted) return;
+      ref.invalidate(profileChoicesProvider); // the server remembers the choice for the next time
+      if (phone != null) unawaited(rememberContactPhone(ref, phone));
+    });
+  }
 
   /// Sends all of the customer's own items with [line], so trying again after a lost answer doesn't add it twice.
   Future<void> _add(GroupOrder g, CartLine line) async {
@@ -433,6 +454,8 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                           restaurantName: d.restaurant.name,
                           vertical: d.restaurant.vertical,
                           onAdd: (line) => _add(g, line),
+                          allergies: _allergies ?? allergiesSaid(_myLines(g)),
+                          onAllergies: (text) => _allergies = text,
                         ),
                       );
                       if (added == true && sheetContext.mounted) closeSheet(sheetContext);
@@ -579,6 +602,22 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 ),
               ],
               const SizedBox(height: 8),
+              if (g.fulfillment == 'pickup') ...[
+                TextField(
+                  key: const ValueKey('group-phone'),
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  onChanged: (_) => setState(() => _phoneProblem = null),
+                  decoration: InputDecoration(
+                    label: const WholeText('Your phone number'),
+                    helperText: 'The shop calls it about the order. Most vouchers need it as well.',
+                    helperMaxLines: 3,
+                    errorText: _phoneProblem,
+                    errorMaxLines: 3,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(controller: _voucher, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Voucher (optional)')),
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
