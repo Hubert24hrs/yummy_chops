@@ -50,7 +50,9 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 ## AI
 - ✅ LangGraph orchestrator, 8 agents, 50 tools, approvals, Postgres/SQLite checkpointers, cost tracking
 - ✅ Tool schemas convert to Gemini function declarations (offline test)
-- 👤 Provide `GOOGLE_API_KEY`; pin a stable Gemini Flash model id; run the live test (`pytest -m live_gemini`)
+- 👤 Online Yummy runs Gemini on Vertex AI with its own identity, so it needs no key: put a fixed Gemini Flash model into the
+  secret `gemini-model` ([DEPLOYMENT.md](DEPLOYMENT.md) section 1), then try a conversation with every kind of request on the
+  test server. `pytest -m live_gemini` does one with a key of Google AI Studio
 - 👤 Yummy on WhatsApp: Meta account, number, keys and templates, and approval of Meta's messaging charges
   ([DEPLOYMENT.md](DEPLOYMENT.md) section 4a)
 - ⬜ Evaluation set (routing accuracy, tool-call accuracy, refusal quality) before each model change
