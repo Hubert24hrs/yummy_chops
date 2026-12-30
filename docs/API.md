@@ -17,7 +17,7 @@
 | Service calls | Yummy Chops' agents service sends `X-Service-Authorization: Bearer <Google OIDC token>` (shared `X-Internal-Token` locally) and is then exempt from App Check; the user's own token is still required |
 | Money | integer kobo, fields end in `_kobo` |
 | Idempotency | `Idempotency-Key` header (8–200 chars) required on `POST /v1/orders`, `POST /v1/orders/{id}/checkout`, `POST /v1/rider/payouts`; replays return the stored response with `Idempotent-Replayed: true` |
-| Errors | `{"error": {"code", "message", "details", "request_id"}}` with stable codes (`price_changed`, `quote_expired`, `invalid_transition`, `voucher_invalid`, `out_of_delivery_area`, `rate_limited`, …). `message` is written for the person who reads it, also when a form was filled in wrongly (422 `validation_failed`, the fields in `details.errors`) |
+| Errors | `{"error": {"code", "message", "details", "request_id"}}` with stable codes (`price_changed`, `quote_expired`, `invalid_transition`, `voucher_invalid`, `out_of_delivery_area`, `rate_limited`, …). `message` is written for the person who reads it, also when a form was filled in wrongly (422 `validation_failed`, the fields in `details.errors`). After a failure that nobody expected (500 `internal_error`) it ends with the first 8 characters of `request_id`: in the server's log (Cloud Logging) search for `jsonPayload.request_id:"those characters"` |
 | Webhooks | `POST /v1/webhooks/paystack` (`x-paystack-signature`), `POST /v1/webhooks/flutterwave` (`verif-hash`), `POST /v1/webhooks/whatsapp` (`X-Hub-Signature-256`) |
 | Internal | `/internal/*` accepts only Google OIDC tokens from allowed service accounts (shared secret locally) |
 

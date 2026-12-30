@@ -213,11 +213,12 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
         ours = (
             {"Access-Control-Allow-Origin": site, "Vary": "Origin"} if site in settings.cors_origins else {}
         )
+        number = f" If it stays like this, tell our team this number: {rid[:8]}" if rid else ""
         return JSONResponse(
             {
                 "error": {
                     "code": "internal_error",
-                    "message": "Something went wrong. Please try again.",
+                    "message": f"Something went wrong. Please try again.{number}",
                     "request_id": rid,
                 }
             },

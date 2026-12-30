@@ -427,6 +427,28 @@ async def test_a_shop_that_turns_orders_down_again_and_again(flow, client):
     assert "shop_rejections" in await flow.alerts()  # until somebody has talked to them
 
 
+async def test_a_shop_whose_food_is_often_late(flow, client):
+    await flow.limits(shops={"late_orders_per_week": 2})
+
+    async def cooked_in(minutes: float) -> None:
+        order_id = (await flow.paid_order())["id"]
+        await flow.accept(order_id, minutes=10)
+        rider = await flow.take(order_id)
+        await flow.later(order_id, minutes=minutes)
+        await flow.ready(order_id)
+        await flow.collect(order_id, rider)
+        code = {"code": (await flow.codes(order_id, "customer"))["delivery_code"]}
+        r = await client.post(f"/v1/rider/deliveries/{order_id}/deliver", json=code, headers=auth(rider))
+        assert r.status_code == 200, r.text
+
+    for minutes in (25, 15, 25):  # ten minutes more than promised are still in time
+        assert "shop_delays" not in await flow.alerts()
+        await cooked_in(minutes)
+    alert = (await flow.alerts())["shop_delays"]
+    assert "had 2 orders ready much later than promised" in alert["text"]
+    assert alert["shop"]["id"] == "r-jollof-junction"
+
+
 async def test_a_rider_who_gives_every_job_back(flow, client, container):
     await nobody_online(container)
     await online(container, "demo-rider-1")

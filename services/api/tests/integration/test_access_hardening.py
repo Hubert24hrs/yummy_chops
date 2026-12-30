@@ -146,7 +146,9 @@ async def test_our_websites_can_read_what_went_wrong(container, monkeypatch, cap
         for site, may in ((ours, ours), ("https://somebody.example", None)):
             failed = await http.get("/v1/restaurants", headers={"Origin": site, "X-Request-ID": "case-4711"})
             assert failed.status_code == 500 and failed.headers.get("access-control-allow-origin") == may
-            assert failed.json()["error"]["request_id"] == "case-4711"
+            error = failed.json()["error"]
+            assert error["request_id"] == "case-4711"
+            assert error["message"].endswith("tell our team this number: case-471")
             huge = {"Origin": site, "content-length": str(64 * 1024 * 1024)}
             refused = await http.post("/v1/orders", content=b"{}", headers=huge)
             assert refused.status_code == 413

@@ -200,6 +200,10 @@ class GudMealApi {
 
   final Dio _dio;
 
+  /// Sending a photo takes its time on a weak connection. When nothing moves any more it ends too, and can be sent again.
+  static Options get _photo =>
+      Options(sendTimeout: const Duration(minutes: 2), receiveTimeout: const Duration(minutes: 1));
+
   Future<T> _call<T>(Future<Response<dynamic>> Function() run, T Function(dynamic data) parse) async {
     try {
       final res = await run();
@@ -473,7 +477,8 @@ class GudMealApi {
 
   /// JPEG, PNG or WebP, at most 5 MB: make a photo smaller first.
   Future<MyTicket> addTicketPhoto(String id, Uint8List photo) => _call(
-      () => _dio.post('/v1/support/tickets/$id/photos', data: {'data': base64Encode(photo)}), (d) => MyTicket.fromJson(_map(d)));
+      () => _dio.post('/v1/support/tickets/$id/photos', data: {'data': base64Encode(photo)}, options: _photo),
+      (d) => MyTicket.fromJson(_map(d)));
 
   /// [number] counts from 0.
   Future<Uint8List> ticketPhoto(String id, int number) => _file('/v1/support/tickets/$id/photos/$number');
@@ -834,7 +839,7 @@ class GudMealApi {
   /// A photo of what was handed over (JPEG, PNG or WebP, at most 5 MB), also up to an hour after. A second one takes the
   /// place of the first. The customer's code is needed all the same.
   Future<void> addDeliveryPhoto(String orderId, Uint8List photo) =>
-      _call(() => _dio.post('/v1/rider/deliveries/$orderId/photo', data: {'data': base64Encode(photo)}), (_) {});
+      _call(() => _dio.post('/v1/rider/deliveries/$orderId/photo', data: {'data': base64Encode(photo)}, options: _photo), (_) {});
 
   /// The rider's own figures over [days] (1 to 90).
   Future<RiderRecord> riderRecord({int days = 30}) =>
@@ -857,7 +862,7 @@ class GudMealApi {
       _call(() => _dio.put('/v1/rider/kyc', data: {'id_type': idType}), (d) => _map(d));
   /// The photo of the ID card, base64-encoded (at most 5 MB once decoded); the API checks what it really is.
   Future<Map<String, dynamic>> uploadIdCard(String base64Data) =>
-      _call(() => _dio.post('/v1/rider/kyc/documents/id_card', data: {'data': base64Data}), (d) => _map(d));
+      _call(() => _dio.post('/v1/rider/kyc/documents/id_card', data: {'data': base64Data}, options: _photo), (d) => _map(d));
   /// The photo of the ID card the rider sent.
   Future<Uint8List> idCardPhoto() => _call(
       () => _dio.get('/v1/rider/kyc/documents/id_card', options: Options(responseType: ResponseType.bytes)),
@@ -880,7 +885,7 @@ class GudMealApi {
 /// Client for gudmeal-agents (the LangGraph AI service).
 class GudMealAgentsApi {
   GudMealAgentsApi({required String baseUrl, required TokenProvider token, TokenProvider? recheck, Dio? dio, AppCheck? appCheck})
-      : _dio = dio ?? Dio(BaseOptions(baseUrl: baseUrl, receiveTimeout: const Duration(seconds: 60))) {
+      : _dio = dio ?? Dio(BaseOptions(baseUrl: baseUrl, connectTimeout: const Duration(seconds: 10), receiveTimeout: const Duration(seconds: 60))) {
     _signRequestsIn(_dio, token, recheck, appCheck);
   }
 

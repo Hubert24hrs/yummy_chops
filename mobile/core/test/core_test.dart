@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HttpOverrides, InternetAddress, ServerSocket, Socket;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -271,6 +272,36 @@ void main() {
       );
     });
 
+    test('a photo may take its time, but not for ever', () async {
+      final adapter = FakeAdapter(200, {'id': 't1', 'category': 'order', 'status': 'open'});
+      final api = GudMealApi(baseUrl: 'http://api.test', token: () async => 't', dio: Dio()..httpClientAdapter = adapter);
+      final photo = Uint8List.fromList([1, 2, 3]);
+      await api.addTicketPhoto('t1', photo);
+      await api.addDeliveryPhoto('o1', photo);
+      await api.uploadIdCard('AQID');
+      expect(adapter.requests.map((r) => (r.sendTimeout, r.receiveTimeout)),
+          List.filled(3, (const Duration(minutes: 2), const Duration(minutes: 1))));
+
+      // A line that is there and carries nothing: this end takes the call and reads none of it. (A real connection: the
+      // test kit answers all others itself.)
+      final kit = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = kit);
+      final line = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final calls = <Socket>[];
+      line.listen((call) => calls.add(call..listen(null).pause()));
+      addTearDown(() async {
+        for (final call in calls) {
+          call.destroy();
+        }
+        await line.close();
+      });
+      final stuck = Dio().post<Object>('http://127.0.0.1:${line.port}/photo',
+          data: {'data': 'A' * 30000000}, options: Options(sendTimeout: const Duration(milliseconds: 500)));
+      final said = await stuck.then<Object>((_) => 'sent', onError: (Object e) => ApiException.fromDio(e as DioException));
+      expect(said, isA<ApiException>().having((e) => e.isFinalAnswer, 'final', false)
+          .having((e) => e.message, 'words', "We couldn't reach Yummy Chops. Check your connection and try again."));
+    });
     test('idempotency keys are unique', () {
       expect(newIdempotencyKey(), isNot(newIdempotencyKey()));
       expect(newIdempotencyKey('rider').startsWith('rider-'), isTrue);
