@@ -12,7 +12,9 @@ from test_money_fixes import FakePaystack, paystack_event, refunds, use_paystack
 from test_refund_attempts import refuses, retry
 from test_refund_journeys import decide
 
-from conftest import auth, idem
+from conftest import PRINCIPALS, auth, idem
+from gudmeal_api.ledger import ledger as postings
+from gudmeal_api.services.carriers import CarrierPayoutInput
 from gudmeal_api.services.dispatch import coarse_cell
 
 RIDERS = {f"demo-rider-{n}": f"rider{n}" for n in range(1, 7)}
@@ -532,6 +534,41 @@ async def test_the_carrier_is_owed_for_what_it_brought(client, container, travel
         headers={**auth("finance"), **idem()},
     )
     assert paid.status_code == (201 if travelled else 422), paid.text
+
+
+async def test_a_transfer_to_a_carrier_is_written_down_once(client, container):
+    """Two people at finance record the same transfer, or one does it again after loading the page anew. Every page has a key of
+    its own, so only the bank's reference says that it is the same money."""
+    async with container.db.transaction() as s:
+        await container.ledger.post(
+            s,
+            kind="compensation",
+            idempotency_key="test:carrier",
+            postings=postings.carrier_paid_all_the_same("sample-east", 700_000),
+            created_by="test",
+        )
+
+    async def record(kobo: int, reference: str, who: str = "finance"):
+        return await client.post(
+            "/v1/admin/carriers/sample-east/payouts",
+            json={"amount_kobo": kobo, "bank_reference": reference},
+            headers={**auth(who), **idem()},
+        )
+
+    first = await record(300_000, "NIP-0001")
+    assert (first.status_code, first.json()["owed_kobo"]) == (201, 400_000)
+    for again in (await record(300_000, " nip-0001 "), await record(300_000, "NIP-0001", "admin")):
+        assert again.status_code == 409 and "on our books already" in again.json()["error"]["message"]
+    assert (await ledger(client))["liability:carrier:sample-east"] == 400_000
+    # The server stopped after writing the last one down, and the page asks again: that is no transfer that is too much.
+    for new in (True, False):
+        done = await container.carriers.record_payout(
+            PRINCIPALS["finance"],
+            "sample-east",
+            CarrierPayoutInput(amount_kobo=400_000, bank_reference="NIP-0002"),
+            "the-same-key",
+        )
+        assert (done["recorded"], done["owed_kobo"]) == (new, 0)
 
 
 async def test_the_carrier_is_owed_when_the_senders_bank_was_first(client, container):

@@ -9,8 +9,9 @@ import httpx
 import pytest
 from sqlalchemy import func, select, update
 from test_group_orders import DRINK, JOLLOF, add, card, create, join, pay, place, three_friends
-from test_money_fixes import make_older, refunds
+from test_money_fixes import FakePaystack, make_older, refunds, use_paystack
 from test_order_changes import answered, finish, reported
+from test_paid_in_time import page
 from test_refund_journeys import BANK, mine, paid_by_transfer
 from test_services_and_parcels import DROPOFF_VI, PICKUP, paid_parcel, parcel_quote
 from test_support_tickets import answer, ask, desk, do, seen
@@ -142,6 +143,23 @@ async def test_the_page_of_an_order_that_was_called_off_can_still_bring_money(fl
     assert r.status_code == 409 and "may still arrive" in r.json()["error"]["message"]
     await make_older(container, tables.PaymentRecord, "created_at", timedelta(hours=3))
     assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+
+
+@pytest.mark.parametrize("says", ["abandoned", "failed"])
+async def test_also_when_the_app_has_asked_how_the_payment_went(flow, client, container, says):
+    """Paystack calls a page abandoned as long as nobody has paid there, and after a card that was refused the next one can go
+    through."""
+    fake = FakePaystack()
+    use_paystack(container, fake)
+    fake.payment = says
+    order_id = (await flow.order())["id"]
+    ref = await page(client, order_id)
+    r = await client.post("/v1/payments/verify", json={"reference": ref}, headers=auth("customer"))
+    assert r.json()["status"] == says
+    r = await client.post(f"/v1/orders/{order_id}/cancel", json={}, headers=auth("customer"))
+    assert r.json()["status"] == "cancelled", r.text
+    r = await client.get("/v1/me/deletion-check", headers=auth("customer"))
+    assert r.status_code == 409 and "may still arrive" in r.json()["error"]["message"]
 
 
 async def test_asking_whether_an_account_can_be_deleted_erases_nothing(flow, client, container):

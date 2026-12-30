@@ -1209,7 +1209,12 @@ class PaymentService:
             if payment is None:
                 raise ValidationFailed("Order has no captured payment to refund")
             rows = (await self._refunds_of(s, [payment]))[payment.id]
-            owed, there = _standing(payment, order, shares, rows).owed, await self._refundable(s, payment)
+            if made := next((r.id for r in rows if r.idempotency_key == key), None):
+                return made  # by another server, a moment ago
+            # Read after the refunds: whatever else was paid back is off this order's price already.
+            latest = await self.repos.orders.get(order.id) or order
+            owed = _standing(payment, latest, shares, rows).owed
+            there = await self._refundable(s, payment)
         kobo = min(change.refund_kobo, owed, there)
         if kobo <= 0:
             bank = [r.id for r in rows if r.reason_code == "chargeback"]
@@ -1340,19 +1345,22 @@ class PaymentService:
     ) -> tuple[dict[str, int], int]:
         """What is on record of the refund with this key, by payment, whatever became of it; and how much is left of the
         payments that it could still go back to."""
-        rows = await s.execute(
-            select(RefundRecord.payment_id, RefundRecord.amount_kobo).where(_asked_for_with(key))
-        )
-        recorded = {pid: int(kobo) for pid, kobo in rows}
-        payments = await s.scalars(
+        paid = await s.scalars(
             select(PaymentRecord).where(
                 PaymentRecord.order_id == order.id, PaymentRecord.status == "succeeded"
             )
         )
-        others = [p for p in payments if p.id not in recorded and payment_id in (None, p.id)]
+        payments = [p for p in paid if payment_id in (None, p.id)]
         if payment_id is None:
-            return recorded, sum((await self._room(s, order, others)).values())
-        return recorded, sum([max(0, await self._refundable(s, p)) for p in others])
+            room = await self._room(s, order, payments)
+        else:
+            room = {p.id: max(0, await self._refundable(s, p)) for p in payments}
+        # Read last: a part that another server writes down in this moment is on record here, or still in its payment's room.
+        rows = await s.execute(
+            select(RefundRecord.payment_id, RefundRecord.amount_kobo).where(_asked_for_with(key))
+        )
+        recorded = {pid: int(kobo) for pid, kobo in rows}
+        return recorded, sum(kobo for pid, kobo in room.items() if pid not in recorded)
 
     async def _split_refund(self, order_id: str, amount_kobo: int, key: str) -> dict[str, int] | None:
         """What each payer gets back. Events arrive at least once, so a refund may be asked for again: the parts on
@@ -2782,19 +2790,20 @@ class PaymentService:
                 .order_by(PaymentRecord.created_at, PaymentRecord.id)
             )
             charged = list(parts) or charged
-        # Locked in the same order as everywhere: the refunds first, then their payments.
-        waiting = list(
+        # Locked in the same order as everywhere: the refunds first, then their payments. Also one that is with the provider,
+        # who can say in this moment that it failed.
+        not_over = list(
             await s.scalars(
                 select(RefundRecord)
-                .where(
-                    RefundRecord.payment_id.in_(charged),
-                    RefundRecord.status.in_(("approved", "needs_attention", "failed")),
-                )
+                .where(RefundRecord.payment_id.in_(charged), RefundRecord.status.in_(HELD_REFUNDS))
                 .order_by(RefundRecord.created_at, RefundRecord.id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
         )
+        if payment.purpose == "group_share":
+            # Which part of the order goes back depends on what goes back of the friends' payments: one after the other.
+            await s.execute(self._paid(payment.order_id, None))
         payments = [p for pid in charged if (p := await locked(s, PaymentRecord, pid)) is not None]
         keys = {p.id: f"dispute:{dispute}:{p.id}" for p in payments}
         said = select(RefundRecord.id).where(RefundRecord.idempotency_key.in_(list(keys.values()))).limit(1)
@@ -2803,6 +2812,7 @@ class PaymentService:
         ours = await self._refunds_of(s, payments)
         away = {pid: _sum_of(r for r in rows if r.status == "processing") for pid, rows in ours.items()}
         takes = _divided(amount_kobo, payments, away)
+        waiting = [r for r in not_over if r.status in ("approved", "needs_attention", "failed")]
         for each in payments:
             if takes[each.id]:
                 theirs = [r for r in waiting if r.payment_id == each.id]
@@ -3131,7 +3141,7 @@ class PaymentService:
                 select(PaymentRecord.id)
                 .where(
                     PaymentRecord.customer_id == payer,
-                    PaymentRecord.status.in_(("initialized", "pending")),
+                    PaymentRecord.status.in_(MAY_STILL_BE_PAID),
                     PaymentRecord.authorization_url.is_not(None),
                     PaymentRecord.created_at > since,
                 )

@@ -363,6 +363,48 @@ async def test_two_things_at_once(flow, client, container):
     assert accounts[SHOP_ACCOUNT] == (250_000 + 100_000) * 85 // 100
 
 
+async def test_the_other_answer_comes_while_the_first_one_is_paid_back(flow, client, container, monkeypatch):
+    """A server has read the order, and then the drink is off it and paid back too. The order that it goes by does not say so:
+    all of what the dish cost goes back all the same."""
+    order_id = await cooking(flow)
+    drink = await reported(client, order_id, quantity=1)
+    dish = await reported(client, order_id, line=0, item=JOLLOF, quantity=1)
+    refund, read = container.payments.refund_sold_out, []
+
+    async def slower(order, change, **more):
+        if not read:
+            read.append(order)
+            await answered(client, order_id, drink["id"], "remove")
+        return await refund(read[0] if change.id == dish["id"] else order, change, **more)
+
+    monkeypatch.setattr(container.payments, "refund_sold_out", slower)
+    await answered(client, order_id, dish["id"], "remove")
+    changes = (await flow.doc(order_id)).changes
+    paid_back = {r.id: r.amount_kobo for r in await refunds(container, order_id)}
+    assert paid_back == {c.refund_id: c.refund_kobo for c in changes} and len(paid_back) == 2
+    assert (await finish(flow, client, order_id))["status"] == "completed"
+    await even(client)
+
+
+async def test_another_server_has_just_paid_it_back(flow, client, container, monkeypatch):
+    """The news of the answer comes twice. That is no refund that could not be made, and nothing is left to do."""
+    order_id = await cooking(flow)
+    question = await reported(client, order_id)
+    look, other = container.payments._shares, []
+
+    async def in_between(order):
+        if not other:
+            other.append(order.id)
+            await container.changes.pay_back({"order_id": order_id})
+        return await look(order)
+
+    monkeypatch.setattr(container.payments, "_shares", in_between)
+    await answered(client, order_id, question["id"], "remove")
+    [refund], doc = await refunds(container, order_id), await flow.doc(order_id)
+    assert refund.amount_kobo == FOR_BOTH and [c.refund_id for c in doc.changes] == [refund.id]
+    assert doc.change_due_at is None
+
+
 async def test_the_kitchen_is_told_how_many_to_leave_out(flow, client, container):
     """The order still has one of them: "leave out Chapman" would take that one off as well."""
     order_id = await cooking(flow)

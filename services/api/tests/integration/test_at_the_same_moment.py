@@ -15,8 +15,18 @@ import pytest
 from sqlalchemy import select
 from test_chargebacks import FUNDS, bank_takes
 from test_group_orders import card, pay, place, three_friends
+from test_group_refunds import page as share_page
+from test_group_refunds import paid
 from test_mixed_cart import pay_all, two_orders
-from test_money_fixes import SK, make_older, paid_by_paystack, paystack_event, refund_event, refunds
+from test_money_fixes import (
+    SK,
+    make_older,
+    paid_by_paystack,
+    paystack_event,
+    refund_event,
+    refunds,
+    use_paystack,
+)
 from test_order_changes import cooking, sold_out
 from test_paid_in_time import GOES_ON, page
 from test_refund_attempts import PART, Bank, ago, another, half_paid_back, retry
@@ -246,6 +256,55 @@ async def test_the_bank_takes_the_money_while_finance_agrees_to_a_refund(flow, c
         (r.status, r.amount_kobo) for r in rows
     ]
     assert (await books(client))["cash:paystack"] == total - left
+
+
+async def test_a_refund_fails_just_when_the_bank_takes_the_money(flow, client, container, monkeypatch):
+    """Paystack can't send it any more, as the bank has the money. Then nobody waits for that refund, or is asked for an
+    account."""
+    fake = Bank()
+    order, ref, row = await half_paid_back(flow, client, container, fake)
+    fits, stops = container.payments._fits, asyncio.Event()
+
+    async def takes_a_moment(*args: Any) -> bool:
+        there = await fits(*args)
+        if not stops.is_set():
+            stops.set()
+            await asyncio.sleep(0.3)  # not on record yet, and the bank's decision arrives
+        return there
+
+    async def bank() -> None:
+        await stops.wait()
+        await bank_takes(client, ref, order["breakdown"]["total_kobo"])
+
+    monkeypatch.setattr(container.payments, "_fits", takes_a_moment)
+    fake.made[0]["status"] = "failed"
+    await at_once(paystack_event(client, "refund.failed", refund_event(ref, PART, "failed")), bank())
+    now = {r.reason_code: r.status for r in await refunds(container, order["id"])}
+    assert now == {row.reason_code: "called_off", "chargeback": "succeeded"}
+    after = await books(client)
+    assert (after["cash:paystack"], after[FUNDS]) == (0, 0)
+
+
+async def test_the_banks_of_all_friends_take_their_money(flow, client, container, monkeypatch):
+    """The order had arrived. VAT and our fee are off the books, and go off them once, whichever bank is first."""
+    bank = Bank()
+    use_paystack(container, bank)
+    g = await three_friends(client)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer2", "customer3", "customer"):
+        await paid(client, bank, await share_page(client, g["id"], who))
+    assert (await flow.deliver(order_id))["status"] == "completed"
+    taken = container.payments._taken
+
+    async def takes_a_moment(*args: Any, **kwargs: Any) -> Any:
+        found = await taken(*args, **kwargs)
+        await asyncio.sleep(0.3)  # what this one takes is not on record yet
+        return found
+
+    monkeypatch.setattr(container.payments, "_taken", takes_a_moment)
+    await at_once(*(bank_takes(client, ref, kobo, n) for n, (ref, kobo) in enumerate(bank.amounts.items())))
+    after = await books(client)
+    assert not any(after[a] for a in ("cash:paystack", FUNDS, "liability:vat", "revenue:service_fee"))
 
 
 async def test_two_refunds_of_one_cart_look_for_their_numbers(flow, client, container):

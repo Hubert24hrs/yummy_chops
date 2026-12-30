@@ -168,6 +168,42 @@ async def test_two_refunds_of_a_payment_in_the_same_moment(flow, client, contain
     assert "Everyone has paid" not in flow.told("customer2")
 
 
+async def test_two_servers_give_the_money_of_an_order_back(flow, client, container, monkeypatch):
+    """The news that it is over comes twice. One server writes the first friend's part down just while the other one counts what
+    is left to give back: everybody still gets all of theirs."""
+    bank, gid, placed = await bill(client, container)
+    order_id = placed["order"]["id"]
+    for who in ("customer2", "customer3", "customer"):
+        await paid(client, bank, await page(client, gid, who))
+    payments = container.payments
+    give, count, asked, first = payments.give_back, payments._room, [], []
+
+    async def heard(wanted, kobo, key, **more):
+        asked.append((wanted, key))
+        return await give(wanted, kobo, key, **more)
+
+    async def counted(s, order, shares):
+        if asked and not first:
+            first.append(shares[0].id)
+            wanted, key = asked[0]
+            await payments._create_refund(
+                wanted,
+                shares[0].amount_kobo,
+                f"{key}:{shares[0].id}",
+                approved=True,
+                payment_id=shares[0].id,
+                process=False,
+            )
+        return await count(s, order, shares)
+
+    monkeypatch.setattr(payments, "give_back", heard)
+    monkeypatch.setattr(payments, "_room", counted)
+    await turned_down(client, order_id)
+    assert first and len(await refunds(container, order_id)) == 3
+    await all_end(client, bank)
+    await everybody_has_everything(flow, client, bank, order_id, placed["total_kobo"])
+
+
 async def test_the_news_of_the_second_payment_comes_after_the_order_ended(flow, client, container, pubsub):
     bank, gid, placed = await bill(client, container)
     order_id = placed["order"]["id"]
