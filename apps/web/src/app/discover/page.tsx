@@ -7,8 +7,9 @@ import { Bike, Search, ShoppingBag, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { DishFeed } from "@/components/dish-feed";
+import { OfferTag } from "@/components/offer";
 import { SearchHit } from "@/components/search-hit";
-import { deliveryLabel, EmptyBlock, MerchantArt, PromoTag, SectionTitle } from "@/components/storefront";
+import { deliveryLabel, EmptyBlock, MerchantArt, SectionTitle } from "@/components/storefront";
 import { publicApi } from "@/lib/api";
 import { CITY_NAMES, useLocation } from "@/lib/location";
 import { ratingPercent } from "@/lib/ratings";
@@ -18,18 +19,19 @@ import { takesOrders, whyNoOrders } from "@/lib/shop-state";
 
 function DemandRow({ card }: { card: RestaurantCard }) {
   const fee = deliveryLabel(card);
+  const promo = card.promotions?.[0];
   const closed = whyNoOrders(card);
   return (
     <Link href={`/restaurants/${card.id}`} className="flex items-center gap-4 rounded-2xl border border-border bg-surface p-3.5 shadow-card hover:border-primary">
       <MerchantArt card={card} compact className="size-[72px] shrink-0 rounded-xl" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-lg font-extrabold">{card.name}</p>
+        <p className="line-clamp-2 break-words text-lg font-extrabold leading-snug">{card.name}</p>
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
           {card.rating > 0 && <ThumbsUp className="size-4 text-secondary" aria-hidden="true" />} {ratingPercent(card.rating)}
           {fee && <span className="flex items-center gap-1">· <Bike className="size-4" aria-hidden="true" /> {fee}</span>}
         </p>
         {closed && <p className="mt-1 text-sm font-semibold">{closed}</p>}
-        {card.promotions?.[0] && <div className="mt-1.5"><PromoTag>{card.promotions[0].label}</PromoTag></div>}
+        {promo && <div className="mt-1.5"><OfferTag offer={promo} /></div>}
         {card.vertical !== "food" && <p className="mt-1 text-xs font-bold text-secondary">{serviceCopy(card.vertical).title}</p>}
       </div>
     </Link>
@@ -54,7 +56,7 @@ function MostInDemand() {
       ) : demand.length === 0 ? (
         <EmptyBlock icon={<ShoppingBag className="size-8" aria-hidden="true" />} title="No shops near you yet"
           body={`We are adding partners in ${CITY_NAMES[area.city]}. Try another area, or check back soon.`} />
-      ) : <div className="grid gap-3 md:grid-cols-2">{demand.map((r) => <DemandRow key={r.id} card={r} />)}</div>}
+      ) : <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{demand.map((r) => <DemandRow key={r.id} card={r} />)}</div>}
     </>
   );
 }
@@ -81,7 +83,7 @@ function Found({ words }: { words: string }) {
       {shops.length > 0 && (
         <>
           <SectionTitle>Shops</SectionTitle>
-          <div className="grid gap-3 md:grid-cols-2">{shops.map((r) => <DemandRow key={r.id} card={r} />)}</div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{shops.map((r) => <DemandRow key={r.id} card={r} />)}</div>
         </>
       )}
       {items.length > 0 && (

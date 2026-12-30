@@ -12,7 +12,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { EmptyBlock } from "@/components/storefront";
 import { useApi } from "@/lib/api";
 import { useCart } from "@/lib/cart";
-import { arrival, isInProgress, openQuestions, orderTitle } from "@/lib/orders";
+import { arrival, isInProgress, openQuestions, orderTitle, wantedTime } from "@/lib/orders";
 import { SERVICE_NAMES as SERVICE, serviceCopy } from "@/lib/services";
 
 /** How often the list looks again while an order is in progress: its status moves on by itself. */
@@ -86,7 +86,10 @@ function Orders() {
           ) : (
             <Link href="/cart" className="flex flex-wrap items-center gap-3 rounded-2xl border border-border p-4 hover:border-primary">
               <ShoppingCart className="size-6 shrink-0 text-primary" aria-hidden="true" />
-              <span className="min-w-0 flex-1 basis-24"><span className="block font-bold">{shops.map((sh) => sh.restaurant_name).join(", ")}</span><span className="text-sm text-muted">{count} item(s) · {formatNaira(subtotalKobo)}</span></span>
+              <span className="min-w-0 flex-1 basis-24">
+                <span className="block font-bold">{shops.map((sh) => sh.restaurant_name).join(", ")}</span>
+                <span className="text-sm text-muted">{count === 1 ? "1 item" : `${count} items`} · {formatNaira(subtotalKobo)}</span>
+              </span>
               <span className="rounded-full bg-primary px-4 py-2 text-sm font-bold text-on-primary">Checkout</span>
             </Link>
           )}
@@ -101,7 +104,7 @@ function SpendCard({ s }: { s: OrderSummary }) {
     <div className="rounded-2xl bg-gradient-to-b from-[#F25C22] to-primary p-5 text-white">
       <p className="font-semibold">You’ve spent</p>
       <p className="text-4xl font-black">{formatNaira(s.total_spent_kobo)}</p>
-      <p className="text-sm">{s.orders_count} paid order(s) · {formatNaira(s.this_month_spent_kobo)} this month</p>
+      <p className="text-sm">{s.orders_count === 1 ? "1 paid order" : `${s.orders_count} paid orders`} · {formatNaira(s.this_month_spent_kobo)} this month</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {Object.entries(s.by_vertical).filter(([, v]) => v.orders > 0).map(([k, v]) => (
           <span key={k} className="rounded-full bg-white/25 px-3 py-1 text-sm font-bold">{SERVICE[k] ?? k}: {formatNaira(v.spent_kobo)}</span>
@@ -115,6 +118,7 @@ function SpendCard({ s }: { s: OrderSummary }) {
 function OrderRow({ o }: { o: Order }) {
   const parcel = o.vertical === "parcel" ? o.parcel : null;
   const waybill = o.waybill ?? null;
+  const wanted = wantedTime(o);
   const Icon = waybill ? Truck : parcel ? Package : serviceCopy(o.vertical).icon;
   return (
     <li className="rounded-2xl border border-border bg-surface hover:border-primary">
@@ -136,6 +140,7 @@ function OrderRow({ o }: { o: Order }) {
             {openQuestions(o).length > 0 && <Badge tone="danger"><CircleHelp className="size-3.5 shrink-0" aria-hidden="true" /> Please choose</Badge>}
             <Badge tone={ORDER_STATUS[o.status].tone}>{o.progress.label}</Badge>
           </div>
+          {wanted && <p className="text-sm">For {wanted}</p>}
           {arrival(o) && <p className="text-sm"><ArrivalTime order={o} /></p>}
           {o.cancellation && <p className="text-sm text-muted">{o.cancellation.text}</p>}
           <p className="text-xs text-muted">#{o.short_code} · {formatDateTime(o.created_at)}</p>

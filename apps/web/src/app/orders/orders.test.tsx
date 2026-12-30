@@ -9,7 +9,7 @@ const order = (status: string, over: object = {}) => ({
   breakdown: { total_kobo: 450_000 }, created_at: "2026-11-24T12:00:00Z", progress: { step: 2, total_steps: 5, label: "Preparing your food" },
   estimated_delivery_at: null, ...over,
 });
-const api = { orders: { list: vi.fn(async (_limit: number) => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorderLines: vi.fn() } };
+const api = { orders: { list: vi.fn(async (_limit: number) => [] as object[]), summary: vi.fn(async (): Promise<object> => ({ orders_count: 0 })), reorderLines: vi.fn() } };
 const menu = {
   restaurant: { id: "r1", name: "Ofada Hub" }, option_groups: {},
   sections: [{ category: {}, items: [{ id: "ofada", name: "Ofada rice", price_kobo: 350_000, is_available: true, option_group_ids: [] }] }],
@@ -20,7 +20,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 
 const { default: OrdersPage } = await import("./page");
-const { CartProvider } = await import("@/lib/cart");
+const { CartProvider, STORAGE_KEY } = await import("@/lib/cart");
 
 /** The site's own defaults: answers are kept for 30 s and not read again on focus (components/providers.tsx). */
 function show(qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false } } })) {
@@ -34,6 +34,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
   api.orders.list.mockImplementation(async () => []);
+  api.orders.summary.mockImplementation(async () => ({ orders_count: 0 }));
 });
 
 describe("orders page", () => {
@@ -81,6 +82,33 @@ describe("orders page", () => {
     expect(screen.getByText("2:20 PM").parentElement!.textContent).toBe("Arrives about 2:20 PM was 2:05 PM");
     expect(screen.getByText("Sent to restaurant")).toBeTruthy();
     expect(screen.queryByText("New order")).toBeNull(); // that is what the shop reads
+  });
+
+  it("says for when an order is that is not paid yet", async () => {
+    api.orders.list.mockResolvedValue([
+      order("pending_payment", { progress: { step: 0, total_steps: 5, label: "Awaiting payment" }, scheduled_for: "2026-12-31T12:00:00Z", estimated_delivery_at: "2026-12-31T12:00:00Z" }),
+    ]);
+    show();
+    expect(await screen.findByText(/^For Thu 31 Dec,? 1:00 PM$/)).toBeTruthy();
+    expect(screen.queryByText(/^Arrives/)).toBeNull();
+  });
+
+  it("counts in words", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      vertical: "food",
+      items: [{ key: "k1", restaurant_id: "r1", restaurant_name: "Ofada Hub", vertical: "food", item_id: "ofada", name: "Ofada rice", quantity: 1, unit_price_kobo: 350_000, selections: [], selection_labels: [] }],
+    }));
+    const summary = { total_spent_kobo: 450_000, this_month_spent_kobo: 0, by_vertical: {}, refunded_kobo: 0 };
+    api.orders.summary.mockResolvedValue({ ...summary, orders_count: 40 });
+    show();
+    expect(await screen.findByText("1 item · ₦3,500")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(await screen.findByText("40 paid orders · ₦0 this month")).toBeTruthy();
+    cleanup();
+    api.orders.summary.mockResolvedValue({ ...summary, orders_count: 1 });
+    show();
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(await screen.findByText("1 paid order · ₦0 this month")).toBeTruthy();
   });
 
   it("keeps an order that still has to be paid under In progress, and finished ones under History", async () => {

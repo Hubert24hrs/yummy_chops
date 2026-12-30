@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight, Plus, ShoppingBag, Trash2, TriangleAlert, X 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { CartRow, cartSummary, needsChoice, suggestions, Thumb, type Suggestion } from "@/components/cart-parts";
+import { CartRow, cartSummary, needsChoice, NotPaidYet, suggestions, Thumb, type Suggestion } from "@/components/cart-parts";
 import { ItemDialog } from "@/components/item-dialog";
 import { Sheet } from "@/components/sheet";
 import { publicApi } from "@/lib/api";
@@ -74,6 +74,7 @@ export default function CartPage() {
         <div className="space-y-3 py-6" aria-busy="true"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
       ) : shops.length === 0 ? (
         <div className="py-12">
+          <NotPaidYet />
           <EmptyState icon={<ShoppingBag className="size-8" />} title="Your cart is empty"
             body="Add food, groceries, beauty products and more, from as many shops as you like."
             action={<Link href="/restaurants"><Button className="min-h-11">Browse shops</Button></Link>} />

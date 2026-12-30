@@ -1,15 +1,21 @@
 "use client";
 
+import { idempotentCalls, type CheckoutResult, type GroupOrder } from "@gudmeal/api-client";
 import { Button, Card, Spinner } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, Smartphone, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ordersPaidTogether } from "@/components/payment-page";
+import { groupIsUnpaid } from "@/components/growth";
+import { PayProblem } from "@/components/pay-problem";
+import { goToPaymentPage, ordersPaidTogether } from "@/components/payment-page";
 import { SignInAgain } from "@/components/require-auth";
+import { forgetTyped } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useCart } from "@/lib/cart";
+import { useAction } from "@/lib/order-actions";
 
 /** While the provider has not settled the payment, it is asked about again every 2 s, up to 30 times (a minute). */
 const VERIFY_RETRY_MS = 2_000;
@@ -49,6 +55,43 @@ function ReturnToApp() {
   );
 }
 
+/** Opens the payment page again for the same order, as "Complete payment" on its page does. */
+function PayAgain({ orderId }: { orderId: string }) {
+  const api = useApi();
+  const [sendPay] = useState(() => idempotentCalls("checkout"));
+  const pay = useAction<CheckoutResult>({
+    mutationFn: () => sendPay({ order: orderId }, (key) => api.orders.checkout(orderId, key)), onSuccess: goToPaymentPage,
+  });
+  return (
+    <>
+      {pay.error && <div className="text-left"><PayProblem error={pay.error} title="This order can't be paid now" /></div>}
+      <Button size="lg" block loading={pay.isPending} onClick={() => pay.mutate()}>Try again</Button>
+    </>
+  );
+}
+
+const CALLED_OFF = ["cancelled", "refund_pending", "refunded"];
+
+/** What the payment of one share means for the whole order. Null when that is not certain. */
+function groupNews(g: GroupOrder): string | null {
+  if (!g.order || CALLED_OFF.includes(g.order.status)) return null;
+  if (g.remaining_kobo > 0) return "The order goes to the store as soon as everyone has paid.";
+  return groupIsUnpaid(g) ? null : "Everyone has paid. The order has gone to the store.";
+}
+
+function SharePaid({ groupId }: { groupId: string | null }) {
+  const api = useApi();
+  const group = useQuery({ queryKey: ["group", groupId], queryFn: () => api.groups.get(groupId!), enabled: Boolean(groupId), staleTime: 0 });
+  const news = group.isSuccess && !group.isFetching ? groupNews(group.data) : null; // an answer from before the payment is old news
+  return (
+    <>
+      <h1 className="font-display text-2xl">Your share is paid</h1>
+      {news && <p className="text-sm text-muted" role="status">{news}</p>}
+      <Link href={groupId ? `/group/${groupId}` : "/group"}><Button size="lg" block>Back to the group order</Button></Link>
+    </>
+  );
+}
+
 function Callback() {
   const params = useSearchParams();
   const api = useApi();
@@ -73,6 +116,9 @@ function Callback() {
   });
 
   const status = verify.data?.status;
+  const reason = verify.data?.failure_reason?.trim();
+  /** The provider's own sentence. Some only send a word ("failed", "reversed"), which tells nobody anything. */
+  const bankSays = status === "failed" && reason?.includes(" ") ? reason : null;
   const qc = useQueryClient();
   /** Still not settled after a minute of asking: the order updates by itself when the provider settles it. */
   const answers = qc.getQueryState(["verify", reference])?.dataUpdateCount ?? 0;
@@ -90,15 +136,27 @@ function Callback() {
   const paidOrder = status === "succeeded" && (purpose === "order" || purpose === "basket");
   const paidOrderId = paidOrder ? verify.data?.order_id ?? orderId : undefined;
   const severalOrders = paidTogether.length > 1 || purpose === "basket" || (paidOrder && !paidOrderId);
+  // Ordering empties the cart. What is in it now is still to be ordered, and an address that was typed is meant for it.
+  const { ready, shops } = useCart();
+  const allOrdered = ready && !shops.length;
+  useEffect(() => { if (paidOrder && allOrdered) forgetTyped(); }, [paidOrder, allOrdered]);
   useEffect(() => {
     // Several orders: each is listed on its own on the Orders page (each has its own receipt there).
     if (paidOrder && severalOrders) router.replace("/orders");
     else if (paidOrderId) router.replace(`/orders/${paidOrderId}/receipt`);
   }, [paidOrder, severalOrders, paidOrderId, router]);
+  const viewOrder = orderId && <Link href={`/orders/${orderId}`}><Button variant="outline" size="lg" block>View order</Button></Link>;
+  /** The page where it can be paid again. Null: right here. Orders of several shops are paid one by one, each on its own page. */
+  function payAgainPage(): string | null {
+    if (groupId || purpose === "group_share") return groupId ? `/group/${groupId}` : "/group";
+    if (purpose === "plus" || params.get("purpose") === "plus") return "/plus";
+    return severalOrders || !orderId ? "/orders" : null;
+  }
+  const payAgainAt = payAgainPage();
   /** Where to go from a payment that is not confirmed: back to what was being paid for. */
   const back = (
     <>
-      {orderId && <Link href={`/orders/${orderId}`}><Button variant="outline" size="lg" block>View order</Button></Link>}
+      {viewOrder}
       {groupId && <Link href={`/group/${groupId}`}><Button variant="outline" size="lg" block>Back to the group order</Button></Link>}
       {params.get("purpose") === "plus" && <Link href="/plus"><Button variant="outline" size="lg" block>Back to Yummy Chops Plus</Button></Link>}
     </>
@@ -134,11 +192,7 @@ function Callback() {
                 <Link href="/plus"><Button size="lg" block>See my membership</Button></Link>
               </>
             ) : verify.data?.purpose === "group_share" ? (
-              <>
-                <h1 className="font-display text-2xl">Your share is paid</h1>
-                <p className="text-sm text-muted">The order goes to the store as soon as everyone has paid.</p>
-                <Link href={groupId ? `/group/${groupId}` : "/group"}><Button size="lg" block>Back to the group order</Button></Link>
-              </>
+              <SharePaid groupId={groupId} />
             ) : severalOrders ? (
               <>
                 <h1 className="font-display text-2xl">Payment confirmed</h1>
@@ -162,10 +216,13 @@ function Callback() {
             <h1 className="font-display text-2xl">Payment not completed</h1>
             <p className="text-sm text-muted">
               {status === "failed"
-                ? verify.data?.failure_reason ?? "The payment was not successful. You have not been charged."
-                : "The payment was not finished. If you did send the money, your order updates by itself when it arrives."}
+                ? "The payment was not successful. You have not been charged."
+                : "You left the payment page before paying. If you did send the money, your order updates by itself when it arrives."}
             </p>
-            {back}
+            {bankSays && <p className="break-words text-sm text-muted">The bank says: {bankSays}</p>}
+            {payAgainAt
+              ? <Link href={payAgainAt}><Button size="lg" block>Try again</Button></Link>
+              : <><PayAgain orderId={orderId!} />{viewOrder}</>}
           </>
         ) : status === "flagged" ? (
           // Money came in but it does not match the order (amount, currency or reference): the team sorts it out.

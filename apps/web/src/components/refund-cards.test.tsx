@@ -18,7 +18,7 @@ const refund = (over: Partial<CustomerRefund>): CustomerRefund => ({
 const incomplete = refund({ status: "needs_details", text: "The bank could not tell which account you paid from. Add your bank account, and we send it there." });
 const paidBack = refund({ status: "paid_back", text: "Paid back on 25 December to your account at Access Bank ••••6789. Your bank can take up to 10 working days to show it." });
 const BANKS = [
-  { code: "044", name: "Access Bank" }, { code: "058", name: "Guaranty Trust Bank" }, { code: "011", name: "First Bank of Nigeria" },
+  { code: "044", name: "Access Bank" }, { code: "058", name: "Guaranty Trust Bank", also: ["GTB", "GTBank"] }, { code: "011", name: "First Bank of Nigeria" },
   { code: "033", name: "United Bank For Africa" }, { code: "057", name: "Zenith Bank" }, { code: "999992", name: "OPay" },
 ];
 const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
@@ -137,8 +137,10 @@ describe("where the bank could not send it", () => {
     expect(banks()).toHaveLength(6);
     type("Bank", "bank trust");
     expect(banks()).toEqual(["Guaranty Trust Bank"]);
+    type("Bank", "gtb"); // as people say it
+    expect(banks()).toEqual(["Guaranty Trust Bank"]);
     type("Bank", "piggy");
-    expect(screen.getByText("No bank with this name. Please check the spelling.")).toBeTruthy();
+    expect(screen.getByText("No bank with this name. Try its full name.")).toBeTruthy();
     type("Bank", "acc");
     fireEvent.click(button("Access Bank"));
     expect(screen.queryByRole("list", { name: "Banks" })).toBeNull();

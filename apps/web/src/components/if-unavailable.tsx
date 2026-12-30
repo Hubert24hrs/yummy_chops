@@ -3,7 +3,7 @@
 import type { IfUnavailable } from "@gudmeal/api-client";
 import { useId } from "react";
 
-const CHOICES: { value: IfUnavailable; label: string; note?: string }[] = [
+export const CHOICES: { value: IfUnavailable; label: string; note?: string }[] = [
   { value: "ask", label: "Ask me", note: "We message you. If you don't answer in time, we take it off and refund it." },
   { value: "remove", label: "Take it off and refund me" },
   { value: "cancel", label: "Cancel the whole order" },

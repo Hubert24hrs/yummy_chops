@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Printer } from "lucide-react";
 import Link from "next/link";
 import { use } from "react";
+import { NoOrder } from "@/components/order-parts";
 import { RequireAuth } from "@/components/require-auth";
 import { useApi } from "@/lib/api";
 
@@ -20,7 +21,7 @@ function WaybillLabel({ id }: { id: string }) {
   const order = useQuery({ queryKey: ["order", id], queryFn: () => api.orders.get(id), networkMode: "always" });
   const o = order.data;
   if (order.isLoading) return <div className="container-page max-w-xl py-8"><Skeleton className="h-96" /></div>;
-  if (!o) return <div className="container-page max-w-xl py-8"><ErrorState message={order.error?.message ?? "Not found"} onRetry={() => order.refetch()} /></div>;
+  if (!o) return <div className="container-page max-w-xl py-8"><NoOrder error={order.error} onRetry={() => order.refetch()} /></div>;
   if (!o.waybill) return <div className="container-page max-w-xl py-8"><ErrorState message="This order has no waybill label." /></div>;
   const w = o.waybill;
   const size = `${w.size[0]!.toUpperCase()}${w.size.slice(1)}`;
@@ -61,6 +62,11 @@ function WaybillLabel({ id }: { id: string }) {
         <p className="border-t border-black pt-3 text-sm">
           {size} · {w.weight_kg} kg · {w.category}{w.description ? ` · ${w.description}` : ""}
         </p>
+        {w.stage === "awaiting_dropoff" && w.origin_hub_address && (
+          <p className="text-sm">
+            <strong>Bring it to:</strong> {w.origin_hub_name}, {w.origin_hub_address}{w.origin_hub_hours ? ` (${w.origin_hub_hours})` : ""}
+          </p>
+        )}
         <p className="text-xs">
           Carrier: {w.carrier_name} · Booked {formatDateTime(o.created_at)} · Order #{o.short_code}
         </p>

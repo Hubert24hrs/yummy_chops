@@ -66,13 +66,13 @@ export function ShopList({ vertical, title, words, onClearWords, card: Card = Me
         {list.data && (shops.length > 0 ? `${shops.length} found near ${area.name}` : <span className="sr-only">Nothing found</span>)}
       </p>
       {list.isPending ? (
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="aspect-[16/10] rounded-3xl" />)}</div>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="aspect-[16/10] rounded-3xl" />)}</div>
       ) : !list.data ? (
         <ErrorState message={list.error.message} onRetry={() => list.refetch()} />
       ) : shops.length > 0 ? (
         <>
           {onMap && <ShopMap shops={shops} tapped={first} onTap={setTapped} />}
-          <ul className="grid gap-7 md:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-7 md:grid-cols-2 lg:grid-cols-3">
             {(first ? [first, ...shops.filter((s) => s !== first)] : shops).map((s) => (
               <li key={s.id} className={cn(s === first && "rounded-3xl ring-2 ring-primary ring-offset-4 ring-offset-background")}><Card card={s} /></li>
             ))}

@@ -3,10 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+type Card = RestaurantDetail["restaurant"];
 const restaurant = vi.fn<(id: string) => Promise<RestaurantDetail>>();
+const restaurants = vi.fn<(q: { ids: string; lat: number }) => Promise<Card[]>>();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/restaurants/r-suya" }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
-vi.mock("@/lib/api", () => ({ useApi: () => ({}), publicApi: { catalog: { restaurant: (id: string) => restaurant(id) } } }));
+vi.mock("@/lib/api", () => ({ useApi: () => ({}), publicApi: { catalog: { restaurant: (id: string) => restaurant(id), restaurants, areas: async () => [] } } }));
 
 const { ShopPage } = await import("./shop-page");
 const { CartProvider } = await import("@/lib/cart");
@@ -17,7 +19,7 @@ const item = (over: Partial<MenuItem> = {}): MenuItem => ({
   dietary: [], allergens: [], serves: 1, spice_level: 0, is_available: true, is_active: true, popularity: 10, option_group_ids: [], prep_minutes: 15,
   position: 0, ...over,
 });
-const detail = (shop: Partial<RestaurantDetail["restaurant"]> = {}, items = [item()]): RestaurantDetail => ({
+const detail = (shop: Partial<Card> = {}, items = [item()]): RestaurantDetail => ({
   restaurant: {
     id: "r-suya", vertical: "food", city: "lagos", promotions: [], name: "Suya Lane", slug: "suya-lane", description: "", cuisines: [], tags: [],
     image_url: null, cover_url: null, area: "Victoria Island", rating: 4.8, rating_count: 10, price_level: 2, is_open: true, is_accepting_orders: true,
@@ -43,7 +45,7 @@ beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
-beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-12-26T12:30:00Z") }); restaurant.mockReset(); });
+beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-12-26T12:30:00Z") }); restaurant.mockReset(); restaurants.mockReset().mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.useRealTimers(); window.localStorage.clear(); });
 
 describe("a shop's page", () => {
@@ -59,6 +61,53 @@ describe("a shop's page", () => {
     show(detail({ is_open: false, next_opening_at: "2026-12-27T07:00:00Z" }));
     expect(screen.getByRole("status").textContent).toBe("Closed · opens 8:00 AM");
     expect(dish().disabled).toBe(true);
+  });
+
+  it("shows the rating as the lists do, with how many people gave one", () => {
+    const rating = () => screen.getByText("Rating").parentElement!.textContent;
+    show(detail({ rating: 4.7, rating_count: 1241 }));
+    expect(rating()).toBe("Rating94% · 1,241 ratings");
+    cleanup();
+    show(detail({ rating: 5, rating_count: 1 }));
+    expect(rating()).toBe("Rating100% · 1 rating");
+    cleanup();
+    show(detail({ rating: 0, rating_count: 0 }));
+    expect(rating()).toBe("RatingNew, no ratings yet");
+  });
+
+  it("says what the delivery costs and how long it takes to the chosen place, as the lists do", async () => {
+    window.localStorage.setItem("gudmeal.area.v1", "Yaba");
+    const near = { delivery_fee_kobo: 170_000, eta_minutes: 27, delivers_to_location: true };
+    const delivery = async () => { await wait(10); return screen.queryByText("Delivery")?.parentElement!.textContent; };
+    restaurants.mockResolvedValue([detail(near).restaurant]);
+    show(detail());
+    expect(await delivery()).toBe("Delivery₦1,700 delivery · 27 min to Yaba");
+    expect(restaurants).toHaveBeenLastCalledWith(expect.objectContaining({ ids: "r-suya", lat: 6.5095 }));
+    cleanup();
+
+    show(detail({ is_open: false })); // nobody brings it in 27 minutes
+    expect(await delivery()).toBe("Delivery₦1,700 delivery to Yaba");
+    cleanup();
+
+    restaurants.mockResolvedValue([detail({ ...near, delivery_fee_kobo: null, delivers_to_location: false }).restaurant]);
+    show(detail());
+    expect(await delivery()).toBe("DeliveryPickup only for Yaba");
+    cleanup();
+
+    restaurants.mockResolvedValue([]); // too far away for the server to say anything
+    show(detail());
+    expect(await delivery()).toBeUndefined();
+  });
+
+  it("has every offer in full, each with its code to copy", () => {
+    show(detail({ promotions: [{ code: "SUYA10", label: "10% off suya" }, { code: "FREERIDE", label: "Free delivery" }] }));
+    const offers = screen.getByRole("list", { name: "Offers" });
+    expect([...offers.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["10% off suya. Type SUYA10 at checkout.", "Free delivery. Type FREERIDE at checkout."]);
+    expect(screen.getAllByRole("button", { name: "Copy code" })).toHaveLength(2);
+    expect(offers.querySelector("a")).toBeNull(); // they are here already
+    cleanup();
+    show(detail());
+    expect(screen.queryByRole("list", { name: "Offers" })).toBeNull();
   });
 
   it("offers to order with friends only as long as our team has that switched on", async () => {

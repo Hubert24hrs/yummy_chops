@@ -48,14 +48,21 @@ export function ProviderButtons({ onDone }: { onDone?: () => Promise<void> }) {
   );
 }
 
-/** For a guest who saves the account: with Google here, or in another way on the sign-in page. */
+/**
+ * For a guest. Saving the account makes this guest one, so the orders stay: with Google here, or with an e-mail address on the
+ * sign-in page. Signing in to an account that is there already is something else: the orders stay with the guest (ADR-0032).
+ */
 export function SaveAccountButtons({ next = "/account" }: { next?: string }) {
+  const to = encodeURIComponent(next);
+  const link = "inline-flex min-h-11 items-center font-semibold text-primary hover:underline";
   return (
-    <div className="space-y-1">
+    <div className="space-y-3">
       <ProviderButtons />
-      <p className="text-center text-sm">
-        <Link href={`/login?next=${encodeURIComponent(next)}`} className="inline-flex min-h-11 items-center font-semibold text-primary hover:underline">Other ways to sign in</Link>
-      </p>
+      <p className="text-center text-sm"><Link href={`/login?new=1&next=${to}`} className={link}>Save it with your e-mail</Link></p>
+      <div className="border-t border-border pt-3 text-center text-sm">
+        <p className="text-muted">Sign in to an account you already have. Orders you placed as a guest stay with the guest.</p>
+        <Link href={`/login?next=${to}`} className={link}>Other ways to sign in</Link>
+      </div>
     </div>
   );
 }

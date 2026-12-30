@@ -2,7 +2,7 @@
 
 import type { MenuItem, MenuSection, OptionGroup, RestaurantDetail } from "@gudmeal/api-client";
 import { formatNaira } from "@gudmeal/api-client";
-import { Button, Price, cn } from "@gudmeal/ui";
+import { cn } from "@gudmeal/ui";
 import { Plus, Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { ItemDialog } from "@/components/item-dialog";
@@ -10,6 +10,7 @@ import { EmptyBlock, SectionTitle, ServiceNote } from "@/components/storefront";
 import { cartKey, roomFor, useCart } from "@/lib/cart";
 import { listPrice, serviceCopy } from "@/lib/services";
 import { takesOrders } from "@/lib/shop-state";
+import { CartBar } from "./cart-bar";
 
 /** Products shown per aisle before "View more". */
 export const AISLE_PREVIEW = 6;
@@ -50,7 +51,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
   const [q, setQ] = useState("");
   const query = useDeferredValue(q.trim());
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const { cart, add, count, subtotalKobo } = useCart();
+  const { cart, add } = useCart();
 
   const popular = useMemo(() => popularProducts(sections), [sections]);
   const hits = useMemo(() => searchProducts(sections, query), [sections, query]);
@@ -150,13 +151,7 @@ export function Shop({ detail, openItemId }: { detail: RestaurantDetail; openIte
         <ItemDialog key={selected.id} item={selected} groups={detail.option_groups} restaurantId={shop.id} restaurantName={shop.name}
           notesFor={service.notesFor} notesHint={service.notesHint} onClose={() => setOpen(undefined)} />
       )}
-      {count > 0 && (
-        <div className="fixed inset-x-0 bottom-4 z-20 px-4 lg:hidden">
-          <a href="/cart" className="block">
-            <Button block size="lg">View cart · {count} · <Price kobo={subtotalKobo} /></Button>
-          </a>
-        </div>
-      )}
+      <CartBar />
     </div>
   );
 }

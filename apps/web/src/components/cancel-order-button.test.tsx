@@ -21,6 +21,12 @@ describe("CancelOrderButton", () => {
     expect(onConfirm.mock.calls).toEqual([[undefined]]); // why is asked, and need not be said
   });
 
+  it("says what happens to the money of a paid order", () => {
+    render(<CancelOrderButton shortCode="BZ8TH3" onConfirm={vi.fn()} pending={false} money="₦19,202.56 is paid back to you" />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
+    expect(screen.getByText("Order #BZ8TH3 will be cancelled, and ₦19,202.56 is paid back to you. This cannot be undone.")).toBeTruthy();
+  });
+
   it("passes on why, from the list or in the customer's own words", () => {
     const onConfirm = vi.fn();
     render(<CancelOrderButton shortCode="BZ8TH3" onConfirm={onConfirm} pending={false} />);

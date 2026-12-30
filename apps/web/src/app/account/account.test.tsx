@@ -1,4 +1,4 @@
-import { ApiError, type IfUnavailable, type PlaceLookup, type SavedAddress } from "@gudmeal/api-client";
+import { ApiError, type IfUnavailable, type NoticeChoices, type PlaceLookup, type SavedAddress } from "@gudmeal/api-client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -13,7 +13,7 @@ const work = {
   estate: "Test Estate", building: "Block C, flat 4", gate: "Gate 2", instructions: "Blue gate", contact_phone: "+2348035550000", place_id: "p-old",
 };
 let saved: ({ id: string } & Partial<SavedAddress>)[] = [home];
-let profile: { allergens: string[]; dietary: string[]; personalisation_consent: boolean; if_unavailable?: IfUnavailable };
+let profile: { allergens: string[]; dietary: string[]; personalisation_consent: boolean; if_unavailable?: IfUnavailable; notices?: NoticeChoices };
 const drive: PlaceLookup = {
   place: {
     place_id: "p-new", formatted_address: "14 Test Drive, Ikoyi, Lagos", area: "Ikoyi", city: "lagos", location: { lat: 6.4549, lng: 3.4246 },
@@ -31,15 +31,23 @@ const api = {
       return next;
     }),
     deleteAddress: vi.fn(async (id: string) => { saved = saved.filter((one) => one.id !== id); }),
+    addAddress: vi.fn(async (a: object) => {
+      const next = { id: "a9", ...a };
+      saved = [...saved, next];
+      return next;
+    }),
   },
+  rewards: { vouchers: vi.fn(async () => [] as object[]) },
   places: {
     suggestions: vi.fn(async () => ({ suggestions: [{ place_id: "p-new", title: "14 Test Drive", subtitle: "Ikoyi" }] })),
     details: vi.fn(async () => drive), reverse: vi.fn(async () => drive),
   },
 };
-const user = { uid: "u1", isAnonymous: false, displayName: "Ada", providerData: [] };
-vi.mock("@/lib/api", () => ({ useApi: () => api, useAgentsApi: () => ({}) }));
-vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user, isGuest: false, loading: false, signOut: vi.fn() }) }));
+const catalog = { restaurants: vi.fn(async (_q: object) => [] as object[]), areas: async () => [], publicConfig: async () => ({}) };
+const user = { uid: "u1", isAnonymous: false, displayName: "Ada" as string | null, providerData: [] };
+const rename = vi.fn(async (name: string) => { user.displayName = name; });
+vi.mock("@/lib/api", () => ({ useApi: () => api, useAgentsApi: () => ({}), publicApi: { catalog } }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user, isGuest: false, loading: false, signOut: vi.fn(), rename }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/account", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/whatsapp-connect", () => ({ WhatsAppConnect: () => null }));
@@ -62,9 +70,15 @@ const patient = { timeout: 8000 };
 beforeEach(() => {
   saved = [home];
   profile = { allergens: ["peanuts"], dietary: ["halal"], personalisation_consent: false };
+  user.displayName = "Ada";
   vi.clearAllMocks();
 });
-afterEach(() => { cleanup(); window.localStorage.clear(); onlineManager.setOnline(true); });
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  onlineManager.setOnline(true);
+  Reflect.deleteProperty(navigator, "geolocation");
+});
 
 describe("profile page (audit of 24 December 2026)", () => {
   it("does not offer to save food preferences it could not read: that would wipe the allergies", async () => {
@@ -86,13 +100,95 @@ describe("profile page (audit of 24 December 2026)", () => {
   });
 
   it("says how to pay, and has no wallet", async () => {
-    const alert = vi.fn();
-    vi.stubGlobal("alert", alert);
     show();
     fireEvent.click(await screen.findByRole("button", { name: /Payment methods/ }));
-    expect(alert).toHaveBeenCalledWith("Pay by card, bank transfer or USSD on a secure payment page. Yummy Chops never stores your card.");
+    const sheet = screen.getByRole("dialog", { name: "Payments" });
+    expect(sheet.textContent).toMatch(/Card, bank transfer or USSD.*secure payment page\. Yummy Chops never stores your card\..*go back the way you paid/);
     expect(document.body.textContent).not.toMatch(/wallet|pay on delivery|cash/i);
-    vi.unstubAllGlobals();
+  });
+
+  it("deals: their own vouchers first, then the offers of the shops near them, each with the code to type", async () => {
+    api.rewards.vouchers.mockResolvedValueOnce([
+      { code: "YCP-M4NZM5", description: "500 Yummy points", value_kobo: 50_000, min_subtotal_kobo: 200_000, ends_at: null, source: "points" },
+    ]);
+    catalog.restaurants.mockResolvedValueOnce([
+      { id: "r1", name: "Jollof Junction", promotions: [{ code: "JOLLOF20", label: "20% off (up to ₦2,000)" }] },
+      { id: "r2", name: "Kiln & Crust", promotions: [{ code: "PIZZA1500", label: "₦1,500 off pizzas over ₦9,000" }, { code: "KILN", label: "KILN" }] },
+    ]);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Promo codes and deals/ }));
+    const list = async (name: string) => within(await screen.findByRole("list", { name })).getAllByRole("listitem").map((l) => l.textContent);
+    expect(await list("Your vouchers")).toEqual(["₦500 off500 Yummy points · orders from ₦2,000Code: YCP-M4NZM5 Copy code"]);
+    const deals = await list("Deals near you");
+    expect(deals).toHaveLength(3);
+    expect(deals[0]).toContain("Jollof Junction20% off (up to ₦2,000). Type JOLLOF20 at checkout.");
+    expect(screen.getByRole("link", { name: "Jollof Junction" }).getAttribute("href")).toBe("/restaurants/r1");
+    expect(catalog.restaurants).toHaveBeenCalledWith(expect.objectContaining({ city: "lagos", vertical: "all", category: "promotions" }));
+  });
+
+  it("says when there are no deals, and when they could not be read", async () => {
+    catalog.restaurants.mockRejectedValueOnce(offline);
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Promo codes and deals/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain(offline.message);
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No deals in your area right now.")).toBeTruthy();
+    expect(screen.queryByText("Your vouchers")).toBeNull();
+  });
+
+  it("the name can be changed: in the profile, then in the account, and again when only the account did not take it", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Change your name" }));
+    expect(text("Your name")).toBe("Ada");
+    fill("Your name", "  ");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert").textContent).toBe("Enter your name");
+    expect(api.me.updateProfile).not.toHaveBeenCalled();
+
+    rename.mockRejectedValueOnce(new Error("Firebase: Error (auth/network-request-failed)."));
+    fill("Your name", " Ada  Obi ");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Shops and riders can't read your new name yet. Press “Save” again.");
+    expect(screen.getByRole("heading", { name: "Ada" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Your name is saved.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Ada Obi" })).toBeTruthy();
+    expect(api.me.updateProfile.mock.calls).toEqual([[{ display_name: "Ada Obi" }], [{ display_name: "Ada Obi" }]]);
+    expect(rename.mock.calls).toEqual([["Ada Obi"], ["Ada Obi"]]);
+  });
+
+  it("a link to the notices lands on them once they are there", async () => {
+    const toView = vi.fn();
+    Element.prototype.scrollIntoView = toView;
+    window.history.replaceState(null, "", "/account#notices");
+    profile.notices = { rewards: true, email: true, sms: true, whatsapp: true };
+    show();
+    await screen.findByRole("heading", { name: "Notices" });
+    await waitFor(() => expect(toView.mock.contexts.map((e) => (e as Element).id)).toEqual(["notices"]));
+    window.history.replaceState(null, "", "/");
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("where only the neighbourhood is known, Home needs a street and a number before it is saved", async () => {
+    saved = [];
+    const near = { ...drive, place: { ...drive.place, formatted_address: "Near Oniru, Lagos", area: "Oniru", precision: "area" as const } };
+    api.places.reverse.mockResolvedValueOnce(near);
+    const getCurrentPosition = (ok: PositionCallback) => ok({ coords: { latitude: 6.4366, longitude: 3.4517 } } as GeolocationPosition);
+    Object.defineProperty(navigator, "geolocation", { value: { getCurrentPosition }, configurable: true });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Use my location" }));
+    expect(((await screen.findByLabelText("Street and house number")) as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/not the street: Near Oniru, Lagos/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save as Home" }));
+    expect(screen.getByRole("alert").textContent).toBe("Add your street and house number so the rider can find you");
+    expect(api.me.addAddress).not.toHaveBeenCalled();
+    fill("Street and house number", "3 Test Close ");
+    fireEvent.click(screen.getByRole("button", { name: "Save as Home" }));
+    await waitFor(() => expect(api.me.addAddress).toHaveBeenCalledWith(expect.objectContaining({
+      label: "Home", line1: "3 Test Close", area: "Oniru", city: "Lagos", location: { lat: 6.4366, lng: 3.4517 },
+    })));
+    expect(await screen.findByRole("button", { name: "Change" })).toBeTruthy(); // it is Home now
   });
 
   it("does not ask when it has one", async () => {

@@ -65,6 +65,34 @@ describe("Ask Yummy with a question in the link", () => {
   });
 });
 
+it("brings the end of an answer into view, and moves nothing when the page opens", async () => {
+  const toView = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = toView;
+  try {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    await waitFor(() => expect(api.me.addresses).toHaveBeenCalled());
+    expect(toView).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Jollof with chicken.");
+    expect(toView).toHaveBeenLastCalledWith(expect.objectContaining({ block: "end" }));
+    expect((toView.mock.contexts.at(-1) as Element).previousElementSibling!.textContent).toContain("Jollof with chicken."); // right after it
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+it("counts paid orders in words that people use", async () => {
+  const card = (paid_orders: number) => ({ type: "order_totals", total_spent: "₦2,500", paid_orders, spent_this_month: "₦2,500", by_service: {} });
+  agents.chat.mockResolvedValueOnce({ thread_id: "t1", status: "ok", reply: "Here it is.", cards: [card(1), card(40)], approval: null });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("1 paid order · ₦2,500 this month")).toBeTruthy();
+  expect(screen.getByText("40 paid orders · ₦2,500 this month")).toBeTruthy();
+});
+
 describe("reporting one of Yummy's answers", () => {
   // Google Play asks every app with AI answers for this, without leaving the app; the website does the same.
   const chat = async () => {

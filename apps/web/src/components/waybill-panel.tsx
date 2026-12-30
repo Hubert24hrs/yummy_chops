@@ -23,6 +23,8 @@ export function WaybillPanel({ order }: { order: Order }) {
     refetchInterval: LIVE.has(order.status) ? 15_000 : false,
   });
   if (!code || order.status === "draft" || order.status === "pending_payment") return null;
+  const w = order.waybill!;
+  const dropoff = w.first_mile === "dropoff" ? { name: w.origin_hub_name, address: w.origin_hub_address, hours: w.origin_hub_hours } : undefined;
 
   async function share() {
     const url = `${window.location.origin}/track/${code}`;
@@ -36,7 +38,7 @@ export function WaybillPanel({ order }: { order: Order }) {
 
   return (
     <Card className="space-y-4 p-5">
-      {tracking.data ? <WaybillTimeline data={tracking.data} /> : tracking.error ? (
+      {tracking.data ? <WaybillTimeline data={tracking.data} dropoff={dropoff} /> : tracking.error ? (
         <ErrorState message={tracking.error.message} onRetry={() => tracking.refetch()} />
       ) : <Skeleton className="h-40" />}
       <div className="flex flex-wrap gap-2">

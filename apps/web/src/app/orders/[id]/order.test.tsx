@@ -325,6 +325,20 @@ describe("where the order is and when it arrives", () => {
     expect(screen.queryByText(/In about/)).toBeNull(); // no rider has it yet
   });
 
+  it("marks what has happened, as the headline says it, and never the step that is still to come", async () => {
+    const steps = () => within(screen.getByRole("list", { name: "Order progress" })).getAllByRole("listitem").map((li) =>
+      (li.getAttribute("aria-current") ? "> " : within(li).queryByRole("img", { name: "Done" }) ? "+ " : "") + li.textContent);
+    const { lookAgain } = await show({ ...cooking, status: "submitted_to_restaurant", progress: progress(1, "Sent to restaurant") });
+    await screen.findByRole("heading", { level: 1, name: "Sent to restaurant" });
+    expect(steps()).toEqual(["> Order placed", "Accepted", "Preparing", "On the way", "Delivered"]);
+    await lookAgain({ status: "ready_for_pickup", progress: progress(3, "Ready for pickup") });
+    await screen.findByRole("heading", { level: 1, name: "Ready for pickup" });
+    expect(steps()).toEqual(["+ Order placed", "+ Accepted", "+ Preparing", "On the way", "Delivered"]);
+    await lookAgain({ status: "in_transit", progress: progress(3, "On the way to you") });
+    await screen.findByRole("heading", { level: 1, name: "On the way to you" });
+    expect(steps()).toEqual(["+ Order placed", "+ Accepted", "+ Preparing", "> On the way", "Delivered"]);
+  });
+
   it("shows the rider who has it: what they do, the vehicle, live minutes and a number to call", async () => {
     await show(onTheWay);
     expect(await screen.findByText("Musa Test is on the way to you")).toBeTruthy();
@@ -519,6 +533,7 @@ describe("waiting for a rider", () => {
       cancellation: { by: "customer", text: "You cancelled this order." } };
     api.orders.cancel.mockResolvedValue(called);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel and refund" }));
+    expect(screen.getByText("Order #PAY123 will be cancelled, and ₦4,500 is paid back to you. This cannot be undone.")).toBeTruthy();
     expect(api.orders.cancel).not.toHaveBeenCalled();
     api.orders.get.mockRejectedValue(offline); // the server's answer counts, also when the next look at the order fails
     pressTwice(button("Yes, cancel it"));
@@ -557,6 +572,12 @@ describe("cancelling", () => {
     await lookAgain({ actions: nothing, cancel_note: "The restaurant has started on it. Write to us if something is wrong." });
     expect(await screen.findByText("The restaurant has started on it. Write to us if something is wrong.")).toBeTruthy();
     noButton("Cancel order");
+  });
+
+  it("says nothing about money that was never paid", async () => {
+    await show({ actions: { ...nothing, pay: true, cancel: true } });
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+    expect(screen.getByText("Order #PAY123 will be cancelled. This cannot be undone.")).toBeTruthy();
   });
 
   it("asks why, and sends only what the customer chose or wrote", async () => {
@@ -648,7 +669,7 @@ describe("delivery instructions", () => {
     const card = (await screen.findByText("Block C, flat 4, Friends Colony Estate")).parentElement!;
     expect(within(card).getByText("Gate: Gate 2")).toBeTruthy();
     expect(within(card).getByText("Blue gate")).toBeTruthy();
-    expect(screen.getByText("Delivering to Block C, flat 4, 1 Test Street, Friends Colony Estate, Yaba")).toBeTruthy();
+    expect(screen.getByText("Delivering to Block C, flat 4, 1 Test Street, Friends Colony Estate, Yaba")).toBeTruthy(); // it is under way
     api.orders.updateInstructions.mockImplementation(async (_id: string, change: object) => (order = { ...order, delivery_address: { ...there, ...change } }));
     await open();
     fireEvent.change(screen.getByLabelText("House, block, floor or flat (optional)"), { target: { value: " Block D, flat 1 " } });
@@ -688,6 +709,46 @@ describe("delivery instructions", () => {
     await waitFor(() => noButton("Change the delivery instructions"));
     fireEvent.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
     expect(screen.getByText("The delivery instructions of this order can no longer be changed")).toBeTruthy(); // it was not saved
+  });
+});
+
+describe("what is in it", () => {
+  const card = async () => (await screen.findByRole("heading", { level: 2, name: "Ofada Hub" })).parentElement!;
+
+  it("shows what the kitchen was told, and what happens when something is sold out", async () => {
+    const [line] = base.lines;
+    const { lookAgain } = await show({
+      ...cooking, if_unavailable: "remove", lines: [{ ...line, notes: "No onions. Allergies: groundnuts" }, { ...line, item_id: "chapman", name: "Chapman" }],
+    });
+    const things = within(await card()).getAllByRole("listitem").map((li) => li.textContent);
+    expect(things).toEqual(["1 × Ofada rice“No onions. Allergies: groundnuts”₦3,500", "1 × Chapman₦3,500"]);
+    expect(screen.getByText("If something is sold out: Take it off and refund me")).toBeTruthy();
+    await lookAgain(completed);
+    await waitFor(() => expect(screen.queryByText(/^If something is sold out/)).toBeNull()); // that is over
+    expect(screen.getByText("“No onions. Allergies: groundnuts”")).toBeTruthy();
+  });
+
+  it("shows what makes up the total, and what went back", async () => {
+    await show({ ...cooking, breakdown: { ...base.breakdown, vat_kobo: 7_500, discount_kobo: 57_500, total_kobo: 400_000 }, refund_total_kobo: 100_000 });
+    const rows = [...(await card()).querySelectorAll("dl > div")].map((row) => row.textContent);
+    expect(rows).toEqual(expect.arrayContaining(["Products₦3,500", "Delivery₦800", "Service fee₦200", "VAT on fees₦75", "Discount-₦575"]));
+    expect(screen.getByText("Total").parentElement!.textContent).toBe("Total₦4,000");
+    expect(screen.getByText("Refunded").parentElement!.textContent).toBe("Refunded₦1,000");
+  });
+
+  it("speaks of delivering only while it is under way", async () => {
+    const { lookAgain } = await show({ ...onTheWay, delivery_address: address });
+    expect(await screen.findByText("Delivering to 1 Test Street, Yaba")).toBeTruthy();
+    await lookAgain({ ...completed, rider: null });
+    expect(await screen.findByText("Delivered to 1 Test Street, Yaba")).toBeTruthy();
+    await lookAgain({ status: "refunded", progress: progress(-1, "Refunded") });
+    expect(await screen.findByText("Address: 1 Test Street, Yaba")).toBeTruthy();
+    expect(screen.queryByText(/^Deliver(ing|ed) to/)).toBeNull();
+  });
+
+  it("says for when an order for later is, also before it is paid", async () => {
+    await show({ actions: { ...nothing, pay: true }, scheduled_for: "2026-12-31T12:00:00Z", estimated_delivery_at: "2026-12-31T12:00:00Z" });
+    expect((await screen.findByText(/^For/)).textContent).toMatch(/^For Thu 31 Dec,? 1:00 PM$/);
   });
 });
 
@@ -837,6 +898,17 @@ describe("when something is missing", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Preparing your food" })).toBeTruthy();
   });
 
+  it("an order of another account is not there, and trying again brings the same: the page leads on", async () => {
+    api.orders.get.mockRejectedValue(new ApiError(404, "not_found", "Order not found"));
+    await show({});
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "We can't find this orderIt may have been placed with another account. You can switch accounts under Profile.");
+    noButton("Try again");
+    expect(screen.getByRole("link", { name: "Orders" }).getAttribute("href")).toBe("/orders");
+    expect(screen.getByRole("link", { name: "Profile" }).getAttribute("href")).toBe("/account");
+    expect(document.body.textContent).not.toMatch(/sign in|log in/i); // ADR-0032
+  });
+
   it("an answer without the new fields shows the order, and no button that the server did not allow", async () => {
     await show({ status: "rider_assigned", payment: paid, progress: progress(3, "Rider on the way to restaurant"), rider_name: "Musa", delivery_address: address });
     expect(await screen.findByText("Musa is on the way to Ofada Hub")).toBeTruthy();
@@ -858,7 +930,7 @@ describe("a package", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Package to Ngozi Test" })).toBeTruthy();
     expect(screen.getByText("Heading to pickup")).toBeTruthy();
     fireEvent.click(button("Cancel booking"));
-    expect(screen.getByText("Booking #PAY123 will be cancelled. This cannot be undone.")).toBeTruthy();
+    expect(screen.getByText("Booking #PAY123 will be cancelled, and ₦4,500 is paid back to you. This cannot be undone.")).toBeTruthy();
     fireEvent.click(button("Keep my booking"));
     fireEvent.click(button("Change the delivery instructions"));
     expect(screen.getByLabelText("Recipient's phone number")).toBeTruthy();

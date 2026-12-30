@@ -16,7 +16,7 @@ const { ServiceBubbles } = await import("./service-bubbles");
 const { routeForScreen } = await import("@/app/assistant/chat");
 const { BrandTile, deliveryLabel, MerchantCard } = await import("./storefront");
 const { RestaurantCard: ShopCard } = await import("./restaurant-card");
-const { ratingPercent, ratingStars } = await import("@/lib/ratings");
+const { ratingPercent } = await import("@/lib/ratings");
 
 const card = (over: Partial<RestaurantCard> = {}): RestaurantCard => ({
   id: "r1", vertical: "food", city: "lagos", promotions: [], name: "Jollof Junction", slug: "jj", description: "",
@@ -97,14 +97,36 @@ describe("Yummy navigation and store labels", () => {
 
   it("formats ratings and delivery fees like the app", () => {
     expect(ratingPercent(4.8)).toBe("96%");
-    expect(deliveryLabel(card())).toBe("₦900");
+    expect(deliveryLabel(card())).toBe("₦900 delivery");
     expect(deliveryLabel(card({ delivery_fee_kobo: 0 }))).toBe("Free delivery");
     expect(deliveryLabel(card({ delivers_to_location: false }))).toBe("Pickup only");
+    expect(deliveryLabel(card({ delivery_fee_kobo: null }))).toBe("");
+  });
+
+  it("the code of an offer stands on every card of the shop, with what the delivery costs", () => {
+    const offer = { promotions: [{ code: "JOLLOF20", label: "20% off, up to ₦2,000" }] };
+    for (const Card of [MerchantCard, ShopCard, BrandTile]) {
+      show(<Card card={card(offer)} />);
+      expect(screen.getByText("Code: JOLLOF20")).toBeTruthy();
+      cleanup();
+      show(<Card card={card()} />);
+      expect(screen.getByRole("link").textContent).toContain("₦900 delivery");
+      expect(screen.queryByText(/^Code/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("every card shows a rating in the same way", () => {
+    for (const Card of [MerchantCard, ShopCard]) {
+      show(<Card card={card()} />);
+      expect(screen.getByRole("link").textContent).toContain("94%");
+      expect(screen.getByRole("link").textContent).not.toContain("4.7");
+      cleanup();
+    }
   });
 
   it("a shop nobody has rated yet is new, not the worst one", () => {
-    expect([ratingPercent(0), ratingStars(0)]).toEqual(["New", "New"]);
-    expect(ratingStars(4.75)).toBe("4.8");
+    expect(ratingPercent(0)).toBe("New");
     show(<MerchantCard card={card({ rating: 0, rating_count: 0 })} />);
     expect(screen.getByRole("link").textContent).toContain("New");
     expect(screen.getByRole("link").textContent).not.toContain("0%");
@@ -130,7 +152,7 @@ describe("Yummy navigation and store labels", () => {
       cleanup();
     }
     show(<BrandTile card={card()} />); // open: what the delivery costs, as before
-    expect(screen.getByRole("link").textContent).toContain("₦900");
+    expect(screen.getByRole("link").textContent).toContain("₦900 delivery");
     cleanup();
     vi.useRealTimers();
   });

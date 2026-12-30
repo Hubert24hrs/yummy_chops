@@ -109,7 +109,7 @@ function PartnerForm() {
         <Field label="Area" htmlFor="ar"><Select id="ar" {...register("area")}><AreaOptions /></Select></Field>
 
         {branches.fields.map((f, i) => (
-          <div key={f.id} className="grid gap-4 rounded-xl border border-border p-3 sm:col-span-2 sm:grid-cols-[1fr,12rem,auto]">
+          <div key={f.id} className="grid gap-4 rounded-xl border border-border p-3 sm:col-span-2 sm:grid-cols-[1fr_12rem_auto]">
             <Field label={`Branch ${i + 2} address`} htmlFor={`b${i}`} error={e.branches?.[i]?.address?.message}>
               <Input id={`b${i}`} {...register(`branches.${i}.address`)} />
             </Field>
@@ -117,7 +117,7 @@ function PartnerForm() {
               <Select id={`ba${i}`} {...register(`branches.${i}.area`)}><AreaOptions /></Select>
             </Field>
             <button type="button" onClick={() => branches.remove(i)} aria-label={`Remove branch ${i + 2}`}
-              className="self-end rounded-lg p-2 text-muted hover:bg-surface-muted hover:text-text">
+              className="grid size-11 place-items-center self-end justify-self-end rounded-lg text-muted hover:bg-surface-muted hover:text-text">
               <X className="size-5" aria-hidden="true" />
             </button>
           </div>

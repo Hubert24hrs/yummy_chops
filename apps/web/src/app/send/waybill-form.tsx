@@ -7,6 +7,7 @@ import {
   type ParcelCategory,
   type ParcelSize,
   type PlaceArea,
+  type WaybillHub,
   type WaybillParty,
   type WaybillQuote,
 } from "@gudmeal/api-client";
@@ -14,13 +15,14 @@ import { Button, Field, Input, Select, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Home, Package, Truck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BookingProblem } from "@/components/pay-problem";
 import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
-import { AREAS } from "@/lib/location";
+import { INVALID_PHONE, normaliseNigerianPhone } from "@/lib/contact-phone";
+import { AREAS, kmBetween, useLocation } from "@/lib/location";
 import { usePayForBooking } from "./pay-for-booking";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
@@ -32,27 +34,44 @@ const CATEGORIES: Record<ParcelCategory, string> = {
   documents: "Documents", clothing: "Clothing", electronics: "Electronics", food: "Food",
   cosmetics: "Cosmetics", household: "Household", other: "Other",
 };
-const PHONE = /^\+?[0-9 ]{7,20}$/;
 
 interface Person { name: string; phone: string; area: string; line1: string; notes: string }
 const BLANK: Person = { name: "", phone: "", area: "", line1: "", notes: "" };
+type Who = "Sender" | "Recipient";
 
 function Choice({ checked, onClick, icon: Icon, title, note, disabled = false }: {
-  checked: boolean; onClick: () => void; icon: typeof Home; title: string; note: string; disabled?: boolean;
+  checked: boolean; onClick: () => void; icon: typeof Home; title: string; note: ReactNode; disabled?: boolean;
 }) {
   return (
     <button type="button" role="radio" aria-checked={checked} disabled={disabled} onClick={onClick}
       className={cn("flex w-full items-center gap-3 rounded-2xl border-2 p-3 text-left",
         checked ? "border-primary bg-primary-soft" : "border-border", disabled && "cursor-not-allowed opacity-50")}>
       <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
-      <span><span className="block font-bold">{title}</span><span className="text-sm text-muted">{note}</span></span>
+      <span className="min-w-0 break-words"><span className="block font-bold">{title}</span><span className="text-sm text-muted">{note}</span></span>
     </button>
+  );
+}
+
+/** Where the package is brought to or collected at. What shows as chosen is what is sent: the server knows of no "nearest" hub. */
+function Hubs({ title, hubs, chosen, onChoose }: { title: string; hubs: WaybillHub[]; chosen?: WaybillHub; onChoose: (id: string) => void }) {
+  if (!hubs.length) return null;
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm font-semibold" aria-hidden="true">{title}</p>
+      <div className="grid gap-2" role="radiogroup" aria-label={title}>
+        {hubs.map((h) => (
+          <Choice key={h.id} checked={h === chosen} onClick={() => onChoose(h.id)} icon={Building2} title={h.name}
+            note={<>{h.address}{h.hours && <span className="block">Open {h.hours}</span>}</>} />
+        ))}
+      </div>
+    </div>
   );
 }
 
 export function WaybillForm() {
   const api = useApi();
   const { user } = useAuth();
+  const { area, near } = useLocation();
   const origins = useQuery({ queryKey: ["waybill-origins"], queryFn: () => publicApi.waybills.origins(), staleTime: 300_000 });
   const areas = useQuery({ queryKey: ["areas"], queryFn: () => publicApi.catalog.areas() });
   const areaList: PlaceArea[] = areas.data ?? AREAS.map((a) => ({ name: a.name, city: a.city, lat: a.location.lat, lng: a.location.lng }));
@@ -75,6 +94,8 @@ export function WaybillForm() {
   const [what, setWhat] = useState("");
   const [quote, setQuote] = useState<WaybillQuote | null>(null);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** Whose phone number can't be one: it is said at the field. */
+  const [wrongPhone, setWrongPhone] = useState<Who | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("waybill"));
   const payForBooking = usePayForBooking();
@@ -87,8 +108,16 @@ export function WaybillForm() {
   const dest = routes.data?.destinations.find((d) => d.city === destination);
   const canPickup = originInfo?.home_pickup ?? true;
   const canDoor = dest?.door_delivery ?? true;
+  const canCollect = !dest || dest.collection_hubs.length > 0;
   const pickup = firstMile === "pickup" && canPickup;
-  const door = lastMile === "door" && canDoor;
+  const door = (lastMile === "door" && canDoor) || !canCollect;
+  /** The nearest to the customer first, when they are in the city of these hubs. The first one counts until another is chosen. */
+  const nearestFirst = (hubs: WaybillHub[] = []) =>
+    hubs.every((h) => h.city === area.city) ? [...hubs].sort((a, b) => kmBetween(near, a.location) - kmBetween(near, b.location)) : hubs;
+  const dropoffHubs = nearestFirst(routes.data?.dropoff_hubs);
+  const collectionHubs = nearestFirst(dest?.collection_hubs);
+  const dropAt = dropoffHubs.find((h) => h.id === originHub) ?? dropoffHubs[0];
+  const collectAt = collectionHubs.find((h) => h.id === destHub) ?? collectionHubs[0];
   const interstateOpen = useInterstateOpen();
   /** How often something changed that the price depends on: a price that was asked for before that is not shown. */
   const changes = useRef(0);
@@ -99,18 +128,19 @@ export function WaybillForm() {
   const find = (name: string, city: string) => areaList.find((a) => a.name === name && a.city === city);
 
   function party(p: Person, city: string, withAddress: boolean): WaybillParty {
-    const base = { name: p.name.trim(), phone: p.phone.trim() };
+    const base = { name: p.name.trim(), phone: normaliseNigerianPhone(p.phone)! };
     if (!withAddress) return base;
     const a = find(p.area, city)!;
     return { ...base, line1: p.line1.trim(), area: a.name, location: { lat: a.lat, lng: a.lng }, instructions: p.notes.trim() || null };
   }
 
-  function validate(): string | null {
+  /** What is missing first, in words, or whose phone number can't be one. */
+  function validate(): string | { phone: Who } | null {
     if (!dest) return "Choose where the package is going";
-    const people = [["sender", sender, pickup, origin, "pickup"], ["recipient", recipient, door, destination, "delivery"]] as const;
+    const people = [["Sender", sender, pickup, origin, "pickup"], ["Recipient", recipient, door, destination, "delivery"]] as const;
     for (const [who, p, withAddress, city, place] of people) {
-      if (p.name.trim().length < 2) return `Enter the ${who}’s name`;
-      if (!PHONE.test(p.phone.trim())) return `Enter a valid ${who} phone number`;
+      if (p.name.trim().length < 2) return `Enter the ${who.toLowerCase()}’s name`;
+      if (!normaliseNigerianPhone(p.phone)) return { phone: who };
       if (withAddress && !find(p.area, city)) return `Choose the ${place} area`;
       if (withAddress && p.line1.trim().length < 3) return `Enter the ${place} street address`;
     }
@@ -120,16 +150,25 @@ export function WaybillForm() {
 
   async function getPrice() {
     const problem = validate();
-    if (problem) return setError(problem);
+    if (typeof problem === "string") return setError(problem);
+    if (problem) {
+      setError(null);
+      setWrongPhone(problem.phone);
+      document.getElementById(`wb-${problem.phone}-phone`)?.focus(); // it can be far above the button
+      return;
+    }
     setBusy(true);
     setError(null);
+    // The price is for these: they stay chosen, also when they choose another area on the site and the list is sorted anew.
+    if (dropAt) setOriginHub(dropAt.id);
+    if (collectAt) setDestHub(collectAt.id);
     const asked = changes.current;
     try {
       const price = await api.waybills.quote({
         origin_city: origin, destination_city: destination,
         first_mile: pickup ? "pickup" : "dropoff", last_mile: door ? "door" : "collect",
-        origin_hub_id: !pickup && originHub ? originHub : null,
-        destination_hub_id: !door && destHub ? destHub : null,
+        origin_hub_id: pickup ? null : dropAt?.id ?? null,
+        destination_hub_id: door ? null : collectAt?.id ?? null,
         sender: party(sender, origin, pickup), recipient: party(recipient, destination, door),
         size, weight_kg: Number(weight), category, description: what.trim(),
       });
@@ -158,13 +197,14 @@ export function WaybillForm() {
     }
   }
 
-  const personFields = (p: Person, set: (v: Person) => void, who: "Sender" | "Recipient", city: string, withAddress: boolean) => (
+  const personFields = (p: Person, set: (v: Person) => void, who: Who, city: string, withAddress: boolean) => (
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label={`${who} name`} htmlFor={`wb-${who}-name`}>
         <Input id={`wb-${who}-name`} value={p.name} onChange={(e) => { set({ ...p, name: e.target.value }); changed(); }} />
       </Field>
-      <Field label={`${who} phone`} htmlFor={`wb-${who}-phone`}>
-        <Input id={`wb-${who}-phone`} inputMode="tel" value={p.phone} onChange={(e) => { set({ ...p, phone: e.target.value }); changed(); }} />
+      <Field label={`${who} phone`} htmlFor={`wb-${who}-phone`} error={wrongPhone === who ? INVALID_PHONE : undefined}>
+        <Input id={`wb-${who}-phone`} inputMode="tel" value={p.phone} aria-invalid={wrongPhone === who}
+          onChange={(e) => { set({ ...p, phone: e.target.value }); setWrongPhone(null); changed(); }} />
       </Field>
       {withAddress && (
         <>
@@ -227,14 +267,7 @@ export function WaybillForm() {
           <Choice checked={!pickup} onClick={() => { setFirstMile("dropoff"); changed(); }} icon={Building2}
             title="I’ll drop it at a hub" note="No pickup fee" />
         </div>
-        {!pickup && (
-          <Field label="Drop-off hub" htmlFor="wb-origin-hub" hint="Opening hours are on your booking confirmation.">
-            <Select id="wb-origin-hub" value={originHub} onChange={(e) => { setOriginHub(e.target.value); changed(); }}>
-              <option value="">Nearest hub</option>
-              {routes.data?.dropoff_hubs.map((h) => <option key={h.id} value={h.id}>{h.name} · {h.address}</option>)}
-            </Select>
-          </Field>
-        )}
+        {!pickup && <Hubs title="Drop-off hub" hubs={dropoffHubs} chosen={dropAt} onChoose={(id) => { setOriginHub(id); changed(); }} />}
         {personFields(sender, setSender, "Sender", origin, pickup)}
       </section>
 
@@ -243,17 +276,11 @@ export function WaybillForm() {
         <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Last mile">
           <Choice checked={door} disabled={!canDoor} onClick={() => { setLastMile("door"); changed(); }} icon={Home}
             title="Door delivery" note={canDoor ? "A rider delivers to the recipient" : "Not available in this city yet"} />
-          <Choice checked={!door} onClick={() => { setLastMile("collect"); changed(); }} icon={Building2}
-            title="Collect at a hub" note="The recipient shows a collection code" />
+          <Choice checked={!door} disabled={!canCollect} onClick={() => { setLastMile("collect"); changed(); }} icon={Building2}
+            title="Collect at a hub" note={canCollect ? "The recipient shows a collection code" : "Not available in this city yet"} />
         </div>
-        {!door && (
-          <Field label="Collection point" htmlFor="wb-dest-hub">
-            <Select id="wb-dest-hub" value={destHub} onChange={(e) => { setDestHub(e.target.value); changed(); }}>
-              <option value="">Nearest collection point</option>
-              {dest?.collection_hubs.map((h) => <option key={h.id} value={h.id}>{h.name} · {h.address}</option>)}
-            </Select>
-          </Field>
-        )}
+        {!door && <Hubs title="Collection point" hubs={collectionHubs} chosen={collectAt} onChoose={(id) => { setDestHub(id); changed(); }} />}
+        {!door && !dest && <p className="text-sm text-muted">Choose where it is going first, then the hubs there show here.</p>}
         {personFields(recipient, setRecipient, "Recipient", destination, door)}
       </section>
 

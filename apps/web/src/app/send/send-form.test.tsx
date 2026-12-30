@@ -101,6 +101,22 @@ describe("sending a package", () => {
     expect(api.parcels.quote.mock.calls[0]![0].dropoff.location).toEqual({ lat: 6.5095, lng: 3.3711 });
   });
 
+  it("refuses a phone number that can't be one at its field, and sends a good one as the network knows it", async () => {
+    show();
+    fillIn();
+    type("Sender phone", "08011111");
+    seePrice();
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000");
+    expect(document.activeElement).toBe(screen.getByLabelText("Sender phone"));
+    expect(api.parcels.quote).not.toHaveBeenCalled();
+    type("Sender phone", "803 123 4567");
+    expect(screen.queryByRole("alert")).toBeNull();
+    seePrice();
+    await waitFor(() => expect(api.parcels.quote).toHaveBeenCalled());
+    expect(api.parcels.quote.mock.calls[0]![0].pickup.phone).toBe("+2348031234567");
+    expect(api.parcels.quote.mock.calls[0]![0].dropoff.phone).toBe("+2348037654321");
+  });
+
   it("instructions typed after the price are not lost", async () => {
     show();
     fillIn();

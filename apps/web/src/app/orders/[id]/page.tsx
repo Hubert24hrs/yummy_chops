@@ -6,24 +6,27 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, CircleX, MessageCircleWarning, Printer } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { Breakdown } from "@/components/breakdown";
 import { CancelOrderButton } from "@/components/cancel-order-button";
 import { OrderAgainButton } from "@/components/order-again-button";
 import { DeliveryInstructions, NotReceived, ReviewForm } from "@/components/order-forms";
 import {
-  CollectAt, DeliveryPhoto, HandoverCode, LONG_LABEL, OrderHead, OrderHistory, OrderRequest, OrderSteps, RiderCard, StaleNote, WaitingCard,
+  CollectAt, DeliveryPhoto, HandoverCode, LONG_LABEL, NoOrder, OrderHead, OrderHistory, OrderRequest, OrderSteps, RiderCard, StaleNote,
+  WaitingCard,
 } from "@/components/order-parts";
 import { isSoldOut, PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage } from "@/components/payment-page";
 import { RefundCards } from "@/components/refund-cards";
 import { RequireAuth } from "@/components/require-auth";
-import { SoldOutLines, SoldOutQuestions } from "@/components/sold-out";
+import { SoldOutChoice, SoldOutLines, SoldOutQuestions } from "@/components/sold-out";
 import { WaybillPanel } from "@/components/waybill-panel";
 import { addressLine } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useSeen } from "@/lib/notices";
 import { useAction, useOrderAction } from "@/lib/order-actions";
-import { isCollected, isInProgress, isPackage, isWaitingForItsTime, orderTitle } from "@/lib/orders";
+import { isCollected, isInProgress, isPackage, isWaitingForItsTime, moneyBack, orderTitle } from "@/lib/orders";
 
+const DELIVERED = ["delivered", "completed", "partially_refunded"];
 const LINK = "flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-center text-sm font-semibold hover:bg-surface-muted";
 
 export default function OrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -61,12 +64,13 @@ function OrderDetail({ id }: { id: string }) {
   const [keepsWaiting, setKeepsWaiting] = useState<string | null>(null);
 
   if (order.isLoading) return <div className="container-page py-10"><Skeleton className="h-72" /></div>;
-  if (!o) return <div className="container-page py-10"><ErrorState message={order.error?.message ?? "Not found"} onRetry={() => order.refetch()} /></div>;
+  if (!o) return <div className="container-page py-10"><NoOrder error={order.error} onRetry={() => order.refetch()} /></div>;
 
   const step = o.progress.step;
   const waybill = o.waybill ?? null;
   const can = o.actions ?? {}; // what the server lets the customer do now
   const thing = isPackage(o) ? "booking" : "order";
+  const money = moneyBack(o);
   const waitsSince = o.waiting ? o.waiting.since ?? "" : null;
   const waiting = waitsSince !== keepsWaiting ? o.waiting : null;
   // What is sold out since the order was placed. (When the shop takes no orders at all, the server names nothing.)
@@ -75,7 +79,7 @@ function OrderDetail({ id }: { id: string }) {
   const showCode = waybill ? ["paid", "in_transit"].includes(o.status) : step < 5 && step >= 1;
   const toCollect = isCollected(o) && step >= 0 && step < 5;
   const paid = step !== 0 || o.payment.status === "paid"; // a paid waybill is at step 0 until it is at the hub
-  const moneyBack = o.status === "refund_pending" || o.refund_total_kobo > 0 || Boolean(o.changes?.some((c) => c.refund_kobo > 0));
+  const refunds = o.status === "refund_pending" || o.refund_total_kobo > 0 || Boolean(o.changes?.some((c) => c.refund_kobo > 0));
 
   return (
     <div className="container-page grid max-w-5xl gap-6 py-8 lg:grid-cols-[1fr_340px] lg:grid-rows-[auto_1fr]">
@@ -90,7 +94,7 @@ function OrderDetail({ id }: { id: string }) {
             <p className="font-semibold">{o.cancellation.text}</p>
           </Card>
         )}
-        {paid && <RefundCards orderId={o.id} expected={moneyBack} late={o.status === "cancelled" && o.payment.status !== "paid"} news={o} />}
+        {paid && <RefundCards orderId={o.id} expected={refunds} late={o.status === "cancelled" && o.payment.status !== "paid"} news={o} />}
         <OrderRequest order={o} />
 
         {waiting && (
@@ -98,7 +102,7 @@ function OrderDetail({ id }: { id: string }) {
             {can.cancel && (
               <div className="grid gap-2 sm:grid-cols-2">
                 <Button block className={cn("min-h-11", LONG_LABEL)} onClick={() => setKeepsWaiting(waitsSince)}>Keep waiting</Button>
-                <CancelOrderButton shortCode={o.short_code} thing={thing} label="Cancel and refund" pending={cancel.isPending}
+                <CancelOrderButton shortCode={o.short_code} thing={thing} money={money} label="Cancel and refund" pending={cancel.isPending}
                   onConfirm={(reason) => cancel.mutate({ from: "waiting", reason })} />
               </div>
             )}
@@ -160,18 +164,32 @@ function OrderDetail({ id }: { id: string }) {
           <ul className="space-y-2 text-sm">
             {o.lines.map((ln, i) => (
               <li key={i} className="flex justify-between gap-2">
-                <span>{ln.quantity} × {ln.name}{ln.selection_labels.length > 0 && <span className="block text-xs text-muted">{ln.selection_labels.join(" · ")}</span>}</span>
+                <span className="min-w-0 break-words">
+                  {ln.quantity} × {ln.name}
+                  {ln.selection_labels.length > 0 && <span className="block text-xs text-muted">{ln.selection_labels.join(" · ")}</span>}
+                  {ln.notes && <span className="block text-xs italic text-muted">“{ln.notes}”</span>}
+                </span>
                 <Price kobo={ln.line_total_kobo} />
               </li>
             ))}
           </ul>
           <SoldOutLines order={o} />
+          <SoldOutChoice order={o} />
+          {!isPackage(o) && <div className="border-t border-border pt-3"><Breakdown orders={[o]} compact /></div>}
           <div className="flex justify-between border-t border-border pt-2 font-bold"><span>Total</span><Price kobo={o.breakdown.total_kobo} /></div>
-          {o.delivery_address && <p className="break-words text-xs text-muted">Delivering to {addressLine(o.delivery_address)}</p>}
+          {o.refund_total_kobo > 0 && (
+            <div className="flex justify-between text-sm font-semibold"><span>Refunded</span><Price kobo={o.refund_total_kobo} /></div>
+          )}
+          {o.delivery_address && (
+            <p className="break-words text-xs text-muted">
+              {step < 0 ? "Address:" : DELIVERED.includes(o.status) ? "Delivered to" : "Delivering to"} {addressLine(o.delivery_address)}
+            </p>
+          )}
         </Card>
         {can.reorder && <OrderAgainButton order={o} />}
         {can.cancel && !waiting && (
-          <CancelOrderButton shortCode={o.short_code} thing={thing} onConfirm={(reason) => cancel.mutate({ from: "order", reason })} pending={cancel.isPending} />
+          <CancelOrderButton shortCode={o.short_code} thing={thing} money={money} pending={cancel.isPending}
+            onConfirm={(reason) => cancel.mutate({ from: "order", reason })} />
         )}
         {o.cancel_note && !(can.cancel && waiting) && <p className="text-center text-sm text-muted">{o.cancel_note}</p>}
         {cancel.error && cancel.variables.from === "order" && <ErrorState message={cancel.error.message} />}

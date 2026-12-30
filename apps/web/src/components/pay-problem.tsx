@@ -17,16 +17,22 @@ export const isSoldOut = (error: Error): error is ApiError =>
 export const isAboutVoucher = (error: Error | null | undefined): error is ApiError =>
   error instanceof ApiError && error.code === "voucher_invalid";
 
+/** Asking again may bring another answer: there was no connection, it was asked too often, or the fault is ours. */
+const mayPass = (error: Error) => !(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500;
+
 /**
- * Why an order can't be priced, placed or paid, in the server's words, with the way on. `toCart`: back to the cart it came
- * from; `onRetry`: when asking again may help; `withoutVoucher`: takes off the voucher that was refused.
+ * Why an order can't be priced, placed or paid, in the server's words, with the way on. `title`: what stands above a clear no,
+ * where nothing went wrong; `toCart`: back to the cart it came from; `onRetry`: asks again, where that may help;
+ * `withoutVoucher`: takes off the voucher that was refused.
  */
-export function PayProblem({ error, toCart, onRetry, withoutVoucher }: {
-  error: Error; toCart?: (problem: ApiError) => void; onRetry?: () => void; withoutVoucher?: () => void;
+export function PayProblem({ error, title, toCart, onRetry, withoutVoucher }: {
+  error: Error; title?: string; toCart?: (problem: ApiError) => void; onRetry?: () => void; withoutVoucher?: () => void;
 }) {
   const blocked = error instanceof ApiError && error.code === "account_blocked";
   const voucher = Boolean(withoutVoucher) && isAboutVoucher(error);
-  if (!blocked && !voucher && !isSoldOut(error)) return <ErrorState message={error.message} onRetry={onRetry} />;
+  if (!blocked && !voucher && !isSoldOut(error)) {
+    return mayPass(error) ? <ErrorState message={error.message} onRetry={onRetry} /> : <ErrorState title={title} message={error.message} />;
+  }
   return (
     <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-4 text-sm">
       <p className="font-semibold">{error.message}</p>

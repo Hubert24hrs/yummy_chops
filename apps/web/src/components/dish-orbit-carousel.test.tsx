@@ -117,7 +117,7 @@ describe("DishOrbitCarousel", () => {
       .toBe("/restaurants/r-suya-lane?item=sl-beef-suya");
     expect(screen.getByRole("link", { name: "Ask Yummy about Beef Suya (250g)" }).getAttribute("href")).toBe("/assistant?q=Beef%20Suya%20(250g)");
     expect(screen.getByRole("button", { name: "Show Chicken Shawarma" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Kitchen rated 4.8 out of 5" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Kitchen rated 96%" })).toBeTruthy();
     expect(screen.getByText("Victoria Island · 29 min · ₦600 delivery")).toBeTruthy();
     expect(part("in", "plate")?.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(status()).toBe("Dish 1 of 3: Beef Suya (250g) from Suya Lane");

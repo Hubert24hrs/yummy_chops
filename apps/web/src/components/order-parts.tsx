@@ -1,6 +1,8 @@
 "use client";
 
-import { directionsUrl, formatDateTime, formatTime, formatWhen, isMeasured, type Order, type OrderEvent, type Tracking } from "@gudmeal/api-client";
+import {
+  ApiError, directionsUrl, formatDateTime, formatTime, formatWhen, isMeasured, type Order, type OrderEvent, type Tracking,
+} from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, MapView, Skeleton, cn, type MapPin } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bike, Camera, Check, CloudOff, Headset, Hourglass, KeyRound, Navigation, Phone, Store } from "lucide-react";
@@ -9,7 +11,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PrivatePhoto } from "@/components/private-photo";
 import { useApi } from "@/lib/api";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
-import { arrival, codeHint, isInProgress, isPackage, orderSteps, pickupTime, riderName, riderNews, type Timed } from "@/lib/orders";
+import {
+  arrival, codeHint, isInProgress, isPackage, orderSteps, pickupTime, reachedStep, riderName, riderNews, wantedTime, type Timed,
+} from "@/lib/orders";
 
 /** For buttons whose label may need two lines with large letters on a narrow phone; by itself a button has one line. */
 export const LONG_LABEL = "h-auto! whitespace-normal! py-2";
@@ -17,6 +21,24 @@ export const LONG_LABEL = "h-auto! whitespace-normal! py-2";
 /** Why the server refused what was pressed, in its words, next to the button. */
 export function Problem({ error }: { error: Error | null }) {
   return error && <p role="alert" className="text-sm text-danger">{error.message}</p>;
+}
+
+/**
+ * An order that did not come. The server says 404 for one that is not there and for one of another account: trying again
+ * brings the same, so this leads on. For everything else there is "Try again".
+ */
+export function NoOrder({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  if (!(error instanceof ApiError && error.status === 404)) return <ErrorState message={error?.message ?? "Order not found"} onRetry={onRetry} />;
+  const link = "inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-5 py-2 text-sm font-semibold hover:bg-surface-muted";
+  return (
+    <div className="space-y-4">
+      <ErrorState title="We can't find this order" message="It may have been placed with another account. You can switch accounts under Profile." />
+      <div className="flex flex-wrap gap-2">
+        <Link href="/orders" className={link}>Orders</Link>
+        <Link href="/account" className={link}>Profile</Link>
+      </div>
+    </div>
+  );
 }
 
 /** The last refresh failed: the page keeps what it knew, and says what is wrong and from when that is. */
@@ -46,11 +68,12 @@ export function ArrivalTime({ order }: { order: Timed }) {
 export function OrderHead({ order: o, live }: { order: Order; live?: Tracking }) {
   const eta = arrival(o);
   const pickup = pickupTime(o);
+  const wanted = wantedTime(o);
   return (
     <div>
       <p className="text-sm text-muted">{isPackage(o) ? "Booking" : "Order"} #{o.short_code} · {formatDateTime(o.created_at)}</p>
       <h1 className="font-display text-3xl" aria-live="polite">{o.progress.label}</h1>
-      {pickup && <p className="mt-1 text-lg">Pickup: <strong>{pickup}</strong></p>}
+      {pickup ? <p className="mt-1 text-lg">Pickup: <strong>{pickup}</strong></p> : wanted && <p className="mt-1 text-lg">For <strong>{wanted}</strong></p>}
       {eta && <p className="mt-1 text-lg"><ArrivalTime order={o} /></p>}
       {eta && !!live?.eta_minutes && (
         <p className="text-sm text-muted">In about {live.eta_minutes} min {isMeasured(live.eta_source) ? "(live traffic)" : "(estimate)"}</p>
@@ -59,19 +82,22 @@ export function OrderHead({ order: o, live }: { order: Order; live?: Tracking })
   );
 }
 
-/** The timeline. Its steps share the width; with large letters on a narrow phone they go on in a second row. */
+/**
+ * The timeline: what is done, the last thing that has happened, and in pale what is still to come. Its steps share the width;
+ * with large letters on a narrow phone they go on in a second row.
+ */
 export function OrderSteps({ order: o }: { order: Order }) {
-  const { step } = o.progress;
+  const at = reachedStep(o);
   return (
     <Card className="p-5">
       <ol className="flex flex-wrap gap-x-2 gap-y-3" aria-label="Order progress">
         {orderSteps(o).map((label, i) => (
-          <li key={label} aria-current={i === step ? "step" : undefined} className="min-w-min flex-1 basis-0 space-y-1.5">
+          <li key={label} aria-current={i === at ? "step" : undefined} className="min-w-min flex-1 basis-0 space-y-1.5">
             <div className="flex h-3 items-center gap-1">
-              <span className={cn("h-1.5 flex-1 rounded-full", i < step ? "bg-secondary" : i === step ? "bg-primary" : "bg-border")} />
-              {i < step && <Check className="size-3 shrink-0 text-secondary" aria-hidden="true" />}
+              <span className={cn("h-1.5 flex-1 rounded-full", i < at ? "bg-secondary" : i === at ? "bg-primary" : "bg-border")} />
+              {i < at && <Check className="size-3 shrink-0 text-secondary" role="img" aria-label="Done" />}
             </div>
-            <p className={cn("text-[11px] sm:text-xs", i <= step ? "font-semibold" : "text-muted")}>{label}</p>
+            <p className={cn("text-[11px] sm:text-xs", i <= at ? "font-semibold" : "text-muted")}>{label}</p>
           </li>
         ))}
       </ol>

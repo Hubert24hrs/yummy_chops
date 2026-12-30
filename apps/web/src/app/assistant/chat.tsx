@@ -52,10 +52,12 @@ function ChatInner() {
   const bottom = useRef<HTMLDivElement>(null);
   const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses() });
 
+  // The end of what was said comes to stand above the message box, so that the answer and its buttons can be seen. Nothing
+  // moves before something is said.
   // A block, so the effect returns nothing: Chrome's scrollIntoView returns a promise, which React would take for a
   // clean-up function and crash on ("destroy is not a function") when the customer sends a message.
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth" });
+    if (turns.length > 0) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns, busy]);
 
   function apply(res: ChatResponse) {
@@ -155,7 +157,7 @@ function ChatInner() {
         ))}
         {busy && <div className="flex items-center gap-2 text-sm text-muted"><Spinner className="size-4" /> Yummy is thinking…</div>}
         {error && <p role="alert" className="rounded-md bg-accent-soft p-3 text-sm">{error}</p>}
-        <div ref={bottom} />
+        <div ref={bottom} className="scroll-mb-24" /> {/* the message box floats over the end of the page */}
       </div>
 
       <form onSubmit={(e) => { e.preventDefault(); void send(text); }}
@@ -354,10 +356,11 @@ function CardView({ card }: { card: ChatCard }) {
   }
   if (card.type === "order_totals") {
     const byService = (card.by_service as Record<string, { orders: number; spent: string }>) ?? {};
+    const paid = Number(card.paid_orders);
     return (
       <div className="rounded-md bg-gradient-to-b from-[#F25C22] to-primary p-3 text-white">
         <p className="text-2xl font-black">{String(card.total_spent)}</p>
-        <p className="text-xs">{String(card.paid_orders)} paid order(s) · {String(card.spent_this_month)} this month</p>
+        <p className="text-xs">{paid === 1 ? "1 paid order" : `${paid} paid orders`} · {String(card.spent_this_month)} this month</p>
         {Object.entries(byService).map(([k, v]) => <p key={k} className="text-xs">{k}: {v.spent} ({v.orders})</p>)}
       </div>
     );

@@ -1,12 +1,13 @@
 import type { RestaurantCard as Card } from "@gudmeal/api-client";
-import { formatNaira } from "@gudmeal/api-client";
 import { Badge, cn } from "@gudmeal/ui";
-import { Clock, Star } from "lucide-react";
+import { Clock, ThumbsUp } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { ratingStars } from "@/lib/ratings";
+import { ratingPercent } from "@/lib/ratings";
 import { whyNoOrders } from "@/lib/shop-state";
 import { FavouriteHeart } from "./favourite-heart";
+import { OfferTag } from "./offer";
+import { deliveryLabel } from "./storefront";
 
 const PALETTES = [
   ["#E0040B", "#F5A21A"], ["#2E8B1E", "#A8D98E"], ["#B4442A", "#F28C5B"], ["#6B2410", "#E8C468"],
@@ -48,6 +49,8 @@ export function RestaurantArt({ card, className, label = true }: { card: Pick<Ca
 
 export function RestaurantCard({ card }: { card: Card }) {
   const closed = whyNoOrders(card);
+  const promo = card.promotions?.[0];
+  const fee = deliveryLabel(card);
   return (
     <div className="relative">
       <Link href={`/restaurants/${card.id}`} className="group block focus-visible:outline-none">
@@ -63,9 +66,7 @@ export function RestaurantCard({ card }: { card: Card }) {
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-display text-lg leading-tight">{card.name}</h3>
               <span className="flex shrink-0 items-center gap-1 text-sm font-semibold">
-                {card.rating > 0 && <Star className="size-4 fill-accent text-accent" aria-hidden="true" />}
-                {ratingStars(card.rating)}
-                {card.rating > 0 && <span className="sr-only">out of 5</span>}
+                {card.rating > 0 && <ThumbsUp className="size-4 text-secondary" aria-hidden="true" />} {ratingPercent(card.rating)}
               </span>
             </div>
             <p className="text-sm text-muted">{card.cuisines.join(" · ")} · {card.area}</p>
@@ -73,12 +74,9 @@ export function RestaurantCard({ card }: { card: Card }) {
               {card.eta_minutes !== null && (
                 <span className="flex items-center gap-1"><Clock className="size-4 text-muted" aria-hidden="true" /> {card.eta_minutes} min</span>
               )}
-              {card.delivers_to_location === false ? (
-                <span className="text-muted">Pickup only for your area</span>
-              ) : card.delivery_fee_kobo !== null ? (
-                <span>{formatNaira(card.delivery_fee_kobo)} delivery</span>
-              ) : null}
+              {fee && <span>{fee}</span>}
             </div>
+            {promo && <div className="pt-1"><OfferTag offer={promo} /></div>}
           </div>
         </article>
       </Link>

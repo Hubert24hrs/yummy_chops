@@ -42,8 +42,9 @@ function Receipts() {
                     <ReceiptIcon className="size-5" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-bold">{r.seller}</span>
-                    <span className="block truncate text-sm text-muted">{r.service_name} · {r.number} · {formatDateTime(r.paid_at ?? r.issued_at)}</span>
+                    <span className="block break-words font-bold">{r.seller}</span>
+                    <span className="block text-sm text-muted">{r.service_name} · <span className="whitespace-nowrap">{r.number}</span></span>
+                    <span className="block text-sm text-muted">{formatDateTime(r.paid_at ?? r.issued_at)}</span>
                   </span>
                   <span className="shrink-0 text-right font-bold">
                     <Price kobo={r.total_kobo} />

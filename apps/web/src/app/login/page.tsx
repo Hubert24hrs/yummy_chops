@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { GuestOrders } from "@/components/guest-orders";
 import { PhoneSignIn } from "@/components/phone-sign-in";
 import { ProviderButtons } from "@/components/save-account";
 import { useApi } from "@/lib/api";
@@ -13,27 +14,32 @@ import { authErrorMessage, useAuth } from "@/lib/auth";
 import { useLocation } from "@/lib/location";
 import { safeNext } from "@/lib/next-path";
 
-const schema = z.object({
-  name: z.string().max(80).optional(),
+type Mode = "signin" | "signup";
+/** What is missing is said all at once, so the name belongs to it: a new account needs one, shops and riders read it. */
+const fields = (mode: Mode) => z.object({
+  name: z.string().max(80).optional().refine((name) => mode === "signin" || Boolean(name?.trim()), "Enter your name"),
   email: z.email("Enter a valid email"),
   password: z.string().min(6, "At least 6 characters"),
 });
-type Values = z.infer<typeof schema>;
+type Values = z.infer<ReturnType<typeof fields>>;
 
 export default function LoginPage() {
   return <Suspense><Login /></Suspense>;
 }
 
 function Login() {
-  const { signIn, signUp, sendPasswordReset } = useAuth();
+  const { user, signIn, signUp, sendPasswordReset } = useAuth();
   const api = useApi();
   const router = useRouter();
   const { startNear } = useLocation();
-  const next = useSearchParams().get("next") ?? "/";
+  const params = useSearchParams();
+  const next = params.get("next") ?? "/";
   const [way, setWay] = useState<"email" | "phone">("email");
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<Mode>(params.has("new") ? "signup" : "signin"); // a guest saves the account with an e-mail
   const [error, setError] = useState<string | null>(null);
-  const { register, handleSubmit, formState, watch, setError: setFieldError } = useForm<Values>({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, formState, watch } = useForm<Values>({
+    resolver: zodResolver(fields(mode)), defaultValues: { name: user?.displayName ?? "" }, // a guest can have one already
+  });
 
   // Then on to `next` (same-site paths only). A customer with no saved address first chooses where to deliver: GPS,
   // typing it, or the map, as in the app. Reading the address book never blocks signing in.
@@ -54,13 +60,8 @@ function Login() {
 
   const onSubmit = handleSubmit(async (v) => {
     setError(null);
-    const name = v.name?.trim();
-    if (mode === "signup" && !name) {
-      setFieldError("name", { message: "Enter your name" });
-      return;
-    }
     try {
-      if (mode === "signup") await signUp(name!, v.email, v.password);
+      if (mode === "signup") await signUp(v.name!.trim(), v.email, v.password);
       else await signIn(v.email, v.password);
       await done();
     } catch (e) {
@@ -77,6 +78,7 @@ function Login() {
             {way === "phone" ? "Sign in with your phone" : mode === "signin" ? "Welcome back" : "Create your account"}
           </h1>
         </div>
+        <GuestOrders saving={way === "email" && mode === "signup"} />
         {way === "phone" ? <PhoneSignIn onDone={done} /> : (
           <>
             <form onSubmit={onSubmit} className="space-y-4" noValidate>

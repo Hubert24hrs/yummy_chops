@@ -399,10 +399,11 @@ const ZIGZAG_TOP = "conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #
 const ZIGZAG_TOP_SMALL = "conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(var(--u) * 6) 100%";
 const ZIGZAG_BOTTOM = "conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(var(--u) * 12) 100%";
 
-function Row({ l, r, strong, wrap }: { l: string; r: string; strong?: boolean; wrap?: boolean }) {
+/** Nothing on it is cut off, however narrow the paper is: what is long takes a second line. */
+function Row({ l, r, strong }: { l: string; r: string; strong?: boolean }) {
   return (
     <div className={cn("flex justify-between gap-3", strong && "font-bold")} style={{ fontSize: u(strong ? 14 : 11.5) }}>
-      <span className={wrap ? "min-w-0 break-words" : "truncate"}>{l}</span>
+      <span className="min-w-0 break-words">{l}</span>
       <span className="shrink-0 tabular-nums">{r}</span>
     </div>
   );
@@ -481,14 +482,15 @@ function Paper({ receipt, first }: { receipt: Receipt; first?: boolean }) {
         </div>
         <Rule />
         <Row l={`Receipt ${receipt.number}`} r="" />
-        <Row l={`Order #${receipt.order_code}`} r={receipt.service_name} />
+        <Row l={`Order #${receipt.order_code}`} r="" />
+        <Row l={receipt.service_name} r="" />
         <Row l={formatDateTime(receipt.paid_at ?? receipt.ordered_at)} r="" />
         {receipt.customer_name && <Row l={receipt.customer_name} r="" />}
-        {receipt.summary.map((line) => <Row key={line} l={line} r="" wrap />)}
+        {receipt.summary.map((line) => <Row key={line} l={line} r="" />)}
         <Rule />
         {receipt.lines.map((line, i) => (
           <div key={`${line.name}-${i}`}>
-            <Row l={`${line.quantity} x ${line.name}`} r={formatNaira(line.amount_kobo)} wrap />
+            <Row l={`${line.quantity} x ${line.name}`} r={formatNaira(line.amount_kobo)} />
             {line.details.map((d) => (
               <div key={d} className="break-words opacity-80" style={{ fontSize: u(10), paddingLeft: u(14) }}>{d}</div>
             ))}
@@ -502,10 +504,10 @@ function Paper({ receipt, first }: { receipt: Receipt; first?: boolean }) {
         <Row l="Total paid" r={formatNaira(receipt.total_kobo)} strong />
         <Rule />
         <Row l="Paid with" r="" />
-        <Row l={receipt.paid_with} r="" wrap />
-        {receipt.payment_reference && <Row l={`Ref ${receipt.payment_reference}`} r="" wrap />}
+        <Row l={receipt.paid_with} r="" />
+        {receipt.payment_reference && <Row l={`Ref ${receipt.payment_reference}`} r="" />}
         {receipt.refunded_kobo > 0 && <Row l="Refunded" r={formatNaira(receipt.refunded_kobo)} />}
-        {receipt.savings_kobo > 0 && <Row l="Saved with Yummy Chops Plus" r={formatNaira(receipt.savings_kobo)} wrap />}
+        {receipt.savings_kobo > 0 && <Row l="Saved with Yummy Chops Plus" r={formatNaira(receipt.savings_kobo)} />}
         <div className="flex items-stretch justify-center" style={{ height: u(46), gap: u(1.5), marginTop: u(14) }}>
           {bars.map((w, i) => (
             <span key={i} className="bg-[#262624]" style={{ width: u(w * 1.4), opacity: i % 5 === 0 ? 0.85 : 1 }} />

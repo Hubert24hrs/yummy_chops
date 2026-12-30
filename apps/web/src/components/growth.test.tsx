@@ -89,6 +89,21 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(screen.queryByRole("button", { name: /points →/ })).toBeNull();
   });
 
+  it("the history says which order the points came from, and opens it", () => {
+    const line = { ...rewards.history[0]!, order_code: "AB12CD", shop: "Mama Put" };
+    render(<RewardsSummary data={{ ...rewards, history: [
+      { ...line, note: "Plus double points" },
+      { ...line, id: "refund:o1", kind: "reversed", points: -30, note: "Refund" },
+      { ...line, id: "order:o2", order_id: "o2", order_code: "7K2M9P", shop: null }, // a package
+      { ...line, id: "order:o3", order_code: undefined, shop: undefined }, // a server from before
+    ] }} />);
+    const lines = within(screen.getByRole("list", { name: "Points history" })).getAllByRole("listitem");
+    expect(lines.map((l) => l.textContent!.split("15 Nov")[0])).toEqual([ // the day stands below it
+      "Order completed · #AB12CD from Mama Put · Plus double points", "Refund · #AB12CD from Mama Put", "Order completed · #7K2M9P", "Order completed",
+    ]);
+    expect(lines.map((l) => within(l).queryByRole("link")?.getAttribute("href"))).toEqual(["/orders/o1", "/orders/o1", "/orders/o2", undefined]);
+  });
+
   it("says what an invitation brings in the server's words, and how many friends have ordered with it", () => {
     const terms = "Friends get ₦1,000 off their first order; you get ₦1,000 off when it's delivered, for up to 10 friends a month.";
     const invite = (over: object) => render(<RewardsSummary data={{ ...rewards, referral: { ...rewards.referral, ...over } }} />);
@@ -151,13 +166,20 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(onRemove).toHaveBeenCalledWith("l1");
   });
 
+  it("shows the note for the kitchen under the choices of a dish", () => {
+    const [mine, theirs] = group.lines;
+    render(<GroupItems group={{ ...group, status: "open", lines: [mine!, { ...theirs!, notes: "Little pepper please" }] }} />);
+    expect(screen.getByText("“Little pepper please”").closest("li")!.textContent).toContain("Party Jollof");
+    expect(screen.getAllByText(/“/)).toHaveLength(1);
+  });
+
   it("warns whoever reads it of what they are allergic to, at their own dish", () => {
     const [mine, ...others] = group.lines;
     const show = (allergies?: string[]) => render(<GroupItems group={{ ...group, status: "open", lines: [{ ...mine!, allergies }, ...others] }} />);
     show(["egg", "milk"]);
     const warning = screen.getByText("Contains or may contain: egg, milk");
     expect(warning.closest("li")!.textContent).toContain(mine!.name);
-    expect(warning.parentElement!.textContent).toContain("Your profile says you are allergic to this. Ask the shop, or take it out.");
+    expect(warning.parentElement!.textContent).toContain("Your profile says you are allergic to this. Take it out unless you are sure you can have it.");
     for (const none of [[], undefined]) { // nothing in it, or an older server
       cleanup();
       show(none);

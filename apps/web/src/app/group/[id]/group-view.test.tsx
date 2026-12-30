@@ -1,6 +1,6 @@
 import { ApiError, type GroupOrder } from "@gudmeal/api-client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const member = { is_host: false, me: false, ready: true, items: 1, items_kobo: 300_000 };
@@ -27,7 +27,7 @@ const payment = { provider: "paystack", reference: "YC-G-1", authorization_url: 
 const goTo = vi.fn();
 const api = {
   me: { profile: vi.fn(async (): Promise<object> => ({ if_unavailable: "ask" })) },
-  groups: { checkout: vi.fn(async (_id: string, _key: string, _body: object) => group), get: vi.fn(async () => group), setReady: vi.fn(async (_id: string, _ready: boolean) => group), pay: vi.fn(async (_id: string, _key: string, _body: object) => ({ payment, group })) },
+  groups: { cancel: vi.fn(async (_id: string) => group), removeMember: vi.fn(async (_id: string, _uid: string) => ({ left: true })), checkout: vi.fn(async (_id: string, _key: string, _body: object) => group), get: vi.fn(async () => group), setReady: vi.fn(async (_id: string, _ready: boolean) => group), pay: vi.fn(async (_id: string, _key: string, _body: object) => ({ payment, group })) },
   orders: {
     checkout: vi.fn(async (_id: string, _key: string) => ({ ...payment, order_id: "o1", status: "pending_payment", authorization_url: "https://checkout.test/o1" })),
     refunds: vi.fn(async (_id: string): Promise<object[]> => []),
@@ -36,7 +36,8 @@ const api = {
 };
 const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "cust-1", phoneNumber: null } }) }));
 vi.mock("@/components/item-dialog", () => ({
@@ -147,6 +148,49 @@ describe("before the group's order is placed", () => {
     await waitFor(() => expect(api.groups.checkout).toHaveBeenCalledTimes(2), patient);
     expect(api.groups.checkout).toHaveBeenLastCalledWith("g1", expect.stringMatching(/^group-/), { voucher_code: undefined, if_unavailable: "remove" });
     expect(api.groups.checkout.mock.calls[1]![1]).not.toBe(api.groups.checkout.mock.calls[0]![1]); // another request
+  });
+
+  it("once it is placed the host sees that, and the bill with the button to pay, not the end of a shorter page", async () => {
+    const toView = vi.fn();
+    Element.prototype.scrollIntoView = toView;
+    show({ ...choosing, split_mode: "host" });
+    await screen.findByRole("button", { name: "Place group order" }, patient);
+    expect(toView).not.toHaveBeenCalled();
+    api.groups.checkout.mockImplementationOnce(async () => (group = { ...ordered, split_mode: "host", can_pay: false, can_cover_rest: false }));
+    fireEvent.click(place());
+    const pay = await screen.findByRole("button", { name: "Pay ₦7,500" }, patient);
+    expect(screen.getByRole("status").textContent).toBe("The order is placed. Jollof Junction gets it once you have paid.");
+    await waitFor(() => expect(toView).toHaveBeenCalledTimes(1));
+    expect((toView.mock.contexts[0] as HTMLElement).contains(pay)).toBe(true);
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("asks before the host cancels it for everybody", async () => {
+    show(choosing);
+    const press = async () => fireEvent.click(await screen.findByRole("button", { name: "Cancel group order" }, patient));
+    await press();
+    expect(screen.getByRole("dialog", { name: "Cancel it for everybody?" }).textContent).toContain("What they chose is lost.");
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.groups.cancel).not.toHaveBeenCalled();
+    await press();
+    api.groups.cancel.mockRejectedValueOnce(offline);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel it" }));
+    expect((await within(screen.getByRole("dialog")).findByRole("alert")).textContent).toBe(offline.message);
+    api.groups.cancel.mockImplementationOnce(async () => (group = { ...group, status: "cancelled", cancel_reason: "Cancelled by the host" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel it" }));
+    expect(await screen.findByText("Cancelled by the host")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks before somebody leaves with what they chose", async () => {
+    show({ ...choosing, is_host: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Leave this group order" }, patient));
+    expect(api.groups.removeMember).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Leave this group order?" }).textContent).toContain("What you chose is taken out of it.");
+    fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/group"));
+    expect(api.groups.removeMember).toHaveBeenCalledWith("g1", "cust-1");
   });
 
   it("a group that collects its order gives the shop a number, which most vouchers need as well", async () => {

@@ -1,11 +1,14 @@
-import type { Quote } from "@gudmeal/api-client";
+import { formatNaira, type Quote } from "@gudmeal/api-client";
 import { Price, cn } from "@gudmeal/ui";
 
 /**
  * What makes up the price: products, delivery, every fee, VAT and a discount, each in a row of its own. `orders`: a price
- * that was asked for, or an order; of several shops it shows their sums.
+ * that was asked for, or an order; of several shops it shows their sums. `smallUnder`: orders under this amount cost the
+ * small order fee, where the page knows it.
  */
-export function Breakdown({ orders, compact }: { orders: Pick<Quote, "fulfillment" | "breakdown">[]; compact?: boolean }) {
+export function Breakdown({ orders, compact, smallUnder }: {
+  orders: Pick<Quote, "fulfillment" | "breakdown">[]; compact?: boolean; smallUnder?: number;
+}) {
   const sum = (pick: (breakdown: Quote["breakdown"]) => number | undefined) => orders.reduce((s, o) => s + (pick(o.breakdown) ?? 0), 0);
   const delivery = orders.some((o) => o.fulfillment === "delivery");
   const deliveryFee = sum((b) => b.delivery_fee_kobo);
@@ -23,7 +26,12 @@ export function Breakdown({ orders, compact }: { orders: Pick<Quote, "fulfillmen
         </div>
       )}
       <div className={row}><dt>Service fee</dt><dd><Price kobo={sum((b) => b.service_fee_kobo)} /></dd></div>
-      {small > 0 && <div className={row}><dt>Small order fee</dt><dd><Price kobo={small} /></dd></div>}
+      {small > 0 && (
+        <div className={row}>
+          <dt>Small order fee{smallUnder ? ` (orders under ${formatNaira(smallUnder)})` : ""}</dt>
+          <dd><Price kobo={small} /></dd>
+        </div>
+      )}
       <div className={row}><dt>VAT on fees</dt><dd><Price kobo={sum((b) => b.vat_kobo)} /></dd></div>
       {discount > 0 && <div className={cn(row, "text-success")}><dt>Discount</dt><dd>-<Price kobo={discount} /></dd></div>}
     </dl>

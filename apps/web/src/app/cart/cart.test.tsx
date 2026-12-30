@@ -34,7 +34,10 @@ const menus: Record<string, RestaurantDetail> = {
   p1: detail("p1", "MedPlus", [item("para", "Paracetamol", { restaurant_id: "p1", popularity: 5 })]),
 };
 const restaurant = vi.fn(async (id: string) => menus[id]!);
-vi.mock("@/lib/api", () => ({ publicApi: { catalog: { restaurant: (id: string) => restaurant(id) } } }));
+const orders = vi.fn(async () => [] as object[]);
+const api = { orders: { list: orders } };
+vi.mock("@/lib/api", () => ({ publicApi: { catalog: { restaurant: (id: string) => restaurant(id) } }, useApi: () => api }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1" } }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }), usePathname: () => "/cart" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; "aria-label"?: string }) =>
@@ -80,6 +83,23 @@ afterEach(() => {
 });
 
 describe("cart page", () => {
+  it("empty, while orders of theirs wait for the payment: says which, with the way to pay for each", async () => {
+    const order = (id: string, over: object = {}) =>
+      ({ id, short_code: `CODE${id}`, restaurant_name: "Mama Put", status: "pending_payment", actions: { pay: true }, ...over });
+    orders.mockResolvedValueOnce([
+      order("1"), order("2", { status: "preparing", actions: { pay: false } }), order("3", { status: "delivered", actions: undefined }),
+      order("4", { actions: undefined }), order("5"), order("6"),
+    ]);
+    saveCart([]);
+    show();
+    const list = within(await screen.findByRole("list", { name: "Not paid yet" }));
+    expect(list.getAllByRole("listitem").map((l) => l.querySelector("p")!.textContent)).toEqual([
+      "Order #CODE1 from Mama Put is not paid yet.", "Order #CODE4 from Mama Put is not paid yet.", "Order #CODE5 from Mama Put is not paid yet.",
+    ]);
+    expect(list.getAllByRole("link", { name: /Pay for it/ })[0]!.getAttribute("href")).toBe("/orders/1");
+    expect(screen.getByText("Your cart is empty")).toBeTruthy();
+  });
+
   it("groups the items by shop, with a stepper on each line and a way back to each shop", async () => {
     show();
     expect(await screen.findByText(/4 products from/)).toBeTruthy();

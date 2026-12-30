@@ -1,3 +1,5 @@
+import { forgetTyped } from "./address";
+
 /**
  * The phone number the rider calls about a delivery. Checkout needs one for delivery orders (the API refuses a
  * delivery order without it), fills it in from the saved address, this browser or the account, and remembers it.
@@ -52,8 +54,9 @@ export function rememberPhone(phone: string, uid: string | undefined): void {
   }
 }
 
-/** With the account that leaves this browser. */
+/** With the account that leaves this browser. What it typed at checkout has the number too, and the address with it. */
 export function forgetPhone(): void {
+  forgetTyped();
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(OWNER_KEY);

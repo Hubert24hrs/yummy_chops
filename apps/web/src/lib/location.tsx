@@ -37,6 +37,8 @@ interface UsedAddress { uid: string; id: string; location: GeoPoint }
 interface LocationState {
   /** The delivery area: chosen by its name, or the one of the address in use. */
   area: Area;
+  /** They said where they are: an area was chosen, or an address is in use. Until then `area` is only where the site starts. */
+  known: boolean;
   /** Every area we deliver to. */
   areas: Area[];
   setArea: (name: string) => void;
@@ -76,12 +78,12 @@ function keep(key: string, value: object | null): void {
 }
 
 /** The server's areas in the cities that this site knows by name. */
-const known = (list: Partial<PlaceArea>[]): Area[] =>
+const asAreas = (list: Partial<PlaceArea>[]): Area[] =>
   list.flatMap(({ name, city, lat, lng }) =>
     name && (city === "lagos" || city === "enugu") && typeof lat === "number" && typeof lng === "number" ? [{ name, city, location: { lat, lng } }] : []);
 
 function keptArea(): Area | undefined {
-  const [area] = known([read<PlaceArea>(AREA_KEY)]);
+  const [area] = asAreas([read<PlaceArea>(AREA_KEY)]);
   if (area) return area;
   try {
     const name = window.localStorage.getItem(NAME_KEY);
@@ -96,12 +98,14 @@ const LocationContext = createContext<LocationState | null>(null);
 export function LocationProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [area, setAreaState] = useState<Area>(AREAS[0]!);
+  const [known, setKnown] = useState(false);
   const [used, setUsed] = useState<UsedAddress | null>(null);
   const live = useQuery({ queryKey: ["areas"], queryFn: () => publicApi.catalog.areas(), staleTime: Infinity });
   useEffect(() => {
     const saved = keptArea();
     if (!saved) return;
     setAreaState(saved);
+    setKnown(true);
     const { uid, id, location } = read<UsedAddress>(USED_KEY);
     if (uid && id && location) setUsed({ uid, id, location });
   }, []);
@@ -109,7 +113,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   const now = useRef({ uid: user?.uid, used });
   useEffect(() => { now.current = { uid: user?.uid, used }; }, [user, used]);
   const areas = useMemo(() => {
-    const all = known(live.data ?? []);
+    const all = asAreas(live.data ?? []);
     const list = all.length ? all : AREAS;
     return list.some((a) => a.name === area.name) ? list : [area, ...list];
   }, [live.data, area]);
@@ -117,6 +121,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
     const theirs = used && used.uid === user?.uid ? used : null;
     const choose = (next: Area, address: UsedAddress | null) => {
       setAreaState(next);
+      setKnown(true);
       setUsed(address);
       keep(AREA_KEY, { name: next.name, city: next.city, ...next.location });
       keep(USED_KEY, address);
@@ -129,6 +134,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
     };
     return {
       area,
+      known,
       areas,
       setArea: (name) => {
         const found = areas.find((a) => a.name === name);
@@ -142,7 +148,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
       },
       near: theirs?.location ?? area.location,
     };
-  }, [area, areas, used, user]);
+  }, [area, known, areas, used, user]);
   return <LocationContext.Provider value={value}>{children}</LocationContext.Provider>;
 }
 

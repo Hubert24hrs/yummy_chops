@@ -1,4 +1,4 @@
-import { formatDateTime, formatWhen, type Order, type OrderChange } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatWhen, type Order, type OrderChange } from "@gudmeal/api-client";
 import { serviceCopy } from "./services";
 
 const OVER = new Set<Order["status"]>(["completed", "cancelled", "partially_refunded", "refunded"]);
@@ -24,6 +24,14 @@ export function isCollected(o: Pick<Order, "fulfillment" | "parcel" | "waybill">
   return o.fulfillment === "pickup" && !isPackage(o);
 }
 
+/** What cancelling does with the money, for the question before it: whatever the customer may still cancel is paid back in
+ * full. Null when nothing is paid. */
+export function moneyBack(o: Pick<Order, "payment" | "breakdown" | "refund_total_kobo">): string | null {
+  const kobo = o.breakdown.total_kobo - o.refund_total_kobo;
+  if (o.payment.status !== "paid" || kobo <= 0) return null;
+  return o.payment.provider === "group" ? "everyone gets back what they paid" : `${formatNaira(kobo)} is paid back to you`;
+}
+
 /** Something is sold out and waits for the customer's answer: it comes before everything else about the order. */
 export function openQuestions(o: Pick<Order, "changes">): OrderChange[] {
   return o.changes?.filter((c) => c.state === "waiting") ?? [];
@@ -37,11 +45,27 @@ export function orderTitle(o: Pick<Order, "restaurant_name" | "parcel" | "waybil
 
 const PACKAGE_STEPS = ["Booked", "Rider found", "Heading to pickup", "On the way", "Delivered"] as const;
 
-/** The steps of its timeline, in the words of its service; `progress.step` says which one it is at. Waybills send their own. */
+/** The steps of its timeline, in the words of its service; `reachedStep` says how far it is. Waybills send their own. */
 export function orderSteps(o: Pick<Order, "parcel" | "vertical" | "fulfillment">): readonly string[] {
   if (o.parcel) return PACKAGE_STEPS;
   const { steps } = serviceCopy(o.vertical);
   return o.fulfillment === "pickup" ? [...steps.slice(0, 3), "Ready", "Collected"] : steps;
+}
+
+/**
+ * How far it is in `orderSteps`: the last step that has happened. The server counts otherwise (1: it is paid, 2: accepted and
+ * also being prepared), so its number would mark a step that is still to come. A half is between two steps: it is packed, and
+ * no rider has it yet. Below 0 nothing has happened, because nobody has paid; at 5 everything has.
+ */
+export function reachedStep(o: Pick<Order, "status" | "parcel" | "fulfillment" | "progress" | "arrived_at_shop_at">): number {
+  const { step } = o.progress;
+  if (step <= 1) return step - 1;
+  if (step > 3) return step;
+  if (o.status === "picked_up" || o.status === "in_transit") return 3;
+  if (o.parcel) return o.arrived_at_shop_at ? 2.5 : 2; // at the pickup, or on the way there
+  if (o.status === "restaurant_accepted") return 1;
+  if (step === 2) return 2;
+  return o.fulfillment === "pickup" ? 3 : 2.5;
 }
 
 /** What `arrival` needs of an order; a group order has that much of it for everybody in the group. */
@@ -64,12 +88,20 @@ export function arrival(o: Timed): { words: string; at: string; was: string | nu
   };
 }
 
-/** When a package that was booked for later is collected: "Thu 28 Dec, 10:00 AM". Null once a rider has it, and for all else. */
+/** "Thu 31 Dec, 1:00 PM", in Lagos. */
+const withWeekday = (iso: string): string =>
+  `${new Date(iso).toLocaleDateString("en-NG", { weekday: "short", timeZone: "Africa/Lagos" })} ${formatDateTime(iso)}`;
+
+/** When a package that was booked for later is collected. Null once a rider has it, and for all else. */
 export function pickupTime(o: Pick<Order, "parcel" | "scheduled_for" | "progress">): string | null {
-  const { step } = o.progress; // 1: booked, 2: a rider is on the way to it
-  if (!o.parcel || !o.scheduled_for || step < 1 || step > 2) return null;
-  const day = new Date(o.scheduled_for).toLocaleDateString("en-NG", { weekday: "short", timeZone: "Africa/Lagos" });
-  return `${day} ${formatDateTime(o.scheduled_for)}`;
+  const { step } = o.progress; // 0: not paid, 1: booked, 2: a rider is on the way to it
+  return o.parcel && o.scheduled_for && step >= 0 && step <= 2 ? withWeekday(o.scheduled_for) : null;
+}
+
+/** When an order for later is wanted, or a package is to be collected, as long as nobody has paid for it: then nothing else
+ * says it yet. */
+export function wantedTime(o: Pick<Order, "scheduled_for" | "progress">): string | null {
+  return o.scheduled_for && o.progress.step === 0 ? withWeekday(o.scheduled_for) : null;
 }
 
 /** The rider's name, as far as we have it. */

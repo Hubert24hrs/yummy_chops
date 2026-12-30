@@ -143,10 +143,26 @@ describe("account page", () => {
     expect(screen.queryByRole("button", { name: "Continue with Apple" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "How you can sign in" })).toBeNull(); // there is nothing to add to yet
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Other ways to sign in" }).getAttribute("href")).toBe("/login?next=%2Faccount");
+    expect(screen.getByRole("link", { name: "Save it with your e-mail" }).getAttribute("href")).toBe("/login?new=1&next=%2Faccount");
+    // Signing in to an account they have already is something else.
+    const other = screen.getByRole("link", { name: "Other ways to sign in" });
+    expect(other.getAttribute("href")).toBe("/login?next=%2Faccount");
+    expect(other.parentElement!.textContent).toContain("Sign in to an account you already have. Orders you placed as a guest stay with the guest.");
 
     fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
     await waitFor(() => expect(auth.signInWithGoogle).toHaveBeenCalledTimes(1));
+  });
+
+  it("a guest can have a name, and is still asked to save the account", () => {
+    show(<AccountPage />);
+    expect(screen.getByRole("heading", { name: "Your profile" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add your name" })).toBeTruthy();
+    cleanup();
+    auth.user = { ...guest, displayName: "Ngozi" };
+    show(<AccountPage />);
+    expect(screen.getByRole("heading", { name: "Ngozi" })).toBeTruthy();
+    expect(screen.getByText("N", { selector: "[aria-hidden]" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Save your account" })).toBeTruthy();
   });
 
   it("shows Continue with Apple when NEXT_PUBLIC_APPLE_SIGN_IN is on", async () => {

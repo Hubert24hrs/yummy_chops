@@ -35,6 +35,25 @@ describe("a package on the road between cities", () => {
     expect(screen.getByText("On the way").closest("li")!.getAttribute("aria-current")).toBe("step");
   });
 
+  it("tells who takes it to a hub where that is and when somebody is there, until it was brought", async () => {
+    const booked = {
+      tracking_code: "YCW7K3P9Q2X", stage: "awaiting_dropoff", first_mile: "dropoff",
+      origin_hub_name: "Lekki hub", origin_hub_address: "9 Admiralty Way, Lekki", origin_hub_hours: "Mon–Sat, 8am–7pm",
+    };
+    const waits: WaybillTracking = { ...onTheRoad, stage: "awaiting_dropoff", label: "Waiting for the sender to bring it to the hub", step: 0 };
+    track.mockResolvedValue(waits);
+    show(order({ status: "paid", waybill: booked }));
+    expect((await screen.findByText(/^Bring it to/)).textContent).toBe("Bring it to: Lekki hub, 9 Admiralty Way, Lekki (Mon–Sat, 8am–7pm).");
+    cleanup();
+    show(order({ status: "paid", waybill: { ...booked, origin_hub_address: "", origin_hub_hours: "" } })); // booked before we kept them
+    expect((await screen.findByText(/^Bring it to/)).textContent).toBe("Bring it to: Lekki hub.");
+    cleanup();
+    track.mockResolvedValue(onTheRoad);
+    show(order({ waybill: { ...booked, stage: "departed" } }));
+    await screen.findByText("On the way to Enugu");
+    expect(screen.queryByText(/Bring it to/)).toBeNull();
+  });
+
   it("shows nothing before it is paid", () => {
     show(order({ status: "pending_payment" }));
     expect(document.body.textContent).toBe("");

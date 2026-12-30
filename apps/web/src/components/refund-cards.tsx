@@ -190,7 +190,10 @@ function BankChoice({ bank, error, disabled, onChoose }: { bank: Bank | null; er
     return <ErrorState message={banks.error?.message ?? "The list of banks is empty right now."} onRetry={() => banks.refetch()} />;
   }
   const words = q.trim().toLowerCase().split(/\s+/);
-  const matches = banks.data.filter((b) => words.every((w) => b.name.toLowerCase().includes(w)));
+  const matches = banks.data.filter((b) => {
+    const names = [b.name, ...(b.also ?? [])].join(" ").toLowerCase(); // people know most banks by a short name: "GTB"
+    return words.every((w) => names.includes(w));
+  });
   return (
     <div className="space-y-2">
       <Field label="Bank" htmlFor="refund-bank" error={error}>
@@ -206,7 +209,7 @@ function BankChoice({ bank, error, disabled, onChoose }: { bank: Bank | null; er
             </li>
           ))}
         </ul>
-      ) : <p role="status" className="text-sm text-muted">No bank with this name. Please check the spelling.</p>}
+      ) : <p role="status" className="text-sm text-muted">No bank with this name. Try its full name.</p>}
     </div>
   );
 }

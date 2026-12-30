@@ -1,10 +1,18 @@
 import { formatDateTime, type WaybillTracking } from "@gudmeal/api-client";
 import { cn } from "@gudmeal/ui";
 import { Building2, CalendarClock, Truck } from "lucide-react";
+import type { ReactNode } from "react";
 
-/** Progress of an interstate waybill: steps, expected window, collection point and the scan history. */
-export function WaybillTimeline({ data }: { data: WaybillTracking }) {
+/** A hub where a package is brought to or collected at. Older waybills know only its name. */
+interface Hub { name: string; address?: string; hours?: string }
+
+/**
+ * Progress of an interstate waybill: steps, expected window, collection point and the scan history. `dropoff`: the hub that
+ * the sender takes the package to, on the page of the one who booked it.
+ */
+export function WaybillTimeline({ data, dropoff }: { data: WaybillTracking; dropoff?: Hub }) {
   const cancelled = data.label === "Cancelled";
+  const there = data.delivered || data.stage === "ready_for_collection";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -23,17 +31,12 @@ export function WaybillTimeline({ data }: { data: WaybillTracking }) {
         </ol>
       )}
       <p className="text-lg font-black">{data.label}</p>
-      {!data.delivered && !cancelled && (
+      {!there && !cancelled && (
         <p className="flex items-center gap-2 text-sm"><CalendarClock className="size-4 text-muted" aria-hidden="true" /> Expected {data.eta_text}</p>
       )}
+      {dropoff && data.stage === "awaiting_dropoff" && !cancelled && <AtHub what="Bring it to:" hub={dropoff} />}
       {data.collection_point && !data.delivered && !cancelled && (
-        <p className="flex items-start gap-2 rounded-lg bg-secondary-soft p-3 text-sm">
-          <Building2 className="mt-0.5 size-4 shrink-0 text-secondary" aria-hidden="true" />
-          <span>
-            Collection point: <strong>{data.collection_point.name}</strong>, {data.collection_point.address} ({data.collection_point.hours}).
-            Bring the collection code.
-          </span>
-        </p>
+        <AtHub what="Collection point:" hub={data.collection_point}> Bring the collection code.</AtHub>
       )}
       {data.milestones.length > 0 && (
         <ol className="space-y-3 border-l-2 border-border pl-4" aria-label="Shipment history">
@@ -47,5 +50,16 @@ export function WaybillTimeline({ data }: { data: WaybillTracking }) {
         </ol>
       )}
     </div>
+  );
+}
+
+function AtHub({ what, hub, children }: { what: string; hub: Hub; children?: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg bg-secondary-soft p-3 text-sm">
+      <Building2 className="mt-0.5 size-4 shrink-0 text-secondary" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        {what} <strong>{hub.name}</strong>{hub.address && `, ${hub.address}`}{hub.hours && ` (${hub.hours})`}.{children}
+      </span>
+    </p>
   );
 }

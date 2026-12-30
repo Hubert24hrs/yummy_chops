@@ -92,9 +92,10 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
 
   return (
     <Dialog open onClose={onClose} title={item.name} footer={
-      <div className="flex items-center gap-3">
+      // On a phone the button gets a row of its own, or its price would stick out of the window.
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <Stepper name={item.name} value={quantity} max={Math.min(AT_ONCE, room)} onChange={setWanted} />
-        <Button block size="lg" onClick={addToCart} disabled={Boolean(error)}>
+        <Button size="lg" className="flex-1 basis-52" onClick={addToCart} disabled={Boolean(error)}>
           {onAdd ? "Add" : "Add to cart"} · {formatNaira(unit * quantity)}
         </Button>
       </div>
@@ -107,7 +108,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
         {item.description && <p className="text-sm text-muted">{item.description}</p>}
         {item.allergens.length > 0 && <p className="text-xs text-muted">Contains: {item.allergens.join(", ")}</p>}
         {itemGroups.map((g) => (
-          <fieldset key={g.id} className="space-y-2">
+          <fieldset key={g.id} className="min-w-0 space-y-2">
             <legend className="flex w-full items-center justify-between text-sm font-semibold">
               {g.name}
               <span className="text-xs font-normal text-muted">

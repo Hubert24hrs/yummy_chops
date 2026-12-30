@@ -8,6 +8,8 @@ vi.mock("next/link", () => ({
     <a href={href} className={className}>{children}</a>,
 }));
 
+const auth = { user: null as object | null, isGuest: false };
+vi.mock("@/lib/auth", () => ({ useAuth: () => auth }));
 const search = { deleted: "" };
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search) }));
 vi.mock("@/components/when-open", () => ({ WhenOpen: () => null })); // asks the server
@@ -16,7 +18,7 @@ const { default: PrivacyPage } = await import("./privacy/page");
 const { default: DeleteAccountPage } = await import("./delete-account/page");
 const { Footer } = await import("@/components/footer");
 
-afterEach(() => { cleanup(); search.deleted = ""; });
+afterEach(() => { cleanup(); search.deleted = ""; auth.user = null; });
 
 describe("public pages", () => {
   it("the privacy policy covers what the platform collects, sharing, retention, rights, children and contact", () => {
@@ -48,6 +50,7 @@ describe("public pages", () => {
       "your favourite shops, which news you want to get and how",
       "suggestions from your orders and preferences (under Food preferences) and the news you do not need (under Notices)",
       "scrambled marks of the phone number and e-mail address",
+      "What you type at checkout stays in that tab of your browser until you have paid, sign out or close it.",
     ]) expect(text).toContain(words);
     // Nothing is sent for advertising, and suggestions are on until somebody switches them off: neither is called a consent.
     expect(text).not.toMatch(/marketing|With your consent|send you offers/i);
@@ -57,13 +60,22 @@ describe("public pages", () => {
     render(<DeleteAccountPage />);
     expect(screen.getByRole("heading", { level: 1, name: "Delete your Yummy Chops account" })).toBeTruthy();
     const text = document.body.textContent ?? "";
-    expect(text).toContain("Profile, press Delete my account");
-    expect(text).toContain("Account, press Delete my account");
+    expect(text).toContain("In the Yummy Chops app: open Profile, press Delete my account and confirm.");
+    expect(text).toContain("On the website: sign in, open Profile, press Delete my account and confirm.");
+    expect(screen.getByRole("link", { name: "sign in" }).getAttribute("href")).toBe("/login?next=/account");
     expect(screen.getByRole("heading", { name: "What we erase" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "What we keep, and for how long" })).toBeTruthy();
     expect(text).toContain("six years");
     expect(screen.getByRole("link", { name: "privacy policy" }).getAttribute("href")).toBe("/privacy");
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("the deletion page leads somebody who is signed in to Profile, not to the sign-in form", () => {
+    auth.user = { uid: "u1" };
+    render(<DeleteAccountPage />);
+    expect(document.body.textContent).toContain("On the website: open Profile, press Delete my account and confirm.");
+    expect(screen.getByRole("link", { name: "Profile" }).getAttribute("href")).toBe("/account");
+    expect(screen.queryByRole("link", { name: "sign in" })).toBeNull();
   });
 
   it("the deletion page says when it is not possible yet, that what they wrote goes with its photos, and what stays of a block", () => {

@@ -1,11 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@gudmeal/api-client";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** What `/v1/config/public` answers in each test. */
 let config: Record<string, unknown> = {};
+const hub = (id: string, name: string, city: string, address: string, lat: number, lng: number) =>
+  ({ id, name, city, address, location: { lat, lng }, hours: "Mon–Sat, 8am–7pm", accepts_dropoff: true, offers_collection: true });
+/** As the server lists them: the first one is not the nearest to somebody in Lekki, where the website starts. */
+const LAGOS_HUBS = [hub("ikeja", "Ikeja hub", "lagos", "5 Allen Avenue, Ikeja", 6.6018, 3.3515), hub("lekki", "Lekki hub", "lagos", "9 Admiralty Way, Lekki", 6.4478, 3.4723)];
+const UTAKO = hub("utako", "Utako hub", "abuja", "Utako District, Abuja", 9.0689, 7.4421);
 /** The cities packages can be sent from (`/v1/waybills/origins`) in each test. */
 const LAGOS = { id: "lagos", name: "Lagos", home_pickup: true, dropoff_hubs: [] };
 let origins = [LAGOS];
@@ -50,7 +55,13 @@ vi.mock("next/link", () => ({
 const { SendForm } = await import("./send-form");
 const { WaybillForm } = await import("./waybill-form");
 const { default: SendPage } = await import("./page");
-const { LocationProvider } = await import("@/lib/location");
+const { LocationProvider, useLocation } = await import("@/lib/location");
+
+/** The list of areas at the top of every page. */
+function ShopsInYaba() {
+  const { setArea } = useLocation();
+  return <button onClick={() => setArea("Yaba")}>Shops in Yaba</button>;
+}
 
 function show(ui: ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -119,14 +130,14 @@ describe("interstate waybills while no route can be booked (every hub and carrie
   async function filledIn() {
     config = { waybills: { bookable: true } };
     destinations.mockResolvedValueOnce({
-      origin: { id: "lagos", name: "Lagos", home_pickup: true }, dropoff_hubs: [], max_kg_by_size: {},
-      destinations: [{ city: "abuja", name: "Abuja", from_kobo: 500_000, transit_days: [1, 2], door_delivery: true, collection_hubs: [] }],
+      origin: { id: "lagos", name: "Lagos", home_pickup: true }, dropoff_hubs: LAGOS_HUBS, max_kg_by_size: {},
+      destinations: [{ city: "abuja", name: "Abuja", from_kobo: 500_000, transit_days: [1, 2], door_delivery: true, collection_hubs: [UTAKO] }],
     } as never);
     api.waybills.quote.mockResolvedValue({
       id: "q1", eta_text: "in 2 days", breakdown: { linehaul_fee_kobo: 500_000, service_fee_kobo: 20_000, delivery_fee_kobo: 0, vat_kobo: 39_000, total_kobo: 559_000 },
       details: { origin_city_name: "Lagos", destination_city_name: "Abuja", weight_kg: 1, first_mile: "dropoff", last_mile: "collect", origin_hub_name: "Ikeja hub", destination_hub_name: "Utako hub", carrier_name: "GUO Logistics" },
     });
-    show(<WaybillForm />);
+    show(<><ShopsInYaba /><WaybillForm /></>);
     await screen.findByRole("option", { name: /Abuja/ });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "abuja" } });
     fireEvent.click(screen.getByRole("radio", { name: /drop it at a hub/ }));
@@ -135,6 +146,66 @@ describe("interstate waybills while no route can be booked (every hub and carrie
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
   }
+
+  it("the hub nearest to the customer is chosen, can be seen as chosen, and is the one that is sent", async () => {
+    await filledIn();
+    api.waybills.quote.mockClear();
+    const hubs = within(screen.getByRole("radiogroup", { name: "Drop-off hub" })).getAllByRole("radio");
+    expect(hubs.map((h) => h.textContent)).toEqual([
+      "Lekki hub9 Admiralty Way, LekkiOpen Mon–Sat, 8am–7pm", "Ikeja hub5 Allen Avenue, IkejaOpen Mon–Sat, 8am–7pm",
+    ]);
+    expect(hubs.map((h) => h.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(screen.getByRole("radio", { name: /Utako hub/ }).getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent).not.toContain("Nearest");
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    await waitFor(() => expect(api.waybills.quote).toHaveBeenCalledTimes(1));
+    expect(api.waybills.quote.mock.calls[0]![0]).toMatchObject({ origin_hub_id: "lekki", destination_hub_id: "utako" });
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Ikeja hub/ }));
+    fireEvent.click(screen.getByRole("button", { name: "See price" })); // another hub is another booking
+    await waitFor(() => expect(api.waybills.quote).toHaveBeenCalledTimes(2));
+    expect(api.waybills.quote.mock.calls[1]![0]).toMatchObject({ origin_hub_id: "ikeja", destination_hub_id: "utako" });
+  });
+
+  it("the hub that a price is for stays chosen when they look at the shops of another area", async () => {
+    await filledIn();
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    await screen.findByRole("button", { name: "Book & pay ₦5,590" });
+    fireEvent.click(screen.getByRole("button", { name: "Shops in Yaba" }));
+    const hubs = within(screen.getByRole("radiogroup", { name: "Drop-off hub" })).getAllByRole("radio");
+    expect(hubs.map((h) => [h.textContent!.slice(0, 5), h.getAttribute("aria-checked")])).toEqual([["Ikeja", "false"], ["Lekki", "true"]]);
+    expect(screen.getByRole("button", { name: "Book & pay ₦5,590" })).toBeTruthy();
+    window.localStorage.clear();
+  });
+
+  it("hubs in a city where the customer is not stay in the order they come in", async () => {
+    config = { waybills: { bookable: true } };
+    origins = [{ ...LAGOS, id: "enugu", name: "Enugu" }];
+    const far = [hub("new-haven", "New Haven hub", "enugu", "Chime Avenue", 6.4584, 7.5464), hub("ogui", "Ogui hub", "enugu", "Ogui Road", 6.44, 7.49)];
+    destinations.mockImplementationOnce(async () => new Promise(() => undefined)); // Lagos, before the cities are known
+    destinations.mockResolvedValueOnce({ origin: { id: "enugu", name: "Enugu", home_pickup: true }, dropoff_hubs: far, destinations: [], max_kg_by_size: {} } as never);
+    show(<WaybillForm />);
+    fireEvent.click(await screen.findByRole("radio", { name: /drop it at a hub/ }));
+    const list = within(await screen.findByRole("radiogroup", { name: "Drop-off hub" }));
+    expect(list.getAllByRole("radio").map((h) => h.textContent!.slice(0, 4))).toEqual(["New ", "Ogui"]);
+    origins = [LAGOS];
+  });
+
+  it("a phone number that can't be one is refused at its field, and a good one is sent as the network knows it", async () => {
+    await filledIn();
+    api.waybills.quote.mockClear();
+    const phone = screen.getByLabelText("Recipient phone");
+    fireEvent.change(phone, { target: { value: "0803123" } });
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000");
+    expect(document.activeElement).toBe(phone);
+    expect(api.waybills.quote).not.toHaveBeenCalled();
+    fireEvent.change(phone, { target: { value: "0803 123 4567" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    await waitFor(() => expect(api.waybills.quote).toHaveBeenCalledTimes(1));
+    expect(api.waybills.quote.mock.calls[0]![0].recipient.phone).toBe("+2348031234567");
+  });
 
   it("a price that ran out is asked for again, and a real carrier is never called a sample", async () => {
     await filledIn();

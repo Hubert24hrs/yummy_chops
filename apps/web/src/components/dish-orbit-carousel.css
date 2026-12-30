@@ -94,7 +94,7 @@
 .dsh-body { grid-area: 1 / 1; min-width: 0; }
 .dsh-rate { position: relative; height: 62px; margin: 0 0 14px 6px; }
 .dsh-badge { position: absolute; left: 0; top: 0; width: 46px; height: 62px; border-radius: 10px; overflow: hidden; }
-.dsh-badge svg { position: absolute; left: 17px; bottom: 9px; width: 12px; height: 12px; fill: #1f1f1f; opacity: 0.8; }
+.dsh-badge svg { position: absolute; left: 17px; bottom: 9px; width: 12px; height: 12px; fill: #1f1f1f; stroke: none; opacity: 0.8; }
 .dsh-num { position: absolute; left: 10px; top: 4px; font-size: 36px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; }
 /* where the number overlaps the pastel badge it stays dark, on both themes */
 .dsh-badge .dsh-num { color: #1f1f1f; }

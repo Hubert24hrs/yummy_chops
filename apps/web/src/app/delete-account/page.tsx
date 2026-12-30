@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { DeletedNotice } from "./deleted-notice";
+import { OnTheWebsite } from "./on-the-website";
 
 export const metadata: Metadata = {
   title: "Delete your Yummy Chops account",
@@ -27,7 +28,7 @@ export default function DeleteAccountPage() {
         <h2 className="font-display text-2xl">How to delete your account</h2>
         <ol className="list-decimal space-y-2 pl-5 text-muted">
           <li><strong className="text-text">In the Yummy Chops app:</strong> open <strong className="text-text">Profile</strong>, press <strong className="text-text">Delete my account</strong> and confirm.</li>
-          <li><strong className="text-text">On the website:</strong> <Link href="/login?next=/account" className="font-semibold text-primary">sign in</Link>, open <strong className="text-text">Account</strong>, press <strong className="text-text">Delete my account</strong> and confirm.</li>
+          <li><strong className="text-text">On the website:</strong> <OnTheWebsite /></li>
           <li><strong className="text-text">By email:</strong> write to <a href={`mailto:${CARE}?subject=Delete%20my%20account`} className="font-semibold text-primary">{CARE}</a> from the email address or with the phone number on your account, and ask us to delete it. We will confirm it is you before we do.</li>
         </ol>
         <p className="text-muted">

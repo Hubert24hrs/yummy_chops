@@ -4,11 +4,12 @@ import { formatNaira, formatWhen, type ChangeAnswer, type Order, type OrderChang
 import { Button, cn } from "@gudmeal/ui";
 import { CircleCheck, CircleHelp, Clock, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { CHOICES } from "@/components/if-unavailable";
 import { LONG_LABEL, Problem } from "@/components/order-parts";
 import { Sheet } from "@/components/sheet";
 import { useApi } from "@/lib/api";
 import { useOrderAction } from "@/lib/order-actions";
-import { openQuestions } from "@/lib/orders";
+import { isPackage, openQuestions } from "@/lib/orders";
 
 type Answer = { id: string; answer: ChangeAnswer };
 type Sending = { mutate: (answer: Answer) => void; isPending: boolean; error: Error | null; variables: Answer | undefined };
@@ -115,6 +116,13 @@ function MinutesLeft({ from, until }: { from: string; until: string }) {
   const left = minutes(now);
   if (!(left >= 1 && left <= minutes(Date.parse(from)))) return null;
   return <> · {left === 1 ? "1 minute" : `${left} minutes`} left</>;
+}
+
+/** What the customer chose for things that are sold out, in the words in which it was chosen, as long as the order is under way. */
+export function SoldOutChoice({ order: o }: { order: Order }) {
+  if (!o.if_unavailable || isPackage(o) || o.progress.step < 0 || o.progress.step > 4) return null;
+  const chosen = CHOICES.find((c) => c.value === o.if_unavailable);
+  return chosen ? <p className="text-sm text-muted">If something is sold out: {chosen.label}</p> : null;
 }
 
 /** What became of the things that were sold out: it stays under the things of the order. */

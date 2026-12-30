@@ -18,7 +18,7 @@ const api = {
   groups: { create: vi.fn(async (_body: Record<string, any>) => ({ id: "g1" })) },
   places: { suggestions: vi.fn(async () => ({ suggestions: [{ place_id: "p1", title: "14 Chevron Drive", subtitle: "Lekki" }] })), details: vi.fn(async () => place), reverse: vi.fn() },
 };
-const user = { uid: "u1", isAnonymous: true, phoneNumber: null };
+let user: { uid: string; isAnonymous: boolean; phoneNumber: null; displayName: string | null } = { uid: "u1", isAnonymous: true, phoneNumber: null, displayName: "Ada" };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -118,6 +118,24 @@ describe("starting a group order", () => {
     expect(await screen.findByRole("option", { name: /^Home/ })).toBeTruthy();
     expect(choice().value).toBe("new");
     expect(screen.getByLabelText<HTMLInputElement>("Street address").value).toBe("12 Test Street");
+  });
+
+  it("asks somebody without a name for one, so that friends know whose dishes are whose", async () => {
+    const ada = user;
+    user = { ...ada, displayName: null };
+    open();
+    fireEvent.click(await screen.findByRole("radio", { name: "Pickup" }));
+    fireEvent.click(start());
+    expect(screen.getByRole("alert").textContent).toBe("Enter your name");
+    expect(api.groups.create).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ngozi" } });
+    fireEvent.click(start());
+    await waitFor(() => expect(api.groups.create).toHaveBeenCalled());
+    expect(api.groups.create.mock.calls[0]![0].name).toBe("Ngozi");
+    cleanup();
+    user = ada; // a name from Profile counts
+    open();
+    expect(screen.queryByLabelText("Your name")).toBeNull();
   });
 
   it("needs neither for pickup", async () => {

@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AddressesProblem, DoorFields } from "@/components/address-fields";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { AreaOptions } from "@/components/area-options";
+import { GroupNameField } from "@/components/growth";
 import { addressLine, doorFields, NO_DOOR } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -30,6 +31,9 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
   const [wanted, setWanted] = useState<Fulfillment>("delivery");
   const { way: fulfillment, missing: notOffered } = possibleWay(wanted, [shop]);
   const [split, setSplit] = useState<SplitMode>("each");
+  const nameless = !user?.displayName?.trim();
+  const [name, setName] = useState("");
+  const [missing, setMissing] = useState(false);
   /** The saved address that the customer chose, or "new". Null until then. */
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [line1, setLine1] = useState("");
@@ -76,6 +80,15 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
     },
   });
 
+  function start() {
+    if (nameless && !name.trim()) {
+      setMissing(true);
+      document.getElementById("group-name")?.focus();
+      return;
+    }
+    create.mutate({ restaurant_id: shop.id, fulfillment, delivery_address: address, split_mode: split, name: nameless ? name.trim() : undefined });
+  }
+
   if (!canOrder) return null;
   return (
     <>
@@ -85,12 +98,13 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
       {open && (
         <Dialog open onClose={() => setOpen(false)} title="Start a group order" footer={
           <Button block size="lg" loading={create.isPending} disabled={fulfillment === "delivery" && (!address || (addressId === "new" && picked?.serviceable === false))}
-            onClick={() => create.mutate({ restaurant_id: shop.id, fulfillment, delivery_address: address, split_mode: split })}>
+            onClick={start}>
             Start and get a code
           </Button>
         }>
           <div className="space-y-4">
             <p className="text-sm text-muted">Friends join with a code and add their own items. You place one order when everyone is ready.</p>
+            {nameless && <GroupNameField value={name} missing={missing} onChange={(text) => { setName(text); setMissing(false); }} />}
             <div role="radiogroup" aria-label="Delivery or pickup" className="grid grid-cols-2 gap-2">
               {(["delivery", "pickup"] as const).map((f) => (
                 <button key={f} type="button" role="radio" aria-checked={fulfillment === f} disabled={Boolean(notOffered[f])} onClick={() => setWanted(f)}

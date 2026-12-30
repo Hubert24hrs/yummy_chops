@@ -25,6 +25,7 @@ import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
+import { INVALID_PHONE, normaliseNigerianPhone } from "@/lib/contact-phone";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 import { fromLagosField } from "@/lib/schedule";
 import { usePayForBooking } from "./pay-for-booking";
@@ -38,7 +39,7 @@ const CATEGORIES: Record<ParcelCategory, string> = {
   documents: "Documents", clothing: "Clothing", electronics: "Electronics", food: "Food",
   cosmetics: "Cosmetics", household: "Household", other: "Other",
 };
-const PHONE = /^\+?[0-9 ]{7,20}$/;
+type Who = "Sender" | "Recipient";
 
 /** `pin`: the exact place from the address search. Without it the stop is the middle of its area. */
 interface StopState { area: string; line1: string; name: string; phone: string; notes: string; pin: GeoPoint | null }
@@ -57,6 +58,8 @@ export function SendForm() {
   const [when, setWhen] = useState<string>("");
   const [quote, setQuote] = useState<ParcelQuote | null>(null);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** Whose phone number can't be one: it is said at the field. */
+  const [wrongPhone, setWrongPhone] = useState<Who | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
   const payForBooking = usePayForBooking();
@@ -76,12 +79,13 @@ export function SendForm() {
   const nearest = (point: GeoPoint) =>
     list.reduce<PlaceArea | null>((best, a) => (!best || kmBetween(point, a) < kmBetween(point, best) ? a : best), null);
 
-  function validate(): string | null {
-    for (const [label, s] of [["pickup", pickup], ["drop-off", dropoff]] as const) {
+  /** What is missing first, in words, or whose phone number can't be one. */
+  function validate(): string | { phone: Who } | null {
+    for (const [label, s, who] of [["pickup", pickup, "Sender"], ["drop-off", dropoff, "Recipient"]] as const) {
       if (!find(s.area)) return `Choose the ${label} area`;
       if (s.line1.trim().length < 3) return `Enter the ${label} street address`;
-      if (s.name.trim().length < 2) return `Enter the ${label === "pickup" ? "sender" : "recipient"}’s name`;
-      if (!PHONE.test(s.phone.trim())) return `Enter a valid ${label === "pickup" ? "sender" : "recipient"} phone number`;
+      if (s.name.trim().length < 2) return `Enter the ${who.toLowerCase()}’s name`;
+      if (!normaliseNigerianPhone(s.phone)) return { phone: who };
     }
     if (find(pickup.area)!.city !== find(dropoff.area)!.city) {
       return interstateOpen
@@ -94,7 +98,7 @@ export function SendForm() {
   const stop = (s: StopState): ParcelStop => {
     const a = find(s.area)!;
     return {
-      name: s.name.trim(), phone: s.phone.trim(), line1: s.line1.trim(), area: a.name,
+      name: s.name.trim(), phone: normaliseNigerianPhone(s.phone)!, line1: s.line1.trim(), area: a.name,
       city: CITY_NAMES[a.city as "lagos" | "enugu"] ?? a.city, location: s.pin ?? { lat: a.lat, lng: a.lng },
       instructions: s.notes.trim() || null,
     };
@@ -102,7 +106,13 @@ export function SendForm() {
 
   async function getPrice() {
     const problem = validate();
-    if (problem) return setError(problem);
+    if (typeof problem === "string") return setError(problem);
+    if (problem) {
+      setError(null);
+      setWrongPhone(problem.phone);
+      document.getElementById(`${problem.phone}-phone`)?.focus(); // it can be far above the button
+      return;
+    }
     setBusy(true);
     setError(null);
     const asked = changes.current;
@@ -136,7 +146,7 @@ export function SendForm() {
     }
   }
 
-  const stopFields = (s: StopState, set: (v: StopState) => void, who: "Sender" | "Recipient") => (
+  const stopFields = (s: StopState, set: (v: StopState) => void, who: Who) => (
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="sm:col-span-2">
         <AddressFinder id={`${who}-find`} onPicked={(found) => {
@@ -164,8 +174,9 @@ export function SendForm() {
       <Field label={`${who} name`} htmlFor={`${who}-name`}>
         <Input id={`${who}-name`} value={s.name} onChange={(e) => { set({ ...s, name: e.target.value }); changed(); }} />
       </Field>
-      <Field label={`${who} phone`} htmlFor={`${who}-phone`}>
-        <Input id={`${who}-phone`} inputMode="tel" value={s.phone} onChange={(e) => { set({ ...s, phone: e.target.value }); changed(); }} />
+      <Field label={`${who} phone`} htmlFor={`${who}-phone`} error={wrongPhone === who ? INVALID_PHONE : undefined}>
+        <Input id={`${who}-phone`} inputMode="tel" value={s.phone} aria-invalid={wrongPhone === who}
+          onChange={(e) => { set({ ...s, phone: e.target.value }); setWrongPhone(null); changed(); }} />
       </Field>
       <div className="sm:col-span-2">
         <Field label="Instructions for the rider (optional)" htmlFor={`${who}-notes`}>

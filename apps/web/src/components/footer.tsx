@@ -5,7 +5,8 @@ import { WhenOpen } from "./when-open";
 
 export function Footer() {
   return (
-    <footer className="mt-16 border-t border-border bg-surface pb-20 md:pb-0">
+    // The space at the end is for the menu at the bottom and the round Yummy button: the last lines can be scrolled above both.
+    <footer className="mt-16 border-t border-border bg-surface pb-40 md:pb-24">
       <div className="container-page grid gap-8 py-10 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-3">
           <Logo />

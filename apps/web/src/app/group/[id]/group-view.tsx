@@ -8,14 +8,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, LockOpen, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CodeChip, GroupBill, GroupItems, groupIsUnpaid, groupStatusLabel, groupStatusTone, ShareButton } from "@/components/growth";
 import { IfUnavailableChoice } from "@/components/if-unavailable";
 import { ItemDialog } from "@/components/item-dialog";
-import { ArrivalTime, LONG_LABEL, StaleNote } from "@/components/order-parts";
+import { ArrivalTime, LONG_LABEL, Problem, StaleNote } from "@/components/order-parts";
 import { PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { RefundCards } from "@/components/refund-cards";
+import { Sheet } from "@/components/sheet";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { allergiesSaid } from "@/lib/cart";
@@ -107,11 +108,29 @@ export function GroupView({ id }: { id: string }) {
     },
     onSuccess: goToPaymentPage,
   });
-  const cancel = useAction({ mutationFn: () => api.groups.cancel(id), onSuccess: set });
+  /** What they are asked about: neither can be taken back. */
+  const [asking, setAsking] = useState<"cancel" | "leave" | null>(null);
+  const cancel = useAction({
+    mutationFn: () => api.groups.cancel(id),
+    onSuccess: (next) => {
+      setAsking(null);
+      return set(next);
+    },
+  });
   const leave = useAction({
     mutationFn: () => api.groups.removeMember(id, g!.members.find((m) => m.me)!.uid),
-    onSuccess: () => router.push("/group"),
+    onSuccess: () => {
+      setAsking(null);
+      void qc.invalidateQueries({ queryKey: ["groups"] }); // it is not one of theirs any more
+      router.push("/group");
+    },
   });
+  // Placing the order makes the page much shorter: without this the host looks at the end of it, far below the bill.
+  const bill = useRef<HTMLDivElement>(null);
+  const placed = place.isSuccess && g?.status === "ordered";
+  useEffect(() => {
+    if (placed) bill.current?.scrollIntoView?.({ block: "start" });
+  }, [placed]);
 
   if (group.isLoading) return <div className="container-page max-w-3xl py-8"><Skeleton className="h-96" /></div>;
   const missing = group.error instanceof ApiError && group.error.status === 404;
@@ -127,7 +146,7 @@ export function GroupView({ id }: { id: string }) {
   const me = g.members.find((m) => m.me);
   const lastTime = profile.data?.if_unavailable;
   const iPaid = g.shares.some((s) => s.me && s.status === "paid" && !s.paid_by_host);
-  const error = [lines, ready, lock, split, place, pay, hostPays, cancel, leave].map((m) => m.error).find(Boolean);
+  const error = [lines, ready, lock, split, place, pay, hostPays].map((m) => m.error).find(Boolean);
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const timed: Timed | null = g.order?.progress
     ? { progress: g.order.progress, fulfillment: g.fulfillment, estimated_delivery_at: g.order.estimated_delivery_at ?? null } : null;
@@ -240,49 +259,85 @@ export function GroupView({ id }: { id: string }) {
               {g.status === "open" ? <><Lock className="size-4" aria-hidden="true" /> Lock the cart</> : <><LockOpen className="size-4" aria-hidden="true" /> Unlock</>}
             </Button>
             <Button className="min-h-11" loading={place.isPending} disabled={!g.lines.length} onClick={() => place.mutate()}>Place group order</Button>
-            <Button variant="ghost" className="min-h-11" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel group order</Button>
           </div>
           <p className="text-xs text-muted">
             {g.members.filter((m) => m.ready).length} of {g.members.length} ready. Lock the cart when everyone has chosen so nothing
             changes while you check out. Prices are confirmed when you place the order.
           </p>
+          <div className="border-t border-border pt-3">
+            <Button variant="ghost" className="min-h-11 text-danger!" onClick={() => { cancel.reset(); setAsking("cancel"); }}>Cancel group order</Button>
+          </div>
         </Card>
       )}
       {!g.is_host && beforeOrder && (
-        <Button variant="ghost" className={cn("min-h-11", LONG_LABEL)} loading={leave.isPending} onClick={() => leave.mutate()}>Leave this group order</Button>
+        <Button variant="ghost" className={cn("min-h-11", LONG_LABEL)} onClick={() => { leave.reset(); setAsking("leave"); }}>Leave this group order</Button>
+      )}
+      {beforeOrder && asking === "cancel" && (
+        <Question title="Cancel it for everybody?" yes="Yes, cancel it" no="Keep it" action={cancel} onClose={() => setAsking(null)}>What they chose is lost.</Question>
+      )}
+      {beforeOrder && asking === "leave" && (
+        <Question title="Leave this group order?" yes="Yes, leave" no="Stay" action={leave} onClose={() => setAsking(null)}>What you chose is taken out of it.</Question>
       )}
 
       {g.status === "ordered" && (
-        <GroupBill group={g}>
-          {(g.can_pay || g.can_cover_rest) && (
-            <div className="space-y-3 border-t border-border pt-3">
-              <HowToPay className="text-sm" />
-              {g.can_pay && g.my_share && (
-                <Button block size="lg" loading={pay.isPending && pay.variables === false} onClick={() => pay.mutate(false)}>
-                  Pay my share · {formatNaira(g.my_share.amount_kobo)}
-                </Button>
-              )}
-              {g.can_cover_rest && (
-                <Button block variant="outline" className="min-h-11" loading={pay.isPending && pay.variables === true} onClick={() => pay.mutate(true)}>
-                  Pay the rest · {formatNaira(g.remaining_kobo)}
-                </Button>
-              )}
-            </div>
+        <div ref={bill} className="scroll-mt-20 space-y-3">
+          {placed && groupIsUnpaid(g) && (
+            <p role="status" className="rounded-md bg-secondary-soft p-3 text-sm font-semibold text-secondary">
+              The order is placed. {g.restaurant.name} gets it once {g.split_mode === "host" ? "you have" : "everybody has"} paid.
+            </p>
           )}
-          {g.split_mode === "each" && g.my_share?.status === "paid" && g.remaining_kobo > 0 && (
-            <p className="text-sm text-secondary">You&apos;ve paid your share. Waiting for the others.</p>
-          )}
-          {g.split_mode === "host" && g.is_host && groupIsUnpaid(g) && (
-            <div className="space-y-3 border-t border-border pt-3">
-              <HowToPay className="text-sm" />
-              <Button block size="lg" loading={hostPays.isPending} onClick={() => hostPays.mutate()}>Pay {formatNaira(g.total_kobo)}</Button>
-            </div>
-          )}
-          {g.is_host && g.order && <Link href={`/orders/${g.order.id}`} className="inline-flex min-h-11 items-center text-sm font-bold text-primary underline">Track the order</Link>}
-        </GroupBill>
+          <GroupBill group={g}>
+            {(g.can_pay || g.can_cover_rest) && (
+              <div className="space-y-3 border-t border-border pt-3">
+                <HowToPay className="text-sm" />
+                {g.can_pay && g.my_share && (
+                  <Button block size="lg" loading={pay.isPending && pay.variables === false} onClick={() => pay.mutate(false)}>
+                    Pay my share · {formatNaira(g.my_share.amount_kobo)}
+                  </Button>
+                )}
+                {g.can_cover_rest && (
+                  <Button block variant="outline" className="min-h-11" loading={pay.isPending && pay.variables === true} onClick={() => pay.mutate(true)}>
+                    Pay the rest · {formatNaira(g.remaining_kobo)}
+                  </Button>
+                )}
+              </div>
+            )}
+            {g.split_mode === "each" && g.my_share?.status === "paid" && g.remaining_kobo > 0 && (
+              <p className="text-sm text-secondary">You&apos;ve paid your share. Waiting for the others.</p>
+            )}
+            {g.split_mode === "host" && g.is_host && groupIsUnpaid(g) && (
+              <div className="space-y-3 border-t border-border pt-3">
+                <HowToPay className="text-sm" />
+                <Button block size="lg" loading={hostPays.isPending} onClick={() => hostPays.mutate()}>Pay {formatNaira(g.total_kobo)}</Button>
+              </div>
+            )}
+            {g.is_host && g.order && <Link href={`/orders/${g.order.id}`} className="inline-flex min-h-11 items-center text-sm font-bold text-primary underline">Track the order</Link>}
+          </GroupBill>
+        </div>
       )}
 
       {error && (error instanceof ApiError ? <PayProblem error={error} /> : <p className="text-sm font-semibold text-danger" role="alert">{errorText(error)}</p>)}
     </div>
+  );
+}
+
+/** Asked before something that can't be taken back. What went wrong stands in it as well: it covers the page. */
+function Question({ title, yes, no, action, onClose, children }: {
+  title: string; yes: string; no: string; onClose: () => void; children: ReactNode;
+  action: { mutate: () => void; isPending: boolean; error: Error | null };
+}) {
+  const size = cn("min-h-12", LONG_LABEL);
+  return (
+    <Sheet open onClose={onClose} title={title} footer={
+      <>
+        <Button variant="danger" block size="lg" className={size} loading={action.isPending} onClick={() => action.mutate()}>{yes}</Button>
+        <Button variant="ghost" block size="lg" className={size} onClick={onClose}>{no}</Button>
+      </>
+    }>
+      <div className="space-y-3">
+        <p className="text-sm">{children}</p>
+        <Problem error={action.error} />
+      </div>
+    </Sheet>
   );
 }

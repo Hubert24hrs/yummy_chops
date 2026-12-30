@@ -1,14 +1,15 @@
 "use client";
 
 import type { DeliveryAddress, GeoPoint, PlaceLookup, SavedAddress } from "@gudmeal/api-client";
-import { AddressSearch, Button, Card, Field, Input, MapView } from "@gudmeal/ui";
+import { Button, Card, Field, Input, MapView } from "@gudmeal/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Map as MapIcon, XCircle } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { DoorFields } from "@/components/address-fields";
+import { AddressFinder } from "@/components/address-finder";
 import { RequireAuth } from "@/components/require-auth";
-import { doorFields, NO_DOOR } from "@/lib/address";
+import { doorFields, forgetTypedAddress, NO_DOOR } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { INVALID_PHONE, normaliseNigerianPhone, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
@@ -34,7 +35,7 @@ function WhereToDeliver() {
   const api = useApi();
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
-  const { area, areas, near, deliverTo } = useLocation();
+  const { areas, near, deliverTo } = useLocation();
   const queryClient = useQueryClient();
   const [picked, setPicked] = useState<PlaceLookup | null>(null);
   const [pin, setPin] = useState<GeoPoint | null>(null);
@@ -68,6 +69,7 @@ function WhereToDeliver() {
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ["addresses"] });
       deliverTo(saved);
+      forgetTypedAddress();
       router.replace(next);
     },
     onError: (e) => setError(e.message),
@@ -135,13 +137,7 @@ function WhereToDeliver() {
           </div>
         ) : (
           <div className="space-y-4">
-            <AddressSearch
-              label="Use my current location, or type your address"
-              search={(q, session) => api.places.suggestions(q, session, near, area.city).then((r) => r.suggestions)}
-              details={(placeId, session) => api.places.details(placeId, session)}
-              reverse={(point) => api.places.reverse(point)}
-              onPicked={(found) => onPicked(found)}
-            />
+            <AddressFinder label="Use my current location, or type your address" onPicked={onPicked} />
             {GOOGLE_MAPS_BROWSER_KEY && (
               <Button variant="outline" block className="min-h-11" onClick={() => { setPin(near); setOnMap(true); }}>
                 <MapIcon className="size-4" aria-hidden="true" /> Choose on the map

@@ -5,30 +5,49 @@ import { useEffect, useRef, useState } from "react";
 import { GudyArt } from "./illustrations";
 
 const SIZE = 62;
+/** Set once Yummy has said hello in this visit: not again on every page. */
+const GREETED_KEY = "gudmeal.yummy-greeted.v1";
+/** The chat itself, and pages with a bar or their main button at the bottom: this one would lie on it. */
+const NO_ROOM = /^\/(assistant|cart|checkout|send|restaurants\/[^/]+)(\/|$)/;
 
-/** Floating, draggable Yummy button on every page (snaps to the nearest side). Opens the assistant on click. */
+/** Floating, draggable Yummy button (snaps to the nearest side). Opens the assistant on click. */
 export function GudyFab() {
   const router = useRouter();
   const path = usePathname();
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [hint, setHint] = useState(true);
+  const [hint, setHint] = useState(false);
   const drag = useRef<{ id: number; dx: number; dy: number; moved: number } | null>(null);
 
   useEffect(() => {
     const place = () => setPos((p) => p ?? { x: window.innerWidth - SIZE - 16, y: window.innerHeight - SIZE - (window.innerWidth < 768 ? 96 : 28) });
     place();
-    const t = window.setTimeout(() => setHint(false), 6000);
     const onResize = () => setPos((p) => (p ? clamp(p.x, p.y) : p));
     window.addEventListener("resize", onResize);
-    return () => {
-      window.clearTimeout(t);
-      window.removeEventListener("resize", onResize);
-    };
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Not over the cart and checkout bars at the bottom either.
-  if (!pos || path?.startsWith("/assistant") || path === "/cart" || path?.startsWith("/checkout")) return null;
+  // The bubble covers what is beside the button: it comes once in a visit, on Home, and is gone after six seconds.
+  useEffect(() => {
+    if (path !== "/") {
+      setHint(false);
+      return;
+    }
+    try {
+      if (window.sessionStorage.getItem(GREETED_KEY)) return;
+      window.sessionStorage.setItem(GREETED_KEY, "yes");
+      setHint(true);
+    } catch {
+      // Blocked storage: it can't be known whether it was there already, so it stays away.
+    }
+  }, [path]);
+  useEffect(() => {
+    if (!hint) return;
+    const t = window.setTimeout(() => setHint(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [hint]);
+
+  if (!pos || NO_ROOM.test(path ?? "")) return null;
   const onRight = pos.x > window.innerWidth / 2;
 
   return (

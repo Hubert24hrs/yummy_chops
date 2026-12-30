@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { currentFees } from "@/lib/fees";
@@ -28,8 +29,10 @@ export default async function HelpPage() {
       <h1 className="font-display text-4xl">Help centre</h1>
       <div className="divide-y divide-border rounded-lg border border-border bg-surface">
         {[["How are fees calculated?", fees ?? FEES], ...FAQ].map(([q, a]) => (
-          <details key={q}>
-            <summary className="cursor-pointer list-none p-5 font-semibold marker:hidden">{q}</summary>
+          <details key={q} className="group">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-5 font-semibold marker:hidden">
+              {q}<ChevronDown className="size-5 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
             <p className="-mt-3 px-5 pb-5 text-sm text-muted">{a}</p>
           </details>
         ))}

@@ -2,7 +2,7 @@
  * Original Yummy Chops illustrations (SVG, 100×100 design space). Shared look with the mobile app's painters.
  * No third-party artwork.
  */
-import type { SVGProps } from "react";
+import { useId, type SVGProps } from "react";
 
 type ArtProps = SVGProps<SVGSVGElement> & { title?: string };
 
@@ -15,6 +15,15 @@ function Svg({ title, children, ...rest }: ArtProps & { children: React.ReactNod
   );
 }
 
+/**
+ * Names for the colours of one drawing. The same picture can be on a page twice, and with one name for both the second takes
+ * its colours from the first: when that one is hidden, it has none.
+ */
+function useNames() {
+  const own = useId().replace(/[^\w-]/g, ""); // React's id can hold ":" or "«", which url(#…) can't
+  return (part: string) => `gm-${part}-${own}`;
+}
+
 const grains = [
   [26, 44], [33, 48], [41, 43], [47, 50], [55, 45], [62, 49], [69, 44], [74, 50], [37, 52], [58, 52],
   [30, 50], [66, 53], [45, 46], [52, 42], [72, 47],
@@ -22,14 +31,15 @@ const grains = [
 
 /** A bowl of smoky jollof with a drumstick, dodo and a sprig of green. */
 export function FoodArt(props: ArtProps) {
+  const name = useNames();
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-bowl" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={name("bowl")} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#EF6E3E" />
           <stop offset="1" stopColor="#B3050B" />
         </linearGradient>
-        <linearGradient id="gm-drum" x1="0" x2="1">
+        <linearGradient id={name("drum")} x1="0" x2="1">
           <stop offset="0" stopColor="#B4561F" />
           <stop offset="1" stopColor="#7A3512" />
         </linearGradient>
@@ -48,14 +58,14 @@ export function FoodArt(props: ArtProps) {
         <ellipse key={i} cx={x} cy={y} rx="5.5" ry="3.5" fill="#F5A21A" stroke="#B8741C" strokeWidth="1.4" transform={`rotate(${a} ${x} ${y})`} />
       ))}
       <g transform="translate(63 40) rotate(-31)">
-        <rect x="-12" y="-7" width="22" height="14" rx="7" fill="url(#gm-drum)" />
+        <rect x="-12" y="-7" width="22" height="14" rx="7" fill={`url(#${name("drum")})`} />
         <rect x="9" y="-2" width="9" height="4" fill="#F7EBDD" />
         <circle cx="19" cy="-2.5" r="3" fill="#F7EBDD" />
         <circle cx="19" cy="2.5" r="3" fill="#F7EBDD" />
       </g>
       <ellipse cx="46" cy="33" rx="2.5" ry="6" fill="#2E8B57" transform="rotate(-34 46 33)" />
       <ellipse cx="51" cy="33" rx="2.5" ry="6" fill="#2E8B57" transform="rotate(29 51 33)" />
-      <path d="M12 55H88C86 74 70 86 50 86S14 74 12 55Z" fill="url(#gm-bowl)" />
+      <path d="M12 55H88C86 74 70 86 50 86S14 74 12 55Z" fill={`url(#${name("bowl")})`} />
       <rect x="10" y="52" width="80" height="7" rx="4" fill="#F5A21A" />
       {[30, 50, 70].map((x) => (
         <circle key={x} cx={x} cy="70" r="3.2" fill="none" stroke="#fff" strokeOpacity=".4" strokeWidth="2" />
@@ -66,20 +76,21 @@ export function FoodArt(props: ArtProps) {
 
 /** A cream jar, a serum dropper and a lipstick with sparkles. */
 export function BeautyArt(props: ArtProps) {
+  const name = useNames();
   const sparkle = (x: number, y: number, r: number) =>
     `M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z`;
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-serum" x1="0" x2="1">
+        <linearGradient id={name("serum")} x1="0" x2="1">
           <stop offset="0" stopColor="#D9893A" />
           <stop offset="1" stopColor="#A85A1A" />
         </linearGradient>
-        <linearGradient id="gm-lid" x1="0" x2="1">
+        <linearGradient id={name("lid")} x1="0" x2="1">
           <stop offset="0" stopColor="#F59AA8" />
           <stop offset="1" stopColor="#E06A7E" />
         </linearGradient>
-        <linearGradient id="gm-gold" x1="0" x2="1">
+        <linearGradient id={name("gold")} x1="0" x2="1">
           <stop offset="0" stopColor="#E9C25A" />
           <stop offset="1" stopColor="#B98A22" />
         </linearGradient>
@@ -90,14 +101,14 @@ export function BeautyArt(props: ArtProps) {
       <path d={sparkle(30, 10, 3)} fill="#F5A21A" />
       <rect x="44" y="30" width="18" height="6" rx="2" fill="#2B2B2B" />
       <rect x="47" y="16" width="12" height="16" rx="6" fill="#3A3A3A" />
-      <rect x="41" y="36" width="24" height="46" rx="7" fill="url(#gm-serum)" />
+      <rect x="41" y="36" width="24" height="46" rx="7" fill={`url(#${name("serum")})`} />
       <rect x="45" y="52" width="16" height="14" rx="3" fill="#FDF1D6" />
       <rect x="44" y="40" width="4" height="34" rx="2" fill="#fff" opacity=".25" />
       <rect x="10" y="56" width="36" height="30" rx="8" fill="#FFF7F0" stroke="#EBD8C8" strokeWidth="1.6" />
-      <rect x="8" y="47" width="40" height="12" rx="5" fill="url(#gm-lid)" />
+      <rect x="8" y="47" width="40" height="12" rx="5" fill={`url(#${name("lid")})`} />
       <rect x="14" y="66" width="28" height="10" rx="3" fill="#FDE7E6" />
       <circle cx="28" cy="71" r="3" fill="#E0040B" />
-      <rect x="68" y="58" width="18" height="28" rx="3" fill="url(#gm-gold)" />
+      <rect x="68" y="58" width="18" height="28" rx="3" fill={`url(#${name("gold")})`} />
       <rect x="70" y="46" width="14" height="13" fill="#C9A03A" />
       <path d="M71 46V34Q76 26 83 28V46Z" fill="#D23B4E" />
       <path d="M73 44V34" stroke="#fff" strokeOpacity=".33" strokeWidth="2" strokeLinecap="round" />
@@ -107,10 +118,11 @@ export function BeautyArt(props: ArtProps) {
 
 /** A delivery scooter carrying a Yummy Chops parcel box. */
 export function ParcelArt(props: ArtProps) {
+  const name = useNames();
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-scooter" x1="0" x2="1">
+        <linearGradient id={name("scooter")} x1="0" x2="1">
           <stop offset="0" stopColor="#F0262B" />
           <stop offset="1" stopColor="#3A0D05" />
         </linearGradient>
@@ -120,7 +132,7 @@ export function ParcelArt(props: ArtProps) {
       <rect x="16" y="24" width="34" height="32" rx="4" fill="#E4AB6E" stroke="#B4743A" strokeWidth="1.4" />
       <rect x="30" y="24" width="6" height="32" fill="#C98A4B" />
       <circle cx="23" cy="47" r="3.4" fill="#E0040B" />
-      <path d="M14 62H60Q70 62 74 70L80 72H18Q12 70 14 62Z" fill="url(#gm-scooter)" />
+      <path d="M14 62H60Q70 62 74 70L80 72H18Q12 70 14 62Z" fill={`url(#${name("scooter")})`} />
       <rect x="34" y="54" width="24" height="7" rx="3.5" fill="#2B2B2B" />
       <path d="M70 66L80 32" stroke="#3A0D05" strokeWidth="5" strokeLinecap="round" />
       <path d="M74 31H88" stroke="#2B2B2B" strokeWidth="4" strokeLinecap="round" />
@@ -137,21 +149,22 @@ export function ParcelArt(props: ArtProps) {
 
 /** A shopping basket with bread, a carton of milk, leafy greens and an orange. */
 export function GroceryArt(props: ArtProps) {
+  const name = useNames();
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-bread" x1="0" x2="1">
+        <linearGradient id={name("bread")} x1="0" x2="1">
           <stop offset="0" stopColor="#E9B565" />
           <stop offset="1" stopColor="#C98632" />
         </linearGradient>
-        <linearGradient id="gm-basket" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={name("basket")} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#3FA66B" />
           <stop offset="1" stopColor="#237247" />
         </linearGradient>
       </defs>
       <ellipse cx="50" cy="88" rx="35" ry="4" fill="#000" opacity=".12" />
       <g transform="translate(30 34) rotate(-20)">
-        <rect x="-7" y="-22" width="14" height="46" rx="7" fill="url(#gm-bread)" />
+        <rect x="-7" y="-22" width="14" height="46" rx="7" fill={`url(#${name("bread")})`} />
         {[-12, -3, 6].map((y) => (
           <line key={y} x1="-4" y1={y} x2="4" y2={y + 3} stroke="#A9661F" strokeWidth="1.6" strokeLinecap="round" />
         ))}
@@ -171,7 +184,7 @@ export function GroceryArt(props: ArtProps) {
       ))}
       <circle cx="63" cy="50" r="8" fill="#F5A623" />
       <circle cx="60.5" cy="47.5" r="2.2" fill="#fff" opacity=".33" />
-      <path d="M14 52H86L78 84Q77 88 73 88H27Q23 88 22 84Z" fill="url(#gm-basket)" />
+      <path d="M14 52H86L78 84Q77 88 73 88H27Q23 88 22 84Z" fill={`url(#${name("basket")})`} />
       <rect x="10" y="48" width="80" height="8" rx="4" fill="#2F8A57" />
       {[32, 44, 56, 68].map((x) => (
         <line key={x} x1={x} y1="62" x2={x + (x - 50) * -0.06} y2="80" stroke="#fff" strokeOpacity=".33" strokeWidth="2.4" strokeLinecap="round" />
@@ -182,10 +195,11 @@ export function GroceryArt(props: ArtProps) {
 
 /** A medicine bottle with a green cross, a capsule and a plaster. */
 export function PharmacyArt(props: ArtProps) {
+  const name = useNames();
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-bottle" x1="0" x2="1">
+        <linearGradient id={name("bottle")} x1="0" x2="1">
           <stop offset="0" stopColor="#FFFFFF" />
           <stop offset="1" stopColor="#E6EEF2" />
         </linearGradient>
@@ -195,7 +209,7 @@ export function PharmacyArt(props: ArtProps) {
       {[35, 41, 47, 53].map((x) => (
         <line key={x} x1={x} y1="14" x2={x} y2="22" stroke="#fff" strokeOpacity=".33" strokeWidth="1.4" strokeLinecap="round" />
       ))}
-      <rect x="24" y="24" width="40" height="62" rx="9" fill="url(#gm-bottle)" stroke="#D3DEE4" strokeWidth="1.6" />
+      <rect x="24" y="24" width="40" height="62" rx="9" fill={`url(#${name("bottle")})`} stroke="#D3DEE4" strokeWidth="1.6" />
       <rect x="29" y="40" width="30" height="30" rx="5" fill="#E6F6EE" />
       <rect x="40.5" y="45" width="7" height="20" rx="2" fill="#1F9D63" />
       <rect x="34" y="51.5" width="20" height="7" rx="2" fill="#1F9D63" />
@@ -220,25 +234,26 @@ export function PharmacyArt(props: ArtProps) {
 
 /** A woven market basket of tomatoes, pepper, leaves and a tuber of yam. */
 export function MarketArt(props: ArtProps) {
+  const name = useNames();
   const basket = "M12 54H88C86 74 72 88 50 88C28 88 14 74 12 54Z";
   return (
     <Svg {...props}>
       <defs>
-        <linearGradient id="gm-yam" x1="0" x2="1">
+        <linearGradient id={name("yam")} x1="0" x2="1">
           <stop offset="0" stopColor="#8A5A33" />
           <stop offset="1" stopColor="#5F3B1E" />
         </linearGradient>
-        <linearGradient id="gm-woven" x1="0" x2="0" y1="0" y2="1">
+        <linearGradient id={name("woven")} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor="#DDA85B" />
           <stop offset="1" stopColor="#B07A2E" />
         </linearGradient>
-        <clipPath id="gm-woven-clip">
+        <clipPath id={name("woven-clip")}>
           <path d={basket} />
         </clipPath>
       </defs>
       <ellipse cx="50" cy="88" rx="36" ry="4" fill="#000" opacity=".12" />
       <g transform="translate(70 36) rotate(26)">
-        <rect x="-8" y="-22" width="16" height="44" rx="8" fill="url(#gm-yam)" />
+        <rect x="-8" y="-22" width="16" height="44" rx="8" fill={`url(#${name("yam")})`} />
         <ellipse cx="0" cy="-18.5" rx="6" ry="3.5" fill="#F3E3C4" />
       </g>
       {[
@@ -263,8 +278,8 @@ export function MarketArt(props: ArtProps) {
         </g>
       ))}
       <rect x="-3.5" y="-9" width="7" height="18" rx="3.5" fill="#F5B942" transform="translate(33 49) rotate(-52)" />
-      <path d={basket} fill="url(#gm-woven)" />
-      <g clipPath="url(#gm-woven-clip)" stroke="#704514" strokeOpacity=".4" strokeWidth="1.6">
+      <path d={basket} fill={`url(#${name("woven")})`} />
+      <g clipPath={`url(#${name("woven-clip")})`} stroke="#704514" strokeOpacity=".4" strokeWidth="1.6">
         {[60, 67, 74, 81].map((y) => (
           <line key={`h${y}`} x1="10" y1={y} x2="90" y2={y} />
         ))}
@@ -279,16 +294,17 @@ export function MarketArt(props: ArtProps) {
 
 /** Yummy, the Yummy Chops AI assistant: a friendly robot in a disc of the logo's chocolate brown (the cloche), with a gold antenna and a chat-bubble tail. */
 export function GudyArt({ blink = false, ...props }: ArtProps & { blink?: boolean }) {
+  const name = useNames();
   return (
     <Svg {...props}>
       <defs>
-        <radialGradient id="gm-gudy" cx=".35" cy=".3" r=".9">
+        <radialGradient id={name("gudy")} cx=".35" cy=".3" r=".9">
           <stop offset="0" stopColor="#B4561F" />
           <stop offset=".55" stopColor="#6B2410" />
           <stop offset="1" stopColor="#3A0D05" />
         </radialGradient>
       </defs>
-      <circle cx="50" cy="50" r="50" fill="url(#gm-gudy)" />
+      <circle cx="50" cy="50" r="50" fill={`url(#${name("gudy")})`} />
       <path d="M50 31V21" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" />
       <circle cx="50" cy="18.5" r="4.6" fill="#F5A21A" />
       <rect x="19" y="44" width="8" height="15" rx="4" fill="#F6DCC6" />

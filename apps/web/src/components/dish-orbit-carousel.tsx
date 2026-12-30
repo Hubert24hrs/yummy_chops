@@ -15,7 +15,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ratingStars } from "@/lib/ratings";
+import { ratingPercent } from "@/lib/ratings";
 import { whyNoOrders } from "@/lib/shop-state";
 import { plateImage } from "./plate-art";
 import "./dish-orbit-carousel.css";
@@ -147,7 +147,7 @@ export function dishDetails(d: DiscoverDish): string {
     parts.push("Outside your delivery area");
   } else {
     if (d.eta_minutes != null && !closed) parts.push(`${d.eta_minutes} min`);
-    if (d.delivery_fee_kobo != null) parts.push(`${formatNaira(d.delivery_fee_kobo)} delivery`);
+    if (d.delivery_fee_kobo != null) parts.push(d.delivery_fee_kobo === 0 ? "Free delivery" : `${formatNaira(d.delivery_fee_kobo)} delivery`);
   }
   return parts.join(" · ");
 }
@@ -364,7 +364,6 @@ const Icon = {
   ),
   pause: <svg className="dsh-ico dsh-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" /></svg>,
   play: <svg className="dsh-ico dsh-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>,
-  star: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.8-4.9 4.6 1.3 6.6L12 17.2l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" /></svg>,
 };
 
 // ------------------------------------------------------------------ pieces
@@ -428,13 +427,13 @@ function Body({ role, dish, position, ingredients, liked, disliked, onLike, onDi
   onLike: () => void; onDislike: () => void;
 }) {
   const highlights = dishHighlights(dish);
-  const rating = ratingStars(dish.rating);
+  const rating = ratingPercent(dish.rating);
   return (
     <div className="dsh-body" data-role={role} data-part="body" inert={role === "out" || undefined}>
-      <div data-row className="dsh-rate" role="img" aria-label={dish.rating > 0 ? `Kitchen rated ${rating} out of 5` : "New kitchen, no ratings yet"}>
+      <div data-row className="dsh-rate" role="img" aria-label={dish.rating > 0 ? `Kitchen rated ${rating}` : "New kitchen, no ratings yet"}>
         <span className="dsh-num" aria-hidden="true">{rating}</span>
         <span className="dsh-badge" style={{ background: accentFor(position) }} aria-hidden="true">
-          {Icon.star}
+          {Icon.up}
           <span className="dsh-num">{rating}</span>
         </span>
       </div>

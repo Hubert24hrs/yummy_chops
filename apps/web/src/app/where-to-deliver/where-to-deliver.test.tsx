@@ -34,6 +34,7 @@ vi.mock("next/navigation", () => ({
 const { default: WhereToDeliverPage } = await import("./page");
 const { default: LoginPage } = await import("../login/page");
 const { LocationProvider } = await import("@/lib/location");
+const { keepTyped, NO_DOOR, typedBefore } = await import("@/lib/address");
 const areaKept = () => (JSON.parse(window.localStorage.getItem("gudmeal.area.v2") ?? "null") as { name: string } | null)?.name;
 
 function show(page: React.ReactNode) {
@@ -46,10 +47,15 @@ afterEach(() => {
   replace.mockClear();
   api.me.addAddress.mockClear();
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 describe("Where should we deliver? (after signing in)", () => {
   it("offers GPS and typing (the map needs a Google key), saves the address as Home and goes on", async () => {
+    keepTyped("u1", { // at checkout, before they were asked
+      wanted: "delivery", at: null, choice: "new", choseIn: null, line1: "12 Test Street", area: null, picked: null, pin: null, door: NO_DOOR,
+      notes: "Red gate", notesFor: null, phone: "0803 765 4321", allergies: "", savedAs: null,
+    });
     show(<WhereToDeliverPage />);
     expect(screen.getByRole("heading", { name: "Where should we deliver?" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use my current location" })).toBeTruthy();
@@ -77,6 +83,22 @@ describe("Where should we deliver? (after signing in)", () => {
       contact_phone: "+2348031234567", estate: "Test Estate", building: "Block C, flat 4", gate: null,
     }));
     expect(areaKept()).toBe("Lekki Phase 1"); // Home shows that area now
+    // The next order goes to this address, not to the one that was typed before.
+    expect(typedBefore("u1")).toEqual({ wanted: "delivery", at: null, phone: "0803 765 4321", allergies: "" });
+  });
+
+  it("searches everywhere until they have said where they are, then near there", async () => {
+    const search = async () => {
+      show(<WhereToDeliverPage />);
+      fireEvent.change(screen.getByRole("combobox", { name: "Use my current location, or type your address" }), { target: { value: "Ogui Road" } });
+      await screen.findByRole("option", { name: /5 Admiralty Way/ });
+      cleanup();
+    };
+    await search();
+    expect(api.places.suggestions).toHaveBeenLastCalledWith("Ogui Road", expect.any(String), undefined, undefined);
+    window.localStorage.setItem("gudmeal.area.v1", "Independence Layout");
+    await search();
+    expect(api.places.suggestions).toHaveBeenLastCalledWith("Ogui Road", expect.any(String), { lat: 6.4473, lng: 7.5214 }, "enugu");
   });
 
   it("“Not now” goes on without saving anything", () => {

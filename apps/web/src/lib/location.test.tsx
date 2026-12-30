@@ -73,6 +73,19 @@ describe("the delivery area", () => {
     expect(here).toMatchObject({ area: { name: "Lekki Phase 1" }, usedId: null });
   });
 
+  it("is not known as long as nobody has said where they are", async () => {
+    const first = show();
+    await allThere();
+    expect(here).toMatchObject({ area: { name: "Lekki Phase 1" }, known: false }); // only where the site starts
+    act(() => { here.deliverTo(address("abuja", 9.0765, 7.3986)); });
+    expect(here.known).toBe(false);
+    act(() => here.setArea("Surulere"));
+    expect(here.known).toBe(true);
+    first.unmount();
+    show();
+    expect(here.known).toBe(true);
+  });
+
   it("that was chosen before the site knew them all still counts", () => {
     window.localStorage.setItem("gudmeal.area.v1", "Independence Layout");
     show();

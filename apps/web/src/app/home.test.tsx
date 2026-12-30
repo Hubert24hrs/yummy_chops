@@ -64,6 +64,8 @@ describe("website home", () => {
       expect(screen.getByText(shop), shop).toBeTruthy();
     }
     expect(screen.getByText("Promo")).toBeTruthy(); // the deal is a tag on the shop's tile
+    expect(screen.getByText("Code: JOLLOF20")).toBeTruthy(); // nobody gets it without the code
+    expect(screen.getByText("₦1,700 delivery")).toBeTruthy(); // not only an amount: that reads like the price of the food
     for (const gone of ["Ask Yummy", "Send a package", "Yummy plans to your budget", "Transparent, safe payments",
       "Live tracking to your door", "Sell on Yummy Chops. Ride with Yummy Chops.", "Supplements & Skin Care", "Market Shopping"]) {
       expect(screen.queryByText(gone), gone).toBeNull();

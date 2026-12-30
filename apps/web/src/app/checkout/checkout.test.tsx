@@ -1,4 +1,4 @@
-import { ApiError, type Quote, type QuoteRequest } from "@gudmeal/api-client";
+import { ApiError, directionsUrl, type Quote, type QuoteRequest } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,8 +30,9 @@ const api = {
     addresses: vi.fn(async () => [] as object[]), addAddress: vi.fn(async (a: object) => ({ id: "a1", ...a })),
     updateAddress: vi.fn(async (id: string, a: object) => ({ id, ...a })),
   },
-  rewards: { vouchers: vi.fn(async () => [] as object[]) },
+  rewards: { vouchers: vi.fn(async () => [] as object[]), applyReferral: vi.fn(async (_code: string) => ({ applied: true, voucher: null as object | null })) },
   orders: {
+    list: vi.fn(async () => [] as object[]),
     quote: vi.fn(async (req: QuoteRequest) => quoteFor(req)),
     create: vi.fn(async (_quote: string, _key: string, _channel: string, _phone?: string) => ({ id: "o1" })),
     checkout: vi.fn(async (orderId: string, _key: string) => ({
@@ -49,11 +50,12 @@ const api = {
   payments: { verify: vi.fn(async (reference: string) => ({ reference, status: "pending" })) },
   places: { suggestions: vi.fn(async () => ({ suggestions: [] })), details: vi.fn(), reverse: vi.fn() },
   plus: { get: vi.fn(async () => ({ member: false, membership: null, plan: { enabled: true } })) },
-  catalog: { restaurant: vi.fn(async (id: string) => shopWith({ id })) },
+  catalog: { restaurant: vi.fn(async (id: string): Promise<object> => shopWith({ id })), publicConfig: vi.fn(async () => ({})) },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 // A guest (ADR-0032): checkout works with no sign-in.
-vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
+const me = { uid: "u1" };
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: me.uid, isAnonymous: true }, isGuest: true, loading: false }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace }), usePathname: () => "/checkout" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; "aria-label"?: string }) =>
@@ -64,6 +66,7 @@ const { default: CheckoutPage } = await import("./page");
 const { CartProvider, useCart } = await import("@/lib/cart");
 const { LocationProvider } = await import("@/lib/location");
 const { ordersPaidTogether } = await import("@/components/payment-page");
+const { forgetTypedAddress } = await import("@/lib/address");
 
 /** What the cart page would say. */
 const Notice = () => <output data-testid="notice">{JSON.stringify(useCart().notice)}</output>;
@@ -79,8 +82,13 @@ function type(label: string, text: string) {
   const field = screen.getByLabelText(label);
   for (let i = 1; i <= text.length; i++) fireEvent.change(field, { target: { value: text.slice(0, i) } });
 }
-const payButton = () => screen.getByRole("button", { name: /^Pay\b/ }) as HTMLButtonElement;
-const ready = { timeout: 10_000 }; // a busy computer draws this page slowly
+const payButton = () => screen.getByRole("button", { name: /^Pay to order/ }) as HTMLButtonElement;
+const ready = { timeout: 30_000 }; // a busy computer draws this page slowly
+const canPay = () => waitFor(() => expect(payButton().disabled).toBe(false), ready);
+/** What stands beside the Pay button. */
+const bar = () => within(payButton().parentElement!);
+const region = (name: string) => within(screen.getByRole("region", { name }));
+const sheet = () => within(screen.getByRole("dialog"));
 
 const line = (restaurant_id: string, restaurant_name: string, item_id: string, name: string, quantity = 1, notes?: string) => ({
   key: `${restaurant_id}/${item_id}##${notes ?? ""}`, restaurant_id, restaurant_name, item_id, name, unit_price_kobo: 350_000, quantity,
@@ -118,9 +126,11 @@ afterEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   window.sessionStorage.clear();
+  me.uid = "u1";
   Reflect.deleteProperty(navigator, "permissions");
   Reflect.deleteProperty(navigator, "geolocation");
   api.me.addresses.mockImplementation(async () => []);
+  api.orders.list.mockImplementation(async () => []);
   api.orders.create.mockImplementation(async () => ({ id: "o1" }));
   api.orders.quote.mockImplementation(async (req) => quoteFor(req));
   api.catalog.restaurant.mockImplementation(async (id) => shopWith({ id }));
@@ -262,10 +272,10 @@ describe("checkout", () => {
     const sheet = within(screen.getByRole("dialog"));
     fireEvent.change(sheet.getAllByRole("combobox")[0]!, { target: { value: "Test Mar" } }); // the search
     fireEvent.mouseDown(await sheet.findByRole("option", { name: /Test Market/ }, ready));
-    expect(await sheet.findByText(/Add your street, house number and a landmark/, undefined, ready)).toBeTruthy();
+    expect(await sheet.findByText("Add your street and house number so the rider can find you.", undefined, ready)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect((await sheet.findByRole("radio", { name: /New address/ }, ready)).getAttribute("aria-checked")).toBe("true");
-    expect(sheet.getByText(/Add your street, house number and a landmark/)).toBeTruthy();
+    expect(sheet.getByText("Add your street and house number so the rider can find you.")).toBeTruthy();
   });
 
   it("shows a saved address in full, wherever it can be chosen or checked", async () => {
@@ -333,6 +343,239 @@ describe("checkout", () => {
     expect(document.body.textContent).not.toMatch(/pharmac|medicine/i);
   });
 
+  it("with nothing in the cart, an order that is not paid yet can be paid for", async () => {
+    saveCart([]);
+    api.orders.list.mockResolvedValueOnce([{ id: "o9", short_code: "AB12CD", restaurant_name: "Mama Put", status: "pending_payment", actions: { pay: true } }]);
+    show();
+    expect(await screen.findByText("Order #AB12CD from Mama Put is not paid yet.", undefined, ready)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Pay for it/ }).getAttribute("href")).toBe("/orders/o9");
+    expect(screen.getByText("Your cart is empty")).toBeTruthy();
+  });
+
+  it("an order that was made just now is not called unpaid while the payment page opens, only when they come back without paying", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.orders.list.mockResolvedValue([{ id: "o1", short_code: "AB12CD", restaurant_name: "Ofada Hub", status: "pending_payment", actions: { pay: true } }]);
+    show();
+    await canPay();
+    fireEvent.click(payButton());
+    expect(await screen.findByText("Opening the payment page…", undefined, ready)).toBeTruthy();
+    expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1");
+    expect(screen.getByRole("link", { name: "Go to my orders" }).getAttribute("href")).toBe("/orders");
+    expect(screen.queryByText("Your cart is empty")).toBeNull();
+    expect(api.orders.list).not.toHaveBeenCalled();
+    fireEvent(window, new Event("pageshow")); // the browser kept the page, and shows it again
+    expect(await screen.findByText("Order #AB12CD from Ofada Hub is not paid yet.", undefined, ready)).toBeTruthy();
+    expect(screen.queryByText("Opening the payment page…")).toBeNull();
+  });
+
+  describe("what was typed here before they went to the cart, to a shop or to the payment page", () => {
+    const chooseArea = (name: string, lat: number, lng: number) =>
+      window.localStorage.setItem("gudmeal.area.v2", JSON.stringify({ name, city: "lagos", lat, lng }));
+
+    it("is there when they come back: the order goes to that address, never to a saved one or to the area they looked at since", async () => {
+      api.me.addresses.mockResolvedValue([home]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      const page = show(qc);
+      await canPay();
+      fireEvent.click(screen.getByRole("button", { name: "Edit address" }));
+      fireEvent.click(screen.getByRole("radio", { name: /New address/ }));
+      type("Street address", "12 Ogui Road");
+      fireEvent.change(screen.getByLabelText("Estate (optional)"), { target: { value: "Test Estate" } });
+      fireEvent.click(sheet().getByRole("button", { name: "Done" }));
+      inSheet(/Instructions for the rider/, () => type("Delivery instructions", "Blue gate"));
+      inSheet(/Phone number/, () => type("Phone number", "08031234567"));
+      expect(screen.queryByText(/the area you chose/)).toBeNull();
+      page.unmount();
+
+      chooseArea("Victoria Island", 6.4281, 3.4219);
+      api.orders.quote.mockClear();
+      show(qc);
+      await canPay();
+      expect(api.orders.quote.mock.calls.map(([req]) => req.delivery_address)).toEqual([{
+        line1: "12 Ogui Road", area: "Lekki Phase 1", city: "Lagos", state: "Lagos", location: { lat: 6.4478, lng: 3.4723 },
+        estate: "Test Estate", building: null, gate: null, instructions: "Blue gate", contact_phone: "+2348031234567",
+      }]);
+      const where = region("Delivery address");
+      expect(where.getByText("12 Ogui Road, Test Estate, Lekki Phase 1")).toBeTruthy();
+      expect(where.getByText("This address is not in Victoria Island, the area you chose. Price and time are for this address.")).toBeTruthy();
+      cleanup();
+
+      me.uid = "u2"; // somebody else in this browser
+      show();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ id: "a1", contact_phone: "+2348030000000" });
+    });
+
+    it("also the instructions for a saved address, pickup and the time", async () => {
+      api.me.addresses.mockResolvedValue([{ ...home, instructions: "Blue gate" }]);
+      const page = show();
+      await canPay();
+      inSheet(/Instructions for the rider/, () => type("Delivery instructions", "Red gate"));
+      fireEvent.click(screen.getByRole("radio", { name: "Pickup" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Standard/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /^Schedule/ }));
+      const at = screen.getByLabelText<HTMLInputElement>("Date and time").value;
+      page.unmount();
+
+      show();
+      expect((await screen.findByLabelText<HTMLInputElement>("Date and time", undefined, ready)).value).toBe(at);
+      expect(screen.getByRole("radio", { name: "Pickup" }).getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(screen.getByRole("radio", { name: "Delivery" }));
+      expect(await screen.findByRole("button", { name: /Instructions for the rider\s*Red gate/ })).toBeTruthy();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0]).toMatchObject({ delivery_address: { id: "a1", instructions: "Red gate" }, scheduled_for: expect.any(String) });
+    });
+
+    it("the address that the page took by itself is not kept: it is one in the area they chose", async () => {
+      const work = { ...home, id: "a2", label: "Work", line1: "1 Herbert Macaulay Way", area: "Yaba", location: { lat: 6.5095, lng: 3.3711 } };
+      api.me.addresses.mockResolvedValue([home, work]);
+      const page = show();
+      await canPay();
+      expect(region("Delivery address").getByText("5 Admiralty Way, Lekki Phase 1")).toBeTruthy();
+      page.unmount();
+      chooseArea("Yaba", 6.5095, 3.3711);
+      const back = show();
+      await canPay();
+      expect(region("Delivery address").getByText("1 Herbert Macaulay Way, Yaba")).toBeTruthy();
+      // One that they choose is.
+      fireEvent.click(screen.getByRole("button", { name: "Edit address" }));
+      fireEvent.click(screen.getByRole("radio", { name: /Home/ }));
+      expect(screen.queryByText(/This address is not in Yaba/)).toBeNull(); // they know where it is
+      back.unmount();
+      chooseArea("Ikoyi", 6.452, 3.435);
+      show();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ id: "a1" });
+      expect(screen.getByText(/This address is not in Ikoyi, the area you chose/)).toBeTruthy();
+    });
+
+    it("directions lead to one door: they do not go along to another address that an order starts with by now", async () => {
+      const work = { ...home, id: "a2", label: "Work", line1: "1 Herbert Macaulay Way", area: "Yaba", location: { lat: 6.5095, lng: 3.3711 }, instructions: "Third floor" };
+      api.me.addresses.mockResolvedValue([home, work]);
+      const sentTo = () => api.orders.quote.mock.calls.at(-1)![0].delivery_address;
+      const page = show();
+      await canPay();
+      inSheet(/Instructions for the rider/, () => type("Delivery instructions", "Gate code 1234"));
+      page.unmount();
+      const again = show(); // the same address: they are still there
+      await canPay();
+      expect(sentTo()).toMatchObject({ id: "a1", instructions: "Gate code 1234" });
+      again.unmount();
+      chooseArea("Yaba", 6.5095, 3.3711);
+      show();
+      await canPay();
+      expect(sentTo()).toMatchObject({ id: "a2", instructions: "Third floor" });
+    });
+
+    it("whoever has said since where things go is asked nothing: the order goes there, and the rest is still filled in", async () => {
+      const page = show();
+      expect(await screen.findByText(/1 product from/)).toBeTruthy();
+      fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
+      type("Street address", "12 Ogui Road");
+      fireEvent.click(sheet().getByRole("button", { name: "Done" }));
+      inSheet(/Phone number/, () => type("Phone number", "08031234567"));
+      page.unmount();
+      api.me.addresses.mockResolvedValue([home]); // the answer to "Where should we deliver?"
+      forgetTypedAddress();
+      show();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0].delivery_address).toMatchObject({ id: "a1", contact_phone: "+2348031234567" });
+      expect(document.body.textContent).not.toContain("12 Ogui Road");
+    });
+  });
+
+  describe("a street that was typed into the search, where nothing was picked", () => {
+    const search = (text: string) => fireEvent.change(sheet().getByRole("combobox", { name: "Find your address" }), { target: { value: text } });
+    const done = () => fireEvent.click(sheet().getByRole("button", { name: "Done" }));
+    const open = async () => fireEvent.click(await screen.findByRole("button", { name: /Add a delivery address/ }, ready));
+
+    it("is the street, in the area they chose, also when they only close the sheet", async () => {
+      window.localStorage.setItem("gudmeal.area.v1", "Victoria Island");
+      show();
+      await open();
+      search("12 Adeola Odeku Street");
+      done();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await screen.findByText("12 Adeola Odeku Street, Victoria Island", undefined, ready)).toBeTruthy();
+      cleanup();
+      window.sessionStorage.clear();
+
+      show();
+      await open();
+      search("5 Akin Adesola Street");
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await screen.findByText("5 Akin Adesola Street, Victoria Island", undefined, ready)).toBeTruthy();
+    });
+
+    it("asks for its area once when nobody has said where they are", async () => {
+      show();
+      await open();
+      search("12 Adeola Odeku Street");
+      done();
+      expect(sheet().getByRole("alert").textContent).toBe("Is this street in Lekki Phase 1? If not, choose its area.");
+      expect(document.activeElement).toBe(screen.getByLabelText("Area"));
+      fireEvent.change(screen.getByLabelText("Area"), { target: { value: "Victoria Island" } });
+      done();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await screen.findByText("12 Adeola Odeku Street, Victoria Island", undefined, ready)).toBeTruthy();
+    });
+
+    it("the sheet does not close without a word when the street is too short, or when the search has another one", async () => {
+      show();
+      await open();
+      type("Street address", "12");
+      done();
+      expect(sheet().getByRole("alert").textContent).toBe("Add your street and house number so the rider can find you.");
+      type("Street address", "12 Ogui Road");
+      expect(sheet().queryByRole("alert")).toBeNull();
+      done();
+      expect(await screen.findByText("12 Ogui Road, Lekki Phase 1", undefined, ready)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit address" }));
+      search("5 Bourdillon Road");
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(sheet().getByRole("alert").textContent).toMatch(/^You typed “5 Bourdillon Road” in the search\. If the rider should go there, write it here\./);
+      done();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText("12 Ogui Road, Lekki Phase 1")).toBeTruthy();
+    });
+  });
+
+  describe("why nobody can pay yet stands beside the button", () => {
+    it("no address, then no phone number: each opens its own sheet", async () => {
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Choose a delivery address to go on." }, ready));
+      expect(document.getElementById(payButton().getAttribute("aria-describedby")!)!.textContent).toBe("Choose a delivery address to go on.");
+      type("Street address", "12 Ogui Road");
+      fireEvent.click(sheet().getByRole("button", { name: "Done" }));
+      fireEvent.click(await bar().findByRole("button", { name: "Add a phone number so the rider can call you" }, ready));
+      type("Phone number", "08030000000");
+      fireEvent.click(sheet().getByRole("button", { name: "Save" }));
+      await canPay();
+      expect(payButton().getAttribute("aria-describedby")).toBeNull();
+      expect(payButton().parentElement!.textContent).toBe("Pay to order · ₦4,500");
+    });
+
+    it("a clear no is the server's sentence, and asking again would not help; without a connection it may", async () => {
+      api.me.addresses.mockResolvedValue([home]);
+      api.orders.quote.mockRejectedValue(new ApiError(409, "out_of_delivery_area", "Ofada Hub does not deliver to this address."));
+      show();
+      expect(await bar().findByText("Ofada Hub does not deliver to this address.", undefined, ready)).toBeTruthy();
+      expect(region("Summary").getByText("This order can't go through yet")).toBeTruthy();
+      expect(region("Summary").getByText("Ofada Hub does not deliver to this address.")).toBeTruthy();
+      expect(screen.queryByText("Something went wrong")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      cleanup();
+
+      api.orders.quote.mockImplementation(async (req) => quoteFor(req));
+      api.orders.quote.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }, ready));
+      await canPay();
+    });
+  });
+
   describe("delivery or pickup", () => {
     const way = (name: string) => screen.getByRole<HTMLButtonElement>("radio", { name });
 
@@ -358,6 +601,22 @@ describe("checkout", () => {
       expect(api.orders.quote.mock.calls.map(([req]) => [req.fulfillment, req.delivery_address])).toEqual([["pickup", null]]);
     });
 
+    it("for pickup it says where to collect it, and offers nobody free delivery", async () => {
+      const shop = { address: "3 Market Road, Yaba", location: { lat: 6.51, lng: 3.38 } };
+      api.catalog.restaurant.mockImplementation(async (id) => ({ ...shopWith({ id }), ...shop }));
+      api.me.addresses.mockResolvedValue([home]);
+      show();
+      await canPay();
+      expect(screen.getByText("Free delivery with Yummy Chops Plus.")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Where to collect it" })).toBeNull();
+      fireEvent.click(way("Pickup"));
+      const where = region("Where to collect it");
+      expect(where.getByText("Ofada Hub")).toBeTruthy();
+      expect(where.getByText("3 Market Road, Yaba")).toBeTruthy();
+      expect(where.getByRole("link", { name: "Show it on the map: Ofada Hub" }).getAttribute("href")).toBe(directionsUrl(shop.location));
+      expect(screen.queryByText("Free delivery with Yummy Chops Plus.")).toBeNull();
+    });
+
     it("both can be chosen as long as the shop could not be read: the server decides", async () => {
       api.catalog.restaurant.mockRejectedValue(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
       show();
@@ -380,7 +639,9 @@ describe("checkout", () => {
     fireEvent.change(screen.getByLabelText("Voucher code"), { target: { value: "old1" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     fireEvent.click(promo); // folded away before the server has answered
-    expect((await screen.findByText("This voucher has expired", undefined, ready)).getAttribute("role")).toBe("alert");
+    expect((await region("Payment").findByText("This voucher has expired", undefined, ready)).getAttribute("role")).toBe("alert");
+    expect(bar().getByText("This voucher has expired")).toBeTruthy(); // that is why nobody can pay now
+    expect(region("Summary").queryByText("This voucher has expired")).toBeNull();
     expect(promo.getAttribute("aria-expanded")).toBe("true");
     expect(payButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
@@ -410,6 +671,88 @@ describe("checkout", () => {
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     expect(screen.queryByText(/used with this phone number already/)).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>("Voucher code").value).toBe("");
+  });
+
+  const voucher = (code: string, value_kobo: number, min_subtotal_kobo: number) =>
+    ({ code, description: "", value_kobo, min_subtotal_kobo, ends_at: null, source: "points" });
+  /** The server takes every code but this one, which it knows as a friend's. */
+  const withCodes = async (req: QuoteRequest) => {
+    if (req.voucher_code === "ADA-7KQ2") {
+      throw new ApiError(422, "voucher_invalid", "This is a friend's invitation code, for new customers.", { invitation: "ADA-7KQ2" });
+    }
+    const quote = quoteFor(req);
+    return { ...quote, breakdown: { ...quote.breakdown, voucher_code: req.voucher_code ?? null } };
+  };
+
+  it("their own vouchers are there without opening anything: one press, or what is still missing for them", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.orders.quote.mockImplementation(withCodes);
+    api.rewards.vouchers.mockResolvedValueOnce([voucher("YC-BIG", 200_000, 500_000), voucher("YC-ONE", 100_000, 300_000), voucher("YC-TWO", 50_000, 600_000)]);
+    show();
+    await canPay();
+    const lines = () => within(screen.getByRole("list", { name: "Your vouchers" })).getAllByRole("listitem").map((l) => l.textContent);
+    await waitFor(() => expect(lines()).toEqual(["₦1,000 off · orders from ₦3,000Use it: ₦1,000 off", "Add ₦1,500 more to use your ₦2,000 off."]));
+    expect(screen.queryByRole("group", { name: "More of your vouchers" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Use it/ }));
+    await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBe("YC-ONE"), ready);
+    await canPay();
+    expect(lines()[0]).toBe("₦1,000 off this orderTake it off: ₦1,000 off");
+    fireEvent.click(screen.getByRole("button", { name: /Got a promo code\?/ }));
+    expect(within(screen.getByRole("group", { name: "More of your vouchers" })).getByRole("button").textContent).toBe("₦500 off · YC-TWO");
+    fireEvent.click(screen.getByRole("button", { name: /^Take it off/ }));
+    await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull(), ready);
+  });
+
+  describe("a friend's invitation code in the field for promo codes", () => {
+    const payment = () => region("Payment");
+    async function apply() {
+      show();
+      await canPay();
+      fireEvent.click(screen.getByRole("button", { name: /Got a promo code\?/ }));
+      fireEvent.change(screen.getByLabelText("Voucher code"), { target: { value: "ada-7kq2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(api.rewards.applyReferral.mock.calls).toEqual([["ADA-7KQ2"]]), ready);
+    }
+    beforeEach(() => {
+      api.me.addresses.mockResolvedValue([home]);
+      api.orders.quote.mockImplementation(withCodes);
+    });
+
+    it("brings the voucher for it straight away", async () => {
+      api.rewards.applyReferral.mockResolvedValueOnce({ applied: true, voucher: voucher("YCR-ABC234", 100_000, 300_000) });
+      await apply();
+      expect((await payment().findByText("₦1,000 off from your friend's invitation", undefined, ready)).getAttribute("role")).toBe("status");
+      await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBe("YCR-ABC234"), ready);
+      await canPay();
+      expect(screen.queryByText(/This is a friend's invitation code/)).toBeNull();
+      expect(api.rewards.applyReferral).toHaveBeenCalledTimes(1);
+    });
+
+    it("a voucher that this cart is too small for is not used: it says what is missing", async () => {
+      api.rewards.applyReferral.mockResolvedValueOnce({ applied: true, voucher: voucher("YCR-ABC234", 100_000, 500_000) });
+      await apply();
+      expect(await payment().findByText("₦1,000 off from your friend's invitation. Add ₦1,500 more to use it.", undefined, ready)).toBeTruthy();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull();
+    });
+
+    it("that they can't use: the server's words, and the order goes on without it", async () => {
+      const text = "Referral codes are for new customers, before their first order";
+      api.rewards.applyReferral.mockRejectedValueOnce(new ApiError(422, "validation_failed", text));
+      await apply();
+      expect((await payment().findByText(text, undefined, ready)).getAttribute("role")).toBe("alert");
+      fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
+      await canPay();
+      expect(screen.queryByText(text)).toBeNull();
+      expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull();
+    });
+
+    it("is noted when there is no gift for it now", async () => {
+      await apply();
+      expect(await payment().findByText("Your friend's invitation is noted. There is no discount for it now.", undefined, ready)).toBeTruthy();
+      await canPay();
+      expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull();
+    });
   });
 
   describe("if something is sold out", () => {
@@ -479,7 +822,7 @@ describe("checkout", () => {
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const invalidate = vi.spyOn(qc, "invalidateQueries");
       show(qc);
-      expect(await screen.findByText("Only 3 left of Beef stew", undefined, ready)).toBeTruthy();
+      expect(await region("Summary").findByText("Only 3 left of Beef stew", undefined, ready)).toBeTruthy();
       expect(payButton().disabled).toBe(true);
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // asking again does not bring it back
       fireEvent.click(screen.getByRole("button", { name: "Back to the cart" }));
@@ -572,6 +915,17 @@ describe("checkout", () => {
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     expect(rows()).toEqual(["Products₦3,500", "Delivery₦800", "Service fee₦200", "Small order fee₦300", "VAT on fees₦0"]);
     expect(payButton().textContent).toBe("Pay to order · ₦4,800");
+  });
+
+  it("says until which amount a small order costs a fee, when the server says it", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.catalog.publicConfig.mockResolvedValueOnce({ small_order_threshold_kobo: 300_000 });
+    api.orders.quote.mockImplementationOnce(async (req) => {
+      const q = quoteFor(req);
+      return { ...q, breakdown: { ...q.breakdown, small_order_fee_kobo: 30_000 } };
+    });
+    show();
+    expect(await screen.findByText("Small order fee (orders under ₦3,000)", undefined, ready)).toBeTruthy();
   });
 
   it("asks for one price as the page opens with a saved address, its phone number and instructions filled in", async () => {
@@ -1085,6 +1439,7 @@ describe("checkout", () => {
     show();
     const warning = await screen.findByRole("alert", { name: "Allergy warning" }, ready);
     expect(warning.textContent).toContain("Ofada rice may contain groundnuts and milk");
+    expect(warning.textContent).toContain("Take it out of your cart unless you are sure you can have it. The shop reads what you write under “Any allergies?”.");
     expect(payButton().disabled).toBe(false); // a warning, not a lock: the shop may know better
   });
 

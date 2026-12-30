@@ -15,10 +15,10 @@ const OTHER = "Something else";
 /**
  * "Cancel order", asking first as the app does: cancelling cannot be undone, and a paid order is refunded at once. It also
  * asks why, and takes no answer for an answer.
- * `label`: other words on the button; `thing`: packages are booked, not ordered.
+ * `label`: other words on the button; `thing`: packages are booked, not ordered; `money`: what happens to it, when it is paid.
  */
-export function CancelOrderButton({ shortCode, onConfirm, pending, thing = "order", label = `Cancel ${thing}` }: {
-  shortCode: string; onConfirm: (reason?: string) => void; pending: boolean; thing?: "order" | "booking"; label?: string;
+export function CancelOrderButton({ shortCode, onConfirm, pending, money, thing = "order", label = `Cancel ${thing}` }: {
+  shortCode: string; onConfirm: (reason?: string) => void; pending: boolean; money?: string | null; thing?: "order" | "booking"; label?: string;
 }) {
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function CancelOrderButton({ shortCode, onConfirm, pending, thing = "orde
           </>
         }>
           <div className="space-y-4 text-sm">
-            <p>{thing === "order" ? "Order" : "Booking"} #{shortCode} will be cancelled. This cannot be undone.</p>
+            <p>{thing === "order" ? "Order" : "Booking"} #{shortCode} will be cancelled{money && `, and ${money}`}. This cannot be undone.</p>
             <fieldset>
               <legend className="mb-1 font-semibold">Why? You don&apos;t have to say.</legend>
               {[...REASONS[thing], OTHER].map((r) => (

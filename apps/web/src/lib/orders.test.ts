@@ -1,6 +1,8 @@
 import type { Order } from "@gudmeal/api-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { arrival, codeHint, isCollected, isInProgress, openQuestions, orderSteps, orderTitle, pickupTime, riderNews } from "./orders";
+import {
+  arrival, codeHint, isCollected, isInProgress, moneyBack, openQuestions, orderSteps, orderTitle, pickupTime, reachedStep, riderNews, wantedTime,
+} from "./orders";
 
 const parcel = { dropoff: { name: "Ngozi Test" } } as Order["parcel"];
 const waybill = { recipient: { name: "Obi Test" } } as Order["waybill"];
@@ -19,6 +21,22 @@ describe("isCollected", () => {
     expect(isCollected({ fulfillment: "pickup", parcel: null, waybill: null })).toBe(true);
     expect(isCollected({ fulfillment: "delivery", parcel: null, waybill: null })).toBe(false);
     expect(isCollected({ fulfillment: "pickup", parcel: null, waybill })).toBe(false);
+  });
+});
+
+describe("moneyBack", () => {
+  const back = (payment: Partial<Order["payment"]>, refunded = 0) => moneyBack({
+    payment: { provider: "paystack", reference: "ref", status: "paid", paid_at: null, ...payment },
+    breakdown: { total_kobo: 1_920_256 } as Order["breakdown"], refund_total_kobo: refunded,
+  });
+  it("is all that was paid and has not gone back yet", () => {
+    expect(back({})).toBe("₦19,202.56 is paid back to you");
+    expect(back({}, 20_256)).toBe("₦19,000 is paid back to you");
+    expect(back({ provider: "group" })).toBe("everyone gets back what they paid"); // each friend their own part of the bill
+  });
+  it("is nothing when nothing was paid, or when all of it has gone back", () => {
+    for (const status of ["unpaid", "pending", "failed"]) expect(back({ status }), status).toBeNull();
+    expect(back({}, 1_920_256)).toBeNull();
   });
 });
 
@@ -52,13 +70,55 @@ describe("orderSteps", () => {
   });
 });
 
+describe("reachedStep", () => {
+  type Row = [server: string, status: Order["status"], step: number, marked: string | null, done: string[], over?: Partial<Order>];
+  const shop = ["Order placed", "Accepted", "Preparing"];
+  const collect = { fulfillment: "pickup" } as const;
+  const there = { arrived_at_shop_at: "2026-12-25T13:00:00Z" };
+  it.each<Row>([
+    ["Awaiting payment", "pending_payment", 0, null, []],
+    ["Payment confirmed", "paid", 1, "Order placed", []],
+    ["Scheduled", "paid", 1, "Order placed", [], { scheduled_for: "2026-12-31T12:00:00Z" }],
+    ["Sent to restaurant", "submitted_to_restaurant", 1, "Order placed", []],
+    ["Restaurant accepted", "restaurant_accepted", 2, "Accepted", ["Order placed"]],
+    ["Preparing your food", "preparing", 2, "Preparing", ["Order placed", "Accepted"]],
+    ["Preparing your food, rider on the way", "rider_assigned", 2, "Preparing", ["Order placed", "Accepted"]],
+    ["Finding a rider", "ready_for_pickup", 3, null, shop],
+    ["Rider on the way to restaurant", "rider_assigned", 3, null, shop],
+    ["On the way to you", "in_transit", 3, "On the way", shop],
+    ["Completed", "completed", 5, null, [...shop, "On the way", "Delivered"]],
+    ["Ready for pickup", "ready_for_pickup", 3, "Ready", shop, collect],
+    ["Completed", "completed", 5, null, [...shop, "Ready", "Collected"], collect],
+    ["Awaiting payment", "pending_payment", 0, null, [], { parcel }],
+    ["Finding a rider", "ready_for_pickup", 1, "Booked", [], { parcel }],
+    ["Rider heading to pickup", "rider_assigned", 2, "Heading to pickup", ["Booked", "Rider found"], { parcel }],
+    ["Rider is at the pickup", "rider_assigned", 2, null, ["Booked", "Rider found", "Heading to pickup"], { parcel, ...there }],
+    ["Package picked up", "picked_up", 3, "On the way", ["Booked", "Rider found", "Heading to pickup"], { parcel, ...there }],
+  ])("says the same as \"%s\" (%s)", (label, status, step, marked, done, over) => {
+    const o = { status, vertical: "food", parcel: null, fulfillment: "delivery", progress: { step, total_steps: 5, label }, ...over } as Order;
+    const at = reachedStep(o);
+    expect(orderSteps(o)[at] ?? null).toBe(marked);
+    expect(orderSteps(o).filter((_, i) => i < at)).toEqual(done);
+  });
+});
+
 describe("pickupTime", () => {
   it("is there for a package that was booked for later, until a rider has it", () => {
     const at = (step: number, over: Partial<Order> = {}) => pickupTime({ progress: { step, total_steps: 5, label: "" }, parcel, scheduled_for: "2026-12-28T09:00:00Z", ...over });
-    for (const step of [1, 2]) expect(at(step)).toMatch(/^Mon 28 Dec,? 10:00 AM$/); // in Lagos
-    for (const step of [-1, 0, 3, 5]) expect(at(step), String(step)).toBeNull(); // called off, not paid, collected, delivered
+    for (const step of [0, 1, 2]) expect(at(step)).toMatch(/^Mon 28 Dec,? 10:00 AM$/); // in Lagos, also before it is paid
+    for (const step of [-1, 3, 5]) expect(at(step), String(step)).toBeNull(); // called off, collected, delivered
     expect(at(1, { scheduled_for: null })).toBeNull(); // as soon as possible
     expect(at(1, { parcel: null })).toBeNull(); // an order from a shop has its own card
+  });
+});
+
+describe("wantedTime", () => {
+  it("says when an order for later is wanted, as long as nobody has paid for it", () => {
+    const at = (step: number, scheduled_for: string | null) => wantedTime({ progress: { step, total_steps: 5, label: "" }, scheduled_for });
+    expect(at(0, "2026-12-31T12:00:00Z")).toMatch(/^Thu 31 Dec,? 1:00 PM$/);
+    expect(at(1, "2026-12-31T12:00:00Z")).toBeNull(); // paid: its own card says it
+    expect(at(-1, "2026-12-31T12:00:00Z")).toBeNull();
+    expect(at(0, null)).toBeNull();
   });
 });
 

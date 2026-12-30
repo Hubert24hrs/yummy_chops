@@ -1,13 +1,16 @@
 "use client";
 
-import type { CustomerProfile, GeoPoint, IfUnavailable, SavedAddress } from "@gudmeal/api-client";
+import type { CustomerProfile, GeoPoint, IfUnavailable, PlaceLookup, SavedAddress } from "@gudmeal/api-client";
 import { Button, Card, Field, Input, MapView, Skeleton, Toggle } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { UserRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AddressText } from "@/components/address-fields";
+import { isPrecise } from "@/components/address-finder";
 import { ConfirmEmail } from "@/components/confirm-email";
 import { DeleteAccount } from "@/components/delete-account";
+import { GuestOrders } from "@/components/guest-orders";
 import { IfUnavailableChoice } from "@/components/if-unavailable";
 import { NoticeChoices } from "@/components/notice-choices";
 import { Problem } from "@/components/order-parts";
@@ -23,6 +26,7 @@ import { INVALID_PHONE, normaliseNigerianPhone, rememberedPhone, rememberPhone }
 import { CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 import { useAction } from "@/lib/order-actions";
+import { DealsSheet, NameSheet, PaymentsSheet } from "./sheets";
 
 export default function AccountPage() {
   return <RequireAuth><Account /></RequireAuth>;
@@ -44,22 +48,39 @@ function Account() {
     },
   });
 
-  const name = isGuest ? undefined : user?.displayName?.trim();
-  const soon = (msg: string) => () => window.alert(msg);
+  const name = user?.displayName?.trim() ?? "";
+  const initial = Array.from(name || user?.email || "")[0]?.toUpperCase();
+  const [sheet, setSheet] = useState<"name" | "deals" | "payments" | null>(null);
+  const [renamed, setRenamed] = useState(false);
+  const close = () => setSheet(null);
+
+  // A link to a part of this page (`/account#notices`) comes before that part is there: the browser stayed at the top.
+  const drawn = Boolean(profile.data || profile.error) && Boolean(addresses.data || addresses.error);
+  useEffect(() => {
+    const part = window.location.hash.slice(1);
+    if (drawn && part) document.getElementById(part)?.scrollIntoView?.();
+  }, [drawn]);
+
   return (
     <div className="pb-28 md:pb-12">
       <div className="bg-gradient-to-b from-[#F25C22] to-primary pb-10 pt-6 text-white">
         <div className="container-page max-w-3xl">
           <div className="flex justify-end">
-            <Link href="/support" className="inline-flex min-h-11 items-center rounded-full bg-secondary px-4 text-sm font-bold text-white">Help</Link>
+            <Link href="/support" className="inline-flex min-h-11 items-center rounded-full bg-secondary px-4 text-sm font-bold text-on-secondary">Help</Link>
           </div>
           <div className="mt-2 flex items-center gap-4">
-            <span className="grid size-16 place-items-center rounded-full bg-[#FDE7E6] text-3xl font-extrabold text-[#B3050B]" aria-hidden="true">
-              {isGuest ? "G" : (name || user?.email || "?")[0]!.toUpperCase()}
+            <span className="grid size-16 shrink-0 place-items-center rounded-full bg-[#FDE7E6] text-3xl font-extrabold text-[#B3050B]" aria-hidden="true">
+              {initial ?? <UserRound className="size-8" />}
             </span>
-            <div>
-              <h1 className="text-2xl font-black">{isGuest ? "Your profile" : name || "Your profile"}</h1>
-              <p className="text-sm text-white/90">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3">
+                <h1 className="min-w-0 break-words text-2xl font-black">{name || "Your profile"}</h1>
+                <button type="button" aria-label={name ? "Change your name" : undefined} onClick={() => { setRenamed(false); setSheet("name"); }}
+                  className="min-h-11 rounded-full bg-secondary px-4 text-sm font-bold text-on-secondary">
+                  {name ? "Change" : "Add your name"}
+                </button>
+              </div>
+              <p className="break-words text-sm text-white/90">
                 {isGuest ? "Save your account to keep your orders on any device." : user?.email ?? user?.phoneNumber}
               </p>
             </div>
@@ -67,12 +88,14 @@ function Account() {
         </div>
       </div>
       <div className="container-page -mt-5 max-w-3xl space-y-6 rounded-t-3xl bg-background pt-5">
+        {renamed && <p role="status" className="rounded-md bg-secondary-soft p-3 text-sm font-semibold text-secondary">Your name is saved.</p>}
         {isGuest && (
           <Card className="space-y-3 p-5">
             <h2 className="text-xl font-black">Save your account</h2>
             <p className="text-sm text-muted">
-              Keep your orders and addresses, and sign in on any device. Nothing changes in your cart.
+              You keep your orders, addresses and points, and can sign in on any device. Nothing changes in your cart.
             </p>
+            <GuestOrders saving />
             <SaveAccountButtons />
           </Card>
         )}
@@ -90,8 +113,8 @@ function Account() {
           <Link href="/favourites" className="flex items-center justify-between p-4 hover:bg-surface-muted">
             <span className="font-medium">Favourites</span><span aria-hidden="true">›</span>
           </Link>
-          <Link href="/food?category=promotions" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Promo codes and deals</span><span aria-hidden="true">›</span></Link>
-          <button type="button" onClick={soon("Pay by card, bank transfer or USSD on a secure payment page. Yummy Chops never stores your card.")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Payment methods</span><span aria-hidden="true">›</span></button>
+          <button type="button" onClick={() => setSheet("deals")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Promo codes and deals</span><span aria-hidden="true">›</span></button>
+          <button type="button" onClick={() => setSheet("payments")} className="flex w-full items-center justify-between p-4 text-left hover:bg-surface-muted"><span className="font-medium">Payment methods</span><span aria-hidden="true">›</span></button>
           <Link href="/plus" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy Chops Plus</span><span className="rounded-full bg-primary-soft px-3 py-1 text-sm font-bold text-primary-strong">Free delivery</span></Link>
           <Link href="/rewards" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Yummy points and invite friends</span><span aria-hidden="true">›</span></Link>
           <Link href="/group" className="flex items-center justify-between p-4 hover:bg-surface-muted"><span className="font-medium">Group orders</span><span aria-hidden="true">›</span></Link>
@@ -128,6 +151,9 @@ function Account() {
       </Card>
       {!isGuest && <DeleteAccount />}
       </div>
+      {sheet === "name" && <NameSheet name={name} onClose={close} onSaved={() => { close(); setRenamed(true); }} />}
+      {sheet === "deals" && <DealsSheet onClose={close} />}
+      {sheet === "payments" && <PaymentsSheet onClose={close} />}
     </div>
   );
 }
@@ -239,8 +265,9 @@ function RiderNumber({ address }: { address: SavedAddress }) {
 }
 
 /**
- * Home address by GPS (ADR-0032): the browser's position, looked up, shown on the map and saved as "Home". Changing it is
- * changing a saved address like any other, which can also be moved to where the customer is.
+ * Home address by GPS (ADR-0032): the browser's position, looked up, shown on the map and saved as "Home". Where only the
+ * neighbourhood is known, they add the street and the number first. Changing it is changing a saved address like any other,
+ * which can also be moved to where the customer is.
  */
 function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
   const api = useApi();
@@ -249,21 +276,40 @@ function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
   const { areas, deliverTo } = useLocation();
   const home = addresses?.find(isHome);
   const [changing, setChanging] = useState(false);
+  /** Where they are, when that has no street yet. */
+  const [rough, setRough] = useState<{ found: PlaceLookup; point: GeoPoint } | null>(null);
+  const [street, setStreet] = useState("");
+  const [noStreet, setNoStreet] = useState(false);
 
-  const locate = useAction<SavedAddress>({
+  const add = ({ found: { place }, point, line1 }: { found: PlaceLookup; point: GeoPoint; line1: string }) => {
+    const city = place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
+    return api.me.addAddress({
+      label: "Home", line1, area: place.area ?? nearestArea(point, areas)?.name ?? null,
+      city, state: city, location: point, place_id: place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone(user?.uid)),
+    });
+  };
+  const added = async (saved: SavedAddress | null) => {
+    if (!saved) return;
+    deliverTo(saved);
+    await qc.invalidateQueries({ queryKey: ["addresses"] });
+  };
+  const locate = useAction<SavedAddress | null>({
     mutationFn: async () => {
       const point = await currentPosition();
       const found = await api.places.reverse(point);
       if (!found.serviceable) throw new Error(`Yummy Chops doesn't deliver to ${found.place.formatted_address} yet.`);
-      const city = found.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
-      return api.me.addAddress({
-        label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point, areas)?.name ?? null,
-        city, state: city, location: point, place_id: found.place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone(user?.uid)),
-      });
+      if (isPrecise(found)) return add({ found, point, line1: found.place.formatted_address });
+      setRough({ found, point });
+      return null;
     },
+    onSuccess: added,
+  });
+  const save = useAction<SavedAddress, Parameters<typeof add>[0]>({
+    mutationFn: add,
     onSuccess: async (saved) => {
-      deliverTo(saved);
-      await qc.invalidateQueries({ queryKey: ["addresses"] });
+      await added(saved);
+      setRough(null);
+      setStreet("");
     },
   });
 
@@ -280,6 +326,24 @@ function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
           {!home.contact_phone && <RiderNumber address={home} />}
           {changing && <AddressSheet address={home} onClose={() => setChanging(false)} />}
         </>
+      ) : rough ? (
+        <form className="space-y-3" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          if (street.trim().length < 3) setNoStreet(true); // the shortest that the server takes
+          else save.mutate({ ...rough, line1: street.trim() });
+        }}>
+          <MapView height={180} pins={[{ point: rough.point, kind: "home", label: "Home" }]} googleKey={GOOGLE_MAPS_BROWSER_KEY} />
+          <p role="status" className="text-sm">We found where you are, but not the street: {rough.found.place.formatted_address}.</p>
+          <Field label="Street and house number" htmlFor="home-street" error={noStreet ? "Add your street and house number so the rider can find you" : undefined}>
+            <Input id="home-street" value={street} maxLength={200} autoComplete="street-address" autoFocus aria-invalid={noStreet}
+              onChange={(e) => { setStreet(e.target.value); setNoStreet(false); }} />
+          </Field>
+          <Problem error={save.error} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" className="min-h-11" loading={save.isPending}>Save as Home</Button>
+            <Button variant="outline" className="min-h-11" onClick={() => { save.reset(); setRough(null); }}>Not now</Button>
+          </div>
+        </form>
       ) : (
         <>
           <p className="text-sm text-muted">Save where you live so checkout fills it in. We ask your browser for your location only when you press the button.</p>

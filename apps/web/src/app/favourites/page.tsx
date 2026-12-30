@@ -33,7 +33,7 @@ function Favourites() {
   );
 }
 
-const GRID = "grid gap-7 md:grid-cols-2 lg:grid-cols-3";
+const GRID = "grid grid-cols-1 gap-7 md:grid-cols-2 lg:grid-cols-3";
 const Loading = () => <div className={GRID}>{[0, 1, 2].map((i) => <Skeleton key={i} className="aspect-[16/10] rounded-3xl" />)}</div>;
 const Cards = ({ shops }: { shops: RestaurantCard[] }) => <ul className={GRID}>{shops.map((s) => <li key={s.id}><MerchantCard card={s} /></li>)}</ul>;
 

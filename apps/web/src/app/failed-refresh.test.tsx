@@ -11,6 +11,7 @@ vi.mock("@/lib/api", () => ({
   useApi: () => ({ groups: { mine: answer }, receipts: { list: answer }, plus: { get: answer }, rewards: { get: answer } }),
   publicApi: { waybills: { track: answer } },
 }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", displayName: "Ada" }, isGuest: false }) }));
 vi.mock("@/components/require-auth", () => ({ RequireAuth: ({ children }: { children: ReactNode }) => children }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/" }));
 

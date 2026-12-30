@@ -1,13 +1,13 @@
 "use client";
 
 import type { RestaurantDetail } from "@gudmeal/api-client";
-import { Badge, Button, Price, cn } from "@gudmeal/ui";
+import { Badge, Price, cn } from "@gudmeal/ui";
 import { Flame, Leaf, Plus } from "lucide-react";
 import { useState } from "react";
 import { ItemDialog } from "@/components/item-dialog";
-import { useCart } from "@/lib/cart";
 import { serviceCopy } from "@/lib/services";
 import { takesOrders } from "@/lib/shop-state";
+import { CartBar } from "./cart-bar";
 
 /** `openItemId`: open that dish's options straight away (from the Discover carousel), if it can be ordered now. */
 export function Menu({ detail, openItemId }: { detail: RestaurantDetail; openItemId?: string }) {
@@ -16,11 +16,10 @@ export function Menu({ detail, openItemId }: { detail: RestaurantDetail; openIte
   // By its id: the menu is read again while the dialog is open, and its news belongs in there.
   const [open, setOpen] = useState(() => (canOrder && items.some((i) => i.id === openItemId && i.is_available) ? openItemId : undefined));
   const selected = items.find((i) => i.id === open);
-  const { count, subtotalKobo } = useCart();
   const service = serviceCopy(detail.restaurant.vertical);
 
   return (
-    <div className="grid gap-8 py-8 lg:grid-cols-[200px_1fr]">
+    <div className="grid grid-cols-1 gap-8 py-8 lg:grid-cols-[200px_1fr]">
       <nav className="hidden lg:block" aria-label="Menu categories">
         <ul className="sticky top-24 space-y-1 text-sm">
           {detail.sections.map((s) => (
@@ -34,7 +33,7 @@ export function Menu({ detail, openItemId }: { detail: RestaurantDetail; openIte
         {detail.sections.map((section) => (
           <section key={section.category.id} id={`cat-${section.category.id}`} className="scroll-mt-24">
             <h2 className="mb-4 font-display text-2xl">{section.category.name}</h2>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {section.items.map((item) => (
                 <button key={item.id} onClick={() => setOpen(item.id)} disabled={!item.is_available || !canOrder}
                   className={cn("group flex gap-4 rounded-lg border border-border bg-surface p-4 text-left shadow-card transition-colors hover:border-primary disabled:cursor-not-allowed disabled:opacity-60")}>
@@ -68,13 +67,7 @@ export function Menu({ detail, openItemId }: { detail: RestaurantDetail; openIte
         <ItemDialog key={selected.id} item={selected} groups={detail.option_groups} restaurantId={detail.restaurant.id}
           restaurantName={detail.restaurant.name} notesFor={service.notesFor} notesHint={service.notesHint} onClose={() => setOpen(undefined)} />
       )}
-      {count > 0 && (
-        <div className="fixed inset-x-0 bottom-4 z-20 px-4 lg:hidden">
-          <a href="/cart" className="block">
-            <Button block size="lg">View cart · {count} · <Price kobo={subtotalKobo} /></Button>
-          </a>
-        </div>
-      )}
+      <CartBar />
     </div>
   );
 }

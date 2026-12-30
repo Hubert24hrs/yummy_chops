@@ -4,23 +4,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const check = vi.fn(async (_code: string) => "linked");
 const auth = {
+  isGuest: false,
   signIn: vi.fn(), signUp: vi.fn(async () => undefined), signInWithGoogle: vi.fn(async () => "linked"),
   sendPasswordReset: vi.fn(async (_email: string) => undefined),
   sendPhoneCode: vi.fn(async (_phone: string, _holder: HTMLElement, _stop: AbortSignal, _adding: boolean) => check),
 };
 const replace = vi.fn();
 vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<typeof import("@/lib/auth")>()), useAuth: () => auth }));
-vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { addresses: async () => [{ id: "a1" }] } }) }));
+const orders = { list: vi.fn(async (_limit?: number) => [] as object[]) };
+vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { addresses: async () => [{ id: "a1" }] }, orders }) }));
 const startNear = vi.fn();
 vi.mock("@/lib/location", () => ({ useLocation: () => ({ startNear }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/login" }));
+let query = "";
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }), useSearchParams: () => new URLSearchParams(query), usePathname: () => "/login" }));
 
 const { default: LoginPage } = await import("./page");
 
 const failed = (code: string) => Object.assign(new Error(`Firebase: Error (auth/${code}).`), { code: `auth/${code}` });
+const show = () => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><LoginPage /></QueryClientProvider>,
+);
 beforeEach(() => {
   vi.clearAllMocks();
-  render(<QueryClientProvider client={new QueryClient()}><LoginPage /></QueryClientProvider>);
+  show();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -51,6 +57,18 @@ describe("signing in", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
   });
 
+  it("says everything that is missing for a new account at once", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Enter your name", "Enter a valid email", "At least 6 characters"]));
+    // Who only signs in is not asked for a name.
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    email("ada@example.com");
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "long enough" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(auth.signIn).toHaveBeenCalledWith("ada@example.com", "long enough"));
+  });
+
   it("with Google goes on to the page, once for two presses, and says in words what went wrong", async () => {
     auth.signInWithGoogle.mockRejectedValueOnce(failed("invalid-credential"));
     press("Continue with Google");
@@ -61,6 +79,43 @@ describe("signing in", () => {
     press("Continue with Google");
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a guest with an order on its way", () => {
+  const order = (short_code: string, status: string) => ({ id: short_code, short_code, status });
+  beforeEach(() => {
+    cleanup();
+    auth.isGuest = true;
+  });
+  afterEach(() => { auth.isGuest = false; query = ""; });
+
+  it("reads before signing in that it stays behind, and how to keep it", async () => {
+    orders.list.mockResolvedValueOnce([order("AB12CD", "preparing"), order("OLD123", "completed")]);
+    show();
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "You have an order as a guest: #AB12CD. If you sign in to another account, you won't see it or its code there. Save your account instead to keep it.");
+    expect(screen.getByRole("link", { name: "Save your account" }).getAttribute("href")).toBe("/account");
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" })); // that saves it
+    expect(screen.getByRole("status").textContent).toMatch(/A new account keeps it\. If you sign in to an account you already have, you won't see it/);
+  });
+
+  it("reads it also when the orders could not be read, and nothing when there are none", async () => {
+    orders.list.mockRejectedValueOnce(new Error("offline"));
+    show();
+    expect((await screen.findByRole("status")).textContent).toMatch(/^If you have an order as a guest, you won't see it or its code in another account\. Save your account/);
+    cleanup();
+    orders.list.mockResolvedValueOnce([order("OLD123", "completed")]);
+    show();
+    await waitFor(() => expect(orders.list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("who saves the account with an e-mail finds the fields for a new one", () => {
+    query = "new=1&next=%2Faccount";
+    show();
+    expect(screen.getByRole("heading", { name: "Create your account" })).toBeTruthy();
+    expect(screen.getByLabelText("Your name")).toBeTruthy();
   });
 });
 
