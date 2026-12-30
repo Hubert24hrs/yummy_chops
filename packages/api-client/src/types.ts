@@ -1034,6 +1034,8 @@ export interface GroupLineView {
   id: string; member_uid: string; member: string; item_id: string; name: string; quantity: number;
   selections: { group_id: string; choice_ids: string[] }[]; options: string[]; notes: string | null;
   line_total_kobo: Kobo; problem: string | null;
+  /** On the reader's own items: what in them they told their account that they are allergic to. */
+  allergies?: string[];
 }
 export interface GroupShareView {
   uid: string; name: string; me: boolean; items_kobo: Kobo; amount_kobo: Kobo; status: "unpaid" | "paid";

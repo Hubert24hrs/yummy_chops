@@ -638,10 +638,16 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
     );
   }
 
-  /// Under one of the items: what is wrong with it now, what was chosen for it, and what the shop should know.
+  /// Under one of the items: what is wrong with it now, what they must not eat in it, what was chosen for it, and what the
+  /// shop should know.
   Widget? _about(GroupLineView line) {
+    final alarm = TextStyle(color: Theme.of(context).colorScheme.error, fontWeight: FontWeight.w700);
     final lines = [
       if (line.problem case final problem?) Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (line.allergies.isNotEmpty) ...[
+        Text('Contains or may contain: ${line.allergies.join(', ')}', style: alarm),
+        const Text('Your profile says you are allergic to this. Ask the shop, or take it out.'),
+      ],
       if (line.options.isNotEmpty) Text(line.options.join(' · ')),
       if (line.notes case final note? when note.isNotEmpty) Text('“$note”', style: const TextStyle(fontStyle: FontStyle.italic)),
     ];

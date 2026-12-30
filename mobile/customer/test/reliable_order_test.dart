@@ -1404,25 +1404,54 @@ void main() {
   });
 
   group('a review', () {
-    testWidgets('is sent once and thanked for', (tester) async {
+    testWidgets('is sent once and thanked for: the shop and the delivery each get their own stars', (tester) async {
       final api = _Api(_completed)..then = {..._completed, 'actions': const <String, bool>{}};
       await _open(tester, api);
-      await tester.tap(find.byTooltip('4 stars'));
+      expect(find.text('Send rating'), findsNothing);
+      await tester.tap(find.byTooltip('1 star for the delivery'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Smoky jollof');
+      await tester.tap(find.text('Send rating'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose stars for Jollof Junction too'), findsOneWidget);
+      expect(api.sent, isEmpty);
+      await tester.ensureVisible(find.byTooltip('4 stars for Jollof Junction'));
+      await tester.tap(find.byTooltip('4 stars for Jollof Junction'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose stars for Jollof Junction too'), findsNothing);
+      await tester.ensureVisible(find.text('Send rating'));
       await _tapTwice(tester, find.text('Send rating'));
-      expect(api.sent, [(4, 4, 'Smoky jollof')]);
+      expect(api.sent, [(4, 1, 'Smoky jollof')]);
       expect(find.text('Thank you for your review.'), findsOneWidget);
       expect(find.text('How was it?'), findsNothing);
       await _close(tester);
     });
+
+    for (final (what, order, stars, delivery) in [
+      ('the delivery can be left out', _completed, '5 stars for Jollof Junction', null),
+      ('an order they collected has only a shop', {..._completed, 'fulfillment': 'pickup'}, '5 stars', null),
+      ('a package has only a delivery', _package, '5 stars', 5),
+    ]) {
+      testWidgets(what, (tester) async {
+        final api = _Api(order);
+        await _open(tester, api);
+        await tester.ensureVisible(find.byTooltip(stars));
+        await tester.tap(find.byTooltip(stars));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Send rating'));
+        await tester.tap(find.text('Send rating'));
+        await _wait(tester);
+        expect(api.sent, [(5, delivery, null)]);
+        await _close(tester);
+      });
+    }
 
     testWidgets('the answer got lost: once the server has it, it is thanked for', (tester) async {
       final api = _Api(_completed)
         ..then = _order('completed', 5, 'Completed', may: {'reorder', 'report_problem', 'not_received'})
         ..answerLost = true;
       await _open(tester, api);
-      await tester.tap(find.byTooltip('4 stars'));
+      await tester.tap(find.byTooltip('4 stars for Jollof Junction'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send rating'));
       await _wait(tester);
@@ -1435,7 +1464,7 @@ void main() {
     testWidgets('a refusal stays to read, and what they wrote too', (tester) async {
       final api = _Api(_completed)..refusal = ApiException(503, 'unavailable', 'Please try again in a moment');
       await _open(tester, api);
-      await tester.tap(find.byTooltip('1 star'));
+      await tester.tap(find.byTooltip('1 star for Jollof Junction'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Cold');
       await tester.tap(find.text('Send rating'));
@@ -1714,9 +1743,9 @@ void main() {
       await _close(tester);
       await _open(tester, _Api(_completed), phone: const Size(360, 640), letters: 2);
       await open('I did not receive this order', 'You did not receive this order?');
-      await tester.ensureVisible(find.byTooltip('4 stars'));
+      await tester.ensureVisible(find.byTooltip('4 stars for the delivery'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('4 stars'));
+      await tester.tap(find.byTooltip('4 stars for the delivery'));
       await tester.pumpAndSettle();
       expect(find.text('Tell others what you loved (optional)'), findsOneWidget);
       expect(namesCutOff(tester), isEmpty);

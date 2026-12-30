@@ -374,12 +374,13 @@ void main() {
     testWidgets('lets the customer rate a finished order, once', (tester) async {
       final api = _Api()..orderStatus = 'completed';
       await _open(tester, const OrderScreen(id: 'o1'), api);
-      await tester.tap(find.byTooltip('4 stars'));
+      await tester.tap(find.byTooltip('4 stars for Jollof Junction'));
+      await tester.tap(find.byTooltip('5 stars for the delivery'));
       await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, 'Tell others what you loved (optional)'), 'Smoky jollof');
       await tester.tap(find.text('Send rating'));
       await tester.pumpAndSettle();
-      expect(api.reviews, [('o1', 4, 4, 'Smoky jollof')]);
+      expect(api.reviews, [('o1', 4, 5, 'Smoky jollof')]);
       expect(find.text('Send rating'), findsNothing);
       await _close(tester);
     });

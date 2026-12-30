@@ -1476,28 +1476,30 @@ Map<String, dynamic> _$GroupMemberViewToJson(_GroupMemberView instance) =>
       'items_kobo': instance.itemsKobo,
     };
 
-_GroupLineView _$GroupLineViewFromJson(Map<String, dynamic> json) =>
-    _GroupLineView(
-      id: json['id'] as String,
-      memberUid: json['member_uid'] as String,
-      member: json['member'] as String? ?? '',
-      itemId: json['item_id'] as String,
-      name: json['name'] as String,
-      quantity: (json['quantity'] as num).toInt(),
-      selections:
-          (json['selections'] as List<dynamic>?)
-              ?.map((e) => OptionSelection.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const <OptionSelection>[],
-      options:
-          (json['options'] as List<dynamic>?)
-              ?.map((e) => e as String)
-              .toList() ??
-          const <String>[],
-      notes: json['notes'] as String?,
-      lineTotalKobo: (json['line_total_kobo'] as num?)?.toInt() ?? 0,
-      problem: json['problem'] as String?,
-    );
+_GroupLineView _$GroupLineViewFromJson(
+  Map<String, dynamic> json,
+) => _GroupLineView(
+  id: json['id'] as String,
+  memberUid: json['member_uid'] as String,
+  member: json['member'] as String? ?? '',
+  itemId: json['item_id'] as String,
+  name: json['name'] as String,
+  quantity: (json['quantity'] as num).toInt(),
+  selections:
+      (json['selections'] as List<dynamic>?)
+          ?.map((e) => OptionSelection.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <OptionSelection>[],
+  options:
+      (json['options'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+  notes: json['notes'] as String?,
+  lineTotalKobo: (json['line_total_kobo'] as num?)?.toInt() ?? 0,
+  problem: json['problem'] as String?,
+  allergies:
+      (json['allergies'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+);
 
 Map<String, dynamic> _$GroupLineViewToJson(_GroupLineView instance) =>
     <String, dynamic>{
@@ -1512,6 +1514,7 @@ Map<String, dynamic> _$GroupLineViewToJson(_GroupLineView instance) =>
       'notes': ?instance.notes,
       'line_total_kobo': instance.lineTotalKobo,
       'problem': ?instance.problem,
+      'allergies': instance.allergies,
     };
 
 _GroupShareView _$GroupShareViewFromJson(Map<String, dynamic> json) =>

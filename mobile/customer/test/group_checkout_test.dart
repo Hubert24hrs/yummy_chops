@@ -21,7 +21,7 @@ final _blocked = ApiException(
   "Your account can't place orders right now. Please write to us under Help, or to help@example.com.",
 );
 
-Map<String, dynamic> _line(String id, String who, String name, {String? notes, String? problem}) => {
+Map<String, dynamic> _line(String id, String who, String name, {String? notes, String? problem, List<String>? allergies}) => {
   'id': id,
   'member_uid': who,
   'member': who,
@@ -33,6 +33,7 @@ Map<String, dynamic> _line(String id, String who, String name, {String? notes, S
   'notes': notes,
   'line_total_kobo': 150000,
   'problem': problem,
+  'allergies': ?allergies, // a server from before this does not send it
 };
 
 /// The group as Ada (u1) reads it. Bayo (u2) is the other one in it.
@@ -318,6 +319,23 @@ void main() {
       expect(api.profileReads, 0);
       await _close(tester);
     });
+  });
+
+  testWidgets('who told their account about an allergy is warned at their own item', (tester) async {
+    final api = _Api(
+      _group(
+        more: {
+          'lines': [
+            _line('l1', 'u1', 'Moi Moi', allergies: ['egg', 'crayfish']),
+            _line('l2', 'u2', 'Chapman', allergies: []),
+          ],
+        },
+      ),
+    );
+    await _open(tester, api);
+    expect(find.text('Contains or may contain: egg, crayfish'), findsOneWidget);
+    expect(find.text('Your profile says you are allergic to this. Ask the shop, or take it out.'), findsOneWidget);
+    await _close(tester);
   });
 
   group('it can’t be placed or paid', () {

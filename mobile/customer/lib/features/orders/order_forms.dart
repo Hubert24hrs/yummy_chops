@@ -490,8 +490,11 @@ class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAt
 
 /// One to five stars.
 class StarPicker extends StatelessWidget {
-  const StarPicker({super.key, required this.stars, required this.onChanged});
+  const StarPicker({super.key, required this.stars, required this.onChanged, this.about});
   final int stars;
+
+  /// What they are for, where there is more than one row of them.
+  final String? about;
 
   /// Null while they can't be changed.
   final ValueChanged<int>? onChanged;
@@ -501,7 +504,7 @@ class StarPicker extends StatelessWidget {
     children: [
       for (var n = 1; n <= 5; n++)
         IconButton(
-          tooltip: n == 1 ? '1 star' : '$n stars',
+          tooltip: '${n == 1 ? '1 star' : '$n stars'}${about == null ? '' : ' for $about'}',
           isSelected: n <= stars,
           onPressed: onChanged == null ? null : () => onChanged!(n),
           icon: Icon(
@@ -514,7 +517,9 @@ class StarPicker extends StatelessWidget {
   );
 }
 
-/// "How was it?" on a finished order, as on the website: real shops show "New" until customers rate them.
+/// "How was it?" on a finished order, as on the website: real shops show "New" until customers rate them. The shop and the
+/// delivery get their own stars: neither pays for what the other did. An order that they collect has no delivery, and a
+/// package no shop.
 class RateOrder extends ConsumerStatefulWidget {
   const RateOrder({super.key, required this.order});
   final Order order;
@@ -526,7 +531,12 @@ class RateOrder extends ConsumerStatefulWidget {
 class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
   final _comment = TextEditingController();
   int _stars = 0;
+  int _delivery = 0;
   bool _sent = false;
+  bool _missing = false;
+
+  bool get _delivered => widget.order.fulfillment != 'pickup';
+  bool get _apart => _delivered && !isPackage(widget.order);
 
   @override
   void dispose() {
@@ -535,12 +545,17 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
   }
 
   void _send() {
+    if (_stars == 0) {
+      setState(() => _missing = true);
+      return;
+    }
     final comment = _comment.text.trim();
+    final delivery = _apart ? _delivery : (_delivered ? _stars : 0);
     change(widget.order.id, (api) async {
       await api.reviewOrder(
         widget.order.id,
         foodRating: _stars,
-        deliveryRating: widget.order.fulfillment == 'pickup' ? null : _stars,
+        deliveryRating: delivery == 0 ? null : delivery,
         comment: comment.isEmpty ? null : comment,
       );
       if (mounted) setState(() => _sent = true);
@@ -561,11 +576,25 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
     }
     // A refusal stays readable when it is because the order can't be rated any more.
     if (!may) return ProblemText(problem);
+    final shop = widget.order.restaurantName;
     return OrderCard(
       children: [
         const Text('How was it?', style: TextStyle(fontWeight: FontWeight.w800)),
-        StarPicker(stars: _stars, onChanged: busy ? null : (stars) => setState(() => _stars = stars)),
-        if (_stars > 0) ...[
+        if (_apart) Padding(padding: const EdgeInsets.only(top: 8), child: Text(shop)),
+        StarPicker(
+          about: _apart ? shop : null,
+          stars: _stars,
+          onChanged: busy ? null : (stars) => setState(() => _stars = stars),
+        ),
+        if (_apart) ...[
+          const Padding(padding: EdgeInsets.only(top: 8), child: Text('The delivery')),
+          StarPicker(
+            about: 'the delivery',
+            stars: _delivery,
+            onChanged: busy ? null : (stars) => setState(() => _delivery = stars),
+          ),
+        ],
+        if (_stars > 0 || _delivery > 0) ...[
           TextField(
             controller: _comment,
             maxLength: 1000,
@@ -577,6 +606,7 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
               ),
             ),
           ),
+          if (_missing && _stars == 0) ProblemText('Choose stars for $shop too'),
           FilledButton(onPressed: busy ? null : _send, child: Text(busy ? 'Sending…' : 'Send rating')),
         ],
         ProblemText(problem),

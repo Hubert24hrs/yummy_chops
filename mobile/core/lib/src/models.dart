@@ -857,6 +857,9 @@ abstract class GroupLineView with _$GroupLineView {
     String? notes,
     @Default(0) int lineTotalKobo,
     String? problem,
+
+    /// On the reader's own items: what in them they told their account that they are allergic to.
+    @Default(<String>[]) List<String> allergies,
   }) = _GroupLineView;
   factory GroupLineView.fromJson(Map<String, dynamic> json) => _$GroupLineViewFromJson(json);
 }

@@ -16865,7 +16865,8 @@ as int,
 /// @nodoc
 mixin _$GroupLineView {
 
- String get id; String get memberUid; String get member; String get itemId; String get name; int get quantity; List<OptionSelection> get selections; List<String> get options; String? get notes; int get lineTotalKobo; String? get problem;
+ String get id; String get memberUid; String get member; String get itemId; String get name; int get quantity; List<OptionSelection> get selections; List<String> get options; String? get notes; int get lineTotalKobo; String? get problem;/// On the reader's own items: what in them they told their account that they are allergic to.
+ List<String> get allergies;
 /// Create a copy of GroupLineView
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -16879,20 +16880,20 @@ $GroupLineViewCopyWith<GroupLineView> get copyWith => _$GroupLineViewCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as GroupLineView;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupLineView&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.memberUid, _this.memberUid) || other.memberUid == _this.memberUid)&&(identical(other.member, _this.member) || other.member == _this.member)&&(identical(other.itemId, _this.itemId) || other.itemId == _this.itemId)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.quantity, _this.quantity) || other.quantity == _this.quantity)&&const DeepCollectionEquality().equals(other.selections, _this.selections)&&const DeepCollectionEquality().equals(other.options, _this.options)&&(identical(other.notes, _this.notes) || other.notes == _this.notes)&&(identical(other.lineTotalKobo, _this.lineTotalKobo) || other.lineTotalKobo == _this.lineTotalKobo)&&(identical(other.problem, _this.problem) || other.problem == _this.problem));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is GroupLineView&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.memberUid, _this.memberUid) || other.memberUid == _this.memberUid)&&(identical(other.member, _this.member) || other.member == _this.member)&&(identical(other.itemId, _this.itemId) || other.itemId == _this.itemId)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.quantity, _this.quantity) || other.quantity == _this.quantity)&&const DeepCollectionEquality().equals(other.selections, _this.selections)&&const DeepCollectionEquality().equals(other.options, _this.options)&&(identical(other.notes, _this.notes) || other.notes == _this.notes)&&(identical(other.lineTotalKobo, _this.lineTotalKobo) || other.lineTotalKobo == _this.lineTotalKobo)&&(identical(other.problem, _this.problem) || other.problem == _this.problem)&&const DeepCollectionEquality().equals(other.allergies, _this.allergies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as GroupLineView;
-  return Object.hash(runtimeType,_this.id,_this.memberUid,_this.member,_this.itemId,_this.name,_this.quantity,const DeepCollectionEquality().hash(_this.selections),const DeepCollectionEquality().hash(_this.options),_this.notes,_this.lineTotalKobo,_this.problem);
+  return Object.hash(runtimeType,_this.id,_this.memberUid,_this.member,_this.itemId,_this.name,_this.quantity,const DeepCollectionEquality().hash(_this.selections),const DeepCollectionEquality().hash(_this.options),_this.notes,_this.lineTotalKobo,_this.problem,const DeepCollectionEquality().hash(_this.allergies));
 }
 
 @override
 String toString() {
   final _this = this as GroupLineView;
-  return 'GroupLineView(id: ${_this.id}, memberUid: ${_this.memberUid}, member: ${_this.member}, itemId: ${_this.itemId}, name: ${_this.name}, quantity: ${_this.quantity}, selections: ${_this.selections}, options: ${_this.options}, notes: ${_this.notes}, lineTotalKobo: ${_this.lineTotalKobo}, problem: ${_this.problem})';
+  return 'GroupLineView(id: ${_this.id}, memberUid: ${_this.memberUid}, member: ${_this.member}, itemId: ${_this.itemId}, name: ${_this.name}, quantity: ${_this.quantity}, selections: ${_this.selections}, options: ${_this.options}, notes: ${_this.notes}, lineTotalKobo: ${_this.lineTotalKobo}, problem: ${_this.problem}, allergies: ${_this.allergies})';
 }
 
 
@@ -16903,7 +16904,7 @@ abstract mixin class $GroupLineViewCopyWith<$Res>  {
   factory $GroupLineViewCopyWith(GroupLineView value, $Res Function(GroupLineView) _then) = _$GroupLineViewCopyWithImpl;
 @useResult
 $Res call({
- String id, String memberUid, String member, String itemId, String name, int quantity, List<OptionSelection> selections, List<String> options, String? notes, int lineTotalKobo, String? problem
+ String id, String memberUid, String member, String itemId, String name, int quantity, List<OptionSelection> selections, List<String> options, String? notes, int lineTotalKobo, String? problem, List<String> allergies
 });
 
 
@@ -16920,7 +16921,7 @@ class _$GroupLineViewCopyWithImpl<$Res>
 
 /// Create a copy of GroupLineView
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? memberUid = null,Object? member = null,Object? itemId = null,Object? name = null,Object? quantity = null,Object? selections = null,Object? options = null,Object? notes = freezed,Object? lineTotalKobo = null,Object? problem = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? memberUid = null,Object? member = null,Object? itemId = null,Object? name = null,Object? quantity = null,Object? selections = null,Object? options = null,Object? notes = freezed,Object? lineTotalKobo = null,Object? problem = freezed,Object? allergies = null,}) {
   return _then(GroupLineView(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,memberUid: null == memberUid ? _self.memberUid : memberUid // ignore: cast_nullable_to_non_nullable
@@ -16933,7 +16934,8 @@ as List<OptionSelection>,options: null == options ? _self.options : options // i
 as List<String>,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,lineTotalKobo: null == lineTotalKobo ? _self.lineTotalKobo : lineTotalKobo // ignore: cast_nullable_to_non_nullable
 as int,problem: freezed == problem ? _self.problem : problem // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,allergies: null == allergies ? _self.allergies : allergies // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
@@ -17018,10 +17020,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem,  List<String> allergies)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _GroupLineView() when $default != null:
-return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem);case _:
+return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem,_that.allergies);case _:
   return orElse();
 
 }
@@ -17039,10 +17041,10 @@ return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem,  List<String> allergies)  $default,) {final _that = this;
 switch (_that) {
 case _GroupLineView():
-return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem);case _:
+return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem,_that.allergies);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -17059,10 +17061,10 @@ return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String memberUid,  String member,  String itemId,  String name,  int quantity,  List<OptionSelection> selections,  List<String> options,  String? notes,  int lineTotalKobo,  String? problem,  List<String> allergies)?  $default,) {final _that = this;
 switch (_that) {
 case _GroupLineView() when $default != null:
-return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem);case _:
+return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_that.quantity,_that.selections,_that.options,_that.notes,_that.lineTotalKobo,_that.problem,_that.allergies);case _:
   return null;
 
 }
@@ -17074,7 +17076,7 @@ return $default(_that.id,_that.memberUid,_that.member,_that.itemId,_that.name,_t
 @JsonSerializable()
 
 class _GroupLineView implements GroupLineView {
-  const _GroupLineView({required this.id, required this.memberUid, this.member = '', required this.itemId, required this.name, required this.quantity,  List<OptionSelection> selections = const <OptionSelection>[],  List<String> options = const <String>[], this.notes, this.lineTotalKobo = 0, this.problem}): _selections = selections,_options = options;
+  const _GroupLineView({required this.id, required this.memberUid, this.member = '', required this.itemId, required this.name, required this.quantity,  List<OptionSelection> selections = const <OptionSelection>[],  List<String> options = const <String>[], this.notes, this.lineTotalKobo = 0, this.problem,  List<String> allergies = const <String>[]}): _selections = selections,_options = options,_allergies = allergies;
   factory _GroupLineView.fromJson(Map<String, dynamic> json) => _$GroupLineViewFromJson(json);
 
 @override final  String id;
@@ -17100,6 +17102,15 @@ class _GroupLineView implements GroupLineView {
 @override final  String? notes;
 @override@JsonKey() final  int lineTotalKobo;
 @override final  String? problem;
+/// On the reader's own items: what in them they told their account that they are allergic to.
+ final  List<String> _allergies;
+/// On the reader's own items: what in them they told their account that they are allergic to.
+@override@JsonKey() List<String> get allergies {
+  if (_allergies is EqualUnmodifiableListView) return _allergies;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_allergies);
+}
+
 
 /// Create a copy of GroupLineView
 /// with the given fields replaced by the non-null parameter values.
@@ -17114,18 +17125,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GroupLineView&&(identical(other.id, id) || other.id == id)&&(identical(other.memberUid, memberUid) || other.memberUid == memberUid)&&(identical(other.member, member) || other.member == member)&&(identical(other.itemId, itemId) || other.itemId == itemId)&&(identical(other.name, name) || other.name == name)&&(identical(other.quantity, quantity) || other.quantity == quantity)&&const DeepCollectionEquality().equals(other.selections, _selections)&&const DeepCollectionEquality().equals(other.options, _options)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.lineTotalKobo, lineTotalKobo) || other.lineTotalKobo == lineTotalKobo)&&(identical(other.problem, problem) || other.problem == problem));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _GroupLineView&&(identical(other.id, id) || other.id == id)&&(identical(other.memberUid, memberUid) || other.memberUid == memberUid)&&(identical(other.member, member) || other.member == member)&&(identical(other.itemId, itemId) || other.itemId == itemId)&&(identical(other.name, name) || other.name == name)&&(identical(other.quantity, quantity) || other.quantity == quantity)&&const DeepCollectionEquality().equals(other.selections, _selections)&&const DeepCollectionEquality().equals(other.options, _options)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.lineTotalKobo, lineTotalKobo) || other.lineTotalKobo == lineTotalKobo)&&(identical(other.problem, problem) || other.problem == problem)&&const DeepCollectionEquality().equals(other.allergies, _allergies));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,memberUid,member,itemId,name,quantity,const DeepCollectionEquality().hash(_selections),const DeepCollectionEquality().hash(_options),notes,lineTotalKobo,problem);
+    return Object.hash(runtimeType,id,memberUid,member,itemId,name,quantity,const DeepCollectionEquality().hash(_selections),const DeepCollectionEquality().hash(_options),notes,lineTotalKobo,problem,const DeepCollectionEquality().hash(_allergies));
 }
 
 @override
 String toString() {
-    return 'GroupLineView(id: $id, memberUid: $memberUid, member: $member, itemId: $itemId, name: $name, quantity: $quantity, selections: $selections, options: $options, notes: $notes, lineTotalKobo: $lineTotalKobo, problem: $problem)';
+    return 'GroupLineView(id: $id, memberUid: $memberUid, member: $member, itemId: $itemId, name: $name, quantity: $quantity, selections: $selections, options: $options, notes: $notes, lineTotalKobo: $lineTotalKobo, problem: $problem, allergies: $allergies)';
 }
 
 
@@ -17136,7 +17147,7 @@ abstract mixin class _$GroupLineViewCopyWith<$Res> implements $GroupLineViewCopy
   factory _$GroupLineViewCopyWith(_GroupLineView value, $Res Function(_GroupLineView) _then) = __$GroupLineViewCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String memberUid, String member, String itemId, String name, int quantity, List<OptionSelection> selections, List<String> options, String? notes, int lineTotalKobo, String? problem
+ String id, String memberUid, String member, String itemId, String name, int quantity, List<OptionSelection> selections, List<String> options, String? notes, int lineTotalKobo, String? problem, List<String> allergies
 });
 
 
@@ -17153,7 +17164,7 @@ class __$GroupLineViewCopyWithImpl<$Res>
 
 /// Create a copy of GroupLineView
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? memberUid = null,Object? member = null,Object? itemId = null,Object? name = null,Object? quantity = null,Object? selections = null,Object? options = null,Object? notes = freezed,Object? lineTotalKobo = null,Object? problem = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? memberUid = null,Object? member = null,Object? itemId = null,Object? name = null,Object? quantity = null,Object? selections = null,Object? options = null,Object? notes = freezed,Object? lineTotalKobo = null,Object? problem = freezed,Object? allergies = null,}) {
   return _then(_GroupLineView(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,memberUid: null == memberUid ? _self.memberUid : memberUid // ignore: cast_nullable_to_non_nullable
@@ -17166,7 +17177,8 @@ as List<OptionSelection>,options: null == options ? _self._options : options // 
 as List<String>,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,lineTotalKobo: null == lineTotalKobo ? _self.lineTotalKobo : lineTotalKobo // ignore: cast_nullable_to_non_nullable
 as int,problem: freezed == problem ? _self.problem : problem // ignore: cast_nullable_to_non_nullable
-as String?,
+as String?,allergies: null == allergies ? _self._allergies : allergies // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

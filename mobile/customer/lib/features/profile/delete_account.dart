@@ -70,7 +70,8 @@ Future<void> deleteMyAccount(BuildContext context, WidgetRef ref) async {
     } on ApiException catch (e) {
       if (e.status != 404) rethrow; // a server from before this check: deleting itself then says no
     }
-    // Conversations with Yummy live in the assistant's own service; a failure there must not block the rest.
+    // Conversations with Yummy live in the assistant's own service. Without an answer from there it goes on: our server asks
+    // for it as well, until it is done.
     try {
       await ref.read(agentsApiProvider).deleteAllThreads();
     } catch (_) {}
