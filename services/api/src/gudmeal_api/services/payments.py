@@ -2800,7 +2800,9 @@ class PaymentService:
         said = select(RefundRecord.id).where(RefundRecord.idempotency_key.in_(list(keys.values()))).limit(1)
         if await s.scalar(said):
             return  # said twice
-        takes = _divided(amount_kobo, payments)
+        ours = await self._refunds_of(s, payments)
+        away = {pid: _sum_of(r for r in rows if r.status == "processing") for pid, rows in ours.items()}
+        takes = _divided(amount_kobo, payments, away)
         for each in payments:
             if takes[each.id]:
                 theirs = [r for r in waiting if r.payment_id == each.id]
@@ -3539,17 +3541,19 @@ def _standing(
     return Standing(price=price, ours=ours, bank=min(price, max(0, bank - owed)), owed=max(0, owed - bank))
 
 
-def _divided(kobo: int, payments: Sequence[PaymentRecord]) -> dict[str, int]:
-    """What a bank took of a charge, over the payments of its orders: first what they still have, and then what we had given
-    back before, which went back twice."""
-    rest, takes = kobo, {}
-    for p in payments:
-        takes[p.id] = min(rest, p.amount_kobo - p.refunded_kobo)
-        rest -= takes[p.id]
-    for p in payments:
-        more = min(rest, p.refunded_kobo)
-        takes[p.id] += more
-        rest -= more
+def _divided(kobo: int, payments: Sequence[PaymentRecord], away: Mapping[str, int]) -> dict[str, int]:
+    """What a bank took of a charge, over the payments of its orders: first what they still have, then what is on its way back
+    (`away`, by payment), and then what we had given back before. Of the last two something went back twice."""
+    rest, takes = kobo, dict.fromkeys((p.id for p in payments), 0)
+    for has in (
+        {p.id: p.amount_kobo - p.refunded_kobo - away[p.id] for p in payments},
+        away,
+        {p.id: p.refunded_kobo for p in payments},
+    ):
+        for pid in takes:
+            more = min(rest, max(0, has[pid]))
+            takes[pid] += more
+            rest -= more
     takes[payments[-1].id] += rest
     return takes
 

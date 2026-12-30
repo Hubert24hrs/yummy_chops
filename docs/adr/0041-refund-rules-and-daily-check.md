@@ -67,8 +67,10 @@ be sold (409 `no_longer_available`). After a payment that did not fit went back,
 **5a. What a bank takes back is ours to bear.** A chargeback is booked against what is really left of the payment. It counts first for what
 we owed the customer apart from the order (a second payment, a payment that came too late, something that was sold out), and only
 then for the price of the order. A refund that still waited and no longer fits is called off (`called_off`), and when the bank took only a
-part, the rest that is still owed becomes a refund of its own: nobody is paid twice, and nobody gets less. What went back twice all the
-same is our loss, and the team is told. An order that is on its way goes on: the shop and the rider are paid for it.
+part, the rest that is still owed becomes a refund of its own: nobody is paid twice, and nobody gets less. When one payment was for
+several shops, the bank's part counts first for the orders that still have their money, then for money that is on its way back, and last
+for what had gone back before, so what the other orders are owed still fits. What went back twice all the same is our loss, and the team
+is told. An order that is on its way goes on: the shop and the rider are paid for it.
 
 **5b. An order goes on when the last part of its refund has ended.** A group's order, a mixed cart and an order that was paid twice have
 several refunds. The order waits for all of them, however each one ends, and then moves once: `refunded` when everything went back,

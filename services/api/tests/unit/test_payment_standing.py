@@ -78,12 +78,18 @@ def test_another_payment_of_the_same_order():
 
 
 def test_a_charge_for_several_orders():
-    """What they still have, and only then what we had given back. All of it is written down somewhere."""
+    """What they still have, then what is on its way back, and only then what we had given back. All of it is written down
+    somewhere."""
     first, second = payment(600, number=1), payment(400, number=2)
-    assert _divided(1_000, [first, second]) == {"p1": 600, "p2": 400}
-    assert _divided(700, [first, second]) == {"p1": 600, "p2": 100}
+    none = {"p1": 0, "p2": 0}
+    assert _divided(1_000, [first, second], none) == {"p1": 600, "p2": 400}
+    assert _divided(700, [first, second], none) == {"p1": 600, "p2": 100}
+    away = {"p1": 500, "p2": 0}
+    assert _divided(450, [first, second], away) == {"p1": 100, "p2": 350}
+    assert _divided(700, [first, second], away) == {"p1": 300, "p2": 400}
+    assert _divided(300, [first, second], {"p1": 600, "p2": 400}) == {"p1": 300, "p2": 0}
     first.refunded_kobo = 600
-    assert _divided(400, [first, second]) == {"p1": 0, "p2": 400}
-    assert _divided(1_000, [first, second]) == {"p1": 600, "p2": 400}
+    assert _divided(400, [first, second], none) == {"p1": 0, "p2": 400}
+    assert _divided(1_000, [first, second], none) == {"p1": 600, "p2": 400}
     second.refunded_kobo = 400
-    assert _divided(1_050, [first, second]) == {"p1": 600, "p2": 450}
+    assert _divided(1_050, [first, second], none) == {"p1": 600, "p2": 450}

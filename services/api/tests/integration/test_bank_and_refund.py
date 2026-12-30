@@ -362,6 +362,32 @@ async def test_a_cart_of_which_one_order_was_paid_back_before(flow, client, cont
     assert format_naira(one) in told
 
 
+@pytest.mark.parametrize("more", [False, True])
+async def test_a_cart_of_which_one_order_is_on_its_way_back(flow, client, container, more):
+    """The refund of one order is with Paystack, which does not have that money any more: the bank takes what the other order
+    paid. When that is refunded too, only what is left of it goes out, or Paystack would refuse it."""
+    bank = Bank()
+    use_paystack(container, bank)
+    meal, pills = await two_orders(flow)
+    r = await pay_all(client, [meal["id"], pills["id"]], provider="paystack")
+    one, other = meal["breakdown"]["total_kobo"], pills["breakdown"]["total_kobo"]
+    await paid(client, bank, r.json()["reference"])
+    await cancelled(client, meal["id"])
+    twofold = 100_000 if more else 0
+    taken = other + twofold if more else other * 60 // 100
+    await bank_takes(client, r.json()["reference"], taken)
+    assert (await flow.get(pills["id"]))["refund_total_kobo"] == min(taken, other)
+    await cancelled(client, pills["id"])
+    assert [made["amount"] for made in bank.made] == ([one] if more else [one, other - taken])
+    await all_end(client, bank)
+    for order_id, kobo in ((meal["id"], one), (pills["id"], other)):
+        now = await flow.get(order_id)
+        assert (now["status"], now["refund_total_kobo"]) == ("refunded", kobo)
+    after = await books(client)
+    assert (after[CASH], after[FUNDS]) == (-twofold, 0)
+    assert len(await twice(client)) == int(more)  # more than the other order had paid: that went back twice
+
+
 async def test_a_cart_whose_payment_did_not_fit(flow, client, container):
     """No order was paid with it. Finance gave it back, and the bank was faster than the form for the account."""
     bank = Bank()
