@@ -178,6 +178,7 @@ class GoneBack:
     """How far the refunds of an order are."""
 
     amount_kobo: int  # back with whoever paid, from us or from their bank
+    to: dict[str, int]  # the same for each of them: friends who share a bill
     in_full: bool
     under_way: int  # refunds that are not over: one that failed is tried again
     ended: int  # refunds that came to nothing: finance refused them, or the money was gone already
@@ -1630,14 +1631,17 @@ class PaymentService:
             rows = await self._refunds_of(s, payments)
         shares, total = await self._shares(order), order.breakdown.total_kobo
         back = price = 0
+        to: dict[str, int] = {}
         states: list[str] = []
         for p in payments:
             stands = _standing(p, order, shares, rows[p.id], made=True)
             if stands.price > 0:
                 back, price = back + stands.off, price + stands.price
+                to[p.customer_id] = to.get(p.customer_id, 0) + stands.off
                 states += [r.status for r in rows[p.id] if r.reason_code not in APART]
         return GoneBack(
             amount_kobo=min(back, total),
+            to=to,
             in_full=back >= min(price, total) if price else total == 0,
             under_way=sum(state in HELD_REFUNDS for state in states),
             ended=sum(state in ENDED_REFUNDS for state in states),
@@ -3208,6 +3212,27 @@ class PaymentService:
                 .having(func.sum(PaymentRecord.refunded_kobo) < func.sum(PaymentRecord.amount_kobo))
                 .having(func.max(PaymentRecord.updated_at) >= since)
                 .having(func.max(PaymentRecord.updated_at) < before)
+                .limit(500)
+            )
+            return [str(oid) for oid in rows.scalars()]
+
+    async def orders_paid_late(self, since: datetime) -> list[str]:
+        """Orders that somebody wanted to pay before this time and whose money came in after it (used by the sweep). Nearly all
+        of them were called off long before."""
+        page = aliased(
+            PaymentRecord
+        )  # of a cart with several orders: each gets its own payment when the page is paid
+        async with self.db.session() as s:
+            rows = await s.execute(
+                select(PaymentRecord.order_id)
+                .distinct()
+                .outerjoin(page, page.id == PaymentRecord.parent_id)
+                .where(
+                    PaymentRecord.order_id.is_not(None),
+                    PaymentRecord.status == "succeeded",
+                    PaymentRecord.paid_at >= since,
+                    func.coalesce(page.created_at, PaymentRecord.created_at) < since,
+                )
                 .limit(500)
             )
             return [str(oid) for oid in rows.scalars()]

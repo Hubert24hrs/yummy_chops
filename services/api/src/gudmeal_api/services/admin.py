@@ -125,7 +125,8 @@ class AnalyticsService:
 
     @staticmethod
     def summarise(orders: list[Order], days: int, now: datetime) -> dict[str, Any]:
-        completed = [o for o in orders if o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED)]
+        # Sold is sold, also when money goes back for it later: the shop's earnings are less by what it pays back.
+        completed = [o for o in orders if o.completed_at or o.status in (S.COMPLETED, S.PARTIALLY_REFUNDED)]
         by_day: dict[str, dict[str, int]] = defaultdict(lambda: {"orders": 0, "gross_kobo": 0})
         items: Counter[str] = Counter()
         prep: list[int] = []

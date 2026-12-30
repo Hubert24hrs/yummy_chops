@@ -102,6 +102,8 @@ export interface Restaurant {
   owner_uid: string | null; commission_bps: number | null; phone: string | null; price_level?: number;
   /** A pause ends by itself then. */
   paused_until?: string | null;
+  /** For the shop's own people: whether it is open now by its hours and days off, and when it opens again (null: not within a week). */
+  is_open?: boolean; next_opening_at?: string | null;
   /** In the team's list only: last night's score, null while there are too few orders for one, and figures it is made of;
    * `complaints` about the shop in those days, null when they were not counted yet. */
   reliability?: {

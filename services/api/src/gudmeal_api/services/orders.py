@@ -47,7 +47,7 @@ from ..domain.order_rules import (
     waited_too_long,
 )
 from ..domain.order_state import ACTIVE_FULFILMENT, SO_FAR, ActorType, OrderStatus, assert_transition
-from ..domain.people import first_profile
+from ..domain.people import dialled, first_profile
 from ..domain.refunds import (
     AFTERWARDS,
     SMALLER_ORDER,
@@ -460,6 +460,11 @@ class OrderService:
         phone = (
             contact_phone or (address.contact_phone if address else None) or principal.phone or ""
         ).strip()
+        if (
+            not phone
+        ):  # a page without a field for it: a group that collects its order, in the apps before this one
+            saved = await self.repos.list_addresses(principal.uid)
+            phone = next((a.contact_phone for a in saved if a.contact_phone), "")
         await self.blocks.ensure_may_order(
             principal.uid, phones=[principal.phone, phone], emails=[principal.email]
         )
@@ -519,7 +524,7 @@ class OrderService:
             short_code=await unused_code(self.repos.orders, "short_code"),
             customer_id=principal.uid,
             customer_name=principal.name,
-            customer_phone=contact_phone or principal.phone or phone or None,
+            customer_phone=dialled(contact_phone or principal.phone or phone) or None,
             vertical=restaurant.vertical,
             restaurant_id=restaurant.id,
             restaurant_name=restaurant.name,
@@ -925,7 +930,7 @@ class OrderService:
         order = await self.get(order_id)
         if order.customer_id != principal.uid:
             raise NotFound("Order not found")
-        number = _dialled(given["contact_phone"]) if "contact_phone" in given else None
+        number = dialled(given["contact_phone"]) if "contact_phone" in given else None
         if number is not None and len(number.removeprefix("+")) < 10:
             raise ValidationFailed(
                 "Give a phone number the rider can call", details={"field": "contact_phone"}
@@ -1354,7 +1359,7 @@ class OrderService:
             vertical=Vertical.PARCEL,
             customer_id=principal.uid,
             customer_name=principal.name,
-            customer_phone=principal.phone or pickup.phone,
+            customer_phone=dialled(principal.phone or pickup.phone),
             restaurant_id=PARCEL_MERCHANT_ID,
             restaurant_name=f"Package from {pickup.name}",
             restaurant_location=pickup.location,
@@ -1659,6 +1664,15 @@ class OrderService:
             if item.is_available or item.stock_left:
                 none_left = {"stock_left": 0} if item.stock_left is not None else {}
                 await self.repos.items.update(item.id, {**availability(False), **none_left})
+
+    async def back_on_the_menu(self, item_id: str, stock_left: int | None) -> None:
+        """That was a mistake: there are as many as before. What somebody has set on the menu since then stays."""
+        item = await self.repos.items.get(item_id)
+        off = None if stock_left is None else 0
+        if item is None or item.is_available or item.sold_out_until or item.stock_left != off:
+            return
+        count = {} if stock_left is None else {"stock_left": stock_left}
+        await self.repos.items.update(item.id, {**availability(True), **count})
 
     async def mark_preparing(
         self, principal: Principal, order_id: str, *, reason: str | None = None
@@ -2270,26 +2284,34 @@ class OrderService:
                 stuck.append(order)
         return stuck
 
+    async def _maybe_paid_in_vain(self, cutoff: datetime, also: Iterable[str]) -> dict[str, Order]:
+        """Orders whose money may have to go back: called off or paid twice in the last days, paid in these days although they
+        are older (a transfer can take long), and `also`, however old those are."""
+        since = utcnow() - REPAIR_WINDOW
+        cancelled = await self.repos.orders.find(
+            where=[("status", "==", S.CANCELLED.value), ("created_at", ">=", since)],
+            order_by=[("created_at", "desc")],
+            limit=500,
+        )
+        others = {
+            *also,
+            *await self.payments.orders_paid_late(since),
+            *await self.payments.orders_paid_twice(since, cutoff),
+        }
+        return {o.id: o for o in cancelled} | await self.repos.orders.get_many(sorted(others))
+
     async def money_left(
         self, older_than: timedelta, also: Iterable[str]
     ) -> list[tuple[Order, int, datetime]]:
         """Money that no order needs and that nobody has given back in this time, by order: paid for one that was called
         off, or a second time for the same one. `also`: orders to look at however long ago they were made."""
-        now = utcnow()
-        cutoff = now - older_than
-        cancelled = await self.repos.orders.find(
-            where=[("status", "==", S.CANCELLED.value), ("created_at", ">=", now - REPAIR_WINDOW)],
-            order_by=[("created_at", "desc")],
-            limit=500,
-        )
-        others = {*also, *await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)}
-        orders = {o.id: o for o in cancelled} | await self.repos.orders.get_many(sorted(others))
+        cutoff = utcnow() - older_than
+        orders = await self._maybe_paid_in_vain(cutoff, also)
         left: dict[str, tuple[Order, int, datetime]] = {}
         for p in await self.payments.unrefunded_payments(list(orders)):
             order = orders[p["order_id"]]
-            twice = order.status not in NOT_PAID and order.payment.reference not in (None, p["reference"])
             since = max(p["updated_at"], order.updated_at) if order.status == S.CANCELLED else p["updated_at"]
-            if since < cutoff and (order.status == S.CANCELLED or twice):
+            if since < cutoff and _paid_in_vain(order, p):
                 kobo, first = left[order.id][1:] if order.id in left else (0, since)
                 left[order.id] = (order, kobo + p["amount_kobo"] - p["refunded_kobo"], min(first, since))
         return list(left.values())
@@ -2313,7 +2335,9 @@ class OrderService:
                 logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
         return settled
 
-    async def repair_lost_events(self, older_than: timedelta = timedelta(minutes=5)) -> dict[str, int]:
+    async def repair_lost_events(
+        self, older_than: timedelta = timedelta(minutes=5), also: Iterable[str] = ()
+    ) -> dict[str, int]:
         """Order events are published after the order is saved; one that is lost would leave money stuck. The
         sweep job calls this (safe to repeat: the refund paths are idempotent):
 
@@ -2322,9 +2346,10 @@ class OrderService:
         - a group whose order is cancelled, and that does not know it, hears of it and gets its shares back;
         - money paid for an order that is cancelled, with no refund on record, is refunded like any payment
           that arrives after a cancellation;
-        - so is the second payment of an order that was paid twice."""
-        now = utcnow()
-        cutoff = now - older_than
+        - so is the second payment of an order that was paid twice.
+
+        `also`: orders whose money could not be given back so far. It is tried again however long ago they were made."""
+        cutoff = utcnow() - older_than
         waiting = await self.repos.orders.find(where=[("status", "==", S.REFUND_PENDING.value)], limit=500)
         waiting = [o for o in waiting if o.updated_at < cutoff]
         restarted = finished = 0
@@ -2340,18 +2365,19 @@ class OrderService:
                 finished += await self.refunds_over(order.id)
             except Exception:
                 logger.exception("order not moved on", extra={"extra_fields": {"order_id": order.id}})
-        cancelled = await self.repos.orders.find(
-            where=[("status", "==", S.CANCELLED.value), ("created_at", ">=", now - REPAIR_WINDOW)],
-            order_by=[("created_at", "desc")],
-            limit=500,
-        )
-        orders = {o.id: o for o in cancelled if o.updated_at < cutoff}
+        orders = {
+            o.id: o
+            for o in (await self._maybe_paid_in_vain(cutoff, also)).values()
+            if o.status != S.CANCELLED or o.updated_at < cutoff
+        }
         groups = await self.repos.group_orders.get_many(
-            sorted({o.group_order_id for o in orders.values() if o.group_order_id})
+            sorted(
+                {o.group_order_id for o in orders.values() if o.status == S.CANCELLED and o.group_order_id}
+            )
         )
         for group in groups.values():
             order = orders.get(group.order_id or "")
-            if order is None or group.status == "cancelled":
+            if order is None or order.status != S.CANCELLED or group.status == "cancelled":
                 continue
             event = await self.last_step(order.id, S.CANCELLED)
             if event is not None:
@@ -2359,17 +2385,10 @@ class OrderService:
                     order.id
                 ]  # its shares go back with this news; the next sweep sees whether they did
                 await self.emitter.emit("order.cancelled", _event_payload(order, event.from_status, event))
-        held = await self.payments.unrefunded_payments(list(orders))
-        twice = await self.repos.orders.get_many(
-            await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)
-        )
-        # One that has not heard yet that it is paid keeps the first payment it hears of: which one, nobody knows now.
-        twice = {o.id: o for o in twice.values() if o.status not in NOT_PAID}
-        orders |= twice
-        held += [
+        held = [
             p
-            for p in await self.payments.unrefunded_payments(list(twice))
-            if twice[p["order_id"]].payment.reference not in (None, p["reference"])
+            for p in await self.payments.unrefunded_payments(list(orders))
+            if _paid_in_vain(orders[p["order_id"]], p)
         ]
         for payment in held:
             await self.emitter.emit(
@@ -2403,6 +2422,14 @@ def refund_meta(plan: RefundPlan, stage: str, *, asked_by: str | None = None) ->
         "refund_rider_kobo": plan.rider_kobo,
         **({"refund_asked_by": asked_by} if asked_by else {}),
     }
+
+
+def _paid_in_vain(order: Order, payment: dict[str, Any]) -> bool:
+    """Money for an order that was called off, or a second payment for one. An order that has not heard yet that it is paid
+    keeps the first payment it hears of: which one, nobody knows now."""
+    if order.status == S.CANCELLED:
+        return True
+    return order.status not in NOT_PAID and order.payment.reference not in (None, payment["reference"])
 
 
 def _whole_payment(order: Order, amount_kobo: int) -> dict[str, Any]:
@@ -2555,12 +2582,6 @@ def _flow_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:
         raise InvalidTransition("Only waybills are marked delivered by the system")
     if to == S.SUBMITTED_TO_RESTAURANT and order.vertical in (Vertical.PARCEL, Vertical.WAYBILL):
         raise InvalidTransition("Packages are not sent to a merchant")
-
-
-def _dialled(phone: str) -> str:
-    """Only what is dialled, in 0 to 9, as the address of a package keeps it: "+234 (0) 803 555-0199" → "+2348035550199"."""
-    digits = "".join(str(int(c)) for c in phone.replace("(0)", "") if c.isdecimal())
-    return f"+{digits}" if phone.strip().startswith("+") else digits
 
 
 def _change_guard(order: Order, to: OrderStatus, actor: ActorType) -> None:

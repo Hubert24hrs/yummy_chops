@@ -268,10 +268,27 @@ async def test_customers_see_the_nearest_branch_which_sells_the_main_menu(client
     assert changed["location"] == IKEJA
     r = await client.put(
         f"/v1/partner/business/{business['id']}/branches/{branch}",
-        json={"manager_phone": "1"},
+        json={"manager_phone": "0803 000 0001"},
         headers=auth("customer"),
     )
     assert r.status_code == 403
+
+    # Riders call this number, so it has to be one.
+    for typed, kept in (("0803 000 0001", "+2348030000001"), ("01 271 0000", "01 271 0000"), ("", None)):
+        r = await client.put(
+            f"/v1/partner/business/{business['id']}/branches/{branch}",
+            json={"manager_phone": typed, "branch_name": "Ikeja GRA"},
+            headers=auth("owner"),
+        )
+        assert next(b for b in r.json()["branches"] if b["restaurant_id"] == branch)["manager_phone"] == kept
+    for typed in ("call me later", "0803 ask for Tunde", "12"):
+        r = await client.put(
+            f"/v1/partner/business/{business['id']}/branches/{branch}",
+            json={"manager_phone": typed},
+            headers=auth("owner"),
+        )
+        assert r.status_code == 422
+        assert r.json()["error"]["message"] == "Enter a phone number, like 0803 000 0000"
 
 
 async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_books_balanced(

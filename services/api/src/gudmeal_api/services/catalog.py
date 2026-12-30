@@ -13,7 +13,7 @@ from ..domain.catalog_groups import CATEGORIES_BY_VERTICAL, PROMOTIONS, category
 from ..domain.cities import CITIES
 from ..domain.geo import GeoPoint, geohash_encode, haversine_km
 from ..domain.growth import GROUP_SHOPS
-from ..domain.hours import OpeningHours, SoldOutFor, availability, is_open, known_zone, next_opening
+from ..domain.hours import OpeningHours, SoldOutFor, availability, is_open, known_zone, opening
 from ..domain.models import (
     MERCHANT_VERTICALS,
     ItemKind,
@@ -26,6 +26,7 @@ from ..domain.models import (
     Vertical,
     Voucher,
 )
+from ..domain.people import OptionalPhone
 from ..domain.pricing import PricingConfig, delivery_fee, estimate_minutes
 from ..domain.search import WORDS_VERSION, query_tokens, search_keywords, shop_matches, words_of
 from ..errors import NotFound, PermissionDenied, ValidationFailed
@@ -159,7 +160,7 @@ class RestaurantSettingsInput(BaseModel):
     supports_delivery: bool | None = None
     image_url: str | None = Field(default=None, max_length=500)
     cover_url: str | None = Field(default=None, max_length=500)
-    phone: str | None = Field(default=None, max_length=20)
+    phone: OptionalPhone = Field(default=None, max_length=20)
 
     @field_validator("opening_hours")
     @classmethod
@@ -205,7 +206,6 @@ class CatalogService:
     ) -> RestaurantCard:
         """`promotions` and `cfg` (the pricing configuration) are passed by pages that show many cards, so each
         is read once per request, not once per card."""
-        open_now = is_open(r.opening_hours, now)
         if promotions is None:
             promotions = await self._active_promotions(now, r.id)
         card = RestaurantCard(
@@ -224,11 +224,10 @@ class CatalogService:
             rating=r.rating,
             rating_count=r.rating_count,
             price_level=r.price_level,
-            is_open=open_now,
             is_accepting_orders=r.is_accepting_orders,
             paused_until=r.paused_until,
             is_featured=r.is_featured,
-            next_opening_at=None if open_now else next_opening(r.opening_hours, now),
+            **opening(r.opening_hours, now),
             min_order_kobo=r.min_order_kobo,
             supports_delivery=r.supports_delivery,
             supports_pickup=r.supports_pickup,
@@ -590,6 +589,12 @@ class CatalogService:
         if "is_accepting_orders" in changes:
             changes["paused_until"] = None  # closed here means until they open again
         updated = Restaurant.model_validate({**r.model_dump(), **changes})
+        ways = changes.keys() & {"supports_delivery", "supports_pickup"}
+        if ways and not (updated.supports_delivery or updated.supports_pickup):
+            raise ValidationFailed(
+                "Keep delivery or pickup on. To stop orders for a while, pause your shop.",
+                details={"field": "supports_delivery"},
+            )
         await self.repos.restaurants.save(updated)
         if facts := _changed(r, updated, changes.keys() - {"paused_until"}):
             await self.on_record(principal, restaurant_id, "settings_changed", **facts)
@@ -816,11 +821,16 @@ class CatalogService:
         require_restaurant(principal, restaurant_id, "orders")
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         return {
-            "restaurant": r,
+            "restaurant": own_shop(r),
             "categories": await self.repos.get_menu_categories(r.menu_id),
             "items": [i for i in await self.repos.list_items(r.menu_id) if i.is_active],
             "option_groups": list((await self.repos.list_option_groups(r.menu_id)).values()),
         }
+
+
+def own_shop(r: Restaurant) -> dict[str, Any]:
+    """A shop as the people who work there read it: also whether it is open now by its hours. (A pause is something else.)"""
+    return {**r.model_dump(), **opening(r.opening_hours, datetime.now(UTC))}
 
 
 FEW = 10

@@ -53,6 +53,7 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice
 from ..domain.order_state import ActorType, OrderStatus
+from ..domain.people import dialled
 from ..domain.pricing import PricingConfig, PricingResult, compute_waybill_price, parcel_rider_pay
 from ..domain.refunds import pay_for_coming
 from ..domain.wording import bring_to_hub, package_at_hub, paid_all_the_same
@@ -507,7 +508,7 @@ class WaybillService:
                 vertical=Vertical.WAYBILL,
                 customer_id=principal.uid,
                 customer_name=principal.name,
-                customer_phone=principal.phone or details.sender.phone,
+                customer_phone=dialled(principal.phone or details.sender.phone),
                 restaurant_id=WAYBILL_MERCHANT_ID,
                 restaurant_name=f"Waybill to {details.destination_city_name}",
                 restaurant_location=origin_hub.location,

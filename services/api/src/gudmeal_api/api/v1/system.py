@@ -177,10 +177,14 @@ async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 @internal.post("/jobs/sweep")
 async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Repairs work whose triggering event may have been lost (idempotent)."""
+
+    async def repair() -> dict[str, int]:
+        return await c.orders.repair_lost_events(also=await c.watch.money_still_here())
+
     steps: dict[str, Step] = {
         "settled": c.orders.settle_overdue,
         "idempotency_purged": c.idempotency.purge_expired,
-        "events_repaired": c.orders.repair_lost_events,
+        "events_repaired": repair,
         "orders_sent_on": c.orders.send_on_overdue,
         "orders_finished": c.orders.finish_what_stopped,
         "waybills": c.waybills.repair,

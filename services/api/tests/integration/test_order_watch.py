@@ -391,6 +391,29 @@ async def test_a_delivered_order_that_the_server_cannot_finish(flow, client, con
     assert "stuck" not in await flow.alerts()
 
 
+async def test_a_delivery_that_the_phone_could_only_report_later(flow, client, container, monkeypatch):
+    """It had no connection at the door. Nothing is stuck: we have only just heard of it."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"])
+    rider = await flow.take(order["id"])
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], rider)
+    await flow.later(order["id"], minutes=30)
+    monkeypatch.setattr(container.orders, "_completed", breaks)
+    tapped = datetime.now(UTC) - timedelta(minutes=20)
+    code = (await flow.codes(order["id"]))["delivery_code"]
+    r = await client.post(
+        f"/v1/rider/deliveries/{order['id']}/deliver",
+        json={"code": code, "at": tapped.isoformat()},
+        headers=auth(rider),
+    )
+    assert r.status_code == 200, r.text
+    doc = await flow.doc(order["id"])
+    assert doc.status == "delivered" and abs(doc.delivered_at - tapped) < timedelta(seconds=1)
+    await flow.sweep()
+    assert "stuck" not in await flow.alerts()
+
+
 async def test_a_refund_that_does_not_get_on_record(flow, client, container, monkeypatch):
     """The customer was told that the money goes back."""
     order = await flow.paid_order()
@@ -445,11 +468,39 @@ async def test_money_for_a_cancelled_order_that_does_not_go_back(flow, client, c
         )
         await goes_by(days=4)
         await flow.sweep()
-        assert "books_differ" in await flow.alerts("finance")
-        await goes_by(days=-4)
+        alert = (await flow.alerts("finance"))["books_differ"]
+        assert (
+            "The server tries again every few minutes" in alert["text"]
+        )  # and it does, however long it takes
     assert (await flow.sweep())["late_payments_refunded"] == 1
     assert "books_differ" not in await flow.alerts("finance")
     assert container.sandbox.refunds[0]["reference"] == ref
+
+
+async def test_a_transfer_that_arrives_days_after_the_order_was_called_off(
+    flow, client, container, monkeypatch
+):
+    order = await flow.order()
+    ref = await checkout(client, order["id"])
+    await flow.later(order["id"], days=4)
+    await container.orders.expire_unpaid({"order_id": order["id"]})
+
+    async def goes_by(field: str, **time) -> None:
+        async with container.db.session() as s, s.begin():
+            row = (await s.scalars(select(PaymentRecord).where(PaymentRecord.reference == ref))).one()
+            setattr(row, field, getattr(row, field) - timedelta(**time))
+
+    await goes_by("created_at", days=4)
+    with monkeypatch.context() as m:
+        m.setattr(container.payments, "give_back", breaks)
+        await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+        await flow.later(order["id"], minutes=65)
+        await goes_by("updated_at", minutes=65)
+        await flow.sweep()
+        assert (await flow.alerts("finance"))["books_differ"]["title"] == "Money was not given back"
+    assert (await flow.sweep())["late_payments_refunded"] == 1
+    assert container.sandbox.refunds[0]["reference"] == ref
+    assert "books_differ" not in await flow.alerts("finance")
 
 
 async def test_the_payment_provider_does_not_answer(flow, client, container, monkeypatch):

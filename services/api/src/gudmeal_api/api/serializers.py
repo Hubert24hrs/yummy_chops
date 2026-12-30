@@ -146,7 +146,11 @@ def _change(order: Order, change: OrderChange, audience: Literal["customer", "sh
     pays back; what is sold out for them, and what they are allergic to, is no secret from the kitchen. In a group order
     it is one from the host, when it is a friend's: the text says that they should ask."""
     data = change.model_dump(
-        mode="json", exclude={"asked_by", "line", "member_uid", "refund_parts", "refund_id", "replacement"}
+        mode="json",
+        exclude={
+            *("asked_by", "line", "member_uid", "refund_parts", "refund_id", "replacement"),
+            *("taken_off", "had_left"),
+        },
     )
     data |= {
         "replacement": _offered(change.replacement),

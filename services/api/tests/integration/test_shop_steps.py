@@ -98,7 +98,7 @@ async def test_the_shop_says_no_and_the_customer_hears_why(flow, client, contain
         f"{SHOP}/{order['id']}/reject", json={"reason": "The kitchen is closed"}, headers=auth("kitchen")
     )
     assert r.status_code == 200, r.text
-    assert r.json()["cancellation"]["text"].startswith("You could not fulfil this order")
+    assert r.json()["cancellation"]["text"] == "You could not fulfil this order: the kitchen is closed."
     seen = await flow.get(order["id"])
     assert seen["cancellation"] == {
         "by": "shop",

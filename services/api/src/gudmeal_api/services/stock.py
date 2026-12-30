@@ -68,7 +68,7 @@ class Stock:
                 order.restaurant_id,
                 "Sold out",
                 f"{', '.join(gone)}: the last one was just ordered. Tell us on your menu when you have more.",
-                about,
+                {**about, "about": "menu"},  # that is where the shops' website goes with it, not to the order
             )
 
     async def give_back(self, payload: dict[str, Any]) -> None:

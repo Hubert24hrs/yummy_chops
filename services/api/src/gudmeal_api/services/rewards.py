@@ -39,6 +39,7 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .newcomers import GIFT, known_number
 from .notices import Notifier
+from .payments import PaymentService
 
 logger = logging.getLogger(__name__)
 GROWTH_PATH = "platform_configuration/growth"  # the document Repositories.get_growth_config reads
@@ -70,8 +71,11 @@ def voucher_view(v: Voucher) -> dict[str, Any]:
 
 
 class RewardsService:
-    def __init__(self, repos: Repositories, *, notifier: Notifier, audit: AuditLog) -> None:
+    def __init__(
+        self, repos: Repositories, payments: PaymentService, *, notifier: Notifier, audit: AuditLog
+    ) -> None:
         self.repos = repos
+        self.payments = payments
         self.notifier = notifier
         self.audit = audit
 
@@ -375,20 +379,27 @@ class RewardsService:
             await self.earn(uid, order.id, amount, key=key)
         if cfg.referrals_enabled:
             await self._reward_referrer(order, cfg)
+        if (
+            order.refund_total_kobo
+        ):  # the bank took it before the order arrived, or while our team looked into it
+            await self.on_order_refunded(payload)
 
     async def on_order_refunded(self, payload: dict[str, Any]) -> None:
-        """A refund after completion takes back points in proportion to the money refunded."""
+        """Money that goes back after completion takes points back in proportion, from whoever got it: not from the friends who
+        paid their own shares."""
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if order is None or order.is_leg or order.status not in DONE:
+        if order is None or order.is_leg or order.status not in DONE or order.refund_total_kobo <= 0:
             return
-        refunded = min(order.refund_total_kobo, order.breakdown.total_kobo)
-        if refunded <= 0:
-            return
-        for uid, key, _ in await self._earnings(order):
+        earnings = await self._earnings(order)
+        back = {order.customer_id: order.refund_total_kobo}
+        if len(earnings) > 1:
+            back = (await self.payments.gone_back(order)).to
+        for uid, key, spent in earnings:
+            refunded = min(back.get(uid, 0), spent)
             earned = await self.repos.store.get(f"{self._account_path(uid)}/entries/{key}")
-            if earned is None:
+            if earned is None or refunded <= 0:
                 continue
-            target = int(earned["points"]) * refunded // order.breakdown.total_kobo
+            target = int(earned["points"]) * refunded // spent
             reversed_ = await self.repos.store.query(
                 f"{self._account_path(uid)}/entries", where=[("order_id", "==", order.id)], limit=50
             )

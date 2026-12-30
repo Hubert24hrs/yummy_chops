@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from ...domain.hours import SoldOutFor
 from ...domain.order_state import OrderStatus
 from ...services.business import BankInput, BranchInput, BranchUpdate
-from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput
+from ...services.catalog import ItemInput, OptionGroupInput, RestaurantSettingsInput, own_shop
 from ...services.changes import SoldOutInput
 from ...services.menu_tools import TEMPLATE, MenuImportInput, PhotoInput
 from ...services.support import TicketText
@@ -106,7 +106,9 @@ async def my_restaurants(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, 
     ids = list(principal.restaurant_roles)
     await c.notifier.remember_shops(principal.uid, ids)
     found = await c.repos.restaurants.get_many(ids)
-    return [{"restaurant": found[i], "role": principal.restaurant_roles[i]} for i in ids if i in found]
+    return [
+        {"restaurant": own_shop(found[i]), "role": principal.restaurant_roles[i]} for i in ids if i in found
+    ]
 
 
 @router.get("/restaurants/{restaurant_id}/menu")

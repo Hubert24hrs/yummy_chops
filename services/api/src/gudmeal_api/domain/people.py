@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import AfterValidator
 
 from .logistics import TRACKING_PATTERN
 from .models import CustomerProfile
@@ -58,6 +60,25 @@ def international(phone: str | None) -> str | None:
     forms = phone_forms(phone or "")
     ours = next((f for f in forms if re.fullmatch(r"234\d{10}", f)), None)
     return ours or (forms[1] if forms and (phone or "").strip().startswith("+") else None)
+
+
+def _number_to_call(text: str | None) -> str | None:
+    if not (text or "").strip():
+        return None
+    if not text or not phone_forms(text):
+        raise ValueError("Enter a phone number, like 0803 000 0000")
+    full = international(text)
+    return f"+{full}" if full else text.strip()
+
+
+#: A number that somebody calls, a rider at the shop's door for example. An empty one takes it away.
+OptionalPhone = Annotated[str | None, AfterValidator(_number_to_call)]
+
+
+def dialled(phone: str) -> str:
+    """Only what is dialled, in 0 to 9, as the address of a package keeps it: "+234 (0) 803 555-0199" → "+2348035550199"."""
+    digits = "".join(str(int(c)) for c in phone.replace("(0)", "") if c.isdecimal())
+    return f"+{digits}" if phone.strip().startswith("+") else digits
 
 
 def order_code(text: str) -> str | None:

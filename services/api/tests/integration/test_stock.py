@@ -52,6 +52,9 @@ async def test_orders_take_from_it_until_none_is_left(flow, client, container):
     assert (await on_menu(client))["is_available"] is False
     assert (await asks(client, 1)).status_code == 409
     assert "Sold out" in flow.told("owner")
+    news = (await client.get("/v1/me/notifications", params={"app": "shop"}, headers=auth("owner"))).json()
+    told = next(n for n in news if n["title"] == "Sold out")
+    assert (told["data"]["about"], told["data"]["restaurant_id"]) == ("menu", SHOP)
     # Told twice (events repeat), it takes its share once.
     await count(client, 5)
     await container.stock.take({"order_id": order["id"]})

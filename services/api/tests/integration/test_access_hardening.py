@@ -316,6 +316,39 @@ async def test_a_second_owner_does_not_push_the_first_one_out(client: httpx.Asyn
     assert len(mine["businesses"]) == 1
 
 
+async def test_a_shop_whose_new_owner_was_added_before_the_old_one_went(
+    client: httpx.AsyncClient, container
+) -> None:
+    """Our team does it in this order or in the other one. The money of the shop must not go on to who left."""
+    shop = "r-jollof-junction"
+    r = await client.post("/v1/partner/business", json={"restaurant_id": shop}, headers=auth("owner"))
+    business = r.json()["id"]
+
+    async def owns(uid: str, yes: bool) -> None:
+        body = {
+            "roles": ["customer", *(["restaurant_owner"] if yes else [])],
+            "restaurant_roles": {shop: "owner"} if yes else {},
+        }
+        r = await client.put(f"/v1/admin/users/{uid}/roles", json=body, headers=auth("admin"))
+        assert r.status_code == 200, r.text
+
+    await owns("new-owner", True)
+    await owns(PRINCIPALS["owner"].uid, False)
+    assert (await container.repos.restaurants.get(shop)).owner_uid == "new-owner"
+    container.verifier._fallback.principals["new_owner"] = Principal(
+        uid="new-owner", roles=frozenset({"customer", "restaurant_owner"}), restaurant_roles={shop: "owner"}
+    )
+    mine = (await client.get("/v1/partner/business", headers=auth("new_owner"))).json()["businesses"]
+    assert [b["id"] for b in mine] == [business]
+    bank = {"bank_code": "058", "account_number": "0123456789"}
+    r = await client.put(f"/v1/partner/business/{business}/bank", json=bank, headers=auth("new_owner"))
+    assert r.status_code == 200, r.text
+
+    # Nobody is left: the shop has no owner on record until there is one again.
+    await owns("new-owner", False)
+    assert (await container.repos.restaurants.get(shop)).owner_uid is None
+
+
 async def test_a_finished_job_shows_the_rider_where_it_was_not_who_lives_there(
     flow: Flow, client: httpx.AsyncClient, container
 ) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import select, update
+from test_group_orders import card, pay, place, three_friends
 from test_money_fixes import (
     FakePaystack,
     paid_by_paystack,
@@ -178,6 +179,59 @@ async def test_the_points_of_an_order_go_with_its_money(flow, client, container)
     assert await points() == earned - earned * (total // 2) // total
     await bank_takes(client, ref, total - total // 2, number=2868)
     assert await points() == 0
+
+
+async def points_of(client, *people: str) -> dict[str, int]:
+    return {who: (await client.get("/v1/rewards", headers=auth(who))).json()["points"] for who in people}
+
+
+async def test_only_the_friend_whose_bank_took_the_money_loses_points(flow, client, container):
+    """The others paid their own shares, and nobody gave those back."""
+    friends = ("customer", "customer2", "customer3")
+    g = await three_friends(client)
+    placed, refs = await place(client, g["id"]), {}
+    for who in friends:
+        r = await pay(client, g["id"], who)
+        await card(client, r)
+        refs[who] = r.json()["payment"]["reference"]
+    assert (await flow.deliver(placed["order"]["id"]))["status"] == "completed"
+    before = await points_of(client, *friends)
+    assert all(before.values())
+    use_paystack(container, FakePaystack())
+    chikas = next(s["amount_kobo"] for s in placed["shares"] if s["name"] == "Chika")
+    await bank_takes(client, refs["customer3"], chikas)
+    assert await points_of(client, *friends) == {**before, "customer3": 0}
+
+
+async def test_a_bank_that_was_faster_than_the_rider(flow, client, container):
+    """The order arrives, and would bring points for money that nobody paid."""
+    order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
+    await flow.accept(order["id"])
+    await bank_takes(client, ref, order["breakdown"]["total_kobo"])
+    await arrives(flow, client, order["id"])
+    assert (await flow.doc(order["id"])).status == "completed"
+    assert await points_of(client, "customer") == {"customer": 0}
+
+
+async def test_a_bank_that_takes_it_while_our_team_looks_into_the_order(flow, client, container):
+    order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
+    await flow.deliver(order["id"])
+    earned = (await points_of(client, "customer"))["customer"]
+    assert earned > 0
+
+    async def moves(to: str, reason: str) -> None:
+        r = await client.post(
+            f"/v1/admin/orders/{order['id']}/transition",
+            json={"to": to, "reason": reason},
+            headers=auth("ops"),
+        )
+        assert r.status_code == 200, r.text
+
+    await moves("disputed", "The customer says that it was cold")
+    await bank_takes(client, ref, order["breakdown"]["total_kobo"])
+    await moves("completed", "The photo shows that it was in order")
+    await flow.sweep()
+    assert await points_of(client, "customer") == {"customer": 0}
 
 
 async def test_a_payment_for_plus(flow, client, container):

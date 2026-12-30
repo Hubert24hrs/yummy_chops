@@ -66,7 +66,8 @@ def _lines_after(order: Order, change: OrderChange, offer: PricedLine | None) ->
         )
         return [*lines, offer] if offer else lines  # at the end: the others keep their places
     if offer:
-        lines[change.line] = offer
+        # With what the line says now: since the shop offered it, an allergy may have moved here from one that came off.
+        lines[change.line] = offer.model_copy(update={"notes": line.notes})
         return lines
     return _still_told([*lines[: change.line], *lines[change.line + 1 :]], line)
 
@@ -76,7 +77,11 @@ def _still_told(lines: list[PricedLine], gone: PricedLine) -> list[PricedLine]:
     the kitchen still cooks for them."""
     theirs = [i for i, line in enumerate(lines) if line.member_uid == gone.member_uid]
     told = {what for i in theirs for what in told_in(lines[i].notes)}
-    missing = [f"{TOLD} {what}" for what in told_in(gone.notes) if what not in told]
+    missing = [
+        what if "allerg" in what.lower() else f"{TOLD} {what}"  # words of their own say it already
+        for what in told_in(gone.notes)
+        if what not in told
+    ]
     if not theirs or not missing:
         return lines
     notes = {i: " · ".join([*missing, *([lines[i].notes] if lines[i].notes else [])]) for i in theirs}

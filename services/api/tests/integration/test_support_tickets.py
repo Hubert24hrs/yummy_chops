@@ -223,7 +223,7 @@ async def test_writing_back_and_forth_keeps_every_word(flow, client, container):
     team = await answer(client, ticket, resolution="Yes. Which number should it be?")
     assert team["status"] == "in_progress" and team["assigned_to"] == PRINCIPALS["support"].uid
     assert team["first_answer_at"] and team["waiting_since"] is None and not team["overdue"]
-    assert flow.told("customer")[-1] == "We're looking into your ticket"
+    assert flow.told("customer")[-1] == "We're looking into your request"
     theirs = await seen(client, ticket)
     assert theirs["answer_text"] is None, "we answered"
     assert theirs["messages"][-1]["text"] == "Yes. Which number should it be?"
@@ -249,7 +249,7 @@ async def test_writing_back_and_forth_keeps_every_word(flow, client, container):
         ("team", "Done!"),
     ]
     assert theirs["status"] == "resolved" and theirs["resolved_at"]
-    assert flow.told("customer")[-1] == "Your ticket is resolved" and len(flow.told("customer")) == news + 1
+    assert flow.told("customer")[-1] == "Your request is solved" and len(flow.told("customer")) == news + 1
     r = await do(client, ticket, "reply", text="Thanks")
     assert r.status_code == 409
 

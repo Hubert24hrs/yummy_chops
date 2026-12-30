@@ -119,7 +119,7 @@ A rider who repeats a step gets the order as it is now. One who sends a step for
 |---|---|---|
 | `POST /v1/quotes`, `POST /v1/group-orders/{id}/checkout`, `PATCH /v1/me/profile` | customer | `if_unavailable`: `ask`, `remove` or `cancel`. Left out, it is what they chose the last time (`ask` at first) |
 | `POST /v1/partner/restaurants/{id}/orders/{order}/changes` `{"line", "item_id", "quantity", "replacement"?, "same_price"?, "note"?, "sold_out"?, "id"?}` | shop, also kitchen staff; operations for them | While `actions.change_items`. `line` is the place in `lines`, `replacement` is `{"item_id", "selections"?}` from the same menu, `sold_out` also takes the thing off the menu, `id` (made by the page) makes a second tap harmless. 422 `dearer_replacement` with `details.difference_kobo`, unless `same_price`: then the shop gives the difference |
-| `DELETE …/orders/{order}/changes/{change}` | the same | It is there after all, while the customer has not decided |
+| `DELETE …/orders/{order}/changes/{change}` | the same | It is there after all, while the customer has not decided. When the report took it off the menu, it is back on it, with as many as before |
 | `POST /v1/orders/{id}/changes/{change}` `{"answer": "accept" \| "remove" \| "cancel_order"}` | the order's customer, in a group the host | Answers with the order as it is now. 409 `already_decided` with `details.state` |
 
 An order has `changes`, the oldest first: `name`, `quantity`, `replacement`, `allergies`, `note`, `state` (`waiting`, `accepted`, `removed`,
@@ -298,7 +298,8 @@ Related fields in other responses:
 
 | Method & path | Who | Purpose |
 |---|---|---|
-| `GET /v1/partner/restaurants/{id}/analytics?days=` | shop | Also `orders` (taken, turned down, not answered, called off, late, wrong), `acceptance_rate`, `keeping_rate`, `late_rate`, `correct_rate`, `accept_minutes`, `prep_minutes`, `reasons`, `complaints`, `reviews`, and `late_tolerance_minutes` (from when on an order counts as late). `net_earnings_kobo` is what the books say: less what the shop gave back |
+| `GET /v1/partner/restaurants/{id}/analytics?days=` | shop | Also `orders` (taken, turned down, not answered, called off, late, wrong), `acceptance_rate`, `keeping_rate`, `late_rate`, `correct_rate`, `accept_minutes`, `prep_minutes`, `reasons`, `complaints`, `reviews`, and `late_tolerance_minutes` (from when on an order counts as late). `gross_sales_kobo` and `commission_kobo` count every order that was brought, also when money went back for it later; `net_earnings_kobo` is what the books say: less what the shop gave back |
+| `GET /v1/partner/restaurants` · `GET /v1/partner/restaurants/{id}/menu` | shop | The shops of this account; one of them with its menu. `is_open` and `next_opening_at` say what customers see by the opening hours; a pause is `is_accepting_orders` and `paused_until` |
 | `PUT /v1/partner/restaurants/{id}/accepting` `{"accepting", "minutes"?}` | shop | Not taking orders for 15, 30, 60 or 120 minutes; `paused_until` says until when, also to customers |
 | `PATCH …/items/{id}/availability` · `PATCH …/option-groups/{group}/choices/{choice}` `{"available", "until"?}` | shop, also kitchen staff | Sold out: `changed` (until somebody changes it) or `today` (back by itself at 5 in the morning) |
 | `PUT …/items/{id}/stock` `{"left"}` | shop, also kitchen staff | How many there are: orders take from it, 0 is sold out, `null` means the shop does not count them. More than there is gets 409 with `details.left` |

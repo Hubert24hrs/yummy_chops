@@ -476,7 +476,7 @@ async def build_container(
         carriers=CarrierService(repos=repos, db=db, ledger=ledger),
         waybills=waybills,
         membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
-        rewards=RewardsService(repos, notifier=notifier, audit=audit),
+        rewards=RewardsService(repos, payments, notifier=notifier, audit=audit),
         receipts=ReceiptService(repos),
         refunds=RefundService(repos, payments, orders, businesses, notifier),
         money_checks=MoneyChecks(db, ledger, payments, watch),

@@ -344,6 +344,7 @@ async def test_two_things_at_once(flow, client, container):
     drink = await reported(client, order_id, quantity=1, replacement={"item_id": MALT})
     twice = await sold_out(client, order_id)
     assert twice.status_code == 409 and "choosing already" in twice.json()["error"]["message"]
+    assert drink["text"].endswith("what to do about 1 of 2 × Chapman.")
     first = await answered(client, order_id, rice["id"], "remove")
     assert [x["name"] for x in first["lines"]] == ["Chapman"]
     states = {c["name"]: c["state"] for c in first["changes"]}
@@ -354,11 +355,56 @@ async def test_two_things_at_once(flow, client, container):
     assert r.status_code == 409  # one of them is still open
     second = await answered(client, order_id, drink["id"], "accept")
     assert [(x["name"], x["quantity"]) for x in second["lines"]] == [("Chapman", 1), ("Malt drink", 1)]
+    assert second["changes"][1]["text"].startswith("You chose Malt drink instead of 1 of 2 × Chapman.")
     paid_back = [r.amount_kobo for r in await refunds(container, order_id)]
     assert len(paid_back) == 2 and sum(paid_back) == TOTAL - second["breakdown"]["total_kobo"]
     assert (await finish(flow, client, order_id))["status"] == "completed"
     accounts = await even(client)
     assert accounts[SHOP_ACCOUNT] == (250_000 + 100_000) * 85 // 100
+
+
+async def test_the_kitchen_is_told_how_many_to_leave_out(flow, client, container):
+    """The order still has one of them: "leave out Chapman" would take that one off as well."""
+    order_id = await cooking(flow)
+    question = await reported(client, order_id, quantity=1)
+    now = await answered(client, order_id, question["id"], "remove")
+    assert f"Order {now['short_code']}: leave out 1 of 2 × Chapman" in flow.told("owner")
+    [change] = (await shop_page(client, order_id))["changes"]
+    assert change["text"] == "1 of 2 × Chapman was sold out and is off the order."
+
+
+async def test_what_was_found_is_back_on_the_menu(flow, client, container):
+    """The report had taken it off the menu too: with it found, nobody would have ordered it any more."""
+    items = container.repos.items
+    order_id = await cooking(flow)
+    for counted in (None, 7):
+        await items.update(CHAPMAN, {"stock_left": counted})
+        question = await reported(client, order_id, sold_out=True)
+        assert (await items.get(CHAPMAN)).is_available is False
+        assert "taken_off" not in question and "had_left" not in question
+        url = f"/v1/partner/restaurants/{SHOP}/orders/{order_id}/changes/{question['id']}"
+        r = await client.delete(url, headers=auth("kitchen"))
+        assert r.json()["changes"][-1]["text"] == "You have 2 × Chapman after all. It is back on your menu."
+        assert (await flow.get(order_id))["changes"][-1][
+            "text"
+        ] == "Jollof Junction has 2 × Chapman after all."
+        found = await items.get(CHAPMAN)
+        assert (found.is_available, found.stock_left) == (True, counted)
+
+    # What the shop has set itself stays: off before the report, or off for today since then.
+    await items.update(CHAPMAN, {"is_available": False, "stock_left": None})
+    for until_today in (False, True):
+        question = await reported(client, order_id, sold_out=True)
+        if until_today:
+            await client.patch(
+                f"/v1/partner/restaurants/{SHOP}/items/{CHAPMAN}/availability",
+                json={"available": False, "until": "today"},
+                headers=auth("kitchen"),
+            )
+        url = f"/v1/partner/restaurants/{SHOP}/orders/{order_id}/changes/{question['id']}"
+        assert (await client.delete(url, headers=auth("kitchen"))).status_code == 200
+        assert (await items.get(CHAPMAN)).is_available is False
+        await items.update(CHAPMAN, {"is_available": True})
 
 
 async def test_the_shop_finds_it_after_all(flow, client, container):
@@ -462,12 +508,30 @@ async def test_the_kitchen_still_reads_what_they_are_allergic_to(flow, client, w
     assert (await shop_page(client, order_id))["allergy_notes"] == [told]
     await answered(client, order_id, question["id"], "remove")
     page = await shop_page(client, order_id)
-    assert [(ln["item_id"], ln["notes"]) for ln in page["lines"]] == [
-        (DODO, f"Allergies: {told} · soft please")
-    ]
+    assert [(ln["item_id"], ln["notes"]) for ln in page["lines"]] == [(DODO, f"{wrote} · soft please")]
     assert page["allergy_notes"] == [told]
     team = (await client.get(f"/v1/admin/orders/{order_id}", headers=auth("support"))).json()
     assert team["order"]["allergy_notes"] == [told]
+
+
+@pytest.mark.parametrize("accepted_first", [False, True])
+async def test_the_allergy_is_still_told_when_two_things_are_sold_out(flow, client, accepted_first):
+    """The note moves to what is left, and what is left gives way to what the shop had offered before that."""
+    chicken = [{"group_id": f"{SHOP}-protein", "choice_ids": ["chicken"]}]
+    lines = [
+        {"item_id": CHAPMAN, "quantity": 2, "notes": "Allergies: peanuts"},
+        {"item_id": DODO, "quantity": 2},
+        {"item_id": JOLLOF, "quantity": 1, "selections": chicken},
+    ]
+    order_id = await cooking(flow, lines=lines)
+    drinks = await reported(client, order_id, line=0)
+    dodo = await reported(
+        client, order_id, line=1, item=DODO, replacement={"item_id": "jj-moimoi"}, same_price=True
+    )
+    answers = [(drinks["id"], "remove"), (dodo["id"], "accept")]
+    for change_id, what in reversed(answers) if accepted_first else answers:
+        await answered(client, order_id, change_id, what)
+        assert (await shop_page(client, order_id))["allergy_notes"] == ["peanuts"]
 
 
 async def test_only_while_the_shop_works_on_it(flow, client):

@@ -816,7 +816,7 @@ void main() {
       await _close(tester);
 
       api.news = [
-        {'id': 'n1', 'kind': 'support', 'title': 'We answered your ticket', 'data': {'ticket_id': 't2'}, 'read_at': null},
+        {'id': 'n1', 'kind': 'support', 'title': 'We answered your request', 'data': {'ticket_id': 't2'}, 'read_at': null},
       ];
       await _open(tester, api, '/support');
       expect(find.text('New answer'), findsOneWidget);
@@ -1041,10 +1041,10 @@ void main() {
       );
       await _open(tester, api, '/support/t1');
       await _tap(tester, find.text('This is not solved: ask a manager'));
-      api.refusal = ApiException(409, 'invalid_transition', 'A senior member of our team has your ticket already');
+      api.refusal = ApiException(409, 'invalid_transition', 'A senior member of our team has your request already');
       await tester.enterText(find.widgetWithText(TextField, 'What is still wrong? (optional)'), 'Nobody answers');
       await _tap(tester, find.widgetWithText(FilledButton, 'Ask a manager'));
-      expect(find.text('A senior member of our team has your ticket already'), findsOneWidget);
+      expect(find.text('A senior member of our team has your request already'), findsOneWidget);
       expect(find.text('Nobody answers'), findsOneWidget);
       api
         ..refusal = null

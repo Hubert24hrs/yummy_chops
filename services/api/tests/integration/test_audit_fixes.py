@@ -642,9 +642,9 @@ async def test_the_customer_hears_back_about_a_ticket(client, container):
         ]
 
     await answer(status="in_progress")
-    assert [n.title for n in told()] == ["We have your request", "We're looking into your ticket"]
+    assert [n.title for n in told()] == ["We have your request", "We're looking into your request"]
     await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
-    assert told()[-1].title == "Your ticket is resolved"
+    assert told()[-1].title == "Your request is solved"
     assert told()[-1].body == "Sorry about that. We have spoken to the rider."
     await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
     assert len(told()) == 3, "saving the same answer again is not news"

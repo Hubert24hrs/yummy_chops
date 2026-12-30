@@ -52,7 +52,8 @@ not marked as somebody who cancels.
 
 ## Consequences
 
-- The shop can take the thing off the menu in the same step, and should: the next customer would run into the same.
+- The shop can take the thing off the menu in the same step, and should: the next customer would run into the same. When it was there
+  after all, the menu has it again, unless somebody has changed it there since.
 - The host decides for the whole group, as the order is theirs; the friend whose it was is told.
 - Packages and waybills have nothing that can be sold out. Prescription items are never offered as a replacement.
 - What was not there does not go back into the shop's count when the order is called off later.

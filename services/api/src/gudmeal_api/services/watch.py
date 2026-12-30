@@ -161,7 +161,7 @@ class OrderWatch:
                 continue
             found |= raised
             news += opened
-        left = [a.order_id for a in open_now.values() if a.order_id and a.id.startswith(NOT_GIVEN_BACK)]
+        left = _still_here(open_now.values())
         for raised, opened in (
             await self._reviews(now),
             await self._requests(now),
@@ -801,7 +801,8 @@ class OrderWatch:
                 due + SENT_ON_WITHIN,
             )
         for order in await self.repos.orders.find(where=[("status", "==", S.DELIVERED.value)], limit=500):
-            since = (order.delivered_at or order.updated_at) + FINISHED_WITHIN
+            # Not from `delivered_at`: a phone without a connection says later when that was.
+            since = order.updated_at + FINISHED_WITHIN
             if now >= since:
                 await tell(
                     f"watch-stuck-{order.id}",
@@ -834,6 +835,10 @@ class OrderWatch:
                 since + BOOKED_WITHIN,
             )
         return found, opened
+
+    async def money_still_here(self) -> list[str]:
+        """Orders whose money could not be given back so far. The alert says that the server goes on trying, and it does."""
+        return _still_here(await self._open_alerts())
 
     async def provider_asked(self, *, answered: int, unanswered: int) -> None:
         """Every few minutes we ask how open payments went. When no answer comes, customers who have paid wait for an order
@@ -1319,6 +1324,10 @@ def _by_now(alert: SupportTicket, now: datetime) -> dict[str, Any] | None:
         notes = [*alert.notes, {"at": now, "by": WATCH, "text": text}]
         return changes | {"status": "open", "assigned_to": None, "assigned_name": None, "notes": notes}
     return changes if level != alert.priority else None
+
+
+def _still_here(open_alerts: Iterable[SupportTicket]) -> list[str]:
+    return [a.order_id for a in open_alerts if a.order_id and a.id.startswith(NOT_GIVEN_BACK)]
 
 
 def _alert_id(rule: str, order: Order) -> str:

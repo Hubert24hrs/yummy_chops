@@ -6,12 +6,29 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 #: What the checks of the input call it, and what people call it.
-_PLAIN = {"a valid integer": "a whole number", "a valid number": "a number", "a valid string": "text"}
+_PLAIN = {
+    "a valid integer": "a whole number",
+    "a valid number": "a number",
+    "a valid string": "text",
+    "greater than or equal to": "at least",
+    "less than or equal to": "at most",
+    " after validation": "",
+}
+#: Fields whose own names say nothing to people.
+_CALLED = {
+    "avg_prep_minutes": "the preparation time in minutes",
+    "prep_minutes": "the preparation time in minutes",
+    "open": "the opening time",
+    "close": "the closing time",
+    "closed_dates": "the days you are closed",
+    "min_order_kobo": "the smallest order",
+    "unit_label": "the size",
+}
 
 
 def what_is_wrong(errors: Sequence[Mapping[str, Any]]) -> str:
     """Input that was refused before any rule saw it, in a sentence for whoever filled it in: "Please check minutes: it should
-    be less than or equal to 180". Our own checks bring their own sentence."""
+    be at most 180". Our own checks bring their own sentence."""
     first = errors[0] if errors else {}
     text = str(first.get("msg") or "")
     if text.startswith("Value error, "):
@@ -19,12 +36,12 @@ def what_is_wrong(errors: Sequence[Mapping[str, Any]]) -> str:
     names = [part for part in list(first.get("loc") or [])[1:] if isinstance(part, str)]
     if not names:
         return "Please check what you entered"
-    field = names[-1].removesuffix("_kobo").replace("_", " ")
+    field = _CALLED.get(names[-1]) or names[-1].removesuffix("_kobo").replace("_", " ")
     if first.get("type") == "missing":
         return f"Please fill in: {field}"
     if first.get("type") in ("literal_error", "enum"):
         return f"Please choose from the list: {field}"
-    rule = text.partition(" should ")[2].partition(", ")[0]
+    rule = "" if "pattern" in text else text.partition(" should ")[2].partition(", ")[0]
     for theirs, ours in _PLAIN.items():
         rule = rule.replace(theirs, ours)
     return f"Please check {field}: it should {rule}" if rule else f"Please check {field}"

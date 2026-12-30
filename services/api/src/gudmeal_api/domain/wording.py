@@ -133,12 +133,16 @@ def cancelled_by(order: Order) -> By | None:
     return "customer" if order.cancellation_reason in ("Cancelled by customer", "group_cancelled") else None
 
 
+#: How a reason often starts. Any other word at its start may be a name ("Chapman machine is down") and stays as it is.
+_EVERYDAY = frozenset("the a an we our it its there this that these no not out all some they sorry".split())
+
+
 def _typed(order: Order) -> str | None:
     """The reason a person gave, ready to stand at the end of a sentence."""
-    reason = (order.cancellation_reason or "").strip()
+    reason = (order.cancellation_reason or "").strip().rstrip(".")
     if not reason or reason in OWN_REASONS:
         return None
-    return reason[0].lower() + reason[1:].rstrip(".") if not reason[:2].isupper() else reason.rstrip(".")
+    return reason[0].lower() + reason[1:] if reason.split()[0].lower() in _EVERYDAY else reason
 
 
 def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) -> dict[str, Any] | None:
@@ -148,9 +152,9 @@ def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) ->
     by, reason, why = cancelled_by(order), order.cancellation_reason, _typed(order)
     shop = order.restaurant_name
     if reason == SOLD_OUT:
-        gone = next((c.name for c in order.changes if c.state == "order_cancelled"), "something")
+        thing = next((c.name for c in order.changes if c.state == "order_cancelled"), "something")
         who = "You" if audience == "customer" else "The customer"
-        return {"by": by, "text": f"{who} cancelled this order because {gone} was sold out."}
+        return {"by": by, "text": f"{who} cancelled this order because {thing} was sold out."}
     if audience == "team":
         text = {
             "customer": "The customer cancelled it",
@@ -165,6 +169,12 @@ def cancellation(order: Order, audience: Literal["customer", "shop", "team"]) ->
         }.get(by or "", "It was cancelled")
         return {"by": by, "text": f"{text}: {why}." if why else f"{text}."}
     if audience == "shop":
+        unanswered = next(
+            (c for c in order.changes if c.state == "order_cancelled" and c.answered_by == "nobody"), None
+        )
+        if unanswered is not None:
+            text = f"The customer did not answer about {gone(unanswered)}, and nothing else was in the order."
+            return {"by": by, "text": text}
         text = {
             "customer": "The customer cancelled this order.",
             "shop": f"You could not fulfil this order: {why}." if why else "You could not fulfil this order.",
@@ -531,6 +541,16 @@ def gone(change: OrderChange) -> str:
     return some(change.quantity, change.name)
 
 
+def missing(order: Order, change: OrderChange) -> str:
+    """The same, or "1 of 2 × Chapman" while the order has more of them: nobody should leave out what is still there."""
+    if change.state == "waiting" and change.line < len(order.lines):
+        rest = order.lines[change.line].quantity - change.quantity
+    else:
+        same = (change.item_id, change.options, change.member_uid)
+        rest = sum(o.quantity for o in order.lines if (o.item_id, o.selection_labels, o.member_uid) == same)
+    return f"{change.quantity} of {change.quantity + rest} × {change.name}" if rest > 0 else gone(change)
+
+
 def for_a_friend(order: Order, change: OrderChange) -> bool:
     """In a group order: it is not the host's own, though the host decides."""
     return change.member_uid not in (None, order.customer_id)
@@ -547,7 +567,7 @@ def _instead(offer: PricedLine) -> str:
 
 def change_text(order: Order, change: OrderChange, audience: Literal["customer", "shop", "team"]) -> str:
     """What became of it so far, for the page of the order."""
-    shop, thing, offer = order.restaurant_name, gone(change), change.replacement
+    shop, thing, offer = order.restaurant_name, missing(order, change), change.replacement
     ours = audience == "customer"
     whom = "whoever paid for it" if paid_by_a_friend(order, change) else "you"
     back = f" {format_naira(change.refund_kobo)} goes back to {whom}." if ours and change.refund_kobo else ""
@@ -573,10 +593,12 @@ def change_text(order: Order, change: OrderChange, audience: Literal["customer",
             }.get(change.answered_by or "", "")
             return f"{thing} was sold out and is off {'your' if ours else 'the'} order.{why}{back}"
         case "order_cancelled":
-            return f"{thing} was sold out, and the order was cancelled."
+            return f"{gone(change)} was sold out, and the order was cancelled."
     if change.answered_by == "shop":
-        return f"You have {thing} after all." if audience == "shop" else f"{shop} has {thing} after all."
-    return f"{thing} was sold out."
+        if audience != "shop":
+            return f"{shop} has {gone(change)} after all."
+        return f"You have {gone(change)} after all.{' It is back on your menu.' if change.taken_off else ''}"
+    return f"{gone(change)} was sold out."
 
 
 def please_choose(order: Order, change: OrderChange) -> Words:
@@ -626,11 +648,12 @@ def change_news_for_shop(order: Order, change: OrderChange) -> Words | None:
     if change.state == "accepted" and change.replacement is not None:
         return (
             f"Order {order.short_code}: {_instead(change.replacement)}",
-            f"The customer agreed to {_instead(change.replacement)} instead of {gone(change)}.",
+            f"The customer agreed to {_instead(change.replacement)} instead of {missing(order, change)}.",
         )
     if change.state == "removed":
         why = "did not answer in time" if change.answered_by == "nobody" else "does not want anything instead"
-        return f"Order {order.short_code}: leave out {gone(change)}", f"The customer {why}. The rest stays."
+        out = missing(order, change)
+        return f"Order {order.short_code}: leave out {out}", f"The customer {why}. The rest stays."
     if change.state == "order_cancelled" and change.answered_by == "nobody":
         return (
             f"Order {order.short_code} was cancelled",

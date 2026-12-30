@@ -28,7 +28,7 @@ async def press(client, ticket: dict, body: dict, *, fails: bool = False):
 @pytest.mark.parametrize("stops_at", ["the news", "the log of what our team does"])
 async def test_an_answer_reaches_whoever_asked(flow, client, container, monkeypatch, stops_at):
     ticket = await ask(client)
-    told = "Your ticket is resolved"
+    told = "Your request is solved"
     body = {"status": "resolved", "resolution": "It is on its way", "note": "Rang the shop"}
     with monkeypatch.context() as m:
         if stops_at == "the news":
@@ -51,7 +51,7 @@ async def test_two_answers_with_the_same_words(flow, client):
     for n in (1, 2):
         await answer(client, ticket, resolution="We are looking for the rider")
         assert (await do(client, ticket, "reply", text=f"Still waiting, {n}")).status_code == 200
-    assert len([t for t in flow.told("customer") if "ticket" in t]) == 2
+    assert flow.told("customer")[1:] == ["We're looking into your request", "We answered your request"]
 
 
 async def test_money_back_is_asked_for_once(flow, client, container, monkeypatch):
@@ -71,7 +71,7 @@ async def test_money_back_is_asked_for_once(flow, client, container, monkeypatch
     assert r.status_code == 200, r.text
     assert r.json()["refund"]["amount_kobo"] == asked.amount_kobo and "refund_steps" not in r.json()
     assert [m["text"] for m in (await seen(client, ticket))["messages"]] == ["Sorry! You get it back."]
-    assert flow.told("customer").count("Your ticket is resolved") == 1
+    assert flow.told("customer").count("Your request is solved") == 1
     assert [r.id for r in await refunds(container, order_id)] == [asked.id]
 
 

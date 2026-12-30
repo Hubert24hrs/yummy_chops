@@ -160,7 +160,7 @@ export function ForgotPassword({ email, send }: { email: string; send: (email: s
   };
   return (
     <div className="space-y-2 text-sm">
-      <button type="button" className="font-semibold text-primary disabled:opacity-60" onClick={ask} disabled={busy}>Forgot password?</button>
+      <button type="button" className="min-h-11 font-semibold text-primary disabled:opacity-60" onClick={ask} disabled={busy}>Forgot password?</button>
       {note && <p role="status" className="text-muted">{note}</p>}
     </div>
   );
@@ -202,21 +202,40 @@ export function Toggle({ checked, onChange, label, disabled, ariaLabel, classNam
 }
 
 // ------------------------------------------------------------------------------------- Dialog
+const alertAt = (node: Node) => {
+  const el = node instanceof HTMLElement ? node : node.parentElement; // new words in one that is there already
+  return el?.closest<HTMLElement>('[role="alert"]') ?? el?.querySelector<HTMLElement>('[role="alert"]');
+};
+
 export function Dialog({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  /** Something was typed or chosen in it: a click beside it must not throw that away. */
+  const filledIn = useRef(false);
   const name = useId();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    filledIn.current = false;
     if (open && !el.open) el.showModal();
     if (!open && el.open) el.close();
   }, [open]);
+  // What went wrong often stands at the end of a long form, out of sight: then a button seems to do nothing.
+  useEffect(() => {
+    if (!ref.current) return;
+    const news = new MutationObserver((changes) => {
+      const alert = changes.flatMap((change) => [...change.addedNodes]).map(alertAt).find(Boolean);
+      alert?.scrollIntoView?.({ block: "nearest" });
+    });
+    news.observe(ref.current, { childList: true, subtree: true });
+    return () => news.disconnect();
+  }, []);
   return (
     <dialog
       ref={ref}
       aria-labelledby={name}
       onClose={onClose}
-      onClick={(e) => { if (e.target === ref.current) onClose(); }}
+      onChange={() => { filledIn.current = true; }}
+      onClick={(e) => { if (e.target === ref.current && !filledIn.current) onClose(); }}
       className="m-auto w-[min(560px,calc(100vw-32px))] rounded-xl border border-border bg-surface p-0 text-text shadow-raised backdrop:bg-black/40"
     >
       <div className="flex max-h-[85vh] flex-col">
@@ -306,11 +325,15 @@ export function BarChart({ data, format = (v) => String(v), height = 160, label 
   data: { label: string; value: number }[]; format?: (v: number) => string; height?: number; label: string;
 }) {
   const max = Math.max(1, ...data.map((d) => d.value));
+  /** The bar that somebody tapped: a phone has no mouse to point with. Until then the highest one is named. */
+  const [tapped, setTapped] = useState<string | null>(null);
+  const highest = data.find((d) => d.value === max);
+  const named = data.find((d) => d.label === tapped) ?? highest;
   return (
     <figure aria-label={label} className="w-full">
       <div className="flex items-end gap-1.5" style={{ height }}>
         {data.map((d) => (
-          <div key={d.label} className="group relative flex h-full flex-1 flex-col justify-end">
+          <div key={d.label} onClick={() => setTapped(d.label)} className="group relative flex h-full flex-1 flex-col justify-end">
             <div className="rounded-t-sm bg-primary/85 transition-colors group-hover:bg-primary"
               style={{ height: `${Math.max(2, (d.value / max) * 100)}%` }} />
             <span className="pointer-events-none absolute -top-7 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-text px-1.5 py-0.5 text-[11px] text-background group-hover:block">
@@ -319,11 +342,20 @@ export function BarChart({ data, format = (v) => String(v), height = 160, label 
           </div>
         ))}
       </div>
-      <div className="mt-2 flex gap-1.5 text-[10px] text-muted">
+      <div className="mt-2 flex h-4 gap-1.5 text-[10px] text-muted">
         {data.map((d, i) => (
-          <span key={d.label} className="flex-1 text-center">{i % Math.ceil(data.length / 7) === 0 ? d.label : ""}</span>
+          <span key={d.label} className="relative flex-1">
+            {i % Math.ceil(data.length / 7) === 0 && (
+              <span className={cn("absolute whitespace-nowrap", i > 0 && "left-1/2 -translate-x-1/2")}>{d.label}</span>
+            )}
+          </span>
         ))}
       </div>
+      {named && (
+        <figcaption className="sticky left-0 mt-2 w-fit text-xs text-muted" aria-live="polite">
+          {named === highest && "Highest: "}<strong className="text-text">{format(named.value)}</strong> on {named.label}
+        </figcaption>
+      )}
     </figure>
   );
 }

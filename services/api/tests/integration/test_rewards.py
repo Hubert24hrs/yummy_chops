@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from test_group_orders import JOLLOF, add
+from test_group_orders import create as group
+from test_services_and_parcels import PICKUP, paid_parcel
 
 from conftest import ADDRESS, PRINCIPALS, auth, idem, join_plus
 
@@ -325,6 +328,38 @@ async def test_whoever_has_a_known_number_on_the_account_can_enter_no_invitation
     assert r.status_code == 422 and "new customers" in r.json()["error"]["message"]
     # A guest gave the number with the address only: our team finds the order by it all the same.
     assert (await flow.doc(order["id"])).customer_phone == "08044444444"
+
+
+@pytest.mark.parametrize("typed", ["0803 123 4567", "+234 803 123 4567"])
+async def test_a_number_that_was_typed_with_spaces_is_the_same_number(flow, client, typed):
+    """The pages send the sender's number of a package as it was typed, and the order kept it like that."""
+    await paid_parcel(client, "customer2", pickup={**PICKUP, "phone": typed})
+    quote = await quote_with(client, None, "customer3", NEW)
+    r = await place(client, quote.json()["id"], "customer3", typed)
+    assert (await flow.doc(r.json()["id"])).customer_phone == typed.replace(" ", "")
+    gift = await invited_by_chika(client, "customer")
+    assert "new customers" in why_not(await quote_with(client, gift, "customer", "+2348031234567"))
+
+
+async def test_a_group_that_collects_its_order_with_an_app_that_asks_for_no_number(client, container):
+    """The apps did not ask the host for one before the server wanted it: one that we know is enough."""
+    voucher = {"code": "HELLO", "kind": "fixed", "value": 50_000}
+    await client.put("/v1/admin/vouchers/HELLO", json=voucher, headers=auth("admin"))
+    g = await group(client, "customer2", fulfillment="pickup", delivery_address=None)
+    await add(client, g["id"], "customer2", {**JOLLOF, "quantity": 2})
+
+    async def checkout():
+        url, body = f"/v1/group-orders/{g['id']}/checkout", {"voucher_code": "HELLO"}
+        return await client.post(url, json=body, headers={**auth("customer2"), **idem()})
+
+    assert "Add your phone number" in why_not(await checkout())
+    r = await client.post(
+        "/v1/me/addresses", json={**ADDRESS, "contact_phone": NEW}, headers=auth("customer2")
+    )
+    assert r.is_success, r.text
+    r = await checkout()
+    assert r.status_code == 201, r.text
+    assert (await container.repos.orders.get(r.json()["order"]["id"])).customer_phone == NEW
 
 
 @pytest.mark.parametrize("times", [1, 2])

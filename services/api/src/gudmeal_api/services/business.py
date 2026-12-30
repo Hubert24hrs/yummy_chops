@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.models import Business, OptionalPlainText, PlainText, Restaurant, RestaurantStatus
 from ..domain.notices import Notice
+from ..domain.people import OptionalPhone
 from ..errors import Conflict, NotFound, PaymentProviderError, PermissionDenied, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories
@@ -64,7 +65,7 @@ class BranchInput(BaseModel):
     address: PlainText = Field(min_length=5, max_length=200)
     area: PlainText = Field(default="", max_length=60)
     location: GeoPoint
-    manager_phone: str | None = Field(default=None, max_length=20)
+    manager_phone: OptionalPhone = Field(default=None, max_length=20)
 
 
 class BranchUpdate(BaseModel):
@@ -72,7 +73,7 @@ class BranchUpdate(BaseModel):
     (`PUT /v1/partner/restaurants/{id}/location`), like any shop's."""
 
     branch_name: OptionalPlainText = Field(default=None, max_length=60)
-    manager_phone: str | None = Field(default=None, max_length=20)
+    manager_phone: OptionalPhone = Field(default=None, max_length=20)
 
 
 class BankInput(BaseModel):
@@ -393,11 +394,17 @@ class BusinessService:
 
     async def follow_roles(self, uid: str, restaurant_roles: dict[str, str]) -> None:
         """After the team changed someone's roles: the owner on record, who gets a shop's order alerts and
-        manages its business, follows them. A shop that still has its owner keeps them."""
+        manages its business, follows them. A shop that still has its owner keeps them. One whose owner goes gets the next
+        one, also when they were an owner there already: or the money would go on to the bank account of who left."""
         owned = {rid for rid, role in restaurant_roles.items() if role == "owner"}
         for shop in await self.repos.restaurants.find(where=[("owner_uid", "==", uid)], limit=500):
             if shop.id not in owned:
                 await self.repos.restaurants.update(shop.id, {"owner_uid": None})
+                for other in await self.notifier.known_at(shop.id) if self.notifier else []:
+                    theirs = (await self.identity.get_claims(other)).get("restaurant_roles") or {}
+                    if other != uid and theirs.get(shop.id) == "owner":
+                        await self.follow_roles(other, theirs)
+                        break
         for shop in (await self.repos.restaurants.get_many(sorted(owned))).values():
             if shop.owner_uid is None:
                 await self.repos.restaurants.update(shop.id, {"owner_uid": uid})

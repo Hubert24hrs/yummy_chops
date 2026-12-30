@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from test_refund_journeys import books
 
 from conftest import ADDRESS, LEKKI, PRINCIPALS, auth
+from gudmeal_api.domain.hours import LAGOS
 from gudmeal_api.domain.models import Review, ShopRecord
 from gudmeal_api.domain.order_state import OrderStatus
 
@@ -103,6 +104,22 @@ async def test_a_shop_reads_what_customers_said_but_not_who(flow, client, contai
     shop = await container.repos.restaurants.get(SHOP)
     assert shop.rating_sum == round(before.rating * before.rating_count) + 4  # kept from now on
     assert seen["rating_count"] == shop.rating_count == before.rating_count + 1
+
+
+async def test_the_sales_fit_the_earnings_also_while_a_customer_complains(flow, client, container):
+    """An order with an open complaint was sold and paid for: its earnings were counted, but not the sale."""
+    for complains in (False, True):
+        order = await flow.paid_order()
+        await flow.deliver(order["id"], "customer")
+        if complains:
+            r = await client.post(
+                f"/v1/orders/{order['id']}/dispute", json={"reason": "It came cold"}, headers=auth("customer")
+            )
+            assert r.status_code == 200, r.text
+    assert (await flow.get(order["id"]))["status"] == "disputed"
+    seen = await analytics(client)
+    assert seen["orders_completed"] == seen["orders"]["completed"] == 2
+    assert seen["gross_sales_kobo"] - seen["commission_kobo"] == seen["net_earnings_kobo"] > 0
 
 
 async def test_a_refund_that_the_shop_pays_makes_an_order_wrong(flow, client, container):
@@ -326,6 +343,36 @@ async def test_closed_is_closed_until_the_shop_opens(client, container):
     assert r.status_code == 422  # a closed shop can't be "paused" into opening by itself
     assert (await pause(client, 45)).status_code == 422  # one of the offered times
     assert (await pause(client, accepting=True)).json()["is_accepting_orders"] is True
+
+
+async def test_the_shop_reads_whether_it_is_open_now(client, container):
+    """A shop outside its hours saw "Accepting orders", while customers saw it closed."""
+
+    async def seen(who: str) -> list[tuple]:
+        mine = (await client.get("/v1/partner/restaurants", headers=auth(who))).json()
+        menu = (await client.get(f"/v1/partner/restaurants/{SHOP}/menu", headers=auth(who))).json()
+        shops = [next(m["restaurant"] for m in mine if m["restaurant"]["id"] == SHOP), menu["restaurant"]]
+        shops.append(
+            (await client.get(f"/v1/restaurants/{SHOP}")).json()["restaurant"]
+        )  # as customers see it
+        return [(s["is_open"], s["next_opening_at"], s["is_accepting_orders"]) for s in shops]
+
+    async def hours(first: datetime, last: datetime, **more) -> None:
+        day = {"open": f"{first.astimezone(LAGOS):%H:%M}", "close": f"{last.astimezone(LAGOS):%H:%M}"}
+        weekly = {str(i): [day] for i in range(7)}
+        await container.repos.restaurants.update(SHOP, {"opening_hours": {"weekly": weekly, **more}})
+
+    now = datetime.now(UTC)
+    await hours(now - timedelta(hours=2), now + timedelta(hours=2))
+    assert await seen("kitchen") == [(True, None, True)] * 3
+    await hours(now + timedelta(hours=2), now + timedelta(hours=4))
+    for shown in (closed := await seen("owner")):
+        assert (shown[0], shown[2]) == (False, True) and closed[0] == shown
+        opens = datetime.fromisoformat(shown[1])
+        assert timedelta(minutes=118) < opens - now <= timedelta(hours=2)
+    days = [f"{(now + timedelta(days=n)).astimezone(LAGOS):%Y-%m-%d}" for n in range(-1, 9)]
+    await hours(now - timedelta(hours=2), now + timedelta(hours=2), closed_dates=days)
+    assert await seen("owner") == [(False, None, True)] * 3
 
 
 async def test_kitchen_staff_switch_off_a_choice(flow, client, container):

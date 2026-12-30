@@ -112,6 +112,12 @@ def scheduled_start(hours: OpeningHours, wanted: datetime, lead: timedelta, now:
     return next_opening(hours, start) or start
 
 
+def opening(hours: OpeningHours, now: datetime) -> dict[str, Any]:
+    """What everybody reads of a shop's hours: whether it is open now, and if not, when it opens (None: not within a week)."""
+    open_now = is_open(hours, now)
+    return {"is_open": open_now, "next_opening_at": None if open_now else next_opening(hours, now)}
+
+
 def next_opening(hours: OpeningHours, after: datetime, horizon_days: int = 7) -> datetime | None:
     """Earliest opening time strictly after `after` (UTC), or None if closed for the horizon."""
     if is_open(hours, after):

@@ -89,15 +89,16 @@ ANSWER_REASONS = {
     "wrong": "it is wrong",
     "other": "something else is wrong with it",
 }
-_LOOK_AGAIN = "If something is still wrong, open the ticket and tell us: we look at it again."
-# What whoever asked is told when the team moves their ticket on: title, and the text when nobody wrote one.
+_LOOK_AGAIN = "If something is still wrong, open your request and tell us: we look at it again."
+# What whoever asked is told when the team moves their ticket on (on their pages it is a "request"): title, and the text
+# when nobody wrote one.
 TICKET_NEWS = {
-    "in_progress": ("We're looking into your ticket", "Our team is working on it and will answer here."),
-    "escalated": ("We're looking into your ticket", "A senior member of our team has your ticket now."),
-    "resolved": ("Your ticket is resolved", _LOOK_AGAIN),
-    "closed": ("Your ticket is closed", _LOOK_AGAIN),
+    "in_progress": ("We're looking into your request", "Our team is working on it and will answer here."),
+    "escalated": ("We're looking into your request", "A senior member of our team has your request now."),
+    "resolved": ("Your request is solved", _LOOK_AGAIN),
+    "closed": ("Your request is closed", _LOOK_AGAIN),
 }
-ANSWERED = "We answered your ticket"
+ANSWERED = "We answered your request"
 RECEIVED = "We have your request"
 #: Orders whose refund was asked for and not refused.
 MONEY_BACK = (OrderStatus.REFUND_PENDING, OrderStatus.REFUNDED, OrderStatus.PARTIALLY_REFUNDED)
@@ -365,11 +366,11 @@ class SupportService:
             _theirs(principal, ticket)
             if not can_do(ticket, targets, now)["reply"]:
                 raise InvalidTransition(
-                    "This ticket is closed. Say that it is not solved to open it again",
+                    "This request is closed. Say that it is not solved to open it again",
                     details={"code": "ticket_closed"},
                 )
             if len(ticket.messages) >= MESSAGES_PER_TICKET:
-                raise InvalidTransition("This ticket is full. Please open a new one")
+                raise InvalidTransition("This request is full. Please send a new one")
             return {
                 "messages": [
                     *said(ticket),
@@ -388,9 +389,9 @@ class SupportService:
             _theirs(principal, ticket)
             if not can_do(ticket, targets, now)["photo"]:
                 raise InvalidTransition(
-                    "This ticket has all the photos it can take"
+                    "This request has all the photos it can take"
                     if is_active(ticket)
-                    else "This ticket is closed"
+                    else "This request is closed"
                 )
 
         room(await self._mine(principal, ticket_id), utcnow())
@@ -459,9 +460,9 @@ class SupportService:
             _theirs(principal, ticket)
             if not can_do(ticket, targets, now)["reopen"]:
                 raise InvalidTransition(
-                    "This ticket is still open: write a message instead"
+                    "This request is still open: write a message instead"
                     if is_active(ticket)
-                    else "This ticket is closed for good. Please open a new one and mention "
+                    else "This request is closed for good. Please send a new one and mention "
                     f"{reference_of(ticket)}"
                 )
             rated = [_note(now, "Yummy Chops", f"They had given it {ticket.rating} of 5 stars")]
@@ -492,9 +493,9 @@ class SupportService:
             _theirs(principal, ticket)
             if not can_do(ticket, targets, now)["rate"]:
                 raise InvalidTransition(
-                    "You can rate our help once the ticket is solved"
+                    "You can rate our help once your request is solved"
                     if is_active(ticket)
-                    else "You rated this ticket already"
+                    else "You rated this already"
                 )
             return {"rating": data.stars, "rating_comment": data.comment}
 
@@ -907,7 +908,7 @@ class SupportService:
     async def _mine(self, principal: Principal, ticket_id: str) -> SupportTicket:
         ticket = await self.repos.tickets.get(ticket_id)
         if ticket is None or ticket.category not in REQUESTS:
-            raise NotFound("Ticket not found")
+            raise NotFound("Request not found")
         _theirs(principal, ticket)
         return ticket
 
@@ -1232,7 +1233,7 @@ def _named(lines: Sequence[TicketLine]) -> str:
 
 def _theirs(principal: Principal, ticket: SupportTicket) -> None:
     if ticket.opened_by != principal.uid:
-        raise NotFound("Ticket not found")
+        raise NotFound("Request not found")
 
 
 def _note(at: datetime, by: str, text: str, **more: str) -> dict[str, Any]:
@@ -1262,9 +1263,9 @@ def _passed_on(ticket: SupportTicket, now: datetime, why: str) -> dict[str, Any]
 
 def _cannot_pass_on(ticket: SupportTicket) -> str:
     if not is_active(ticket):
-        return "This ticket is closed. Say that it is not solved to open it again"
+        return "This request is closed. Say that it is not solved to open it again"
     if ticket.escalated_at is not None or ticket.status == "escalated":
-        return "A senior member of our team has your ticket already"
+        return "A senior member of our team has your request already"
     return "Our team still has time to answer. You can pass it on when it takes longer than it should"
 
 

@@ -139,6 +139,7 @@ class OrderChanges:
         offer, allergies = None, list[str]()
         if data.replacement and order.if_unavailable == "ask":  # else they don't want to be asked
             offer, allergies = await self._offer(order, line, data)
+        on_menu = await self.repos.items.get(line.item_id) if data.sold_out else None
         now = utcnow()
         minutes = (await self.limits.get()).changes.answer_minutes
         change = OrderChange(
@@ -152,6 +153,8 @@ class OrderChanges:
             replacement=offer,
             allergies=allergies,
             note=(data.note or "").strip() or None,
+            taken_off=on_menu is not None and on_menu.is_available,
+            had_left=on_menu.stock_left if on_menu else None,
             asked_at=now,
             asked_by=actor_id,
             answer_by=now + timedelta(minutes=minutes),
@@ -185,12 +188,16 @@ class OrderChanges:
         return order
 
     async def take_back(self, principal: Principal, order_id: str, change_id: str) -> Order:
-        """The shop found it after all, and the customer has not decided yet."""
+        """The shop found it after all, and the customer has not decided yet. What the report took off the menu goes back."""
         order = await self.orders.get(order_id)
         actor, actor_id = self.orders.shop_actor(principal, order)
         change = _known(order, change_id)
-        if change.answered_by == "shop":
-            return order  # pressed twice
+        if (
+            change.answered_by == "shop"
+        ):  # pressed twice, or the first time ended before the menu had it again
+            if change.taken_off:
+                await self.orders.back_on_the_menu(change.item_id, change.had_left)
+            return order
 
         def found(o: Order) -> dict[str, Any]:
             now_known = _waiting(o, change_id)
@@ -209,6 +216,8 @@ class OrderChanges:
             gone=gone(change),
             change_id=change_id,
         )
+        if change.taken_off:
+            await self.orders.back_on_the_menu(change.item_id, change.had_left)
         await self._tell(order, _known(order, change_id))
         if actor == A.STAFF:
             await self.orders.for_the_shop(

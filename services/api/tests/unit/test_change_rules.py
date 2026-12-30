@@ -317,6 +317,16 @@ class TestAllergies:
         o.lines[0].notes, o.lines[1].notes = "Allergies: peanuts", "x" * 200
         [note] = self.off(o)
         assert note.startswith("Allergies: peanuts · xxx") and len(note) == 200
+        # Said at the end of a long note in words of their own.
+        long = "x" * 172 + "and I am allergic to peanuts"
+        o.lines[0].notes, o.lines[1].notes = long, "very cold"
+        assert self.off(o) == [long]
+
+    def test_what_comes_instead_says_what_the_line_says_now(self):
+        """The shop's offer is as old as its question. Since then an allergy can have moved here."""
+        o = cooking()
+        o.lines[1].notes = "Allergies: peanuts"
+        assert self.off(o, at=1, offer=line("Malt drink", 60000)) == [None, "Allergies: peanuts"]
 
     def test_a_friend_does_not_get_what_somebody_else_is_allergic_to(self):
         o = cooking()

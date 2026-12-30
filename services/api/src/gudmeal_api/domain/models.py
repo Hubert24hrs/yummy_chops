@@ -642,6 +642,9 @@ class OrderChange(Model):
         default_factory=list
     )  # the customer's own words, for what the offer may contain
     note: str | None = None  # what the shop says about it
+    # The report took it off the menu as well, where the shop counted this many (None: it does not count them).
+    taken_off: bool = False
+    had_left: int | None = None
     # withdrawn: the shop had it after all, or the order ended before anybody answered
     state: Literal["waiting", "accepted", "removed", "order_cancelled", "withdrawn"] = "waiting"
     asked_at: datetime

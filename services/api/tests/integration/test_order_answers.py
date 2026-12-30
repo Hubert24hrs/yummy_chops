@@ -160,12 +160,27 @@ async def test_wrong_input_says_what_is_wrong(flow, client):
         assert r.status_code == 422
         return r.json()["error"]["message"]
 
-    assert (await said({"minutes": 0})).startswith("Please check minutes: it should be greater than")
+    assert await said({"minutes": 0}) == "Please check minutes: it should be at least 1"
     assert await said({"minutes": "soon"}) == "Please check minutes: it should be a whole number"
     assert await said({}) == "Please fill in: minutes"
     maybe = f"/v1/orders/{order['id']}/changes/none"
     r = await client.post(maybe, json={"answer": "maybe"}, headers=auth("customer"))
     assert r.json()["error"]["message"] == "Please choose from the list: answer"
+
+    async def refused(**body) -> str:
+        r = await client.patch(
+            "/v1/partner/restaurants/r-jollof-junction/settings", json=body, headers=auth("owner")
+        )
+        assert r.status_code == 422, r.text
+        return r.json()["error"]["message"]
+
+    monday = {"weekly": {"0": [{"open": "", "close": "22:00"}]}}
+    assert await refused(opening_hours=monday) == "Please check the opening time"
+    assert await refused(avg_prep_minutes=999) == (
+        "Please check the preparation time in minutes: it should be at most 180"
+    )
+    both_off = await refused(supports_delivery=False, supports_pickup=False)
+    assert both_off == "Keep delivery or pickup on. To stop orders for a while, pause your shop."
 
 
 async def test_the_history_is_in_plain_words(flow, client):
