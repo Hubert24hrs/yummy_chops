@@ -103,8 +103,8 @@ T: dict[str, dict[str, str]] = {
         "pharmacy wey dey near you.",
     },
     "totals": {
-        "en": "You've paid for {n} order(s) on Yummy Chops: {total} in total ({month} this month).",
-        "pcm": "You don pay for {n} order(s) for Yummy Chops, total na {total} ({month} this month).",
+        "en": "You've paid for {orders} on Yummy Chops: {total} in total ({month} this month).",
+        "pcm": "You don pay for {orders} for Yummy Chops, total na {total} ({month} this month).",
     },
     "totals_none": {
         "en": "You haven't placed any orders yet. Shall I find you something nice?",
@@ -113,8 +113,8 @@ T: dict[str, dict[str, str]] = {
     "favourite": {"en": "Your favourite: {name}.", "pcm": "Your favourite na {name}."},
     "refunded": {"en": "Refunds received: {amount}.", "pcm": "Refund wey you don collect: {amount}."},
     "plans": {
-        "en": "Here are {n} option(s) within your budget:",
-        "pcm": "See {n} option(s) wey fit your budget:",
+        "en": "Here's what fits your budget:",
+        "pcm": "See wetin fit your budget:",
     },
     "plans_pick": {
         "en": "Reply 'plan 1' (or 2, 3) and I'll order it for you.",
@@ -137,6 +137,13 @@ T: dict[str, dict[str, str]] = {
         "order.",
     },
     "declined": {"en": "No problem, I haven't done it.", "pcm": "No wahala, I no do am."},
+    # The order was made to be shown. It ends with its time to pay.
+    "not_paid": {
+        "en": "No problem, nothing was charged. The order waits under Orders: you can still pay for it there, and it ends "
+        "by itself if you don't.",
+        "pcm": "No wahala, nobody charge you. The order dey wait under Orders: you fit still pay am there, and e go end by "
+        "itself if you no pay.",
+    },
     "found": {"en": "Here's what I found:", "pcm": "See wetin I find:"},
     "found_none": {
         "en": "I couldn't find that. Try another name, or browse Order Food, Beauty & Skin Care, Shop & Groceries or Buy "
@@ -516,6 +523,10 @@ _TEAM_MAY_ASK = {
     "get_customer_figures": "a customer (with the code of an order)",
     "get_shop_record": "how a shop is doing (with its name)",
 }
+
+
+def how_many(n: int, thing: str = "order") -> str:
+    return f"{n} {thing}{'' if n == 1 else 's'}"
 
 
 def say(key: str, lang: Lang, **kw: Any) -> str:
@@ -1143,7 +1154,9 @@ class _OfflineAgent:
         if (order.get("data") or {}).get("waiting") and _WAIT.search(p):
             return AIMessage(content=ACK[lang] + say("keep_waiting", lang))
         if offer and _NO.match(p):  # first: "don't order it" and "no, order it later" name the order too
-            return AIMessage(content=ACK[lang] + say("declined", lang))
+            return AIMessage(
+                content=ACK[lang] + say("not_paid" if offer == "create_order_draft" else "declined", lang)
+            )
         if offer and (_YES.match(p) or _ORDER_NOW.search(p)):
             if offer == "plan_meal_within_budget" and data.get("plans") and self._can("create_order_draft"):
                 return _call("create_order_draft", {"plan_ref": data["plans"][0]["plan_ref"]})
@@ -1372,7 +1385,7 @@ class _OfflineAgent:
                 message = message[0].lower() + message[1:]
             return AIMessage(content=SORRY[lang] + message)
         if body.get("declined"):
-            said = ACK[lang] + say("declined", lang)
+            said = ACK[lang] + say("not_paid" if tool == "confirm_order" else "declined", lang)
             asked = _order_with_a_question([*history, *results]).get("please_choose")
             if tool == "answer_sold_out_question" and asked:
                 said += f" {say('still_open', lang)}\n{question_text(_question_about(asked, p), lang)}"
@@ -1494,13 +1507,13 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
             say(
                 "totals",
                 lang,
-                n=data["paid_orders"],
+                orders=how_many(data["paid_orders"]),
                 total=data["total_spent"],
                 month=data["spent_this_month"],
             )
         ]
         for service, v in (data.get("by_service") or {}).items():
-            lines.append(f"• {service}: {v['orders']} order(s), {v['spent']}")
+            lines.append(f"• {service}: {how_many(v['orders'])}, {v['spent']}")
         if data.get("refunded"):
             lines.append(say("refunded", lang, amount=data["refunded"]))
         if data.get("favourite"):
@@ -1514,9 +1527,9 @@ def render(tool: str, data: dict[str, Any], lang: Lang, text: str = "") -> str:
                 if data.get("cheapest_possible_total")
                 else ""
             )
-            why = f" {data['notes'][0]}." if data.get("notes") else ""
+            why = "".join(f" {note}." for note in data.get("notes") or [])
             return say("plans_none", lang) + why + extra
-        lines = [say("plans", lang, n=len(plans))]
+        lines = [say("plans", lang)]
         for i, plan in enumerate(plans, start=1):
             items = ", ".join(plan["items"])
             eta = f", arrives around {plan['arrives_around']}" if plan.get("arrives_around") else ""

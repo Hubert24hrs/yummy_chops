@@ -1582,6 +1582,8 @@ def register(reg: ToolRegistry) -> None:
             EVERYONE,
             requires_approval=True,
             preview=preview_confirm,
+            if_declined="Nothing was charged. The unpaid order stays under Orders: they can still pay for it there, and it "
+            "ends by itself if they don't.",
             mutating=True,
             rate_per_minute=6,
         )

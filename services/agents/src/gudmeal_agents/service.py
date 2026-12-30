@@ -135,6 +135,11 @@ class AgentService:
                 interrupts.extend(getattr(task, "interrupts", ()) or ())
         return interrupts[0].value if interrupts else None
 
+    async def _shown(self, thread_id: str) -> int:
+        """How many cards of this turn came with the question that waits for an answer: they don't come again with it."""
+        snapshot = await self.graph.aget_state(self._config(thread_id))
+        return len((snapshot.values or {}).get("turn_cards") or [])
+
     async def _usage(self, thread_id: str) -> dict[str, Any]:
         snapshot = await self.graph.aget_state(self._config(thread_id))
         return dict((snapshot.values or {}).get("usage") or {})
@@ -209,11 +214,20 @@ class AgentService:
                     "This question is out of date. Write to Yummy to see the latest one."
                 )
             return await self._run(
-                caller, thread_id, Command(resume={"approved": approved, "tool_call_id": tool_call_id})
+                caller,
+                thread_id,
+                Command(resume={"approved": approved, "tool_call_id": tool_call_id}),
+                shown=await self._shown(thread_id),
             )
 
     async def _run(
-        self, caller: Caller, thread_id: str, payload: Any, *, warnings: list[str] | None = None
+        self,
+        caller: Caller,
+        thread_id: str,
+        payload: Any,
+        *,
+        warnings: list[str] | None = None,
+        shown: int = 0,
     ) -> ChatResult:
         config = self._config(thread_id)
         before = await self._usage(thread_id)
@@ -235,13 +249,14 @@ class AgentService:
         pending = await self._pending(thread_id)
         after = dict(result.get("usage") or {})
         agent = result.get("active_agent")
+        cards = (result.get("turn_cards") or [])[shown:]
         if pending is not None:
             status = "approval_required"
             out = ChatResult(
                 thread_id=thread_id,
                 status="approval_required",
                 agent=agent,
-                cards=result.get("turn_cards") or [],
+                cards=cards,
                 approval=pending,
             )
         else:
@@ -255,7 +270,7 @@ class AgentService:
                 status=status,
                 reply=reply,
                 agent=agent,  # type: ignore[arg-type]
-                cards=result.get("turn_cards") or [],
+                cards=cards,
                 warnings=warnings or [],
             )
         await self._record(caller, thread_id, agent, before, after, started, status, error, model)

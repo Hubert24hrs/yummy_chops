@@ -267,13 +267,14 @@ async def get_waybill_options(args: WaybillOptionsArgs, ctx: ToolContext) -> Too
         {
             "to": d["name"],
             "price_from": naira(d["from_kobo"]),
-            "transit": f"{d['transit_days'][0]} day(s)"
-            if d["transit_days"][0] == d["transit_days"][1]
-            else f"{d['transit_days'][0]}-{d['transit_days'][1]} days",
+            "transit": (
+                "1 day" if first == last == 1 else f"{last} days" if first == last else f"{first}-{last} days"
+            ),
             "door_delivery": d["door_delivery"],
             "collection_points": [h["name"] for h in d["collection_hubs"]],
         }
         for d in routes
+        for first, last in [d["transit_days"]]
     ]
     out = {
         "from": data["origin"]["name"],

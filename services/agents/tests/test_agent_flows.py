@@ -123,7 +123,13 @@ async def test_declining_approval_never_charges(stack):
     client, api, models = stack["client"], stack["api"], stack["models"]
     await add_address(api)
     script_vision(models)
-    models.steps[-1] = lambda msgs: AIMessage(content="No problem — I won't place it.")
+    said = []
+
+    def last(msgs):
+        said.append(json.loads(msgs[-1].content))
+        return AIMessage(content="No problem — I won't place it.")
+
+    models.steps[-1] = last
     body = (await client.post("/v1/chat", json={"message": VISION}, headers=bearer("customer"))).json()
     order_id = body["approval"]["preview"]["order"]["order_id"]
     r = await client.post(
@@ -131,7 +137,8 @@ async def test_declining_approval_never_charges(stack):
         json={"approved": False, "tool_call_id": body["approval"]["tool_call_id"]},
         headers=bearer("customer"),
     )
-    assert r.json()["status"] == "completed"
+    assert r.json()["status"] == "completed" and r.json()["cards"] == []
+    assert said[0]["declined"] is True and "stays under Orders" in said[0]["message"]
     order = (await api.get(f"/v1/orders/{order_id}", headers=bearer("customer"))).json()
     assert order["status"] == "draft"
     payments = (await api.get(f"/v1/orders/{order_id}/payments", headers=bearer("customer"))).json()

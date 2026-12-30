@@ -123,7 +123,7 @@ async def test_offline_gudy_totals_beauty_search_parcels_and_support(offline_sta
     naira = f"₦{total // 100:,}" + (f".{total % 100:02d}" if total % 100 else "")
 
     totals = await chat(client, "abeg how much i don spend?")
-    assert f"total na {naira}" in totals["reply"] and "Beauty & Skin Care: 1 order(s)" in totals["reply"]
+    assert f"total na {naira}" in totals["reply"] and "Beauty & Skin Care: 1 order," in totals["reply"]
     assert any(c["type"] == "order_totals" for c in totals["cards"])
 
     beauty = await chat(client, "I need a good sunscreen")
@@ -198,7 +198,11 @@ async def test_offline_gudy_plan_then_pick_and_decline(offline_stack):
         json={"approved": False, "tool_call_id": pick["approval"]["tool_call_id"]},
         headers=bearer("customer"),
     )
-    assert "haven't done it" in r.json()["reply"]
+    # The order was made to be shown, and stands on their list: they read that they don't have to do anything about it.
+    assert "nothing was charged" in r.json()["reply"] and "ends by itself" in r.json()["reply"]
+    assert "order_draft" in {c["type"] for c in pick["cards"]} and r.json()["cards"] == [], "not shown again"
+    [waits] = (await api.get("/v1/orders", headers=bearer("customer"))).json()
+    assert waits["status"] == "draft"
 
 
 # ------------------------------------------------------------------------------------------- Gemini-style tools
@@ -556,7 +560,7 @@ async def test_offline_gudy_quotes_waybill_routes_and_tracks_a_waybill(offline_s
     latest = await chat(client, "where is my waybill?")
     assert code in latest["reply"]
     totals = await chat(client, "How much have I spent on Yummy Chops?")
-    assert "Interstate waybill: 1 order(s)" in totals["reply"]
+    assert "Interstate waybill: 1 order," in totals["reply"]
     asked = (await chat(client, "cancel my waybill"))["approval"]["preview"]
     assert asked["title"].startswith("Cancel waybill ") and asked["title"].endswith(" to Abuja?")
     assert asked["message"] == "Free until a rider takes your package."
