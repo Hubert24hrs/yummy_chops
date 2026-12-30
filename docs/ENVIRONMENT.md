@@ -106,7 +106,7 @@ The Command Centre's own limits come first; these are what counts until somebody
 | `DISPATCH_CALL_LEAD_MINUTES` | A rider is called this long before the food is ready. 999: as soon as the shop accepts | `15` | default |
 | `DISPATCH_PICKUP_RADIUS_KM` | How far around the shop riders are asked first; it widens by 3 km each round | `6` | default |
 | `DISPATCH_REOFFER_SECONDS` | A rider who missed a job is asked again after this long | `300` | default |
-| `DELIVERY_CODE_MAX_ATTEMPTS` | Wrong codes at one door before it is locked for a while | `5` | default |
+| `DELIVERY_CODE_MAX_ATTEMPTS` | Wrong codes for one order before no more are taken; then only our team can say that it was delivered, and writes down how they know | `5` | default |
 
 ### Reaching people
 

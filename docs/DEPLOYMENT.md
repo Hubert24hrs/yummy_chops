@@ -299,17 +299,16 @@ The owner chose Vercel for the three websites on 2026-11-20. The API and Yummy s
   | `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` | optional | optional | optional | **not set** (schematic maps until then) |
   | `NEXT_PUBLIC_USE_FIREBASE_EMULATORS` | | | | **never set on Vercel** |
 
-  The API and Yummy addresses are the planned custom domains, so the sites need no rebuild when the backend goes
-  live there. Until it does, the sites load but cannot list shops, sign anyone in (the Firebase settings fall
-  back to the emulator demo project) or take orders.
-- **When the backend is deployed**, run `deploy.sh` with `WEB_URL=https://yummy247.com`,
+  Since 25 November the sites use the online test server at its own addresses. When a server gets the domains above, change the
+  two addresses here and redeploy the three projects.
+- **For a server of its own with these domains**, run `deploy.sh` with `WEB_URL=https://yummy247.com`,
   `PARTNER_URL=https://partner.yummy247.com`, `ADMIN_URL=https://admin.yummy247.com`,
   `API_URL=https://api.yummy247.com` and `AGENTS_URL=https://assistant.yummy247.com`. CORS, the payment
   return page (`https://yummy247.com/checkout/callback`) and `PUBLIC_WEB_URL` then use the real addresses. The
   script also deploys the Cloud Run copies of the websites, which are not needed while Vercel serves them. In
   Firebase, add `yummy247.com`, `www.yummy247.com`, `partner.yummy247.com` and `admin.yummy247.com` to
   Authentication → Settings → Authorized domains, to the reCAPTCHA Enterprise key and to the Maps browser key's
-  referrers. Then set the Firebase and App Check variables above and redeploy the three projects.
+  referrers. Then set the variables above to the new project and redeploy the three projects.
 
 ## 5b. Domain and email: Namecheap DNS and Zoho Mail (live)
 
