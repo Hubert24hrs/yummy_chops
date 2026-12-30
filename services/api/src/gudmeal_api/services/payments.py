@@ -1005,6 +1005,8 @@ class PaymentService:
         elif event.event_type.startswith("dispute.") and event.reference:
             payment_id = await self._apply_dispute(event)
 
+        # Paystack tells us of much that is none of our business. Of the others we don't know what else they say.
+        unread = event.event_type == "other" and not provider.supports_lists
         try:
             async with self.db.transaction() as s:
                 s.add(
@@ -1017,8 +1019,13 @@ class PaymentService:
                         payload=event.data,
                     )
                 )
+                if unread:
+                    news = {"provider": provider.name, "event": event.raw_event, "reference": event.reference}
+                    add_outbox_event(s, "payment.unread", {**news, "key": event.dedupe_key})
         except IntegrityError:
             return {"status": "duplicate"}
+        if unread:
+            await self.relay.relay_pending()
         return {"status": "processed"}
 
     async def _paid_again(self, provider: PaymentProvider, event: WebhookEvent) -> None:

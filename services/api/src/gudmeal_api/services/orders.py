@@ -1239,7 +1239,8 @@ class OrderService:
         return event, await self.payments.refund_on_record(order, event.id, wanted)
 
     async def _charged_back(self, order_id: str, amount_kobo: int) -> None:
-        """The customer's bank took the money back. The order stays as it is, but it says how much went back."""
+        """The customer's bank took the money back. The order stays as it is, but it says how much went back; the points that it
+        brought go in proportion, as with a refund."""
         back = (await self.payments.gone_back(await self.get(order_id))).amount_kobo
         await self.record(
             order_id,
@@ -1249,6 +1250,7 @@ class OrderService:
             actor_id="payments",
             amount_kobo=amount_kobo,
         )
+        await self.emitter.emit("order.charged_back", {"order_id": order_id})
 
     async def expire_unpaid(self, payload: dict[str, Any]) -> None:
         """The time to pay is over. An order that was paid goes on, also when we only find out now, or its event is still on

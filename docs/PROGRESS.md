@@ -329,7 +329,7 @@ distributed rate limiting, data protection documents.
 8. A refund by card or bank transfer takes the bank up to 10 working days. Some bank transfers can only be paid back once the
    customer has given an account for it on the page of the order.
 9. The nightly comparison reads Paystack's lists. Days with payments through Flutterwave are marked "not compared": how to read
-   its lists is not known here.
+   its lists is not known here, and the fees it takes are not on our books.
 10. A stopped order or waybill is not set going again; a new one is made. Meal subscriptions are not built: reliable orders first.
 11. The interstate waybill runs on a sample network and shows "coming soon" on any real server until real hubs and
     carriers are entered ([ADR-0015](adr/0015-interstate-waybill.md)). Its exceptions (failed deliveries, unclaimed or

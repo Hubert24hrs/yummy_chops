@@ -568,11 +568,13 @@ def register_handlers(c: Container) -> None:
     h.on("refund.doubled", c.watch.on_doubled_refund)
     h.on("refund.unmatched", c.watch.on_unmatched_refund)
     h.on("payment.again", c.watch.on_paid_again)
+    h.on("payment.unread", c.watch.on_unread)
     h.on("plus.paid", c.membership.on_paid)
     h.on("refund.succeeded", c.membership.on_money_back)
     h.on("order.completed", c.rewards.on_order_completed)
     h.on("order.refunded", c.rewards.on_order_refunded)
     h.on("order.partially_refunded", c.rewards.on_order_refunded)
+    h.on("order.charged_back", c.rewards.on_order_refunded)
     # Group orders: share payments, and refunds of paid shares when the order is called off unpaid.
     h.on("group_share.paid", c.groups.on_share_paid)
     h.on("order.cancelled", c.groups.on_order_called_off)

@@ -161,6 +161,25 @@ async def test_the_second_payment_of_an_order(flow, client, container):
     assert (after[FUNDS], after["cash:paystack"], after["cash:local_sandbox"]) == (0, 0, total)
 
 
+async def test_the_points_of_an_order_go_with_its_money(flow, client, container):
+    """As with a refund of ours: in proportion, and once however often the bank's news comes."""
+
+    async def points() -> int:
+        return (await client.get("/v1/rewards", headers=auth("customer"))).json()["points"]
+
+    order, ref = await paid_by_paystack(flow, client, container, FakePaystack())
+    total = order["breakdown"]["total_kobo"]
+    await flow.deliver(order["id"])
+    earned = await points()
+    assert earned == total // 10_000
+    await bank_takes(client, ref, total // 2)
+    assert await points() == earned - earned * (total // 2) // total
+    await bank_takes(client, ref, total // 2)  # the same news again
+    assert await points() == earned - earned * (total // 2) // total
+    await bank_takes(client, ref, total - total // 2, number=2868)
+    assert await points() == 0
+
+
 async def test_a_payment_for_plus(flow, client, container):
     """In two steps: afterwards nothing of it is ours, whatever the rate of the VAT was."""
     use_paystack(container, FakePaystack())

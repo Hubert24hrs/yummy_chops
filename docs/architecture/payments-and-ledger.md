@@ -102,7 +102,7 @@ Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [d
 | Code | Type | Meaning |
 |---|---|---|
 | `cash:paystack`, `cash:flutterwave` | asset | Funds held at the payment provider |
-| `cash:bank` | asset | Settlement bank account |
+| `cash:bank` | asset | Settlement bank account. Payouts leave it; what the provider transfers into it is not booked yet, nor is VAT that was paid to the tax office |
 | `liability:customer_funds` | liability | Paid by customers for orders not yet completed |
 | `liability:restaurant:{id}` | liability | Owed to a restaurant |
 | `liability:rider:{id}` | liability | Owed to a rider |

@@ -205,6 +205,7 @@ class MoneyChecks:
         found = _Found()
         for name, provider in self.payments.providers.items():
             if not provider.supports_lists:
+                await self._not_compared(name, since, until, found)
                 continue
             try:
                 await self._payments(name, provider, since, until, found)
@@ -242,6 +243,28 @@ class MoneyChecks:
         return view
 
     # ============================================================================ comparing
+    async def _not_compared(self, name: str, since: datetime, until: datetime, found: _Found) -> None:
+        """A provider whose lists we can't read: what came through it that day has to be looked up there."""
+        that_day = (
+            PaymentRecord.provider == name,
+            PaymentRecord.parent_id.is_(None),
+            PaymentRecord.paid_at >= since,
+            PaymentRecord.paid_at < until,
+        )
+        async with self.db.session() as s:
+            many, kobo = (
+                await s.execute(
+                    select(func.count(PaymentRecord.id), func.sum(PaymentRecord.amount_kobo)).where(*that_day)
+                )
+            ).one()
+        if many:
+            there = name.capitalize()
+            found.differs(
+                "not_compared",
+                f"Payments through {there}: {many}, together {format_naira(int(kobo))}. They are not compared, because we "
+                f"can't read its lists. Look them up on {there}'s own pages; the fees it takes are not on our books either.",
+            )
+
     async def _payments(
         self, name: str, provider: PaymentProvider, since: datetime, until: datetime, found: _Found
     ) -> None:

@@ -82,7 +82,8 @@ reports an unknown code when someone else's personal voucher is used.
   members earn double.
 - **Recording:** points are not money and are kept outside the ledger, in `loyalty_accounts/{uid}`, with an
   append-only `entries` subcollection. Deterministic entry ids (`order:{id}`) make earning idempotent.
-- **Reversal:** a refund after completion removes points in proportion to the refund. The balance may go negative.
+- **Reversal:** a refund after completion removes points in proportion to the refund, and so does money that the customer's bank
+  takes back. The balance may go negative.
 - **Redeeming:** 500 points become a ₦500 personal voucher, valid 90 days on orders of ₦2,000 or more. One
   Firestore transaction deducts the points and creates the voucher.
 

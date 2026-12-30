@@ -123,5 +123,7 @@ the books as a CSV file.
 - Migration 0008 (columns on `refund_records` and `payment_records`, the table `check_runs`). Refunds from before have no parts and are
   booked as they were.
 - A new Cloud Scheduler job, `daily-check` (`infra/scripts/jobs.sh`), which may take five minutes.
-- Flutterwave gives no lists here, so days with payments through it are not compared. Paystack's are.
+- Flutterwave gives no lists here, so days with payments through it are not compared. Paystack's are. Such a day is marked
+  "not compared" with the sum, and finance looks it up on Flutterwave's pages; the fees it takes are not booked. Every message of
+  Flutterwave that is not about a finished payment is an alert, because it can be a bank that waits for an answer.
 - Money still takes as long as the bank takes: up to 10 working days for a card. No rule changes that.

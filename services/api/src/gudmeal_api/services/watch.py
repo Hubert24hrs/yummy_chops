@@ -9,6 +9,7 @@ counts."""
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -846,6 +847,18 @@ class OrderWatch:
                 "never paid. Look it up on the payment provider's pages: both are missing on the books."
             )
         await self.books_differ(f"refund-{payload['reference']}-{amount}", text)
+
+    async def on_unread(self, payload: dict[str, Any]) -> None:
+        """A payment provider sent a message of a kind that we don't read. It can be the one that has to be answered in time."""
+        there, reference = str(payload["provider"]).capitalize(), payload.get("reference")
+        about = f" about the payment {reference}" if reference else ""
+        await self.books_differ(
+            f"unread-{re.sub(r'[^A-Za-z0-9.-]+', '-', str(payload['key']))}",
+            f"{there} sent us \"{payload['event']}\"{about}, and we don't read messages of this kind. Look it up on {there}'s "
+            "own pages: it can be that a customer's bank wants the money back and waits for an answer, or that money went back "
+            "which is still on our books.",
+            title=f"{there} tells us something that we don't read",
+        )
 
     async def on_paid_again(self, payload: dict[str, Any]) -> None:
         """The same payment page brought money a second time."""

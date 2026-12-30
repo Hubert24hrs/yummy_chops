@@ -10,7 +10,15 @@ import httpx
 import pytest
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_money_fixes import make_older, paid_by_paystack, paystack_event, refund_event, refunds, use_paystack
+from test_money_fixes import (
+    FakePaystack,
+    make_older,
+    paid_by_paystack,
+    paystack_event,
+    refund_event,
+    refunds,
+    use_paystack,
+)
 from test_refund_attempts import PART, Bank, another, half_paid_back, outcome, refuses, retry
 from test_refund_journeys import ask, books, check, decide, mine, yesterday
 
@@ -20,6 +28,7 @@ from gudmeal_api.domain.models import utcnow
 from gudmeal_api.domain.money import format_naira
 from gudmeal_api.errors import ValidationFailed
 from gudmeal_api.ledger.tables import CheckRun, PaymentEvent, PaymentRecord, RefundRecord
+from gudmeal_api.payments.flutterwave import FlutterwaveProvider
 from gudmeal_api.services import money_checks
 
 
@@ -428,6 +437,46 @@ async def test_the_provider_tells_us_of_nothing(flow, client, container):
     await flow.paid_order()  # and this time it says so
     await check(client)
     assert "books_differ" not in await flow.alerts("finance")
+
+
+async def test_a_provider_without_lists(flow, client, container, monkeypatch):
+    """The backup's payments can't be compared. Finance hears of the day, once, and of every message that we don't read: it can
+    be a customer's bank that wants an answer."""
+    await flow.paid_order()
+    monkeypatch.setitem(
+        container.payments.providers, "flutterwave", FlutterwaveProvider("k", "hash", http=None)
+    )
+    async with container.db.transaction() as s:
+        await s.execute(update(PaymentRecord).values(provider="flutterwave"))
+    [day] = [d for d in (await tonight(container))["details"] if d["what"] == "not_compared"]
+    assert "Payments through Flutterwave: 1, together ₦17,720" in day["text"]
+    assert "Flutterwave: 1" in (await flow.alerts("finance"))["books_differ"]["text"]
+
+
+async def test_a_message_that_nobody_reads(flow, client, container):
+    container.payments.providers["flutterwave"] = FlutterwaveProvider("k", "hash", http=None)
+
+    async def tells(event: str, **data) -> None:
+        body = {"event": event, "data": {"id": 7, "tx_ref": "YC/7", "status": "new", **data}}
+        r = await client.post("/v1/webhooks/flutterwave", json=body, headers={"verif-hash": "hash"})
+        assert r.status_code == 200, r.text
+
+    async def how_many() -> int:
+        rows = (await client.get("/v1/admin/alerts", headers=auth("finance"))).json()["items"]
+        return len([a for a in rows if a["rule"] == "books_differ"])
+
+    await tells("chargeback.initiated")
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert alert["title"] == "Flutterwave tells us something that we don't read"
+    assert '"chargeback.initiated" about the payment YC/7' in alert["text"]
+    for _ in range(2):  # the same message, and another one about it
+        await tells("chargeback.initiated")
+    await tells("chargeback.lost")
+    assert await how_many() == 2
+    # Paystack says a lot that is none of our business.
+    use_paystack(container, FakePaystack())
+    assert (await paystack_event(client, "transfer.success", {"id": 1})).status_code == 200
+    assert await how_many() == 2
 
 
 async def test_a_night_whose_check_never_ran_is_made_up_for(flow, client, container, monkeypatch):

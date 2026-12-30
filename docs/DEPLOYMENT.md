@@ -35,7 +35,8 @@ printf '%s' 'postgresql+asyncpg://gudmeal_api:<password>@/gudmeal?host=/cloudsql
 Required secrets: `api-database-url`, `agents-database-url`, `agents-checkpoint-url`, `paystack-secret-key`,
 `api-code-pepper`, `gemini-model` (Yummy runs Gemini on Vertex AI with its own identity, no key: a pinned stable Flash id — verify with
 `services/agents/scripts/check_gemini_models.py`), `channel-token-secret` (a long random value, read by both
-the API and the agents service). Optional: `flutterwave-*`, `google-maps-server-key` (bound by `deploy.sh` as soon
+the API and the agents service). Optional: `flutterwave-*` (the backup for payments; before you set them read the last points of
+[ADR-0041](adr/0041-refund-rules-and-daily-check.md): its days are compared by hand), `google-maps-server-key` (bound by `deploy.sh` as soon
 as it has a value; see [GOOGLE_MAPS.md](GOOGLE_MAPS.md)), and the `whatsapp-*` secrets when Yummy on WhatsApp is
 switched on (section 4a).
 
