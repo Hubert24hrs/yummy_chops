@@ -840,8 +840,11 @@ void main() {
       await _tap(tester, find.byKey(const ValueKey('delivery-options')));
       await _tap(tester, find.byKey(const ValueKey('schedule-option')));
       await _tap(tester, find.text('Tomorrow'));
-      await _tap(tester, find.descendant(of: find.byType(SliverGrid), matching: find.byType(ChoiceChip)).first);
-      await _tapTwice(tester, find.widgetWithText(FilledButton, 'Schedule for Tomorrow, 12:00 AM'));
+      final first = find.descendant(of: find.byType(SliverGrid), matching: find.byType(ChoiceChip)).first;
+      // 12:00 AM; late in the evening 12:30 AM, because an order needs its 40 minutes.
+      final time = tester.widget<Text>(find.descendant(of: first, matching: find.byType(Text))).data!;
+      await _tap(tester, first);
+      await _tapTwice(tester, find.widgetWithText(FilledButton, 'Schedule for Tomorrow, $time'));
       expect(find.byType(SliverGrid), findsNothing);
       expect(find.byType(CheckoutScreen), findsOneWidget);
       expect(find.text('Scheduled'), findsOneWidget);
