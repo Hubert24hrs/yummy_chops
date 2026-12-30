@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const auth = { getToken: async (): Promise<string | null> => "old", renewToken: vi.fn(async (): Promise<string | null> => "new") };
 vi.mock("./auth", () => ({ useAuth: () => auth }));
-vi.mock("./firebase", () => ({ appCheckToken: async () => null }));
+const proof = { token: null as string | null };
+vi.mock("./firebase", () => ({ appCheckToken: async () => proof.token }));
 
 const { useAgentsApi, useApi } = await import("./api");
 
@@ -12,17 +13,35 @@ const answer = (body: unknown = {}) => () => new Response(JSON.stringify(body));
 
 /** The server gives these answers, one after the other. */
 function server(...answers: (() => Response)[]) {
-  const seen: { method: string; token: string | null; key: string | null; body: unknown }[] = [];
+  const seen: { method: string; token: string | null; key: string | null; body: unknown; proof: string | null }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: URL, init: RequestInit) => {
     const headers = new Headers(init.headers);
-    seen.push({ method: init.method!, token: headers.get("authorization"), key: headers.get("idempotency-key"), body: init.body });
+    seen.push({
+      method: init.method!, token: headers.get("authorization"), key: headers.get("idempotency-key"), body: init.body, proof: headers.get("x-firebase-appcheck"),
+    });
     return answers.shift()!();
   }));
   return seen;
 }
 const api = () => renderHook(() => useApi()).result.current;
 
-afterEach(() => { vi.unstubAllGlobals(); auth.renewToken.mockClear(); });
+afterEach(() => { vi.unstubAllGlobals(); auth.renewToken.mockClear(); proof.token = null; });
+
+describe("the proof that a request comes from our site (App Check)", () => {
+  // In production both servers refuse a request without it.
+  it.each([
+    ["our server", () => api().admin.tickets()],
+    ["Yummy", () => renderHook(() => useAgentsApi()).result.current.metrics()],
+  ])("goes along to %s", async (_who, ask) => {
+    proof.token = "it is us";
+    const seen = server(answer(), answer());
+    await ask();
+    expect(seen.map((r) => r.proof)).toEqual(["it is us"]);
+    proof.token = null; // off on this computer
+    await ask();
+    expect(seen[1]!.proof).toBeNull();
+  });
+});
 
 describe("a sign-in that the server refuses", () => {
   it("is renewed, and the same request goes out once more: with its key, so that no money moves twice", async () => {

@@ -539,6 +539,10 @@ export function createApi(opts: ClientOptions) {
       /** A payment that did not fit: taken as paid when it is exactly right after all, or what arrived is given back. */
       resolvePayment: (id: string, action: "accept" | "refund", note: string) =>
         post<T.PaymentView>(`/v1/admin/payments/${id}/resolve`, { action, note }),
+      /** Asks for the money of a Yummy Chops Plus period to go back: all that is left of the payment, or a part. Somebody else
+       * agrees to it, as to every refund. */
+      askPaymentBack: (id: string, reason: string, amount_kobo?: number) =>
+        post<T.Refund>(`/v1/admin/payments/${id}/refund`, { reason, amount_kobo }),
       /** The daily comparisons with the payment provider's own lists. */
       checks: () => get<T.MoneyCheck[]>("/v1/admin/checks"),
       /** `day` as 2026-12-24. */

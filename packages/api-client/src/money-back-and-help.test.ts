@@ -87,6 +87,8 @@ describe("money back", () => {
     expect(await s.sent()).toEqual({ made: true, note: "Seen in the dashboard", provider_refund_id: "RF-1" });
     await s.api.admin.resolvePayment("p1", "refund", "Too much was paid");
     expect([s.call(), await s.sent()]).toEqual(["POST /v1/admin/payments/p1/resolve", { action: "refund", note: "Too much was paid" }]);
+    await s.api.admin.askPaymentBack("p1", "Bought by mistake");
+    expect([s.call(), await s.sent()]).toEqual(["POST /v1/admin/payments/p1/refund", { reason: "Bought by mistake" }]);
     await s.api.admin.moneyReport("2026-12-01", "2026-12-25");
     expect(s.call()).toBe("GET /v1/admin/reports/money?from=2026-12-01&to=2026-12-25");
     await s.api.admin.runCheck("2026-12-24");

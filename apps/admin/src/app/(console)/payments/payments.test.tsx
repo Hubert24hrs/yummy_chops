@@ -21,6 +21,7 @@ const api = {
     payments: vi.fn(some),
     resolvePayment: vi.fn(async (_id: string, _action: string, _note: string) =>
       payment({ id: "p2", reference: "YC-2", amount_kobo: 1_767_000, received_kobo: 1_767_000, refunded_kobo: 1_767_000, failure_reason: "amount_mismatch" })),
+    askPaymentBack: vi.fn(async (_id: string, _reason: string, amount_kobo = 150_000) => ({ id: "f1", amount_kobo })),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
@@ -92,6 +93,65 @@ describe("the payments", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("No payments")).toBeTruthy();
     api.admin.payments.mockImplementation(some);
+  });
+});
+
+describe("the money for Yummy Chops Plus", () => {
+  const plus = (over: Partial<PaymentView> = {}) => payment({ id: "p7", reference: "YC-7", order_id: null, purpose: "plus", amount_kobo: 150_000, ...over });
+  const open = async () => {
+    fireEvent.click(await (await row("YC-7")).findByRole("button", { name: "Give it back" }));
+    return within(screen.getByRole("dialog", { name: "Give the money for Yummy Chops Plus back?" }));
+  };
+  const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  beforeEach(() => { permissions = ["payments:read", "refunds:request"]; });
+
+  it("is asked for at the payment, since it has no order, and waits for somebody else", async () => {
+    rows = [payment({}), plus()];
+    show();
+    const box = await open();
+    expect((await row("YC-1")).queryAllByRole("button")).toEqual([]); // an order's money goes back on the order
+    const ask = box.getByRole<HTMLButtonElement>("button", { name: "Ask for it" });
+    expect(ask.disabled).toBe(true);
+    type("Why does it go back?", " Bought by mistake ");
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    const said = "₦1,500 of payment YC-7 can go back: somebody else has to agree to it on the Refunds page.";
+    expect((await screen.findByText(said)).getAttribute("role")).toBe("status");
+    expect(api.admin.askPaymentBack.mock.calls).toEqual([["p7", "Bought by mistake", undefined]]);
+    expect(api.admin.resolvePayment).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("can go back in part, and never more than what is left", async () => {
+    rows = [plus({ refunded_kobo: 50_000 })];
+    show();
+    const box = await open();
+    expect(box.getByText("₦500 went back already.")).toBeTruthy();
+    type("Why does it go back?", "They could not use it for a week");
+    const ask = box.getByRole<HTMLButtonElement>("button", { name: "Ask for it" });
+    for (const [amount, words] of [["1000.5", "At most ₦1,000 can still go back"], ["", "Enter an amount"]]) {
+      type("Amount (₦)", amount!);
+      expect(box.getByText(words!)).toBeTruthy();
+      expect(ask.disabled).toBe(true);
+    }
+    type("Amount (₦)", "350");
+    api.admin.askPaymentBack.mockRejectedValueOnce(new ApiError(422, "validation_failed", "Nothing is left of this payment"));
+    fireEvent.click(ask);
+    expect(await box.findByText("Nothing is left of this payment")).toBeTruthy();
+    expect(api.admin.askPaymentBack.mock.calls).toEqual([["p7", "They could not use it for a week", 35_000]]);
+  });
+
+  it.each([
+    ["went back already", { refunded_kobo: 150_000 }, ["payments:read", "refunds:request"]],
+    ["never arrived", { status: "failed" }, ["payments:read", "refunds:request"]],
+    ["is somebody else's to ask for", {}, ["payments:read"]],
+  ])("is not asked for when it %s", async (_why, over, may) => {
+    permissions = may;
+    rows = [plus(over)];
+    show();
+    await row("YC-7");
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.queryAllByRole("button")).toEqual([]);
   });
 });
 

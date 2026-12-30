@@ -1,7 +1,7 @@
 "use client";
 
-import { formatDateTime, formatNaira, type PaymentView } from "@gudmeal/api-client";
-import { Badge, Button, DataTable, ErrorState, Field, Select, Skeleton, Textarea } from "@gudmeal/ui";
+import { formatDateTime, formatNaira, nairaToKobo, type PaymentView } from "@gudmeal/api-client";
+import { Badge, Button, DataTable, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -33,10 +33,13 @@ function whyNot({ failure_reason: reason, status }: PaymentView): string[] {
 const arrived = ({ received_kobo: received, amount_kobo, failure_reason }: PaymentView): string | undefined =>
   received != null && received !== amount_kobo && !failure_reason?.includes("currency_mismatch") ? `${formatNaira(received)} arrived` : undefined;
 
-type Decision = "accept" | "refund";
+/** `ask`: the money for Yummy Chops Plus. It has no order whose page could ask for it. */
+type Decision = "accept" | "refund" | "ask";
 const DECISIONS: [action: Decision, label: string][] = [["accept", "Take it as paid"], ["refund", "Give it back"]];
+const ASK: typeof DECISIONS = [["ask", "Give it back"]];
+interface Wish { note: string; /** Only a part of it. */ amount_kobo?: number }
 /** What came of a decision. When somebody gave a payment back on the provider's own pages before, nothing is sent: it ends as one that failed. */
-const cameOf = ({ reference, status, failure_reason }: PaymentView, action?: Decision) =>
+const cameOf = ({ reference, status, failure_reason }: PaymentView, action: Decision) =>
   status === "failed" ? `Payment ${reference}: ${failure_reason ?? "It went back already"}. Nothing was sent again.`
     : action === "refund" ? `Everything that arrived for payment ${reference} goes back to whoever paid it.` : `Payment ${reference} counts as paid.`;
 
@@ -62,13 +65,21 @@ function Payments() {
   });
   const [about, setAbout] = useState<{ payment: PaymentView; action: Decision } | null>(null);
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState<PaymentView | null>(null); // as it is after the decision
+  const [came, setCame] = useState(""); // what came of it, in words
   const step = useStep(
-    (note: string) => api.admin.resolvePayment(about!.payment.id, about!.action, note),
-    async (payment) => { setNow(payment); await readAgain(); setOpen(false); },
+    async ({ note, amount_kobo }: Wish) => {
+      const { payment, action } = about!;
+      if (action !== "ask") return cameOf(await api.admin.resolvePayment(payment.id, action, note), action);
+      const asked = await api.admin.askPaymentBack(payment.id, note, amount_kobo);
+      return `${formatNaira(asked.amount_kobo)} of payment ${payment.reference} can go back: somebody else has to agree to it on the Refunds page.`;
+    },
+    async (words) => { setCame(words); await readAgain(); setOpen(false); },
     () => void readAgain(), // perhaps somebody else has decided meanwhile
   );
-  const start = (payment: PaymentView, action: Decision) => { step.clear(); setNow(null); setAbout({ payment, action }); setOpen(true); };
+  const start = (payment: PaymentView, action: Decision) => { step.clear(); setCame(""); setAbout({ payment, action }); setOpen(true); };
+  const possible = (p: PaymentView) =>
+    p.status === "flagged" && can("refunds:approve") ? DECISIONS
+      : p.status === "succeeded" && p.purpose === "plus" && p.refunded_kobo < p.amount_kobo && can("refunds:request") ? ASK : [];
 
   return (
     <div tabIndex={-1} className="space-y-4 outline-none">
@@ -84,7 +95,7 @@ function Payments() {
       <p className="text-sm text-muted">
         A payment is flagged when the payment provider has the money, but it is not what we asked for. Its order waits until somebody who looks after the money decides about it.
       </p>
-      <p role="status" className="text-sm font-semibold">{now && !open && cameOf(now, about?.action)}</p>
+      <p role="status" className="text-sm font-semibold">{!open && came}</p>
       {!open && about && step.error && <ErrorState message={`Payment ${about.payment.reference}: ${step.error.message}`} />}
       {list.isError && list.data && <TryingAgain what="This list" />}
       {!list.data ? (
@@ -118,30 +129,69 @@ function Payments() {
               {whyNot(p).map((why) => <p key={why} className="text-xs first-letter:uppercase">{why}</p>)}
             </div>
           ) },
-          ...(can("refunds:approve") && list.data.some((p) => p.status === "flagged") ? [{ key: "actions", header: "What to do", render: (p: PaymentView) => p.status === "flagged" && (
+          ...(list.data.some((p) => possible(p).length) ? [{ key: "actions", header: "What to do", render: (p: PaymentView) => (
             <div className="flex min-w-36 flex-col items-start gap-2">
-              {DECISIONS.map(([action, label]) => (
+              {possible(p).map(([action, label]) => (
                 <Button key={action} size="sm" variant="outline" className="min-h-11" disabled={step.busy} onClick={() => start(p, action)}>{label}</Button>
               ))}
             </div>
           ) }] : []),
         ]} />
       )}
-      {open && about && <Decide {...about} step={step} onClose={() => setOpen(false)} />}
+      {open && about && (about.action === "ask"
+        ? <AskBack payment={about.payment} step={step} onClose={() => setOpen(false)} />
+        : <Decide {...about} step={step} onClose={() => setOpen(false)} />)}
     </div>
   );
 }
 
+interface Step { run: (wish: Wish) => void; busy: boolean; error: Error | null }
+
+/** The money for a period of Yummy Chops Plus. */
+function AskBack({ payment: p, step, onClose }: { payment: PaymentView; step: Step; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const [amount, setAmount] = useState<string | null>(null); // null: all that is left
+  const left = p.amount_kobo - p.refunded_kobo;
+  const kobo = amount === null ? left : nairaToKobo(Number(amount));
+  const wrong = kobo > left ? `At most ${formatNaira(left)} can still go back` : kobo > 0 ? undefined : "Enter an amount";
+  return (
+    <Dialog title="Give the money for Yummy Chops Plus back?" onClose={onClose} footer={
+      <DialogButtons onClose={onClose}>
+        <Button variant="danger" className={LONG_LABEL} loading={step.busy} disabled={!!wrong || reason.trim().length < 5}
+          onClick={() => step.run({ note: reason.trim(), amount_kobo: kobo === left ? undefined : kobo })}>
+          Ask for it
+        </Button>
+      </DialogButtons>
+    }>
+      <div className="space-y-4">
+        <div className="space-y-1 break-words rounded-md bg-surface-muted p-3 text-sm">
+          <p>Payment {p.reference}: <strong>{formatNaira(p.amount_kobo)}</strong> was paid.</p>
+          {p.refunded_kobo > 0 && <p>{formatNaira(p.refunded_kobo)} went back already.</p>}
+        </div>
+        <p className="text-sm">
+          It goes back to whoever paid it when somebody else agrees on the Refunds page. Once all of the payment is back, the time it paid for ends.
+        </p>
+        <Field label="Amount (₦)" htmlFor="back-amount" error={wrong}>
+          <Input id="back-amount" type="number" inputMode="decimal" min={0} step="any" value={amount ?? left / 100} disabled={step.busy}
+            onChange={(e) => setAmount(e.target.value)} />
+        </Field>
+        <Field label="Why does it go back?" htmlFor="back-reason" hint="At least 5 characters. Only our team reads it.">
+          <Textarea id="back-reason" value={reason} maxLength={500} disabled={step.busy} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <Refused error={step.error} />
+      </div>
+    </Dialog>
+  );
+}
+
 /** A payment that is not what we asked for: it counts all the same, or what arrived goes back. */
-function Decide({ payment: p, action, step, onClose }: {
-  payment: PaymentView; action: Decision; step: { run: (note: string) => void; busy: boolean; error: Error | null }; onClose: () => void;
-}) {
+function Decide({ payment: p, action, step, onClose }: { payment: PaymentView; action: Decision; step: Step; onClose: () => void }) {
   const [note, setNote] = useState("");
   const back = action === "refund";
   return (
     <Dialog title={back ? "Give this payment back?" : "Take this payment as paid?"} onClose={onClose} footer={
       <DialogButtons onClose={onClose}>
-        <Button variant={back ? "danger" : "primary"} className={LONG_LABEL} loading={step.busy} disabled={note.trim().length < 5} onClick={() => step.run(note.trim())}>
+        <Button variant={back ? "danger" : "primary"} className={LONG_LABEL} loading={step.busy} disabled={note.trim().length < 5} onClick={() => step.run({ note: note.trim() })}>
           {back ? "Give it back" : "Take it as paid"}
         </Button>
       </DialogButtons>

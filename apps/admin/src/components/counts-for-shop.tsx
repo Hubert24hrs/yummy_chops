@@ -30,7 +30,7 @@ export function CountsForShop({ id, code, left, label = "Leave out" }: { id: str
       ) : (
         <ReasonButton label={label} about={`order #${code}`} title={`Leave order #${code} out?`} action="Leave it out" why="Why was it not the shop's fault?" most={500}
           send={(reason) => api.admin.excludeFromScore(id, true, reason)}>
-          <p>It does not count in the shop&apos;s figures and its score any more. Do this when it was not the shop&apos;s fault. You can count it again later.</p>
+          <p>It does not count in the shop&apos;s figures and its score any more, nor do complaints about it. The stars that the customer gave stay. Do this when it was not the shop&apos;s fault. You can count it again later.</p>
         </ReasonButton>
       )}
       <Refused error={again.error} />

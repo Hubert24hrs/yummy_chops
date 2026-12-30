@@ -35,5 +35,8 @@ export function useApi() {
 
 export function useAgentsApi() {
   const { getToken, renewToken } = useAuth();
-  return useMemo(() => createAgentsApi({ baseUrl: AGENTS_URL, getToken, fetchImpl: renewingFetch(renewToken) }), [getToken, renewToken]);
+  return useMemo(
+    () => createAgentsApi({ baseUrl: AGENTS_URL, getToken, getAppCheckToken: appCheckToken, fetchImpl: renewingFetch(renewToken) }),
+    [getToken, renewToken],
+  );
 }

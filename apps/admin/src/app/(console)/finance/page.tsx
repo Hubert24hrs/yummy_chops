@@ -87,7 +87,7 @@ export default function FinancePage() {
           <Stat label="Held for open orders" value={formatNaira(sum("liability:customer_funds"))} />
           <Stat label="Owed to shops" value={owed("liability:restaurant:")}
             hint={`Riders ${owed("liability:rider:")}${ahead ? ` · shops have had ${formatNaira(ahead)} more than they earned` : ""}`} />
-          <Stat label="Platform revenue" value={formatNaira(sum("revenue:"))} hint={`VAT payable ${formatNaira(sum("liability:vat"))}`} />
+          <Stat label="Platform revenue" value={formatNaira(sum("revenue:"))} hint={`VAT since the start ${formatNaira(sum("liability:vat"))}`} />
         </div>
       )}
 
@@ -211,7 +211,11 @@ export default function FinancePage() {
 
       {ledger.data && (
         <Card className="p-5">
-          <h2 className="mb-3 font-semibold">Chart of accounts</h2>
+          <h2 className="font-semibold">Chart of accounts</h2>
+          <p className="mb-3 mt-1 text-xs text-muted">
+            Not written down here: what the payment provider sends to our bank account, and VAT that was paid to the tax office. So the cash
+            at the provider only grows, cash:bank falls with every payout, and liability:vat is all VAT since the start.
+          </p>
           <div className="grid gap-x-8 gap-y-1 font-mono text-xs sm:grid-cols-2">
             {accounts.map((a) => (
               <p key={a.account} className="flex justify-between gap-2 border-b border-border py-1"><span className="min-w-0 break-all">{a.account}</span><span className="shrink-0">{formatNaira(a.balance_kobo)}</span></p>
