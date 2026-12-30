@@ -405,6 +405,8 @@ void main() {
       );
       expect(on(tester, 'Points and Plus on this phone'), isTrue);
       expect(find.byType(SwitchListTile), findsNWidgets(1));
+      // Not under the bar at the bottom, nor under Yummy's button in the corner.
+      expect(find.byType(Switch).hitTestable(), findsOneWidget);
       await _close(tester);
 
       api.ways = {'email', 'sms', 'whatsapp', 'pigeon'};

@@ -78,6 +78,7 @@ class AddressPill extends ConsumerWidget {
 Future<void> showAreaPicker(BuildContext context, WidgetRef ref) async {
   final picked = await showModalBottomSheet<Area>(
     context: context,
+    useRootNavigator: true, // above the bar at the bottom and Yummy's button
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => const _AreaPicker(),
@@ -139,6 +140,8 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
     final live = ref.watch(areasProvider);
     final areas = live.value ?? (live.hasError ? builtInAreas : null); // null: not known yet
     final current = ref.watch(areaProvider);
+    // The list ends above the keyboard, or else above the phone's own bar.
+    final end = MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom;
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * .75,
       child: Column(children: [
@@ -157,7 +160,7 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
           ]),
         ),
         Expanded(
-          child: ListView(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom), children: [
+          child: ListView(padding: EdgeInsets.only(bottom: end), children: [
             if (_q.isEmpty) ...[
               ListTile(
                 key: const ValueKey('area-use-my-location'),

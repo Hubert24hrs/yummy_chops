@@ -94,7 +94,7 @@ class _RestaurantScreenState extends ConsumerState<RestaurantScreen> {
                   padding: const EdgeInsets.all(16),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     ShopName(r.name),
-                    Text(r.description),
+                    if (r.description.isNotEmpty) Text(r.description),
                     const SizedBox(height: 8),
                     Text('${ratingSummary(r.rating, r.ratingCount)} · ${serviceCopy(r.vertical).readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                         style: Theme.of(context).textTheme.bodySmall),

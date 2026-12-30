@@ -187,7 +187,7 @@ class _ShopViewState extends State<ShopView> {
                   Text(r.badge!, style: TextStyle(fontWeight: FontWeight.w800, color: theme.colorScheme.secondary)),
                 ]),
               ),
-            Text(r.description),
+            if (r.description.isNotEmpty) Text(r.description),
             const SizedBox(height: 8),
             Text('${ratingSummary(r.rating, r.ratingCount)} · ${service.readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                 style: theme.textTheme.bodySmall),

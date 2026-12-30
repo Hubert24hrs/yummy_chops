@@ -64,6 +64,7 @@ mixin OneAtATime<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 Future<bool> openSheet(BuildContext context, Widget sheet) async =>
     await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true, // on a tab, above the bar at the bottom and Yummy's button
       isScrollControlled: true,
       showDragHandle: false, // it has its own: see [_Sheet]
       useSafeArea: true,

@@ -253,6 +253,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         );
 
     Widget person(_Person p, String who, String city, bool withAddress) => Column(children: [
+          const SizedBox(height: 12), // the field's label reaches above its edge
           TextField(controller: p.name, decoration: InputDecoration(labelText: '$who name'), onChanged: (_) => _changed()),
           const SizedBox(height: 8),
           TextField(
@@ -451,6 +452,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               },
             ),
         ]),
+        const SizedBox(height: 8),
         TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(label: WholeText('What is it? (optional)')), onChanged: (_) => _changed()),
         if (b != null) ...[
           const SizedBox(height: 16),
