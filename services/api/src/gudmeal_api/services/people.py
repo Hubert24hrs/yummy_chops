@@ -7,7 +7,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,7 +20,7 @@ from ..domain.support import STATUS_IN_WORDS, label, reference_of
 from ..errors import NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories
-from ..security.rbac import STAFF_ROLES, Permission, Principal, Role, require
+from ..security.rbac import RESTAURANT_ROLE_NAMES, STAFF_ROLES, Permission, Principal, Role, require
 from .admin import AdminService, RolesInput
 from .blocks import Blocks
 from .infra import IdentityAdmin
@@ -34,6 +34,7 @@ SHOWN = 20
 ORDERS_COUNTED = 300
 SEEN_AGAIN = timedelta(hours=1)
 STAFF = {r.value for r in STAFF_ROLES}
+AT_A_SHOP = {f"restaurant_{role}" for role in RESTAURANT_ROLE_NAMES}
 
 
 def utcnow() -> datetime:
@@ -57,6 +58,10 @@ class BlockInput(BaseModel):
 
 class StaffRolesInput(BaseModel):
     roles: list[Role] = Field(max_length=len(STAFF_ROLES))
+
+
+class ShopRoleInput(BaseModel):
+    role: Literal["owner", "manager", "staff"] | None  # None: they don't work there any more
 
 
 def _may(person: Mapping[str, Any], permission: Permission) -> bool:
@@ -328,6 +333,46 @@ class People:
             ),
         )
         return {**person, "roles": sorted({*kept, *(r.value for r in data.roles)})}
+
+    # ============================================================================ a shop's people
+    async def at_shop(self, principal: Principal, shop_id: str) -> list[dict[str, Any]]:
+        """Who can open this shop on the shops' website, as the sign-in service has it now."""
+        require(principal, Permission.USERS_MANAGE_ROLES)
+        shop = await self.repos.restaurants.get(shop_id)
+        if shop is None:
+            raise NotFound("Shop not found")
+        known = {shop.owner_uid, *await self.notifier.known_at(shop_id)} - {None}
+        people = await _all(self.identity.person(str(uid)) for uid in known)
+        there = [_at(person, shop_id) for person in people if person is not None]
+        return sorted(
+            (p for p in there if p["role"]), key=lambda p: (p["name"] or p["email"] or "").casefold()
+        )
+
+    async def set_role_at_shop(
+        self, principal: Principal, shop_id: str, uid: str, data: ShopRoleInput
+    ) -> dict[str, Any]:
+        """What somebody is at one shop. At other shops, as a customer, a rider or on our team they stay what they are."""
+        require(principal, Permission.USERS_MANAGE_ROLES)
+        if await self.repos.restaurants.get(shop_id) is None:
+            raise NotFound("Shop not found")
+        person = await self.identity.person(uid)
+        if person is None:
+            raise NotFound("This account does not exist any more")
+        shops = {shop: role for shop, role in person["restaurant_roles"].items() if shop != shop_id}
+        if data.role is not None:
+            shops[shop_id] = data.role
+        roles = {r for r in person["roles"] if r not in AT_A_SHOP} | {
+            f"restaurant_{r}" for r in shops.values()
+        }
+        await self.admin.set_roles(
+            principal, uid, RolesInput(roles=[Role(r) for r in sorted(roles)], restaurant_roles=shops)
+        )
+        return _at({**person, "restaurant_roles": shops}, shop_id)
+
+
+def _at(person: Mapping[str, Any], shop_id: str) -> dict[str, Any]:
+    shown = ("uid", "name", "email", "email_verified", "disabled")
+    return {**{key: person[key] for key in shown}, "role": person["restaurant_roles"].get(shop_id)}
 
 
 async def _all(calls: Iterable[Awaitable[Any]]) -> list[Any]:

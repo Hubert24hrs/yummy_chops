@@ -1,10 +1,11 @@
 "use client";
 
 import { formatWhen, type StaffRole, type TeamMember } from "@gudmeal/api-client";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Skeleton } from "@gudmeal/ui";
+import { Button, Card, EmptyState, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog";
+import { FindPerson, Tick, Who, nameOf } from "@/components/person";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE } from "@/lib/asking";
@@ -15,7 +16,6 @@ import { useStep } from "@/lib/step";
 const ROLES = Object.keys(STAFF_ROLES).filter(isStaffRole);
 /** Somebody can be a customer or a rider too: here only what they are on our team counts. */
 const ourRoles = (person: TeamMember): StaffRole[] => ROLES.filter((role) => person.roles.includes(role));
-const nameOf = (person: TeamMember): string => person.name ?? person.email ?? "Somebody without a name";
 
 export default function TeamPage() {
   const api = useApi();
@@ -26,7 +26,6 @@ export default function TeamPage() {
   const [about, setAbout] = useState<TeamMember | null>(null); // whose roles are open
   const [now, setNow] = useState<string | null>(null); // what was just done here
   const open = (person: TeamMember) => { setNow(null); setAbout(person); };
-  const find = useStep((address: string) => api.admin.findTeamMember(address), open);
   const saved = async (person: TeamMember) => {
     const roles = ourRoles(person);
     void qc.invalidateQueries({ queryKey: ["support-people"] });
@@ -43,17 +42,9 @@ export default function TeamPage() {
         <h1 className="font-display text-3xl">Team</h1>
         <p className="text-sm text-muted">Who works with us in the Command Centre, and what each may do there. Somebody can have more than one role.</p>
       </div>
-      <Card className="p-5">
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (email.trim()) find.run(email.trim()); }}>
-          <h2 className="font-semibold">Add somebody</h2>
-          <div className="max-w-md">
-            <Field label="Their email address" htmlFor="team-email" error={find.error?.message} hint="They need an account at yummy247.com with this address.">
-              <Input id="team-email" type="email" autoComplete="off" maxLength={120} required readOnly={find.busy} value={email} aria-invalid={!!find.error}
-                onChange={(e) => { find.clear(); setEmail(e.target.value); }} />
-            </Field>
-          </div>
-          <Button type="submit" className="min-h-11" loading={find.busy} disabled={!email.trim()}>Find their account</Button>
-        </form>
+      <Card className="space-y-3 p-5">
+        <h2 className="font-semibold">Add somebody</h2>
+        <FindPerson id="team-email" email={email} onEmail={setEmail} onFound={open} />
       </Card>
       <p role="status" className="text-sm font-semibold">{now}</p>
       <section aria-label="On our team" className="space-y-3">
@@ -77,20 +68,6 @@ export default function TeamPage() {
       </section>
       {about && <RolesDialog person={about} onSaved={saved} onClose={() => setAbout(null)} />}
     </div>
-  );
-}
-
-function Who({ person, own }: { person: TeamMember; own?: boolean }) {
-  return (
-    <>
-      <p className="flex flex-wrap items-center gap-2">
-        <strong className="min-w-0 break-words">{nameOf(person)}</strong>
-        {own && <Badge tone="info">You</Badge>}
-        {person.disabled && <Badge tone="danger">Account switched off</Badge>}
-        {person.email && !person.email_verified && <Badge tone="warning">Address not confirmed</Badge>}
-      </p>
-      {person.name && person.email && <p className="break-all text-muted">{person.email}</p>}
-    </>
   );
 }
 
@@ -141,14 +118,5 @@ function RolesDialog({ person, onSaved, onClose }: { person: TeamMember; onSaved
         <Refused error={save.error} />
       </div>
     </Dialog>
-  );
-}
-
-function Tick({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: () => void; children: React.ReactNode }) {
-  return (
-    <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5">
-      <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-primary" checked={checked} disabled={disabled} onChange={onChange} />
-      <span className="min-w-0">{children}</span>
-    </label>
   );
 }

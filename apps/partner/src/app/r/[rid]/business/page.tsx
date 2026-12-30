@@ -79,7 +79,8 @@ function BusinessView({ business, rid }: { business: Business; rid: string }) {
           </div>
           <p className="text-xs text-muted">
             Every branch sells the same things. Customers see the branch nearest to them while it is open, and its orders
-            arrive in that branch&apos;s own dashboard.
+            arrive in that branch&apos;s own dashboard. Whoever works with you can have a login of their own, without your
+            payouts and bank account: ask us under Help, with their email address.
           </p>
           <ul className="divide-y divide-border" aria-label="Branches">
             {business.branches.map((b) => (

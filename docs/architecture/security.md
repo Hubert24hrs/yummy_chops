@@ -10,7 +10,8 @@
   - our own team: e-mail and password only
   - Firebase sends the codes and ends them after a few minutes; the apps and the website offer another one only after a wait
 - Roles are Firebase **custom claims** set only by the API's admin endpoints:
-  `roles: [..]`, `restaurant_roles: {restaurantId: "owner"|"manager"|"staff"}`.
+  `roles: [..]`, `restaurant_roles: {restaurantId: "owner"|"manager"|"staff"}`. Administrators give them in the Command
+  Centre: our own team's under Team, a shop's people on the page of the shop.
 - Roles: `customer`, `restaurant_owner`, `restaurant_manager`, `restaurant_staff`, `rider`,
   `support_agent`, `operations_manager`, `finance_manager`, `marketing_manager`, `hub_agent`, `super_admin`.
 - The API verifies ID tokens with the Firebase Admin SDK, on every route also whether the sign-in was ended since

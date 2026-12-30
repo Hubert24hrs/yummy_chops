@@ -18,7 +18,7 @@ from ...domain.refunds import Liability, ReasonCode, RefundLine
 from ...security.rbac import Permission, require
 from ...services.admin import PromoCodeInput, RolesInput, SwitchInput
 from ...services.orders import Confirmation
-from ...services.people import BlockInput, EmailInput, SearchInput, StaffRolesInput
+from ...services.people import BlockInput, EmailInput, SearchInput, ShopRoleInput, StaffRolesInput
 from ...services.refunds import RefundAccount
 from ...services.rider_kyc import KycDecisionInput
 from ...services.shop_records import LeaveOut
@@ -314,6 +314,20 @@ async def find_person(data: EmailInput, c: Ctr, principal: CurrentPrincipal) -> 
 async def set_staff_roles(uid: str, data: StaffRolesInput, c: Ctr, principal: CurrentPrincipal) -> Any:
     """Somebody's roles on our team; what they are as a rider or at a shop stays. A role taken away signs them out."""
     return await c.people.set_staff_roles(principal, uid, data)
+
+
+@router.get("/restaurants/{restaurant_id}/people")
+async def shop_people(restaurant_id: str, c: Ctr, principal: CurrentPrincipal) -> Any:
+    """Who works at a shop: each opens it on the shops' website with an account of their own."""
+    return await c.people.at_shop(principal, restaurant_id)
+
+
+@router.put("/restaurants/{restaurant_id}/people/{uid}")
+async def set_role_at_shop(
+    restaurant_id: str, uid: str, data: ShopRoleInput, c: Ctr, principal: CurrentPrincipal
+) -> Any:
+    """What somebody is at one shop; null takes them off, which signs them out."""
+    return await c.people.set_role_at_shop(principal, restaurant_id, uid, data)
 
 
 @router.put("/users/{uid}/roles")

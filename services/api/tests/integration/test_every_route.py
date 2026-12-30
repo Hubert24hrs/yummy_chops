@@ -134,6 +134,8 @@ TEAM = {
     "GET team": "",
     "POST team/find": "",
     "PUT team/{uid}": "",
+    "GET restaurants/{restaurant_id}/people": "",
+    "PUT restaurants/{restaurant_id}/people/{uid}": "",
     "PUT users/{uid}/roles": "",
 }
 

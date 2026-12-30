@@ -355,16 +355,18 @@ class Notifier:
                 once=once,
             )
 
+    async def known_at(self, restaurant_id: str) -> list[str]:
+        """Everybody who got a role at this shop or opened it on the shops' website."""
+        there = await self.repos.store.query("users", where=[("works_at", "array_contains", restaurant_id)])
+        return [str(person["uid"]) for person in there]
+
     async def _works_at(self, restaurant_id: str) -> list[str]:
         people: list[str] = []
         try:
             restaurant = await self.repos.restaurants.get(restaurant_id)
             if restaurant is not None and restaurant.owner_uid:
                 people.append(restaurant.owner_uid)
-            there = await self.repos.store.query(
-                "users", where=[("works_at", "array_contains", restaurant_id)]
-            )
-            people += [str(person["uid"]) for person in there]
+            people += await self.known_at(restaurant_id)
             if self.sender is not None:  # those from before the list knew who works where
                 browsers = await self.repos.push_devices.find(
                     where=[("shops", "array_contains", restaurant_id)]

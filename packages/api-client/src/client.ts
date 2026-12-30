@@ -517,6 +517,10 @@ export function createApi(opts: ClientOptions) {
       /** Somebody with an account, to give them a role. */
       findTeamMember: (email: string) => post<T.TeamMember>("/v1/admin/team/find", { email }),
       setTeamRoles: (uid: string, roles: T.StaffRole[]) => put<T.TeamMember>(`/v1/admin/team/${uid}`, { roles }),
+      /** Who can open a shop on the shops' website. */
+      shopPeople: (id: string) => get<T.ShopPerson[]>(`/v1/admin/restaurants/${id}/people`),
+      /** Null: they don't work there any more. */
+      setShopRole: (id: string, uid: string, role: T.ShopRole | null) => put<T.ShopPerson>(`/v1/admin/restaurants/${id}/people/${uid}`, { role }),
       liveRiders: () => get<T.LiveRider[]>("/v1/admin/riders/live"),
       mapsStatus: () => get<T.MapsStatus>("/v1/admin/maps/status"),
       setRiderStatus: (uid: string, status: string, reason: string) => put(`/v1/admin/riders/${uid}/status`, { status, reason }),

@@ -803,6 +803,12 @@ export interface TeamMember {
   roles: StaffRole[]; restaurant_roles: Record<string, string>; seen_at?: string | null;
 }
 
+/** What somebody is at a shop (`RESTAURANT_ABILITIES` in the API's security/rbac.py). */
+export type ShopRole = "owner" | "manager" | "staff";
+export interface ShopPerson extends Pick<TeamMember, "uid" | "name" | "email" | "email_verified" | "disabled"> {
+  role: ShopRole | null;
+}
+
 export interface RiderProfile {
   uid: string; name: string; phone: string | null; vehicle: "bicycle" | "motorcycle" | "car"; status: string;
   is_online: boolean; rating: number; rating_count?: number; acceptance_rate: number; active_order_ids: string[]; completed_deliveries: number;

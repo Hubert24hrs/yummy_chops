@@ -91,9 +91,12 @@ def _groups(text: str, terms: dict[str, tuple[str, ...]]) -> set[str]:
 
 
 def told_in(note: str | None) -> list[str]:
-    """What a customer says they are allergic to, in the note of a line of their order."""
-    parts = (part.strip() for part in (note or "").split(" · "))
-    return [what for part in parts if part.startswith(TOLD) and (what := part.removeprefix(TOLD).strip())]
+    """What a customer says they are allergic to, in the note of a line of their order: after "Allergies:", where the checkout
+    writes it, or in words of their own ("I am allergic to nuts"), the only way there is in a group order."""
+    parts = [part.strip() for part in (note or "").split(" · ") if "allerg" in part.lower()]
+    return [
+        what for part in parts if (what := re.sub(r"^allerg(y|ies)\s*:\s*", "", part, flags=re.IGNORECASE))
+    ]
 
 
 def _meanings(word: str) -> set[str]:

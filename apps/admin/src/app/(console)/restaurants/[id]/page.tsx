@@ -12,6 +12,7 @@ import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { ShopStatus, ShopStep, TakesOrders, shopName } from "../shop-status";
+import { ShopPeople } from "./people";
 
 /** How reliable a shop is: its score and what that is made of, its figures, and the orders that counted against it (ADR-0043). */
 export default function ShopPage({ params }: { params: Promise<{ id: string }> }) {
@@ -89,6 +90,7 @@ export default function ShopPage({ params }: { params: Promise<{ id: string }> }
           </>
         )}
       </section>
+      {can("users:manage_roles") && <ShopPeople id={id} />}
     </div>
   );
 }

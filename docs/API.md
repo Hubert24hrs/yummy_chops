@@ -267,6 +267,7 @@ Related fields in other responses:
 | `GET /v1/admin/customers/{uid}` | `users:read` | Their last orders, requests, refunds and notices, and whether they are blocked |
 | `PUT /v1/admin/customers/{uid}/blocked` `{"blocked", "reason"}` | `orders:intervene` | No new orders: placing or paying one gets 403 `account_blocked` |
 | `GET /v1/admin/team` · `POST /v1/admin/team/find` `{"email"}` · `PUT /v1/admin/team/{uid}` `{"roles"}` | `users:manage_roles` | Who is on our team; find an account and set its roles on the team |
+| `GET /v1/admin/restaurants/{id}/people` · `PUT …/people/{uid}` `{"role": "owner" \| "manager" \| "staff" \| null}` | `users:manage_roles` | Who works at a shop; `null` takes somebody off. A new role needs an account with a confirmed address (422), a role taken away signs them out |
 
 - `POST /v1/support/answer-reports` `{"reason": "offensive" | "wrong" | "other", "answer", "question", "channel"}`: a
   customer reports something Yummy wrote, from the chat itself. It becomes a ticket of the kind `ai_answer` with the

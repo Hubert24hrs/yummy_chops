@@ -37,7 +37,7 @@ describe("choosing a shop", () => {
     api.partner.restaurants.mockImplementationOnce(async () => []);
     show();
     expect(await screen.findByText("No shop or restaurant is linked to this account")).toBeTruthy();
-    expect(screen.getByText(/^Sign in with the account that the shop applied with: its Google account, or its email address and password\./)).toBeTruthy();
+    expect(screen.getByText(/^Sign in with the account that the shop applied with\. If you work there, its owner can ask our team under Help to add you\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
   });
 });

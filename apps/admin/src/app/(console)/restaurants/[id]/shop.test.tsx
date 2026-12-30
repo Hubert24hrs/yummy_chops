@@ -40,6 +40,7 @@ const api = {
     restaurants: vi.fn(async (): Promise<Restaurant[]> => [{ ...SHOP, id: "r2", branch_name: "Ikeja" }, SHOP]),
     setRestaurantStatus: vi.fn(async (_id: string, _status: string, _reason: string): Promise<void> => undefined),
     excludeFromScore: vi.fn(async (_id: string, _excluded: boolean, _reason?: string) => ({})),
+    shopPeople: vi.fn(async (_id: string) => []),
   },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
@@ -71,6 +72,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the team's page of a shop (ADR-0043)", () => {
+  it("shows who works there to administrators only: nobody else gives roles", async () => {
+    await show();
+    await screen.findByText("Requests about this shop, and what it said to them"); // what this person may do is known
+    expect(screen.queryByRole("heading", { name: "Who works here" })).toBeNull();
+    expect(api.admin.shopPeople).not.toHaveBeenCalled();
+    cleanup();
+    permissions = [...permissions, "users:manage_roles"];
+    await show();
+    expect(await screen.findByRole("heading", { name: "Who works here" })).toBeTruthy();
+    expect(api.admin.shopPeople.mock.calls).toEqual([["r1"]]);
+  });
+
   it("shows its score and what that is made of, its figures, and the reasons and complaints behind them", async () => {
     await show();
     expect(screen.getByText("81").textContent).toBe("81 of 100");

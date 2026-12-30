@@ -30,7 +30,7 @@ function Pick() {
   if (!mine.data.length) {
     return (
       <div className="mx-auto max-w-lg p-8">
-        <EmptyState title="No shop or restaurant is linked to this account" body="Sign in with the account that the shop applied with: its Google account, or its email address and password. Or apply as a new partner."
+        <EmptyState title="No shop or restaurant is linked to this account" body="Sign in with the account that the shop applied with. If you work there, its owner can ask our team under Help to add you. Or apply as a new partner."
           action={<Button variant="outline" className="min-h-11" loading={signOut.isPending} onClick={() => signOut.run()}>Sign out</Button>} />
       </div>
     );

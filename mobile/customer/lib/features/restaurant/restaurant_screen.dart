@@ -336,7 +336,11 @@ class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
                   maxLines: 3,
                   maxLength: noteMaxLength,
                   textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(label: WholeText('Notes for ${service.notesFor} (optional)'), hintText: service.notesHint),
+                  decoration: InputDecoration(
+                    label: WholeText('Notes for ${service.notesFor} (optional)'),
+                    // A normal checkout asks about allergies; in a group each one's own note is the place for it.
+                    hintText: widget.onAdd == null ? service.notesHint : 'Allergic to something? Say it here',
+                  ),
                 ),
               ]),
             ),

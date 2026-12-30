@@ -300,6 +300,55 @@ async def test_somebody_joins_the_team_and_leaves(client, container, accounts):
         assert r.status_code == 403, who
 
 
+async def test_a_shops_people_each_with_a_login_of_their_own(client, container, accounts):
+    ours, other = "r-jollof-junction", "r-mama-basira"
+    owner = PRINCIPALS["owner"].uid
+    accounts.users[owner] = {"uid": owner, "name": "Ola", "email": "ola@example.com", "email_verified": True}
+    await accounts.set_claims(owner, ["customer", "restaurant_owner"], {ours: "owner"})
+    await accounts.set_claims("new", ["customer", "rider", "support_agent"], {other: "manager"})
+
+    async def people(who: str = "admin") -> list[tuple]:
+        r = await client.get(f"/v1/admin/restaurants/{ours}/people", headers=auth(who))
+        return [(p["name"], p["role"]) for p in r.json()] if r.is_success else r.status_code
+
+    async def give(uid: str, role: str | None, who: str = "admin", shop: str = ours):
+        url = f"/v1/admin/restaurants/{shop}/people/{uid}"
+        return await client.put(url, json={"role": role}, headers=auth(who))
+
+    assert await people() == [("Ola", "owner")]
+    r = await give("new", "staff")
+    assert r.json() == {
+        "uid": "new",
+        "name": "Chidi",
+        "email": "chidi@example.com",
+        "email_verified": True,
+        "disabled": False,
+        "role": "staff",
+    }
+    assert accounts.claims["new"] == {
+        "roles": ["customer", "restaurant_manager", "restaurant_staff", "rider", "support_agent"],
+        "restaurant_roles": {other: "manager", ours: "staff"},
+    }, "what they are elsewhere stays"
+    assert await people() == [("Chidi", "staff"), ("Ola", "owner")]
+    await give("new", None)
+    assert accounts.claims["new"] == {
+        "roles": ["customer", "restaurant_manager", "rider", "support_agent"],
+        "restaurant_roles": {other: "manager"},
+    }
+    assert await people() == [("Ola", "owner")]
+
+    refused = await give("typed", "staff")
+    assert refused.status_code == 422 and "not confirmed" in refused.text
+    await accounts.set_claims("typed", ["restaurant_owner"], {ours: "owner"})
+    assert (await give("typed", "staff")).json()["role"] == "staff"  # less than before always works
+    assert (await give("typed", None)).is_success
+    assert (await give("nobody", "staff")).status_code == 404
+    assert (await give("new", "staff", shop="r-nowhere")).status_code == 404
+    assert (await give("new", "cook")).status_code == 422
+    for who in ("ops", "support", "owner", "customer"):
+        assert ((await give("new", "owner", who=who)).status_code, await people(who)) == (403, 403), who
+
+
 async def test_who_a_request_can_be_passed_on_to(client, accounts):
     async def give(uid: str, *roles: str) -> None:
         r = await client.put(f"/v1/admin/team/{uid}", json={"roles": list(roles)}, headers=auth("admin"))

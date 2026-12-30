@@ -497,15 +497,19 @@ class AdminService:
             )
         roles = sorted({r.value for r in data.roles})
         user: dict[str, Any] = {"roles": roles, "restaurant_roles": dict(data.restaurant_roles)}
-        if team := STAFF_ROLES & set(data.roles):
-            had = (await self.identity.get_claims(uid)).get("roles") or []
-            # Only for a role that is new to them: taking one away must always work.
-            person = await self.identity.person(uid) if {r.value for r in team} - {*had} else None
-            if person is not None and person["email"] and not person["email_verified"]:
-                raise ValidationFailed(
-                    "This address is not confirmed yet: somebody else may have typed it. They sign in at yummy247.com "
-                    'with Google, or choose "Forgot password?" once and use the link they get.'
-                )
+        had = await self.identity.get_claims(uid)
+        team = {r.value for r in STAFF_ROLES & set(data.roles)}
+        # Only for a role that is new to them: taking one away must always work.
+        new = team - {*(had.get("roles") or [])} or {*data.restaurant_roles} - {
+            *(had.get("restaurant_roles") or {})
+        }
+        person = await self.identity.person(uid) if new else None
+        if person is not None and person["email"] and not person["email_verified"]:
+            raise ValidationFailed(
+                "This address is not confirmed yet: somebody else may have typed it. They sign in at yummy247.com "
+                'with Google, or choose "Forgot password?" once and use the link they get.'
+            )
+        if team:
             user["staff"] = True  # on the team's list
         await self.identity.set_claims(uid, roles, dict(data.restaurant_roles))
         await self.repos.upsert_user(uid, user)
