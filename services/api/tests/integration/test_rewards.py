@@ -205,7 +205,7 @@ async def test_why_a_voucher_does_not_work_on_a_small_order(client):
     drink = [{"item_id": "r-jollof-junction-drink-0", "quantity": 1}]
     r = await quote_with(client, "WELCOME500", lines=drink)
     assert why_not(r) == (
-        "This voucher works on orders of ₦3,000 or more, before delivery and fees. Yours is ₦2,500"
+        "This voucher works on orders of ₦3,000 or more, before delivery and fees. Yours is ₦2,500."
     )
 
 

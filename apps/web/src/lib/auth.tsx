@@ -92,6 +92,8 @@ interface AuthState {
    */
   addGoogle: () => Promise<void>;
   addEmail: (email: string, password: string) => Promise<void>;
+  /** The name that shops, riders and the friends of a group order read. A guest can have one as well. */
+  rename: (name: string) => Promise<void>;
   /** Signs out; a fresh guest is signed in right after. */
   signOut: () => Promise<void>;
 }
@@ -375,6 +377,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await addWay(account, () => linkWithCredential(account, EmailAuthProvider.credential(email, password)));
         // It is added, also when this does not work: it can be sent again under Account.
         if (!account.emailVerified) await sendEmailVerification(account).catch(() => undefined);
+      },
+      rename: async (name) => {
+        const account = currentAccount();
+        await updateProfile(account, { displayName: name });
+        await account.getIdToken(true); // the server reads it there
+        sync();
       },
       signOut: async () => {
         rememberSavedAccount(false); // first: other tabs hear of it at once

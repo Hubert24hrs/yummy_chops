@@ -439,6 +439,23 @@ describe("the e-mail address of an account", () => {
   });
 });
 
+describe("the name", () => {
+  it("is changed where the server reads it, also a guest's, and the page shows it at once", async () => {
+    const guest = { ...fakeUser("guest-1", true), displayName: null as string | null };
+    fb.updateProfile.mockImplementation(async (account: typeof guest, { displayName }: { displayName: string }) => { account.displayName = displayName; });
+    show();
+    be(guest);
+    const before = auth;
+    await act(() => auth.rename("Ada Obi"));
+    expect(guest.getIdToken).toHaveBeenCalledWith(true);
+    expect(auth).not.toBe(before); // the page looks again, although it is the same user
+    expect(auth.user?.displayName).toBe("Ada Obi");
+    expect(auth.isGuest).toBe(true); // still the guest that they were
+    fb.updateProfile.mockRejectedValue(failed("network-request-failed"));
+    await expect(auth.rename("Ada")).rejects.toMatchObject({ code: "auth/network-request-failed" });
+  });
+});
+
 describe("what went wrong when signing in", () => {
   it("is said in words, for a password, a phone number and Google", () => {
     const say = (code: string, way?: "other") => authErrorMessage(failed(code), way);
