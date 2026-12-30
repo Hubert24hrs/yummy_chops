@@ -611,6 +611,7 @@ class SupportService:
                     "id": t.id,
                     "reference": reference_of(t),
                     "status": t.status,
+                    "assigned_to": t.assigned_to,
                     "assigned_name": t.assigned_name,
                     "description": t.description.removeprefix(EMERGENCY),
                     "created_at": t.created_at,

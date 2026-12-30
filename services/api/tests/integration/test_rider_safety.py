@@ -50,7 +50,7 @@ async def test_the_team_sees_who_where_when_and_which_order(flow: Flow, client: 
         assert 35 <= alert["location_age_seconds"] <= 60
         assert alert["order_id"] == order["id"]
         assert "A car hit my bike" in alert["description"]
-        assert (alert["status"], alert["assigned_name"]) == ("escalated", None)
+        assert (alert["status"], alert["assigned_to"], alert["assigned_name"]) == ("escalated", None, None)
     # One of us takes it: the others read who, or "Our team" when the sign-in has no name.
     path = f"/v1/admin/support/tickets/{alert['id']}"
     for name, shown in ((None, "Our team"), ("Emeka", "Emeka")):
@@ -64,7 +64,8 @@ async def test_the_team_sees_who_where_when_and_which_order(flow: Flow, client: 
     r = await client.patch(path, json={"assigned_to": "ops-1"}, headers=auth("support"))
     assert r.status_code == 200, r.text
     assert "[" not in r.json()["description"]
-    assert (await _open(client))[0]["assigned_name"] == "Ngozi"
+    [alert] = await _open(client)
+    assert (alert["assigned_to"], alert["assigned_name"]) == ("ops-1", "Ngozi")
     for who in ("finance", "customer", "rider2", "owner"):
         assert (await client.get("/v1/admin/emergencies", headers=auth(who))).status_code == 403
 

@@ -107,6 +107,8 @@ REFUND_STANDS = {
     "failed": "the payment provider could not refund it",
     "needs_attention": "the payment provider needs the customer's bank details to send this refund",
 }
+# How the notes of a refund on its way begin. Once the customer has the money, none of them is true any more.
+ON_ITS_WAY = (*REFUND_STANDS.values(), "no answer from the payment provider", "provider error")
 REFUND_EVENTS = {"failed": "refund.failed", "needs_attention": "refund.needs_details"}
 # The provider's messages about refunds; every other one says that it is working on it.
 REFUND_SAYS: dict[str, RefundStatus] = {
@@ -2269,6 +2271,7 @@ class PaymentService:
                 rec.status = "processing"  # nobody can send it a second time meanwhile
                 rec.sent_at = utcnow()
                 rec.sent_to = f"{bank['name']} ••••{account_number[-4:]}"[:120]
+                rec.provider_note = None  # it has the account now
                 AuditLog.add(
                     s,
                     actor_id=actor.uid,
@@ -2495,6 +2498,8 @@ class PaymentService:
         taken_from = await self._taken_from(s, rec, payment, order, rec.amount_kobo - there)
         rec.status = "succeeded"
         rec.completed_at = utcnow()
+        if (rec.provider_note or "").startswith(ON_ITS_WAY):
+            rec.provider_note = None
         payment.refunded_kobo += there
         payment.updated_at = utcnow()
         what = f"order {order.short_code}" if order else f"payment {payment.reference}"

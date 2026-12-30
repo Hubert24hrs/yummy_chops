@@ -23,7 +23,8 @@ export interface OpeningHours {
   closed_dates: string[];
 }
 
-export interface PromoBadge { code: string; label: string }
+/** `min_subtotal_kobo`: what the order has to come to, before delivery and fees. An older server does not say it. */
+export interface PromoBadge { code: string; label: string; min_subtotal_kobo?: Kobo }
 
 export interface RestaurantCard {
   id: string; vertical: MerchantVertical; city: string; promotions: PromoBadge[]; name: string; slug: string; description: string; cuisines: string[]; tags: string[];
@@ -772,7 +773,7 @@ export interface Emergency {
   location: GeoPoint | null; location_age_seconds: number | null;
   rider: { uid: string; name: string | null; phone: string | null; vehicle: string | null };
   /** Who said "I'm on it". */
-  assigned_name?: string | null;
+  assigned_to?: string | null; assigned_name?: string | null;
 }
 
 /** A person's own request, with the team's answer once there is one. */

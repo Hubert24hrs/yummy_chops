@@ -407,9 +407,11 @@ async def test_a_refund_goes_on_at_paystack_with_the_account(flow, client, conta
         assert r.status_code == 422 and "did not take that account" in r.json()["error"]["message"]
     [kept] = await refunds(container, order["id"])
     assert kept.status == "needs_attention" and kept.sent_to is None
+    assert kept.provider_note == "provider error: Could not resolve account"
 
     r = await client.post(url, json=BANK | {"confirm": True}, headers=auth("finance"))
     assert r.status_code == 200 and r.json()["refund"]["status"] == "processing", r.text
+    assert r.json()["refund"]["provider_note"] is None  # that was about the first account
     assert fake.accounts == [{"currency": "NGN", "account_number": "0123456789", "bank_id": "058"}]
     [row] = await mine(client, order["id"])
     assert row["status"] == "on_the_way" and "Guaranty Trust Bank ••••6789" in row["text"]

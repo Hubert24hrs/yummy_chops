@@ -3905,6 +3905,11 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "min_subtotal_kobo": {
+            "default": 0,
+            "title": "Min Subtotal Kobo",
+            "type": "integer"
           }
         },
         "required": [

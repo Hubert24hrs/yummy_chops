@@ -92,6 +92,11 @@ async def test_each_new_service_lists_its_shops_and_browse_categories(client):
     promos = await client.get("/v1/restaurants", params={"vertical": "grocery", "category": "promotions"})
     assert [s["id"] for s in promos.json()] == ["g-freshbasket"]
     assert promos.json()[0]["promotions"][0]["code"] == "FRESH10"
+    [offer] = (await client.get("/v1/restaurants/r-kiln-and-crust")).json()["restaurant"]["promotions"]
+    assert (offer["code"], offer["min_subtotal_kobo"]) == (
+        "PIZZANIGHT",
+        900_000,
+    )  # so nobody is surprised at checkout
     # Food pages are unchanged by the new shops.
     food = (await client.get("/v1/restaurants", params={"city": "lagos"})).json()
     assert {s["vertical"] for s in food} == {"food"}

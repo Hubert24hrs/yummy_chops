@@ -33,7 +33,7 @@
 |---|---|---|
 | `GET /v1/services?city=` | public | Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff, Package Delivery (ids `food`, `pharmacy`, `beauty`, `grocery`, `market`, `parcel`, in that order): availability, partner counts, coming-soon options |
 | `GET /v1/services/{food\|pharmacy\|beauty\|grocery\|market}/categories?city=` | public | Browse categories with merchant counts (Promotions, Local food, Drinks, Pain & fever, Skincare…) |
-| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` and, for market shoppers, `badge: "Shopper"`. Filters: `open_now` (takes orders now: not one that has paused), `min_rating` (1–5), `price_level` (1–4, may be repeated), `max_km` and `max_minutes` (count only with `lat` and `lng`), `ids` (favourites, comma separated); `sort=eta` puts the soonest first ([ADR-0045](adr/0045-choosing-food.md)) |
+| `GET /v1/restaurants?vertical=food\|pharmacy\|beauty\|grocery\|market\|all&city=&category=&pickup=` | public | Merchants for a service; cards carry `vertical`, `city`, `promotions` (each with its `code`, `label` and `min_subtotal_kobo`, what the order has to come to) and, for market shoppers, `badge: "Shopper"`. Filters: `open_now` (takes orders now: not one that has paused), `min_rating` (1–5), `price_level` (1–4, may be repeated), `max_km` and `max_minutes` (count only with `lat` and `lng`), `ids` (favourites, comma separated); `sort=eta` puts the soonest first ([ADR-0045](adr/0045-choosing-food.md)) |
 | `GET /v1/search?q=&vertical=&city=` | public | Dishes/products and stores; each hit carries its `vertical` |
 | `GET /v1/cities` · `GET /v1/places/areas?city=` · `GET /v1/places/resolve?q=` | public | Launch cities and neighbourhood centres for addresses without a map pin |
 | `POST /v1/parcels/quotes` · `GET /v1/parcels/quotes/{id}` | customer | Price a package delivery (same city, size, contents, optional `scheduled_for`) |
@@ -319,7 +319,7 @@ Related fields in other responses:
 | `GET /v1/orders/{id}/photo` · `GET /v1/admin/orders/{id}/photo` | customer and rider of the order · team | That photo (`photo_at` in the order says there is one) |
 | `POST /v1/rider/emergency` `{"description", "lat", "lng", "location_age_seconds"}` | rider | The alert goes out at once, with the last known position; its age is counted by the phone |
 | `PUT /v1/rider/emergency/{ticket_id}/location` | the same rider | Where they are now, sent when the phone has it |
-| `GET /v1/admin/emergencies` | support, operations | Alerts still open: every Command Centre page shows them and sounds an alarm. `assigned_name`: who of the team is on it |
+| `GET /v1/admin/emergencies` | support, operations | Alerts still open: every Command Centre page shows them and sounds an alarm. `assigned_to` and `assigned_name`: who of the team is on it |
 | `GET /v1/rider/banks` · `PUT /v1/rider/bank` | rider | The bank account withdrawals are paid into; saving it answers with the name the bank has on the account, and tells the rider so a change they did not make is noticed. `POST /v1/rider/payouts` answers 422 without a saved account |
 
 - A rider sees a job's exact drop-off address and the customer's phone only from accepting it until it is done; an offer

@@ -235,6 +235,8 @@ async def test_a_refund_paystack_cannot_send_without_bank_details_is_shown_to_fi
     assert done.status_code == 200
     final = await flow.get(order["id"])
     assert final["status"] == "refunded" and final["refund_total_kobo"] == total
+    [row] = await refunds(container, order["id"])
+    assert (row.status, row.provider_note) == ("succeeded", None)  # nobody waits for bank details any more
 
 
 async def test_a_refund_the_provider_did_not_answer_stays_processing(flow, client, container):

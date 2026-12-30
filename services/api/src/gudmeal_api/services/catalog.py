@@ -68,6 +68,7 @@ MERCHANT_BADGES: dict[Vertical, str] = {Vertical.MARKET: "Shopper"}
 class PromoBadge(BaseModel):
     code: str
     label: str
+    min_subtotal_kobo: int = 0  # what the order has to come to, before delivery and fees
 
 
 class RestaurantCard(BaseModel):
@@ -192,7 +193,7 @@ class CatalogService:
             if not _voucher_live(v, now) or not v.restaurant_id or v.customer_id:
                 continue
             promos.setdefault(v.restaurant_id, []).append(
-                PromoBadge(code=v.code, label=v.description or v.code)
+                PromoBadge(code=v.code, label=v.description or v.code, min_subtotal_kobo=v.min_subtotal_kobo)
             )
         return promos
 
