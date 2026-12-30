@@ -1,9 +1,12 @@
-import type { CustomerPage, CustomerRow } from "@gudmeal/api-client";
+import { formatDayLabel, lagosDay, type CustomerPage, type CustomerRow } from "@gudmeal/api-client";
 
 /** What was looked for last, and who was found. It is kept in the memory of this browser tab only, for "back" from a
  * customer's page: until somebody else signs in, or nobody has looked at it for a few minutes. */
 export const FOUND = ["customers-found"];
 export interface Found { q: string; rows: CustomerRow[] }
+
+/** "25 Dec 2026", in Lagos. */
+export const day = (iso: string): string => { const d = lagosDay(new Date(iso)); return `${formatDayLabel(d)} ${d.slice(0, 4)}`; };
 
 type Who = Omit<CustomerRow, "uid" | "blocked">;
 const nothingKnown = ({ name, phone, email, since }: Who) => !name && !phone && !email && !since;

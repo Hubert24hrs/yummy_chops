@@ -94,6 +94,33 @@ describe("the refunds", () => {
     expect(first.queryByText(/^Sent/)).toBeNull();
   });
 
+  it("says which things it is about, and what else went back or may for the same order, before somebody agrees", async () => {
+    const other = (over: object) => ({ id: "x", amount_kobo: 250_000, status: "succeeded", reason_label: "Something was missing", things: [{ name: "Chapman", quantity: 1 }], created_at: at("13:00"), ...over });
+    rows = [refund({
+      order_code: "WQK77U", things: [{ name: "Jollof rice", quantity: 2 }, { name: "Chapman", quantity: 1 }],
+      others: [other({}), other({ id: "y", amount_kobo: 50_000, status: "requested", reason_label: null, things: [] })],
+    })];
+    show();
+    const first = await row("₦5,500");
+    expect(first.getByRole("link", { name: "Order #WQK77U" }).getAttribute("href")).toBe("/orders/0f9e6fac4c6d");
+    expect(first.getByText("2 × Jollof rice, 1 × Chapman")).toBeTruthy();
+    const others = "Also for this order: ₦2,500 paid back for 1 × Chapman (Something was missing); ₦500 requested";
+    expect(first.getByText(others)).toBeTruthy();
+    const box = await open("₦5,500", "Approve");
+    expect(box.getByText(others)).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toContain("₦5,500 for the customer. Something was missing: 2 × Jollof rice, 1 × Chapman");
+  });
+
+  it("asks for bank details only while they are missing, and says a reason once", async () => {
+    query.value = "status=";
+    rows = [NEEDS, { ...NEEDS, id: "rf6", amount_kobo: 120_000, status: "succeeded", reason: "Something was missing" }];
+    show();
+    expect((await row("₦17,720")).getByText(NEEDS.provider_note!)).toBeTruthy();
+    const back = await row("₦1,200");
+    expect(back.queryByText(NEEDS.provider_note!)).toBeNull();
+    expect(back.getAllByText("Something was missing")).toHaveLength(1);
+  });
+
   it("can be looked at by status, also those that were called off or are from before the reasons", async () => {
     query.value = "status=";
     rows = [

@@ -40,6 +40,7 @@ const scan = (value: string) => { type(value); fireEvent.submit(field().form!); 
 const said = () => screen.getAllByRole("status").map((box) => box.textContent).join("");
 
 beforeEach(() => {
+  window.localStorage.clear();
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
@@ -201,6 +202,20 @@ describe("the hub's page", () => {
     expect(await screen.findByText(/^This is a sample hub/)).toBeTruthy();
     await waitFor(() => expect(hubBoard.mock.calls.at(-1)).toEqual(["h2"]));
     expect(within(screen.getByText("On the way here (1)").parentElement!).getByText("Not known")).toBeTruthy(); // the trip
+  });
+
+  it("starts at the hub that was chosen here last, as long as there is one", async () => {
+    await show();
+    fireEvent.change(screen.getByLabelText("Hub"), { target: { value: "h2" } });
+    await waitFor(() => expect(hubBoard.mock.calls.at(-1)).toEqual(["h2"]));
+    cleanup();
+    hubBoard.mockClear();
+    await show();
+    expect([screen.getByLabelText<HTMLSelectElement>("Hub").value, hubBoard.mock.calls]).toEqual(["h2", [["h2"]]]);
+    cleanup();
+    hubs.mockResolvedValueOnce([hub("h1", "Yaba Hub")]); // it was closed meanwhile
+    await show();
+    expect(screen.getByLabelText<HTMLSelectElement>("Hub").value).toBe("h1");
   });
 
   it("can be asked for again when the hubs or their lists could not be read", async () => {

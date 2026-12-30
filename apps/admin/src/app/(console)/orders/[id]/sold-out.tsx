@@ -197,7 +197,7 @@ function SoldOutDialog({ order, busy, error, onReport, onClose }: {
             </div>
           </div>
         ) : <Refused error={problem} />}
-        <DialogButtons onClose={onClose}>
+        <DialogButtons onClose={onClose} close={cancels ? "Keep the order" : undefined}>
           <Button variant={cancels ? "danger" : "primary"} className={LONG_LABEL} loading={busy} disabled={!gone || !fits || ranOut || !!dearer} onClick={() => send(false)}>
             {cancels ? "Cancel the order and refund" : asks ? "Ask the customer" : "Take it off and refund"}
           </Button>

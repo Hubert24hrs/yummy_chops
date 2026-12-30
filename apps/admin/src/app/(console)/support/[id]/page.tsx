@@ -6,9 +6,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { use, useState, type ReactNode } from "react";
 import { AlertCard } from "@/components/alerts";
+import { CantOpen } from "@/components/cant-open";
 import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog";
 import { PrivateFile } from "@/components/private-file";
 import { RefundDialog } from "@/components/refund-dialog";
+import { RefundList } from "@/components/refund-list";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
@@ -16,6 +18,7 @@ import { useCan, useMe } from "@/lib/can";
 import { REFUND_STATUS } from "@/lib/refunds";
 import { useReadAgain, useStep } from "@/lib/step";
 import { PRIORITY, STATUS_TONE, aboutWhat, asAlert, firstWords, howFar, isEnded, numberOf, whoAsked } from "@/lib/tickets";
+import { usePageName } from "@/lib/title";
 import { Overdue } from "../overdue";
 
 type Change = Parameters<ReturnType<typeof useApi>["admin"]["resolveTicket"]>[1];
@@ -45,7 +48,8 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
   const api = useApi();
   const found = useQuery({ queryKey: ["tickets", "one", id], queryFn: () => api.admin.ticket(id), refetchInterval: 20_000, ...SAYS_SO });
   const t = found.data;
-  if (!t) return found.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={found.error?.message ?? "Not found"} onRetry={() => found.refetch()} />;
+  usePageName(t && (t.category === "operations" ? asAlert(t).title : t.reference ? `Request ${t.reference}` : "A request"));
+  if (!t) return found.isFetching ? <Skeleton className="h-96" /> : <CantOpen what="request" error={found.error} list={["/support", "All requests"]} onRetry={() => found.refetch()} />;
   return (
     <div tabIndex={-1} className="space-y-6 outline-none">
       {found.isError && <TryingAgain what="This request" />}
@@ -56,6 +60,7 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
 }
 
 function Request({ ticket: t }: { ticket: SupportTicket }) {
+  const [answered, setAnswered] = useState(false); // by the last step that somebody made here
   const priority = PRIORITY[t.priority] ?? PRIORITY.normal;
   return (
     <>
@@ -70,11 +75,11 @@ function Request({ ticket: t }: { ticket: SupportTicket }) {
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="space-y-4">
           <Conversation ticket={t} />
-          <Answer ticket={t} />
-          <Note ticket={t} />
+          <Answer ticket={t} sent={answered} onSent={setAnswered} />
+          <Note ticket={t} onSaved={() => setAnswered(false)} />
         </div>
         <div className="space-y-4">
-          <InHand ticket={t} />
+          <InHand ticket={t} onChanged={() => setAnswered(false)} />
           <About ticket={t} />
           <Times ticket={t} />
         </div>
@@ -125,14 +130,13 @@ function Conversation({ ticket: t }: { ticket: SupportTicket }) {
   );
 }
 
-function Answer({ ticket: t }: { ticket: SupportTicket }) {
+function Answer({ ticket: t, sent, onSent }: { ticket: SupportTicket; sent: boolean; onSent: (sent: boolean) => void }) {
   const me = useMe();
   const [text, setText] = useState("");
-  const [sent, setSent] = useState("");
-  const send = useChange(t.id, () => { setText(""); setSent("Your answer was sent."); });
+  const send = useChange(t.id, () => { setText(""); onSent(true); });
   const words = text.trim();
   const other = t.assigned_to && t.assigned_to !== me.data?.uid && !isEnded(t);
-  const answer = (change: Change) => { setSent(""); send.run({ ...change, resolution: words }); };
+  const answer = (change: Change) => { onSent(false); send.run({ ...change, resolution: words }); };
   return (
     <Card className="p-5">
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); answer({}); }}>
@@ -143,16 +147,16 @@ function Answer({ ticket: t }: { ticket: SupportTicket }) {
           <Button type="submit" className="min-h-11" loading={send.busy} disabled={!words}>Answer</Button>
           {!isEnded(t) && <Button variant="secondary" className={LONG_LABEL} disabled={!words || send.busy} onClick={() => answer({ status: "resolved" })}>Answer and solve</Button>}
         </div>
-        <p role="status" className="text-sm font-semibold">{sent}</p>
+        <p role="status" className="text-sm font-semibold">{sent && "Your answer was sent."}</p>
         <Refused error={send.error} />
       </form>
     </Card>
   );
 }
 
-function Note({ ticket: t }: { ticket: SupportTicket }) {
+function Note({ ticket: t, onSaved }: { ticket: SupportTicket; onSaved: () => void }) {
   const [text, setText] = useState("");
-  const save = useChange(t.id, () => setText(""));
+  const save = useChange(t.id, () => { setText(""); onSaved(); });
   return (
     <Card className="p-5">
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.run({ note: text.trim() }); }}>
@@ -167,17 +171,20 @@ function Note({ ticket: t }: { ticket: SupportTicket }) {
 }
 
 /** Who has it, how urgent it is, and what else can be done with it. One thing at a time: all of it is one step. */
-function InHand({ ticket: t }: { ticket: SupportTicket }) {
+function InHand({ ticket: t, onChanged }: { ticket: SupportTicket; onChanged: () => void }) {
   const me = useMe();
   const can = useCan();
   const [urgency, setUrgency] = useState<string | null>(null); // chosen, and not saved yet
   const [open, setOpen] = useState<"pass" | "senior" | "refund" | null>(null);
   const close = () => setOpen(null);
-  const change = useChange(t.id, () => { setUrgency(null); close(); });
+  const change = useChange(t.id, () => { setUrgency(null); close(); onChanged(); });
   const start = (what: typeof open) => { change.clear(); setOpen(what); };
   const mine = !!t.assigned_to && t.assigned_to === me.data?.uid;
   const ended = isEnded(t);
   const asker = t.opened_by_role ?? "customer";
+  // What it is about and has not gone back yet: a refund from the order's page counts too.
+  const things = t.still_missing ?? (t.lines ?? []).flatMap(({ line, quantity }) => (line == null ? [] : [{ line, quantity }]));
+  const allBack = t.still_missing?.length === 0 && !!t.lines?.length;
   return (
     <Card className="space-y-4 p-5 text-sm">
       <h2 className="font-semibold">{t.assigned_to ? (mine ? "You have this request" : `${t.assigned_name ?? "Somebody of our team"} has it`) : "Nobody has it yet"}</h2>
@@ -187,7 +194,7 @@ function InHand({ ticket: t }: { ticket: SupportTicket }) {
         {!ended && t.status !== "escalated" && <Button variant="outline" className="min-h-11" disabled={change.busy} onClick={() => start("senior")}>Ask a senior</Button>}
         {ended && <Button variant="outline" className="min-h-11" loading={change.busy} onClick={() => change.run({ status: "in_progress" })}>Open it again</Button>}
       </div>
-      {t.escalation_reason && !ended && <p className="break-words"><strong>Why a senior should look at it:</strong> {t.escalation_reason}</p>}
+      {t.escalation_reason && t.status === "escalated" && <p className="break-words"><strong>Why a senior should look at it:</strong> {t.escalation_reason}</p>}
       <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); change.run({ priority: urgency }); }}>
         <div className="min-w-0 flex-1">
           <Field label="How urgent is it?" htmlFor="urgency">
@@ -198,7 +205,12 @@ function InHand({ ticket: t }: { ticket: SupportTicket }) {
         </div>
         {urgency && urgency !== t.priority && <Button type="submit" variant="outline" className="min-h-11" loading={change.busy}>Save</Button>}
       </form>
-      {t.refund && (
+      {t.order_refunds ? t.order_refunds.length > 0 && (
+        <div className="space-y-2 border-t border-border pt-4">
+          <h3 className="font-semibold">Refunds of this order</h3>
+          <RefundList refunds={t.order_refunds} />
+        </div>
+      ) : t.refund && (
         <p className="break-words">
           Refund of <strong>{formatNaira(t.refund.amount_kobo)}</strong> <Badge tone={REFUND_STATUS[t.refund.status]?.tone}>{REFUND_STATUS[t.refund.status]?.label ?? t.refund.status.replaceAll("_", " ")}</Badge>
           {t.refund.decision_note && <span className="block text-xs text-muted">{t.refund.decision_note}</span>}
@@ -212,7 +224,7 @@ function InHand({ ticket: t }: { ticket: SupportTicket }) {
       {open === "senior" && <Senior ticket={t} send={change} onClose={close} />}
       {open === "refund" && (
         <RefundDialog orderId={t.order_id!} title="Refund the customer" action="Answer, and ask for the refund" noShop={!t.restaurant_id} onClose={close}
-          startWith={{ reason_code: REASON[t.category], lines: (t.lines ?? []).flatMap(({ line, quantity }) => (line == null ? [] : [{ line, quantity }])) }}
+          startWith={{ reason_code: REASON[t.category], lines: things }} note={allBack ? "What this request is about was refunded already." : undefined}
           words={{ label: "Answer to the customer", hint: `${whoAsked(t)} reads this and gets a notice.`, most: 2000 }}
           send={{ ...change, run: ({ words, liability, ...wish }) => change.run({ ...wish, resolution: words, refund_liability: liability }) }} />
       )}

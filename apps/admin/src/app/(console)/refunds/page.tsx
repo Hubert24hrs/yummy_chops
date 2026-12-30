@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDateTime, formatNaira, type Refund, type RefundLine } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, type Refund } from "@gudmeal/api-client";
 import { Badge, Button, DataTable, ErrorState, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -10,8 +10,9 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan, useMe } from "@/lib/can";
-import { BEARER, byWhom, inParts, paidAllTheSame, REFUND_STATUS } from "@/lib/refunds";
+import { alsoBack, BEARER, byWhom, inParts, namesOf, paidAllTheSame, REFUND_STATUS } from "@/lib/refunds";
 import { useReadAgain, useStep } from "@/lib/step";
+import { orderName } from "@/lib/words";
 import { RefundJobDialog, type RefundJob } from "./dialogs";
 
 /** What somebody may have to do something about: first what waits for us. The server gives one status at a time. */
@@ -24,10 +25,15 @@ const JOBS: Record<string, [job: RefundJob, label: string][]> = {
   needs_attention: [["bank", "Enter bank details"], ["look_up", "Look it up"]],
 };
 
-const things = (lines: RefundLine[]) => {
+/** Which things it is about. An older server only says how many. */
+function aboutThings({ things, lines = [] }: Refund): string {
+  if (things) return namesOf(things);
   const n = lines.reduce((sum, l) => sum + l.quantity, 0);
-  return n === 1 ? "1 thing" : `${n} things`;
-};
+  return n ? `About ${n === 1 ? "1 thing" : `${n} things`} of the order` : "";
+}
+const same = (a: string, b: string | null | undefined) => a.trim().toLowerCase() === b?.trim().toLowerCase();
+/** What the payment provider said. That it needs bank details stays on the record when somebody has given them. */
+const providerNote = ({ provider_note: note, status }: Refund) => (note && status !== "needs_attention" && /bank details/i.test(note) ? null : note);
 
 export default function RefundsPage() {
   return <Suspense><Refunds /></Suspense>;
@@ -89,7 +95,7 @@ function Refunds() {
             <div className="space-y-1">
               <p className="whitespace-nowrap">{formatDateTime(r.created_at)}</p>
               {r.order_id
-                ? <Link className="inline-flex min-h-11 items-center text-primary" href={`/orders/${r.order_id}`}>Order {r.order_id.slice(0, 8)}</Link>
+                ? <Link className="inline-flex min-h-11 items-center text-primary" href={`/orders/${r.order_id}`}>{orderName(r.order_code, r.order_id)}</Link>
                 : <p className="text-muted">No order</p>}
             </div>
           ) },
@@ -104,8 +110,9 @@ function Refunds() {
           { key: "why", header: "Why", render: (r) => (
             <div className="max-w-xs space-y-1 break-words">
               {r.reason_label && <p className="font-semibold">{r.reason_label}</p>}
-              <p className={r.reason_label ? "text-xs text-muted" : undefined}>{r.reason}</p>
-              {!!r.lines?.length && <p className="text-xs text-muted">About {things(r.lines)} of the order</p>}
+              {!same(r.reason, r.reason_label) && <p className={r.reason_label ? "text-xs text-muted" : undefined}>{r.reason}</p>}
+              {aboutThings(r) && <p>{aboutThings(r)}</p>}
+              {alsoBack(r) && <p className="rounded-md bg-accent-soft p-2 text-xs font-semibold">{alsoBack(r)}</p>}
             </div>
           ) },
           { key: "who", header: "Who", render: (r) => (
@@ -119,13 +126,13 @@ function Refunds() {
             <div className="max-w-xs space-y-1 break-words">
               <Badge tone={REFUND_STATUS[r.status]?.tone}>{REFUND_STATUS[r.status]?.label ?? r.status.replaceAll("_", " ")}</Badge>
               {r.status === "succeeded" && r.completed_at && <p className="text-xs text-muted">{formatDateTime(r.completed_at)}</p>}
-              {r.provider_note && <p className="text-xs first-letter:uppercase">{r.provider_note}</p>}
+              {providerNote(r) && <p className="text-xs first-letter:uppercase">{providerNote(r)}</p>}
               {(r.sent_at || r.sent_to) && <p className="text-xs">Sent{r.sent_to && ` to ${r.sent_to}`}{r.sent_at && ` on ${formatDateTime(r.sent_at)}`}</p>}
               {r.provider_refund_id && <p className="text-xs text-muted">Its number at the payment provider: {r.provider_refund_id}</p>}
             </div>
           ) },
-          ...(can("refunds:approve") ? [{ key: "actions", header: "What to do", render: (r: Refund) => (
-            <div className="flex min-w-36 flex-col items-start gap-2">
+          ...(can("refunds:approve") ? [{ key: "actions", header: "What to do", pinned: true, render: (r: Refund) => (
+            <div className="flex flex-col items-start gap-2">
               {JOBS[r.status]?.map(([what, label]) => (
                 <Button key={what} size="sm" variant={what === "approve" ? "primary" : "outline"} className="min-h-11" disabled={step.busy} onClick={() => start(r, what)}>{label}</Button>
               ))}

@@ -6,12 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { CantOpen } from "@/components/cant-open";
 import { Figure, FigureRows, minutes, orDash, percent } from "@/components/figure";
 import { JobBadge } from "@/components/job-badge";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
-import { IdCardLink, RiderStatus, RiderStep, ordersNow } from "../rider-status";
+import { usePageName } from "@/lib/title";
+import { IdCardLink, RiderStatus, RiderStep, SIGN_UP_AGAIN, ordersNow, turnedDown } from "../rider-status";
 
 const DAYS = [7, 30, 90];
 
@@ -26,9 +28,13 @@ export default function RiderPage({ params }: { params: Promise<{ id: string }> 
   const chosen = useQuery(over(days));
   const list = useQuery({ queryKey: ["riders"], queryFn: () => api.admin.riders(), refetchInterval: 20_000, ...SAYS_SO }); // their number, and what they do now
   const known = chosen.data ?? usual.data;
-  if (!known) return usual.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={usual.error?.message ?? "Not found"} onRetry={() => usual.refetch()} />;
+  usePageName(known && `Rider ${known.rider.name}`);
+  if (!known) {
+    return usual.isFetching ? <Skeleton className="h-96" /> : <CantOpen what="rider" error={usual.error} list={["/riders", "All riders"]} onRetry={() => usual.refetch()} />;
+  }
 
-  const { name, status } = known.rider;
+  const { name, status, kyc_status: kyc } = known.rider;
+  const refused = turnedDown({ status, kyc });
   const now = list.data?.find((r) => r.uid === id);
   return (
     <div tabIndex={-1} className="space-y-6 outline-none">
@@ -36,9 +42,9 @@ export default function RiderPage({ params }: { params: Promise<{ id: string }> 
         <Link href="/riders" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-strong">All riders</Link>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="min-w-0 break-words font-display text-3xl">{name}</h1>
-          <RiderStatus status={status} />
+          <RiderStatus status={status} kyc={kyc} />
           {now && status === "active" && (now.is_online ? <Badge tone="success">Online</Badge> : <Badge>Offline</Badge>)}
-          <div className="ml-auto"><RiderStep uid={id} name={name} status={status} /></div>
+          <div className="ml-auto"><RiderStep uid={id} name={name} status={status} kyc={kyc} /></div>
         </div>
         {!now && list.isError && <ErrorState message={list.error.message} onRetry={() => list.refetch()} />}
         {now && (
@@ -51,11 +57,13 @@ export default function RiderPage({ params }: { params: Promise<{ id: string }> 
         )}
         <p className="flex flex-wrap items-center gap-x-4 text-sm font-semibold text-primary-strong">
           {now?.phone && <a href={`tel:${now.phone}`} className="inline-flex min-h-11 items-center gap-1"><Phone className="size-4 shrink-0" aria-hidden="true" /> Call: {now.phone}</a>}
-          {status !== "pending" && <IdCardLink uid={id} name={name}>ID card</IdCardLink>}
+          {status !== "pending" && !refused && <IdCardLink uid={id} name={name}>ID card</IdCardLink>}
           {can("support:manage") && <Link href={`/support?show=every&rider=${encodeURIComponent(id)}`} className="inline-flex min-h-11 items-center">What they asked, and requests about their orders</Link>}
         </p>
       </div>
-      {status === "pending" && <p role="status" className="rounded-md bg-accent-soft p-3 text-sm">Their ID card is not verified yet, so they can&apos;t go online.</p>}
+      {(status === "pending" || refused) && (
+        <p role="status" className="rounded-md bg-accent-soft p-3 text-sm">{refused ? SIGN_UP_AGAIN : "Their ID card is not verified yet, so they can't go online."}</p>
+      )}
       <section aria-labelledby="how-they-do" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="how-they-do" className="font-display text-2xl">How they are doing</h2>

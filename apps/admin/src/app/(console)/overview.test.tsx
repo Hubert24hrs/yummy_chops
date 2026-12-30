@@ -143,22 +143,22 @@ describe("the overview", () => {
     const links = async () => (await card("Payments, refunds and requests")).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
     await screen.findByRole("link", { name: "4 open requests" }); // the page knows the role
     expect(await links()).toEqual([["2 requests are not answered or solved in time → review", "/support?show=overdue"], ["4 open requests", "/support"]]);
-    expect(screen.getByText("2 flagged payment(s)")).toBeTruthy(); // customer care reads it, and may not open the payments
+    expect(screen.getByText("2 flagged payments")).toBeTruthy(); // customer care reads it, and may not open the payments
     cleanup();
     permissions = ["orders:read_all", "refunds:request", "applications:review"];
     show();
     await screen.findByRole("link", { name: "0 applications" });
-    expect(await links()).toEqual([["0 applications", "/applications"], ["1 refunds to review", "/refunds"]]);
+    expect(await links()).toEqual([["0 applications", "/applications"], ["1 refund to review", "/refunds"]]);
     cleanup();
     overview = { ...BEFORE, open_tickets: 1 }; // an older server does not count the overdue ones
     permissions = ["orders:read_all", "support:manage"];
     show();
-    await screen.findByRole("link", { name: "1 open requests" });
-    expect(await links()).toEqual([["1 open requests", "/support"]]);
+    await screen.findByRole("link", { name: "1 open request" });
+    expect(await links()).toEqual([["1 open request", "/support"]]);
     cleanup();
     permissions = ["orders:read_all", "payments:read"]; // finance
     show();
-    expect((await screen.findByRole("link", { name: "2 flagged payment(s) → review" })).getAttribute("href")).toBe("/payments?status=flagged");
+    expect((await screen.findByRole("link", { name: "2 flagged payments → review" })).getAttribute("href")).toBe("/payments?status=flagged");
   });
 
   it("says how many payments of the last hour failed, and when it may be the payment provider", async () => {
@@ -197,7 +197,7 @@ describe("the overview", () => {
     overview = BEFORE;
     permissions = ["orders:read_all"];
     show();
-    expect(await screen.findByText("2 flagged payments · 1 refunds")).toBeTruthy();
+    expect(await screen.findByText("2 flagged payments · 1 refund")).toBeTruthy();
     for (const heading of ["Orders in progress", "Waiting for a rider", "Averages today", "Open alerts"]) expect(screen.queryByRole("heading", { name: heading })).toBeNull();
     expect(api.admin.alerts).not.toHaveBeenCalled();
   });

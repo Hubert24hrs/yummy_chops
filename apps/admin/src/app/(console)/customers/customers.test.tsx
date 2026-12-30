@@ -24,15 +24,15 @@ const look = (value: string) => { type(value); fireEvent.submit(field().form!); 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("finding a customer", () => {
-  it("shows who was found, whom we have blocked, and the block that outlived its account", async () => {
+  it("shows who was found and how to call them, whom we have blocked, and the block that outlived its account", async () => {
     show();
     look("  ada ");
     expect((await screen.findByText("Found 3 customers for “ada”")).closest('[role="status"]')).toBeTruthy();
     expect(searchCustomers.mock.calls).toEqual([["ada"]]);
     expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Ada Obi+2348011111111ada@example.com", "A customer without a nameBlocked08022222222", "Deleted account, still blocked",
+      "Ada Obi Call +2348011111111ada@example.comWith us since 4 Mar 2026", "A customer without a nameBlocked Call 08022222222", "Deleted account, still blocked",
     ]);
-    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/customers/c1", "/customers/c2", "/customers/c3"]);
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/customers/c1", "tel:+2348011111111", "/customers/c2", "tel:08022222222", "/customers/c3"]);
   });
 
   it("keeps what was typed out of the page's address and the browser's memory", async () => {
@@ -42,7 +42,7 @@ describe("finding a customer", () => {
     await screen.findByText(/^Found 3 customers/);
     expect([window.location.href, window.history.length]).toEqual([address, steps]);
     expect([field().name, field().autocomplete, field().form!.method]).toEqual(["", "off", "get"]); // sent by the page itself, never by the browser
-    expect(document.body.innerHTML).not.toMatch(/href="[^"]*2348011111111/);
+    expect(document.body.innerHTML).not.toMatch(/href="(?!tel:)[^"]*2348011111111/);
   });
 
   it("needs two letters, and asks the server once for one press", async () => {

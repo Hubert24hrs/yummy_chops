@@ -1,11 +1,12 @@
 "use client";
 
-import { ApiError, formatDateTime, formatDayLabel, formatNaira, formatWhen, lagosDay, type CustomerPage as Customer } from "@gudmeal/api-client";
-import { Badge, Button, Card, DataTable, ErrorState, Field, Skeleton, Stat, StatusBadge, Textarea } from "@gudmeal/ui";
+import { ApiError, formatDateTime, formatNaira, formatWhen, type CustomerPage as Customer } from "@gudmeal/api-client";
+import { Badge, Button, Card, DataTable, Field, Skeleton, Stat, StatusBadge, Textarea } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mail, Phone } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { CantOpen } from "@/components/cant-open";
 import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
@@ -14,12 +15,11 @@ import { useCan, useMe } from "@/lib/can";
 import { REFUND_STATUS } from "@/lib/refunds";
 import { useStep } from "@/lib/step";
 import { STATUS_TONE, howFar, numberOf } from "@/lib/tickets";
+import { usePageName } from "@/lib/title";
 import { ToldCustomer } from "../../orders/[id]/history";
-import { FOUND, isGone, isNobody } from "../found";
+import { FOUND, day, isGone, isNobody } from "../found";
 
 const LINK = "inline-flex min-h-11 items-center font-semibold text-primary-strong";
-/** "25 Dec 2026", in Lagos. */
-const day = (iso: string) => { const d = lagosDay(new Date(iso)); return `${formatDayLabel(d)} ${d.slice(0, 4)}`; };
 
 export default function CustomerPage({ params }: { params: Promise<{ uid: string }> }) {
   const { uid } = use(params);
@@ -28,7 +28,11 @@ export default function CustomerPage({ params }: { params: Promise<{ uid: string
   const [left, setLeft] = useState(true); // false: only the block was left of this account, and it is lifted
   const found = useQuery({ queryKey: ["customer", uid], queryFn: () => api.admin.customer(uid), enabled: left, ...READ_ONCE });
   const c = found.data;
-  if (!c && left) return found.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={found.error?.message ?? "Not found"} onRetry={() => found.refetch()} />;
+  usePageName("Customer");
+  if (!c && left) {
+    return found.isFetching ? <Skeleton className="h-96" />
+      : <CantOpen what="customer" error={found.error} list={["/customers", "Find a customer"]} onRetry={() => found.refetch()} />;
+  }
   const gone = !!c && isGone(c.customer, !!c.blocked);
   const done = (blocked: boolean, page: Customer | null) => {
     setNow(blocked ? "This customer can't order any more." : "The block is lifted.");

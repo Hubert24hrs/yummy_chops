@@ -215,6 +215,8 @@ describe("something is sold out, said for the shop", () => {
     await show();
     box = await dialog(/^2× Chapman/);
     expect(box.getByText(/This customer wants the order cancelled then\./)).toBeTruthy();
+    expect(box.queryByRole("button", { name: "Cancel" })).toBeNull(); // which of the two would it be?
+    expect(box.getByRole("button", { name: "Keep the order" })).toBeTruthy();
     fireEvent.click(box.getByRole("button", { name: "Cancel the order and refund" }));
     await closed();
     expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(2);

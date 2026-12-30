@@ -8,7 +8,7 @@ import { Dialog, DialogButtons, LONG_LABEL, Refused } from "@/components/dialog"
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useMe } from "@/lib/can";
-import { BEARER, inParts, paidAllTheSame } from "@/lib/refunds";
+import { alsoBack, BEARER, inParts, namesOf, paidAllTheSame } from "@/lib/refunds";
 
 export type RefundJob = "approve" | "reject" | "again" | "look_up" | "bank";
 interface Props {
@@ -42,10 +42,11 @@ function ProviderNumber({ value, error, onChange }: { value: string; error: unkn
 function Summary({ refund: r }: { refund: Refund }) {
   return (
     <div className="space-y-1 break-words rounded-md bg-surface-muted p-3 text-sm">
-      <p><strong>{formatNaira(r.amount_kobo)}</strong> for the customer. {r.reason_label ?? r.reason}</p>
+      <p><strong>{formatNaira(r.amount_kobo)}</strong> for the customer. {r.reason_label ?? r.reason}{namesOf(r.things) && `: ${namesOf(r.things)}`}</p>
       {inParts(r.parts) && <p className="text-muted">{inParts(r.parts)}</p>}
       <p>{BEARER[r.liability] ?? r.liability} bears it.</p>
       {paidAllTheSame(r).map((line) => <p key={line}>{line}</p>)}
+      {alsoBack(r) && <p className="font-semibold">{alsoBack(r)}</p>}
     </div>
   );
 }

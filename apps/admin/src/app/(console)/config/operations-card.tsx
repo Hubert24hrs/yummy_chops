@@ -136,6 +136,18 @@ function toKeep(limit: Limit, typed: string): number | null | undefined {
   return value >= limit.min && value <= limit.max && Number.isInteger(kept) ? kept : undefined;
 }
 
+/** A setting of this card by its place in the document ("riders.no_rider_minutes"), for the audit log: what it is called here, and
+ * how a value of it is written. */
+export function settingAt(field: string): { name: string; says: (value: unknown) => string } | undefined {
+  const [part, ...inside] = field.split(".");
+  const group = GROUPS.find((each) => each.part === part);
+  const key = inside.join(".");
+  const limit = group?.limits.find((each) => each.key === key);
+  if (limit) return { name: `${group!.title}: ${limit.label}${limit.unit ? ` (${limit.unit})` : ""}`, says: (value) => written(limit, value) };
+  const turned = group?.switches.find((each) => each.key === key);
+  return turned && { name: `${group!.title}: ${turned.on}`, says: (value) => (value ? "yes" : "no") };
+}
+
 type Typed = Partial<Record<Part, Record<string, string | boolean>>>;
 
 /** A part of the settings with what was typed for it here, and whether that can be saved. */

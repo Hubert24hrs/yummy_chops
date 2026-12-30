@@ -15,14 +15,33 @@ const BUSINESS_KINDS: Record<string, string> = {
   food: "Restaurant", pharmacy: "Pharmacy", beauty: "Beauty & Skin Care shop", grocery: "Supermarket or store", market: "Market shopper",
 };
 
-/** One answer from the form, readable: branch addresses (ADR-0028) one per line, lists joined. */
+/** What the two forms ask, in the order in which somebody checks it. */
+const ASKED: Record<string, string> = {
+  vertical: "Kind of business", pcn_licence_number: "PCN premises licence", cac_number: "CAC number", cuisines: "Cuisines",
+  contact_name: "Contact person", contact_phone: "Phone number", phone: "WhatsApp number", email: "Email",
+  address: "Address", area: "Area", branches: "Other branches", residential_address: "Home address", city: "City",
+  vehicle: "Vehicle", plate_number: "Number plate", licence_number: "Driving licence",
+  bank_name: "Bank", bank_account_name: "Name on the account", bank_account_last4: "Bank account (last 4)",
+};
+const IN_WORDS: Record<string, Record<string, string>> = { vertical: BUSINESS_KINDS, vehicle: { bicycle: "Bicycle", motorcycle: "Motorcycle", car: "Car" } };
+/** The name stands above, the place is the address, and of the documents there is a line of its own. */
+const ELSEWHERE = ["business_name", "full_name", "location", "document_paths"];
+
+/** One answer from the form, readable: branch addresses (ADR-0028) one per line, lists with commas. */
 function answer(key: string, value: unknown): string {
   if (key === "branches" && Array.isArray(value)) {
-    if (!value.length) return "None (one address)";
-    return value.map((b: { address?: string; area?: string; manager_phone?: string | null }) =>
-      [b.address, b.area, b.manager_phone].filter(Boolean).join(", ")).join("\n");
+    return value.map((b: { branch_name?: string | null; address?: string; area?: string; manager_phone?: string | null }) =>
+      [b.branch_name, b.address, b.area, b.manager_phone].filter(Boolean).join(", ")).join("\n");
   }
-  return Array.isArray(value) ? value.join(", ") : String(value ?? "—");
+  if (Array.isArray(value)) return value.join(", ");
+  return IN_WORDS[key]?.[String(value)] ?? String(value ?? "");
+}
+
+/** What somebody wrote, without the questions that they left open. One that this page does not know yet comes last, under its own name. */
+function answers(data: Record<string, unknown>): { key: string; label: string; text: string }[] {
+  const keys = [...Object.keys(ASKED), ...Object.keys(data).filter((key) => !(key in ASKED) && !ELSEWHERE.includes(key))];
+  const sells = (data.vertical ?? "food") === "food" ? ASKED.cuisines : "What they sell";
+  return keys.map((key) => ({ key, label: (key === "cuisines" ? sells : ASKED[key]) ?? key.replaceAll("_", " "), text: answer(key, data[key]) })).filter(({ text }) => text.trim());
 }
 
 export default function ApplicationsPage() {
@@ -40,10 +59,15 @@ export default function ApplicationsPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-3xl">Verification queue</h1>
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-44" aria-label="Status">
-          <option value="submitted">Submitted</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="">All</option>
-        </Select>
+        <div>
+          <h1 className="font-display text-3xl">Applications</h1>
+          <p className="text-sm text-muted">Shops and riders who want to join Yummy Chops.</p>
+        </div>
+        <div className="w-44 max-w-full">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+            <option value="submitted">Submitted</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="">All</option>
+          </Select>
+        </div>
       </div>
       {decide.error && <InView><ErrorState message={decide.error.message} /></InView>}
       {apps.isError && apps.data && <TryingAgain what="This list" />}
@@ -62,9 +86,9 @@ export default function ApplicationsPage() {
                   <Badge tone={a.type === "restaurant" ? "progress" : "info"}>{a.type === "restaurant" ? BUSINESS_KINDS[String(a.data.vertical ?? "food")] ?? "Business" : "Rider"}</Badge>
                 </div>
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-                  {Object.entries(a.data).filter(([k]) => !["location", "document_paths"].includes(k)).map(([k, v]) => (
-                    <div key={k} className="contents"><dt className="text-muted">{k.replaceAll("_", " ")}</dt>
-                      <dd className={cn("min-w-0 break-words", k === "branches" && "whitespace-pre-line")}>{answer(k, v)}</dd></div>
+                  {answers(a.data).map(({ key, label, text }) => (
+                    <div key={key} className="contents"><dt className="text-muted">{label}</dt>
+                      <dd className={cn("min-w-0 break-words", key === "branches" && "whitespace-pre-line")}>{text}</dd></div>
                   ))}
                 </dl>
                 <p className="text-xs text-muted">Submitted {formatDateTime(a.submitted_at)}</p>

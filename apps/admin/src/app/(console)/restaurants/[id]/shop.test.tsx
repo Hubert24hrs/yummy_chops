@@ -197,14 +197,22 @@ describe("the team's page of a shop (ADR-0043)", () => {
 
   it("opens without the list of shops, and can be asked for again when there is nothing", async () => {
     api.admin.restaurants.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
-    api.admin.restaurantRecord.mockRejectedValueOnce(new ApiError(404, "not_found", "Restaurant not found"));
+    api.admin.restaurantRecord.mockRejectedValueOnce(new ApiError(503, "unavailable", "The figures are not there right now"));
     open();
-    expect(await screen.findByText("Restaurant not found")).toBeTruthy();
+    expect(await screen.findByText("The figures are not there right now")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Jollof Junction" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /^Call/ })).toBeNull();
     expect(screen.getByText("We couldn't reach Yummy Chops.")).toBeTruthy(); // its address and number are missing, and why
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: "Call the shop: +2348000000101" })).toBeTruthy();
+  });
+
+  it("says that a shop does not exist, and leads back to the others", async () => {
+    api.admin.restaurantRecord.mockRejectedValueOnce(new ApiError(404, "not_found", "Restaurant not found"));
+    open();
+    expect((await screen.findByRole("alert")).textContent).toContain("This shop does not exist");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("link", { name: "All shops" }).getAttribute("href")).toBe("/restaurants");
   });
 });

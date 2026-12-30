@@ -6,12 +6,13 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { AlertCard } from "@/components/alerts";
+import { AlertCard, useAlerts } from "@/components/alerts";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { PRIORITY, STATUS_TONE, aboutWhat, asAlert, firstWords, howFar, isEnded, numberOf, whoAsked } from "@/lib/tickets";
+import { orderName } from "@/lib/words";
 import { SupportFigures } from "./figures";
 import { Overdue } from "./overdue";
 
@@ -62,6 +63,9 @@ function Support() {
   });
   const all = list.data?.pages.flat() ?? [];
   const rows = only && !wanted ? all.filter(only) : all;
+  // An open alert says more here than the request that it is kept as: whom to call, and for how long it goes on.
+  const open = useAlerts().data?.items.filter((a) => (!shop || a.shop?.id === shop) && (!rider || a.rider?.id === rider)) ?? [];
+  const alerts = [...open, ...rows.filter((t) => !open.some((a) => a.id === t.id)).map((t) => asAlert(t))];
   const search = (what: string) => { setTyped(what); setWanted(what.trim()); };
   const choose = (list: string, whose = about) => {
     search("");
@@ -119,10 +123,10 @@ function Support() {
         {list.isError && list.data && <TryingAgain what="This list" />}
         {!list.data ? (
           list.isFetching ? <Skeleton className="h-64" /> : <ErrorState message={list.error?.message ?? "Unavailable"} onRetry={() => list.refetch()} />
-        ) : rows.length === 0 ? (
+        ) : (incidents ? alerts : rows).length === 0 ? (
           <EmptyState title={wanted ? "Nothing found" : empty} body={wanted ? "Please check what you typed. A name or a phone number is found on the Customers page." : undefined} />
         ) : incidents ? (
-          <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">{rows.map((t) => <AlertCard key={t.id} alert={asAlert(t)} />)}</div>
+          <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">{alerts.map((a) => <AlertCard key={a.id} alert={a} />)}</div>
         ) : (
           <ul className="space-y-3">{rows.map((t) => <Row key={t.id} ticket={t} />)}</ul>
         )}
@@ -155,7 +159,7 @@ function Row({ ticket: t }: { ticket: SupportTicket }) {
       <p className="line-clamp-2">{firstWords(t)}</p>
       <p className="flex flex-wrap gap-x-3 text-xs text-muted">
         <span>{whoAsked(t)}</span>
-        {t.order_id && <span>Order {t.order_code ? `#${t.order_code}` : t.order_id.slice(0, 8)}</span>}
+        {t.order_id && <span>{orderName(t.order_code, t.order_id)}</span>}
         {t.restaurant_name && <span>{t.restaurant_name}</span>}
         {t.assigned_to ? <span>With {t.assigned_name ?? "somebody of our team"}</span> : !isEnded(t) && <span className="font-semibold text-text">Not taken</span>}
         <span>{t.waiting_since ? `Waits since ${formatWhen(t.waiting_since)}` : isEnded(t) && t.resolved_at ? `Solved ${formatWhen(t.resolved_at)}` : `Asked ${formatWhen(t.created_at)}`}</span>

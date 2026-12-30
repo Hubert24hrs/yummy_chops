@@ -14,7 +14,7 @@ let open: Emergency[] = [];
 let watch: WatchAlert[] = [];
 let permissions: string[] = [];
 const api = {
-  me: { get: vi.fn(async () => ({ permissions })) },
+  me: { get: vi.fn(async () => ({ uid: "s1", permissions, name: "Ada Obi" })) },
   admin: {
     emergencies: vi.fn(async () => open), resolveTicket: vi.fn(async (_id: string, _body: object) => ({})),
     alerts: vi.fn(async () => ({ items: watch, counts: { normal: 0, high: 0, urgent: 0 } })),
@@ -79,6 +79,49 @@ describe("rider emergencies", () => {
     expect(document.title).toBe("Command Centre");
     fireEvent.click(screen.getByRole("button", { name: "The rider is safe" }));
     await waitFor(() => expect(api.admin.resolveTicket).toHaveBeenLastCalledWith("t1", expect.objectContaining({ status: "resolved" })));
+  });
+
+  it("say who has it, and ask once before somebody else closes it", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+    open = [{ ...alert, status: "in_progress", assigned_name: "Super Admin" }];
+    show();
+    expect(await screen.findByText("Super Admin is on it")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "The rider is safe" }));
+    const sure = within(screen.getByRole("dialog", { name: "Is the rider safe?" }));
+    expect(sure.getByText(/^Super Admin is on it\./)).toBeTruthy();
+    fireEvent.click(sure.getByRole("button", { name: "Back" }));
+    expect([screen.queryByRole("dialog"), api.admin.resolveTicket.mock.calls]).toEqual([null, []]);
+    fireEvent.click(screen.getByRole("button", { name: "The rider is safe" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, close it" }));
+    await waitFor(() => expect(api.admin.resolveTicket).toHaveBeenCalledWith("t1", expect.objectContaining({ status: "resolved" })));
+    cleanup();
+    vi.clearAllMocks();
+    open = [{ ...alert, status: "in_progress", assigned_to: "s1", assigned_name: "Ada Obi" }]; // that is me
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "The rider is safe" }));
+    await waitFor(() => expect(api.admin.resolveTicket).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    open = [{ ...alert, status: "in_progress", assigned_to: "s2", assigned_name: "Ada Obi" }]; // somebody else with the same name
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "The rider is safe" }));
+    expect(await screen.findByRole("dialog", { name: "Is the rider safe?" })).toBeTruthy();
+    expect(api.admin.resolveTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it("are short on a phone once somebody has them, with the rest a tap away; until then they stay large", async () => {
+    const hidden = () => !!screen.getByText("A car hit my bike").closest(".max-sm\\:hidden");
+    show();
+    await screen.findByText("A car hit my bike");
+    expect([hidden(), screen.queryByRole("button", { name: /^Show/ })]).toEqual([false, null]);
+    cleanup();
+    open = [{ ...alert, status: "in_progress", assigned_name: "Super Admin" }];
+    show();
+    const more = await screen.findByRole("button", { name: "Show: Chidi Okafor" });
+    expect([hidden(), more.getAttribute("aria-expanded")]).toEqual([true, "false"]);
+    fireEvent.click(more);
+    expect([hidden(), screen.getByRole("button", { name: "Hide: Chidi Okafor" }).getAttribute("aria-expanded")]).toEqual([false, "true"]);
   });
 
   it("show nothing when there are none", async () => {

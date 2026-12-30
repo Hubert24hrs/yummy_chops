@@ -1,7 +1,7 @@
 "use client";
 
 import { formatWhen, type AlertPriority, type WatchAlert } from "@gudmeal/api-client";
-import { Badge, Button, Card, ErrorState, Field, Input, Select, Skeleton, Textarea } from "@gudmeal/ui";
+import { Badge, Button, Card, ErrorState, Field, Input, Select, Skeleton, Textarea, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
 import Link from "next/link";
@@ -40,11 +40,22 @@ export function useAlerts() {
   return { ...list, allowed };
 }
 
-export function AlertCard({ alert }: { alert: WatchAlert }) {
+/** What stands above every page is one or two lines on a phone, with all of the rest behind this. */
+export function ShowRest({ open, about, onToggle }: { open: boolean; about: string; onToggle: () => void }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="-my-2.5 min-h-11 shrink-0 px-2 text-sm font-semibold underline sm:hidden">
+      {open ? "Hide" : "Show"}<span className="sr-only">: {about}</span>
+    </button>
+  );
+}
+
+/** `short`: with `ShowRest`, for the banner. */
+export function AlertCard({ alert, short = false }: { alert: WatchAlert; short?: boolean }) {
   const api = useApi();
   const can = useCan();
   const readAgain = useReadAgain();
   const id = useId();
+  const [shown, setShown] = useState(false);
   const [solving, setSolving] = useState(false);
   const [note, setNote] = useState("");
   const update = useStep(
@@ -56,51 +67,56 @@ export function AlertCard({ alert }: { alert: WatchAlert }) {
   const place = PLACES[alert.rule];
   const notes = alert.notes ?? [];
   return (
-    <article aria-label={alert.title} className="space-y-2 break-words rounded-md border border-border bg-surface p-3 text-sm">
-      <p className="flex flex-wrap items-center gap-2">
-        {closed ? <Badge tone="success">Solved</Badge> : <Badge tone={priority.tone}>{priority.label}</Badge>}
-        <strong className="min-w-0">{alert.title}</strong>
-        <span className="ml-auto text-xs text-muted">
-          {closed ? formatWhen(alert.created_at) : alert.minutes < 1 ? "Just now" : `For ${howLong(alert.minutes)}`}
-        </span>
-      </p>
-      <p className="whitespace-pre-line">{alert.text}</p>
-      <p className="flex flex-wrap items-center gap-x-4 font-semibold text-primary-strong">
-        {alert.order_id && <Link href={`/orders/${alert.order_id}`} className="inline-flex min-h-11 items-center">Order {alert.order_code ? `#${alert.order_code}` : "page"}</Link>}
-        {place && <Link href={place[0]} className="inline-flex min-h-11 items-center">{place[1]}</Link>}
-        {alert.shop && can("restaurants:manage") && <Link href={`/restaurants/${alert.shop.id}`} className="inline-flex min-h-11 items-center">About {alert.shop.name}</Link>}
-        {alert.rider && can("riders:manage") && <Link href={`/riders/${alert.rider.id}`} className="inline-flex min-h-11 items-center">About {alert.rider.name}</Link>}
-        {[alert.shop, alert.rider].map((who) => who?.phone && (
-          <a key={who.id} href={`tel:${who.phone}`} className="inline-flex min-h-11 max-w-full items-center gap-1">
-            <Phone className="size-4 shrink-0" aria-hidden="true" /> <span className="min-w-0">Call {who.name}</span>
-          </a>
-        ))}
-      </p>
-      {alert.status === "in_progress" && <p className="font-semibold">{alert.assigned_name ?? "Somebody"} is on it</p>}
-      {notes.length > 0 ? (
-        <ul className="space-y-1 text-xs text-muted">
-          {notes.map((n, i) => <li key={i}>{formatWhen(n.at)}{n.by === "watch" ? "" : `, ${n.by}`}: {n.text}</li>)}
-        </ul>
-      ) : closed && alert.resolution && <p className="text-xs text-muted">{alert.resolution}</p>}
-      {!closed && (solving ? (
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); update.run({ status: "resolved", note: note.trim() || undefined }); }}>
-          <Field label="What did you do? (optional)" htmlFor={id} hint="The team reads this later.">
-            <Textarea id={id} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-          </Field>
+    <article aria-label={alert.title} className="break-words rounded-md border border-border bg-surface p-3 text-sm">
+      <div className="flex items-start gap-2">
+        <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          {closed ? <Badge tone="success">Solved</Badge> : <Badge tone={priority.tone}>{priority.label}</Badge>}
+          <strong className="min-w-0">{alert.title}</strong>
+          <span className="ml-auto text-xs text-muted">
+            {closed ? formatWhen(alert.created_at) : alert.minutes < 1 ? "Just now" : `For ${howLong(alert.minutes)}`}
+          </span>
+        </p>
+        {short && <ShowRest open={shown} about={alert.title} onToggle={() => setShown(!shown)} />}
+      </div>
+      <div className={cn("mt-2 space-y-2", short && !shown && "max-sm:hidden")}>
+        <p className="whitespace-pre-line">{alert.text}</p>
+        <p className="flex flex-wrap items-center gap-x-4 font-semibold text-primary-strong">
+          {alert.order_id && <Link href={`/orders/${alert.order_id}`} className="inline-flex min-h-11 items-center">Order {alert.order_code ? `#${alert.order_code}` : "page"}</Link>}
+          {place && <Link href={place[0]} className="inline-flex min-h-11 items-center">{place[1]}</Link>}
+          {alert.shop && can("restaurants:manage") && <Link href={`/restaurants/${alert.shop.id}`} className="inline-flex min-h-11 items-center">About {alert.shop.name}</Link>}
+          {alert.rider && can("riders:manage") && <Link href={`/riders/${alert.rider.id}`} className="inline-flex min-h-11 items-center">About {alert.rider.name}</Link>}
+          {[alert.shop, alert.rider].map((who) => who?.phone && (
+            <a key={who.id} href={`tel:${who.phone}`} className="inline-flex min-h-11 max-w-full items-center gap-1">
+              <Phone className="size-4 shrink-0" aria-hidden="true" /> <span className="min-w-0">Call {who.name}</span>
+            </a>
+          ))}
+        </p>
+        {alert.status === "in_progress" && <p className="font-semibold">{alert.assigned_name ?? "Somebody"} is on it</p>}
+        {notes.length > 0 ? (
+          <ul className="space-y-1 text-xs text-muted">
+            {notes.map((n, i) => <li key={i}>{formatWhen(n.at)}{n.by === "watch" ? "" : `, ${n.by}`}: {n.text}</li>)}
+          </ul>
+        ) : closed && alert.resolution && <p className="text-xs text-muted">{alert.resolution}</p>}
+        {!closed && (solving ? (
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); update.run({ status: "resolved", note: note.trim() || undefined }); }}>
+            <Field label="What did you do? (optional)" htmlFor={id} hint="The team reads this later.">
+              <Textarea id={id} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" className="min-h-11" loading={update.busy}>It is solved</Button>
+              <Button variant="ghost" className="min-h-11" disabled={update.busy} onClick={() => setSolving(false)}>Not yet</Button>
+            </div>
+          </form>
+        ) : (
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" className="min-h-11" loading={update.busy}>It is solved</Button>
-            <Button variant="ghost" className="min-h-11" disabled={update.busy} onClick={() => setSolving(false)}>Not yet</Button>
+            {alert.status !== "in_progress" && (
+              <Button variant="secondary" className="min-h-11" loading={update.busy} onClick={() => update.run({ status: "in_progress" })}>I&apos;m on it</Button>
+            )}
+            <Button variant="outline" className="min-h-11" disabled={update.busy} onClick={() => setSolving(true)}>Solved</Button>
           </div>
-        </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {alert.status !== "in_progress" && (
-            <Button variant="secondary" className="min-h-11" loading={update.busy} onClick={() => update.run({ status: "in_progress" })}>I&apos;m on it</Button>
-          )}
-          <Button variant="outline" className="min-h-11" disabled={update.busy} onClick={() => setSolving(true)}>Solved</Button>
-        </div>
-      ))}
-      {update.error && <p role="alert" className="font-semibold text-danger">{update.error.message}</p>}
+        ))}
+        {update.error && <p role="alert" className="font-semibold text-danger">{update.error.message}</p>}
+      </div>
     </article>
   );
 }
@@ -111,26 +127,31 @@ export function OpenAlerts() {
   const alerts = useAlerts();
   const [all, setAll] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [opened, setOpened] = useState<{ id: string; title: string } | null>(null);
   if (!alerts.allowed) return null;
-  const items = alerts.data?.items ?? [];
+  // The one that somebody opened here a moment ago is not urgent perhaps, but they want to see that it is there.
+  const items = [...(alerts.data?.items ?? [])].sort((a, b) => Number(b.id === opened?.id) - Number(a.id === opened?.id));
   return (
     <Card className="space-y-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Open alerts</h2>
         {can("support:manage") && <Button variant="outline" className="min-h-11" onClick={() => setOpening(true)}>Open an incident</Button>}
       </div>
+      {opened && <p role="status" className="break-words text-sm font-semibold">The whole team sees your incident now: {opened.title}</p>}
       {alerts.isLoading ? <Skeleton className="h-40" />
         : !alerts.data ? <ErrorState message={alerts.error?.message ?? "Unavailable"} onRetry={() => alerts.refetch()} />
           : items.length === 0 && <p className="text-sm text-muted">Nothing needs anybody right now.</p>}
       {(all ? items : items.slice(0, FIRST)).map((a) => <AlertCard key={a.id} alert={a} />)}
       {!all && items.length > FIRST && <Button variant="ghost" className="min-h-11" onClick={() => setAll(true)}>Show all {items.length}</Button>}
-      {opening && <IncidentDialog onClose={() => setOpening(false)} />}
+      {opening && <IncidentDialog onOpened={setOpened} onClose={() => setOpening(false)} />}
     </Card>
   );
 }
 
-/** An alert opened by a person, for what the watch can't see: a flooded road, a shop on fire. */
-export function IncidentDialog({ order, onClose }: { order?: { id: string; short_code: string }; onClose: () => void }) {
+/** An alert opened by a person, for what the watch can't see: a flooded road, a shop on fire. `onOpened`: the team has it. */
+export function IncidentDialog({ order, onOpened, onClose }: {
+  order?: { id: string; short_code: string }; onOpened: (incident: { id: string; title: string }) => void; onClose: () => void;
+}) {
   const api = useApi();
   const readAgain = useReadAgain();
   const id = useId();
@@ -139,7 +160,7 @@ export function IncidentDialog({ order, onClose }: { order?: { id: string; short
   const [priority, setPriority] = useState<AlertPriority>("normal");
   const open = useStep(
     () => api.admin.openIncident({ title: title.trim(), description: text.trim(), priority, order_id: order?.id }),
-    () => { onClose(); return readAgain(); },
+    (incident) => { onOpened({ id: incident.id, title: title.trim() }); onClose(); return readAgain(); },
   );
   return (
     <Dialog onClose={onClose} title={order ? `Open an incident about #${order.short_code}` : "Open an incident"} footer={

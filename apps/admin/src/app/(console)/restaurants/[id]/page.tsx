@@ -6,11 +6,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Phone } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
+import { CantOpen } from "@/components/cant-open";
 import { CountsForShop } from "@/components/counts-for-shop";
 import { Figure, FigureRows, minutes, percent } from "@/components/figure";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
+import { usePageName } from "@/lib/title";
 import { ShopStatus, ShopStep, TakesOrders, shopName } from "../shop-status";
 import { ShopPeople } from "./people";
 
@@ -26,11 +28,14 @@ export default function ShopPage({ params }: { params: Promise<{ id: string }> }
   const others = useQuery({ ...over(days), enabled: days !== undefined });
   const record = days === undefined ? usual.data : others.data;
   const list = useQuery({ queryKey: ["admin-restaurants"], queryFn: () => api.admin.restaurants(), ...SAYS_SO }); // where it is, and its number
-  if (!usual.data) return usual.isFetching ? <Skeleton className="h-96" /> : <ErrorState message={usual.error?.message ?? "Not found"} onRetry={() => usual.refetch()} />;
+  const shop = list.data?.find((r) => r.id === id);
+  const name = usual.data ? shopName(shop ?? usual.data.restaurant) : "";
+  usePageName(name);
+  if (!usual.data) {
+    return usual.isFetching ? <Skeleton className="h-96" /> : <CantOpen what="shop" error={usual.error} list={["/restaurants", "All shops"]} onRetry={() => usual.refetch()} />;
+  }
 
   const { restaurant, days: scored } = usual.data;
-  const shop = list.data?.find((r) => r.id === id);
-  const name = shopName(shop ?? restaurant);
   const phones = [["Call the shop", shop?.phone], ["Call the manager", shop?.manager_phone]].filter(([, number]) => number);
   return (
     <div tabIndex={-1} className="space-y-6 outline-none">

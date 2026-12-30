@@ -1,4 +1,4 @@
-import { ApiError, formatWhen, type RefundProposal, type SupportTicket } from "@gudmeal/api-client";
+import { ApiError, formatWhen, type Refund, type RefundProposal, type SupportTicket } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense } from "react";
@@ -122,9 +122,19 @@ describe("one request", () => {
   });
 
   it("says why it can't be shown", async () => {
+    const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Suspense><TicketPage params={params("nope")} /></Suspense></QueryClientProvider>);
     ticket.mockRejectedValueOnce(new ApiError(404, "not_found", "Ticket not found"));
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Suspense><TicketPage params={params("nope")} /></Suspense></QueryClientProvider>);
-    expect((await screen.findByRole("alert")).textContent).toContain("Ticket not found");
+    open();
+    expect((await screen.findByRole("alert")).textContent).toContain("This request does not exist");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(hrefs()).toEqual(["/support"]);
+    cleanup();
+    ticket.mockRejectedValueOnce(new ApiError(503, "unavailable", "The server is busy"));
+    open();
+    expect((await screen.findByRole("alert")).textContent).toContain("The server is busy");
+    now = FULL;
+    press("Try again");
+    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy();
   });
 
   it("shows an alert as the alert that it is", async () => {
@@ -156,6 +166,27 @@ describe("what our team does with it", () => {
     expect((await screen.findByText("Your answer was sent.")).getAttribute("role")).toBe("status");
     expect(screen.getByText("Your money is on its way.")).toBeTruthy();
     expect(screen.getByLabelText<HTMLTextAreaElement>("Your answer").value).toBe("");
+  });
+
+  it("no longer says that the answer was sent when something else was done", async () => {
+    const said = () => screen.queryByText("Your answer was sent.");
+    await show();
+    for (const next of [() => press("Take it"), () => { fill("A note for our team", "Called her"); press("Save the note"); }]) {
+      fill("Your answer", "We are looking.");
+      press("Answer");
+      await waitFor(() => expect(said()).toBeTruthy());
+      next();
+      await waitFor(() => expect(said()).toBeNull());
+    }
+  });
+
+  it("says why a senior should look at it only while it is with one", async () => {
+    const why = () => screen.queryByText(/The code does not reach her new number/)?.textContent;
+    await show({ ...FULL, status: "escalated", escalated_at: at(5), escalation_reason: "The code does not reach her new number" });
+    expect(why()).toBe("Why a senior should look at it: The code does not reach her new number");
+    cleanup();
+    await show({ ...FULL, status: "in_progress", escalated_at: at(5), escalation_reason: "The code does not reach her new number" });
+    expect(why()).toBeUndefined();
   });
 
   it("answers and solves in one step; a solved one can be opened again", async () => {
@@ -268,6 +299,46 @@ describe("money back for the customer", () => {
       resolution: "Sorry! We asked for your money back.", reason_code: "missing_item", lines: [{ line: 1, quantity: 2 }], refund_amount_kobo: 500_000, refund_liability: "restaurant",
     }]);
     expect(screen.getByText(/Refund of/).textContent).toBe("Refund of ₦5,000 Waits for a decision");
+  });
+
+  const back = (over: Partial<Refund> = {}): Refund => ({
+    id: "f1", order_id: "o1", payment_id: "p1", amount_kobo: 250_000, reason: "The drink was missing", reason_code: "missing_item", reason_label: "Something was missing", liability: "restaurant",
+    stage: "after_completion", status: "succeeded", requested_by: "s1", requested_by_name: "Chidi Eze", decided_by: "f9", decided_by_name: "Ngozi Eze", decision_note: null, created_at: at(40),
+    decided_at: at(35), completed_at: at(34), things: [{ name: "Chapman", quantity: 1 }], ...over,
+  });
+
+  it("shows every refund of the order, also from its page, and starts with what has not gone back yet", async () => {
+    await show({
+      ...FULL, refund: { id: "f2", amount_kobo: 100_000, status: "requested", decision_note: null }, still_missing: [{ line: 1, quantity: 1 }],
+      order_refunds: [back(), back({ id: "f2", amount_kobo: 100_000, status: "requested", requested_by: "me1", decided_by: null, reason_label: "It came late", things: [] })],
+    });
+    const list = screen.getByRole("heading", { name: "Refunds of this order" }).parentElement!;
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      `₦2,500Paid back${formatWhen(at(34))}Something was missing: 1 × ChapmanAsked for by Chidi Eze, ${formatWhen(at(40))}Decided by Ngozi Eze, ${formatWhen(at(35))}`,
+      `₦1,000Waits for a decisionIt came lateAsked for by you, ${formatWhen(at(40))}`,
+    ]);
+    expect(screen.queryByText(/^Refund of/)).toBeNull(); // its own refund is in the list
+    press("Refund the customer");
+    const dialog = within(screen.getByRole("dialog", { name: "Refund the customer" }));
+    expect((await dialog.findByRole<HTMLInputElement>("checkbox", { name: /Chapman/ })).checked).toBe(true);
+    expect(dialog.getByLabelText<HTMLSelectElement>("How many of Chapman").value).toBe("1"); // two were missing, one went back
+    expect(dialog.queryByText("What this request is about was refunded already.")).toBeNull();
+  });
+
+  it("ticks nothing when all of it went back already, and says so", async () => {
+    await show({ ...FULL, still_missing: [], order_refunds: [back({ things: [{ name: "Chapman", quantity: 2 }] })] });
+    press("Refund the customer");
+    const dialog = within(screen.getByRole("dialog", { name: "Refund the customer" }));
+    expect(await dialog.findByText("What this request is about was refunded already.")).toBeTruthy();
+    expect(dialog.getAllByRole<HTMLInputElement>("checkbox").map((box) => box.checked)).toEqual([false, false]);
+    fireEvent.change(dialog.getByLabelText("Answer to the customer"), { target: { value: "Sorry!" } });
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Answer, and ask for the refund" }).disabled).toBe(true);
+    cleanup();
+    await show({ ...FULL, lines: [], still_missing: [], order_refunds: [] }); // it was never about single things
+    press("Refund the customer");
+    await screen.findByLabelText("Answer to the customer");
+    expect(screen.queryByText("What this request is about was refunded already.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Refunds of this order" })).toBeNull();
   });
 
   it("tells customer care at once that they can't stop an order that still runs, and to pass it on", async () => {

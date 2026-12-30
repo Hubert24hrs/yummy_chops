@@ -59,7 +59,6 @@ export function RefundRulesCard({ rules, disabled, onChange }: { rules: Rules; d
           Some fields are switched off. A customer whose order never came always gets everything back. For a completed order the shop and the rider were paid already.
           And what our team asks for always waits until somebody who looks after the money agrees.
         </p>
-        <p>A change counts for every refund from then on, also of older orders.</p>
       </div>
       {[...known, ...newer].map((reason) => (
         <Rule key={reason} reason={reason} rule={rules[reason]!} disabled={disabled} onChange={(patch) => onChange({ ...rules, [reason]: { ...rules[reason]!, ...patch } })} />
@@ -84,13 +83,16 @@ function Rule({ reason, rule, disabled, onChange }: { reason: string; rule: Refu
     <fieldset className="min-w-0 text-sm">
       <legend className="mb-2 font-bold">{name}</legend>
       {EXTRA_PAYMENT.includes(reason) && <p className="mb-2 text-muted">All of it goes back at once, and Yummy Chops bears it.</p>}
-      <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 xl:grid-cols-7">
+      {/* "Who bears it" is wider than the numbers: "Yummy Chops" has to fit. */}
+      <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,1fr))_11rem_repeat(3,minmax(0,1fr))]">
         {BACK.map(percent)}
-        <Field label="Who bears it" htmlFor={`${id}-who`}>
-          <Select id={`${id}-who`} value={rule.liability} disabled={fixed(reason, "liability")} onChange={(e) => onChange({ liability: e.target.value as RefundRule["liability"] })}>
-            {Object.entries(BEARER).map(([key, who]) => <option key={key} value={key}>{who}</option>)}
-          </Select>
-        </Field>
+        <div className="col-span-2 sm:col-span-1">
+          <Field label="Who bears it" htmlFor={`${id}-who`}>
+            <Select id={`${id}-who`} value={rule.liability} disabled={fixed(reason, "liability")} onChange={(e) => onChange({ liability: e.target.value as RefundRule["liability"] })}>
+              {Object.entries(BEARER).map(([key, who]) => <option key={key} value={key}>{who}</option>)}
+            </Select>
+          </Field>
+        </div>
         {PAID.map(percent)}
         <Toggle className="min-h-11" label="Without asking anybody" checked={rule.auto} disabled={disabled || fixed(reason, "auto")} onChange={(auto) => onChange({ auto })} />
       </div>

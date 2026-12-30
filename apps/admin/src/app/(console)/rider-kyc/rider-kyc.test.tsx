@@ -142,7 +142,7 @@ describe("the team checks a rider's ID card", () => {
     expect(await screen.findByText("Verified")).toBeTruthy();
     expect(api.admin.decideRiderKyc).toHaveBeenCalledTimes(2); // the refused one, and one more
     expect(screen.queryByRole("button", { name: "Verify rider" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Rider KYC" }).closest('[tabindex="-1"]')));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Riders' ID cards" }).closest('[tabindex="-1"]')));
   });
 
   it("says how it stands when a colleague was faster, and forgets the rider when that is read", async () => {

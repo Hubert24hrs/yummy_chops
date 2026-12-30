@@ -11,7 +11,8 @@ const order = (id: string, over: object) => ({
 }) as unknown as Order;
 const router = { push: vi.fn(), replace: vi.fn() };
 let asked = "";
-const api = { admin: { orders: vi.fn(async (_status?: string) => [order("ap3yah", {}), order("pk9qwe", { vertical: "parcel", restaurant_name: "Tunde Bello" })]) } };
+const BOTH = [order("ap3yah", {}), order("pk9qwe", { vertical: "parcel", restaurant_name: "Tunde Bello" })];
+const api = { admin: { orders: vi.fn(async (_status?: string, _more?: { before?: string; code?: string }) => BOTH) } };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => new URLSearchParams(asked) }));
 
@@ -33,6 +34,46 @@ it("lists orders and packages with who they are from, each with a link that a ke
   expect(router.push).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Tunde Bello"));
   expect(router.push.mock.calls).toEqual([["/orders/pk9qwe"]]);
+});
+
+it("names the way an order came in, and somebody without a name, in words", async () => {
+  api.admin.orders.mockResolvedValueOnce(["web", "app", "ai_agent", "whatsapp"].map((channel) => order(channel, { channel, customer_name: channel === "app" ? "Ada Obi" : null })));
+  show();
+  await screen.findByRole("link", { name: "#WEB" });
+  const rows = screen.getAllByRole("row").slice(1).map((tr) => [...tr.children].slice(3, 5).map((td) => td.textContent));
+  expect(rows).toEqual([["No name", "Website"], ["Ada Obi", "App"], ["No name", "Yummy"], ["No name", "WhatsApp"]]);
+});
+
+it("finds an order by its code, however that was typed and whatever its status", async () => {
+  asked = "status=preparing";
+  show();
+  await screen.findByRole("link", { name: "#PK9QWE" });
+  const field = screen.getByLabelText("Find an order");
+  fireEvent.change(field, { target: { value: " #AP3 YAH " } });
+  api.admin.orders.mockResolvedValueOnce([order("ap3yah", { status: "completed" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(screen.queryByRole("link", { name: "#PK9QWE" })).toBeNull());
+  expect(await screen.findByRole("link", { name: "#AP3YAH" })).toBeTruthy();
+  expect(api.admin.orders.mock.calls.at(-1)).toEqual([undefined, { code: "AP3YAH" }]);
+
+  api.admin.orders.mockResolvedValueOnce([]);
+  fireEvent.change(field, { target: { value: "XXXXXX" } });
+  fireEvent.submit(field);
+  expect(await screen.findByText("No order with the code XXXXXX")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the list" }));
+  expect(await screen.findByRole("link", { name: "#PK9QWE" })).toBeTruthy();
+});
+
+it("says that these are only the newest ones, and shows older ones when asked", async () => {
+  const many = Array.from({ length: 200 }, (_, n) => order(`o${n}`, { created_at: new Date(Date.UTC(2026, 11, 26, 12, 0, -n)).toISOString() }));
+  api.admin.orders.mockResolvedValueOnce(many);
+  show();
+  expect(await screen.findByText("These are the newest 200.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show older orders" }));
+  expect(await screen.findByRole("link", { name: "#AP3YAH" })).toBeTruthy();
+  expect(api.admin.orders.mock.calls).toEqual([[undefined], [undefined, { before: many.at(-1)!.created_at }]]);
+  expect(screen.getByText("There are no older ones.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show older orders" })).toBeNull();
 });
 
 it("shows those of one status, and can be asked for again when it can't be read", async () => {

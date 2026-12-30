@@ -33,11 +33,12 @@ const NOW = { staleTime: 0, gcTime: 0, ...SAYS_SO } as const;
  *   meanwhile. It sends `reason_code`, `lines`, `refund_amount_kobo` and `liability` on as they are.
  * - `noShop`: a package. Nobody but us can bear its refund.
  * - `startWith`: the reason and the things of a customer's request. What does not fit the order any more is left out.
+ * - `note`: what somebody should know before they fill it in.
  * - `words`: the text that goes with it, `least` (3) to `most` (500) characters.
  * - `children`: more fields of the page, after that text.
  */
-export function RefundDialog({ orderId, title, action, send, noShop = false, startWith, words: ask, children, onClose }: {
-  orderId: string; title: string; action: string; noShop?: boolean; children?: ReactNode; onClose: () => void;
+export function RefundDialog({ orderId, title, action, send, noShop = false, startWith, note, words: ask, children, onClose }: {
+  orderId: string; title: string; action: string; noShop?: boolean; note?: string; children?: ReactNode; onClose: () => void;
   send: { run: (wish: RefundWish) => void; busy: boolean; error: Error | null };
   startWith?: { reason_code?: string; lines?: RefundLine[] };
   words: { label: string; hint?: string; least?: number; most?: number };
@@ -88,7 +89,7 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
 
   return (
     <Dialog title={title} onClose={onClose} footer={
-      <DialogButtons onClose={onClose} close={whyNot ? "Close" : undefined}>
+      <DialogButtons onClose={onClose} close={whyNot ? "Close" : possible?.in_full ? "Keep the order" : undefined}>
         {possible && !whyNot && (
           <Button variant={possible.in_full ? "danger" : "primary"} className={LONG_LABEL} loading={send.busy} disabled={!complete} onClick={submit}>{action}</Button>
         )}
@@ -98,6 +99,7 @@ export function RefundDialog({ orderId, title, action, send, noShop = false, sta
         order.isFetching ? <Skeleton className="h-72" /> : <ErrorState message={order.error?.message ?? "Unavailable"} onRetry={() => order.refetch()} />
       ) : whyNot ? <p className="break-words text-sm">{whyNot}</p> : (
         <fieldset disabled={send.busy} className="min-w-0 space-y-4">
+          {note && <p className="rounded-md bg-accent-soft p-3 text-sm">{note}</p>}
           <Field label="What happened?" htmlFor="refund-code">
             <Select id="refund-code" value={reason?.code ?? ""} onChange={(e) => { setCode(e.target.value); setAmount(null); setBearer(null); }}>
               {!reason && <option value="">Choose what happened…</option>}

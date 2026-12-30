@@ -204,9 +204,27 @@ describe("an incident", () => {
     await waitFor(() => expect(api.admin.alerts).toHaveBeenCalledTimes(2)); // it is in the list
   });
 
+  it("stands on top of the list after that, and the page says that the team sees it", async () => {
+    items = Array.from({ length: 8 }, (_, i) => alert({ id: `a${i}`, title: `Alert ${i}` }));
+    show(<OpenAlerts />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open an incident" }));
+    fireEvent.change(screen.getByLabelText("What is wrong?"), { target: { value: " Admiralty Way is flooded " } });
+    fireEvent.change(screen.getByLabelText("What should the team know or do?"), { target: { value: "Riders can't pass." } });
+    api.admin.openIncident.mockImplementationOnce(async () => {
+      const mine = alert({ id: "mine", rule: "incident", title: "Admiralty Way is flooded", priority: "normal" });
+      items = [...items, mine]; // the least urgent of all
+      return mine;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tell the team" }));
+    expect((await screen.findByRole("status")).textContent).toBe("The whole team sees your incident now: Admiralty Way is flooded");
+    await waitFor(() => expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(
+      ["Admiralty Way is flooded", "Alert 0", "Alert 1", "Alert 2", "Alert 3", "Alert 4"],
+    ));
+  });
+
   it("can be about one order, and stays open when the server says no", async () => {
     const close = vi.fn();
-    show(<IncidentDialog order={{ id: "o1", short_code: "MX8DDT" }} onClose={close} />);
+    show(<IncidentDialog order={{ id: "o1", short_code: "MX8DDT" }} onOpened={() => undefined} onClose={close} />);
     expect(screen.getByText("Open an incident about #MX8DDT")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("What is wrong?"), { target: { value: "Shop on fire" } });
     fireEvent.change(screen.getByLabelText("What should the team know or do?"), { target: { value: "Call the customer" } });

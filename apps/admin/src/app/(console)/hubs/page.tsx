@@ -20,6 +20,11 @@ const STOPPED: OrderStatus[] = ["disputed", "refund_pending", "refunded", "parti
 const isStopped = ({ status, stage }: HubItem) => STOPPED.includes(status) && stage !== "delivered";
 const packages = (n: number) => (n === 1 ? "1 package" : `${n} packages`);
 
+/** Where somebody works is kept in this browser, so that the page starts there. A browser that keeps nothing starts at the first hub. */
+const MY_HUB = "gudmeal.hub.v1";
+const myHub = (): string | null => { try { return window.localStorage.getItem(MY_HUB); } catch { return null; } };
+const keepHub = (id: string) => { try { window.localStorage.setItem(MY_HUB, id); } catch { /* it is only a convenience */ } };
+
 type Scan = { kind: "receive" | "arrive"; code: string } | { kind: "collect"; code: string; pin: string };
 /** What the server said to the last scan, or to the last load that left. */
 type Answer = { item: HubItem } | { departed: string[]; skipped: { tracking_code: string; reason: string }[] };
@@ -29,7 +34,7 @@ export default function HubsPage() {
   const api = useApi();
   const qc = useQueryClient();
   const hubs = useQuery({ queryKey: ["hubs"], queryFn: () => api.admin.hubs(), ...READ_ONCE });
-  const [chosen, setChosen] = useState("");
+  const [chosen, setChosen] = useState(myHub); // read once: a choice in another tab must not move this one to another hub
   const hub = hubs.data?.find((h) => h.id === chosen) ?? hubs.data?.[0];
   const hubId = hub?.id ?? "";
   const board = useQuery({
@@ -70,6 +75,7 @@ export default function HubsPage() {
   const take = (kind: "receive" | "arrive", code: string) => { forget(); depart.clear(); scan.run({ kind, code }); };
   const send = () => { forget(); scan.clear(); depart.run(); };
   const ask = (code: string) => { forget(); scan.clear(); depart.clear(); setHanding(code); };
+  const move = (to: string) => { setChosen(to); keepHub(to); setSelected([]); forget(); scan.clear(); depart.clear(); };
   /** With the number in the field, if it is one. */
   const withTyped = (go: (code: string) => void) => {
     const code = clean(typed);
@@ -101,7 +107,7 @@ export default function HubsPage() {
         </div>
         {!!hubs.data?.length && (
           <Field label="Hub" htmlFor="hub">
-            <Select id="hub" value={hubId} disabled={busy} onChange={(e) => { setChosen(e.target.value); setSelected([]); forget(); scan.clear(); depart.clear(); }}>
+            <Select id="hub" value={hubId} disabled={busy} onChange={(e) => move(e.target.value)}>
               {hubs.data.map((h) => <option key={h.id} value={h.id}>{h.name} ({h.city_name})</option>)}
             </Select>
           </Field>
@@ -142,7 +148,7 @@ export default function HubsPage() {
                   ...base,
                   { key: "s", header: "Sender", render: (x) => <span>{x.sender.name}<span className="block text-xs text-muted">{x.sender.phone}</span></span> },
                   { key: "h", header: "Coming by", render: (x) => (x.first_mile === "pickup" ? "Rider" : "Drop-off") },
-                  { key: "a", header: "", render: (x) => step("Receive", x.tracking_code, () => take("receive", x.tracking_code)) },
+                  { key: "a", header: "", pinned: true, render: (x) => step("Receive", x.tracking_code, () => take("receive", x.tracking_code)) },
                 ]} />
               </Card>
 
@@ -172,7 +178,7 @@ export default function HubsPage() {
                   ...base,
                   { key: "trip", header: "Trip", render: (x) => x.trip_reference ?? <span className="text-muted">Not known</span> },
                   { key: "m", header: "Then", render: (x) => (x.last_mile === "door" ? "Door delivery" : "Collection") },
-                  { key: "a", header: "", render: (x) => step("Arrived", x.tracking_code, () => take("arrive", x.tracking_code)) },
+                  { key: "a", header: "", pinned: true, render: (x) => step("Arrived", x.tracking_code, () => take("arrive", x.tracking_code)) },
                 ]} />
               </Card>
 
@@ -181,7 +187,7 @@ export default function HubsPage() {
                 <DataTable rows={b.for_collection} rowKey={(x) => x.tracking_code} empty="No collections waiting" columns={[
                   ...base,
                   { key: "r2", header: "Recipient", render: (x) => <span>{x.recipient.name}<span className="block text-xs text-muted">{x.recipient.phone}</span></span> },
-                  { key: "a", header: "", render: (x) => step("Hand over", x.tracking_code, () => ask(x.tracking_code)) },
+                  { key: "a", header: "", pinned: true, render: (x) => step("Hand over", x.tracking_code, () => ask(x.tracking_code)) },
                 ]} />
               </Card>
 

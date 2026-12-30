@@ -10,12 +10,16 @@ import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { useReadAgain, useStep } from "@/lib/step";
+import { orderName } from "@/lib/words";
 
 /** "1 payment or refund matches", "120 payments and refunds match". */
 const count = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n.toLocaleString("en-NG")} ${more}`);
 
-/** How a check went. One that could not see everything is never called good. */
-function outcome({ checked, errors, differences }: MoneyCheck): { label: string; tone: Tone; text: string } {
+/** How a check went. One that could not see everything is never called good, and one that saw nothing found nothing wrong either. */
+function outcome({ checked, errors, differences, details = [] }: MoneyCheck): { label: string; tone: Tone; text: string } {
+  if (details.length > 0 && details.length === differences && details.every(({ what }) => what === "not_compared")) {
+    return { label: "Not compared", tone: "warning", text: checked > 0 ? "not everything could be compared" : "nothing could be compared" };
+  }
   if (errors > 0) return { label: "Not finished", tone: "warning", text: "not everything could be compared" };
   if (differences > 0) return { label: "Look at it", tone: "danger", text: count(differences, "thing doesn't match", "things don't match") };
   return {
@@ -93,10 +97,10 @@ function Check({ run, last, children }: { run: MoneyCheck; last: boolean; childr
         </div>
         {details.length > 0 && (
           <ul className="space-y-2">
-            {details.map(({ text, order_id: order }, n) => (
+            {details.map(({ text, order_id: order, order_code: code }, n) => (
               <li key={n} className="break-words border-l-2 border-border pl-3">
                 <p>{text}</p>
-                {typeof order === "string" && <Link className="inline-flex min-h-11 items-center font-semibold text-primary" href={`/orders/${order}`}>Order {order.slice(0, 8)}</Link>}
+                {typeof order === "string" && <Link className="inline-flex min-h-11 items-center font-semibold text-primary" href={`/orders/${order}`}>{orderName(code, order)}</Link>}
               </li>
             ))}
           </ul>

@@ -1,9 +1,10 @@
 "use client";
 
 import { formatNaira, nairaToKobo, type GrowthConfig, type PlusPlanConfig } from "@gudmeal/api-client";
-import { Button, Card, DataTable, ErrorState, Field, Input, Skeleton, Stat, Toggle } from "@gudmeal/ui";
+import { Button, Card, DataTable, ErrorState, Skeleton, Stat, Toggle } from "@gudmeal/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { NumberField, NumberMissing, allThere } from "@/components/number-field";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE } from "@/lib/asking";
@@ -11,6 +12,9 @@ import { useCan } from "@/lib/can";
 import { settingsError } from "@/lib/errors";
 import { useStep } from "@/lib/step";
 import { PromoCodes } from "./promo-codes";
+
+/** A missing number stays missing. */
+const whole = (n: number) => Math.max(0, Math.round(n));
 
 const SOURCES: Record<string, string> = { points: "Yummy points", referral: "Friend's welcome gift", referrer: "Thanks for inviting" };
 
@@ -30,8 +34,6 @@ export default function GrowthPage() {
   const savePlus = useStep((p: PlusPlanConfig) => api.admin.updatePricing({ ...pricing.data!, plus: p }), () => readAgain("pricing", "growth"));
   const saveGrowth = useStep((c: GrowthConfig) => api.admin.saveGrowthConfig(c), () => readAgain("growth-config"));
 
-  const naira = (k: number) => (k / 100).toString();
-  const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
   const s = stats.data;
   const unread = [pricing, config].filter((q) => q.isError);
 
@@ -79,17 +81,18 @@ export default function GrowthPage() {
             <Toggle checked={plus.enabled} label={plus.enabled ? "Open for new members" : "Paused"} disabled={!mayChange || savePlus.busy} onChange={(v) => setPlus({ ...plus, enabled: v })} />
           </div>
           <fieldset disabled={!mayChange || savePlus.busy} className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label="Price (₦, VAT included)" htmlFor="pp"><Input id="pp" type="number" value={naira(plus.price_kobo)} onChange={(e) => setPlus({ ...plus, price_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-            <Field label="Period (days)" htmlFor="pd"><Input id="pd" type="number" value={plus.period_days} onChange={(e) => setPlus({ ...plus, period_days: num(e.target.value) })} /></Field>
-            <Field label="Free delivery from subtotal (₦)" htmlFor="pf"><Input id="pf" type="number" value={naira(plus.free_delivery_min_subtotal_kobo)} onChange={(e) => setPlus({ ...plus, free_delivery_min_subtotal_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-            <Field label="Service fee discount (%)" htmlFor="ps"><Input id="ps" type="number" value={plus.service_fee_discount_bps / 100} onChange={(e) => setPlus({ ...plus, service_fee_discount_bps: Math.round(Number(e.target.value) * 100) })} /></Field>
-            <Field label="Points multiplier" htmlFor="pm"><Input id="pm" type="number" value={plus.points_multiplier} onChange={(e) => setPlus({ ...plus, points_multiplier: num(e.target.value) })} /></Field>
-            <Field label="Reminder before the end (hours)" htmlFor="pw"><Input id="pw" type="number" value={plus.reminder_hours} onChange={(e) => setPlus({ ...plus, reminder_hours: num(e.target.value) })} /></Field>
+            <NumberField label="Price (₦, VAT included)" value={plus.price_kobo / 100} onChange={(n) => setPlus({ ...plus, price_kobo: nairaToKobo(n) })} />
+            <NumberField label="Period (days)" value={plus.period_days} onChange={(n) => setPlus({ ...plus, period_days: whole(n) })} />
+            <NumberField label="Free delivery from subtotal (₦)" value={plus.free_delivery_min_subtotal_kobo / 100} onChange={(n) => setPlus({ ...plus, free_delivery_min_subtotal_kobo: nairaToKobo(n) })} />
+            <NumberField label="Service fee discount (%)" value={plus.service_fee_discount_bps / 100} onChange={(n) => setPlus({ ...plus, service_fee_discount_bps: Math.round(n * 100) })} />
+            <NumberField label="Points multiplier" value={plus.points_multiplier} onChange={(n) => setPlus({ ...plus, points_multiplier: whole(n) })} />
+            <NumberField label="Reminder before the end (hours)" value={plus.reminder_hours} onChange={(n) => setPlus({ ...plus, reminder_hours: whole(n) })} />
           </fieldset>
           {savePlus.error && <ErrorState message={settingsError(savePlus.error)} />}
-          {mayChange && <Button className="min-h-11" onClick={() => savePlus.run(plus)} loading={savePlus.busy}>Publish pricing v{pricing.data.version + 1}</Button>}
+          {mayChange && !allThere(plus) && <NumberMissing />}
+          {mayChange && <Button className="min-h-11" onClick={() => savePlus.run(plus)} loading={savePlus.busy} disabled={!allThere(plus)}>Publish pricing v{pricing.data.version + 1}</Button>}
           <p className="text-xs text-muted">
-            The plan is part of pricing{mayChange ? ": changes apply to new quotes and new payments, and are audited." : ". Only an administrator can change it."}
+            The plan belongs to the prices. {mayChange ? "A change counts for what customers see and pay from then on. The audit log keeps who changed what." : "Only an administrator can change it."}
           </p>
         </Card>
       )}
@@ -104,33 +107,34 @@ export default function GrowthPage() {
             <section className="space-y-3">
               <Toggle checked={cfg.points_enabled} label="Yummy points" disabled={!mayChange || saveGrowth.busy} onChange={(v) => setCfg({ ...cfg, points_enabled: v })} />
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="Points per ₦100 spent" htmlFor="gp"><Input id="gp" type="number" value={cfg.points_per_100_naira} onChange={(e) => setCfg({ ...cfg, points_per_100_naira: num(e.target.value) })} /></Field>
-                <Field label="Value of 1 point (₦)" htmlFor="gv"><Input id="gv" type="number" value={naira(cfg.point_value_kobo)} onChange={(e) => setCfg({ ...cfg, point_value_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-                <Field label="Redeem in steps of (points)" htmlFor="gs"><Input id="gs" type="number" value={cfg.redeem_step_points} onChange={(e) => setCfg({ ...cfg, redeem_step_points: num(e.target.value) })} /></Field>
-                <Field label="Voucher minimum order (₦)" htmlFor="gm"><Input id="gm" type="number" value={naira(cfg.redeem_min_subtotal_kobo)} onChange={(e) => setCfg({ ...cfg, redeem_min_subtotal_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-                <Field label="Voucher valid for (days)" htmlFor="gd"><Input id="gd" type="number" value={cfg.redeem_valid_days} onChange={(e) => setCfg({ ...cfg, redeem_valid_days: num(e.target.value) })} /></Field>
+                <NumberField label="Points per ₦100 spent" value={cfg.points_per_100_naira} onChange={(n) => setCfg({ ...cfg, points_per_100_naira: whole(n) })} />
+                <NumberField label="Value of 1 point (₦)" value={cfg.point_value_kobo / 100} onChange={(n) => setCfg({ ...cfg, point_value_kobo: nairaToKobo(n) })} />
+                <NumberField label="Redeem in steps of (points)" value={cfg.redeem_step_points} onChange={(n) => setCfg({ ...cfg, redeem_step_points: whole(n) })} />
+                <NumberField label="Voucher minimum order (₦)" value={cfg.redeem_min_subtotal_kobo / 100} onChange={(n) => setCfg({ ...cfg, redeem_min_subtotal_kobo: nairaToKobo(n) })} />
+                <NumberField label="Voucher valid for (days)" value={cfg.redeem_valid_days} onChange={(n) => setCfg({ ...cfg, redeem_valid_days: whole(n) })} />
               </div>
             </section>
             <section className="space-y-3">
               <Toggle checked={cfg.referrals_enabled} label="Referrals" disabled={!mayChange || saveGrowth.busy} onChange={(v) => setCfg({ ...cfg, referrals_enabled: v })} />
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="New customer's gift (₦)" htmlFor="rf"><Input id="rf" type="number" value={naira(cfg.referee_reward_kobo)} onChange={(e) => setCfg({ ...cfg, referee_reward_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-                <Field label="Reward for inviting (₦)" htmlFor="ry"><Input id="ry" type="number" value={naira(cfg.referrer_reward_kobo)} onChange={(e) => setCfg({ ...cfg, referrer_reward_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-                <Field label="Minimum order (₦)" htmlFor="rm"><Input id="rm" type="number" value={naira(cfg.referee_min_subtotal_kobo)} onChange={(e) => setCfg({ ...cfg, referee_min_subtotal_kobo: nairaToKobo(Number(e.target.value)) })} /></Field>
-                <Field label="Rewards per inviter per month" htmlFor="rc"><Input id="rc" type="number" value={cfg.referrer_monthly_cap} onChange={(e) => setCfg({ ...cfg, referrer_monthly_cap: num(e.target.value) })} /></Field>
-                <Field label="Vouchers valid for (days)" htmlFor="rv"><Input id="rv" type="number" value={cfg.referral_valid_days} onChange={(e) => setCfg({ ...cfg, referral_valid_days: num(e.target.value) })} /></Field>
+                <NumberField label="New customer's gift (₦)" value={cfg.referee_reward_kobo / 100} onChange={(n) => setCfg({ ...cfg, referee_reward_kobo: nairaToKobo(n) })} />
+                <NumberField label="Reward for inviting (₦)" value={cfg.referrer_reward_kobo / 100} onChange={(n) => setCfg({ ...cfg, referrer_reward_kobo: nairaToKobo(n) })} />
+                <NumberField label="Minimum order (₦)" value={cfg.referee_min_subtotal_kobo / 100} onChange={(n) => setCfg({ ...cfg, referee_min_subtotal_kobo: nairaToKobo(n) })} />
+                <NumberField label="Rewards per inviter per month" value={cfg.referrer_monthly_cap} onChange={(n) => setCfg({ ...cfg, referrer_monthly_cap: whole(n) })} />
+                <NumberField label="Vouchers valid for (days)" value={cfg.referral_valid_days} onChange={(n) => setCfg({ ...cfg, referral_valid_days: whole(n) })} />
               </div>
             </section>
             <section className="space-y-3">
               <Toggle checked={cfg.group_orders_enabled} label="Group orders" disabled={!mayChange || saveGrowth.busy} onChange={(v) => setCfg({ ...cfg, group_orders_enabled: v })} />
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="People per group (with the host)" htmlFor="go"><Input id="go" type="number" value={cfg.group_max_members} onChange={(e) => setCfg({ ...cfg, group_max_members: num(e.target.value) })} /></Field>
-                <Field label="Open for (hours)" htmlFor="gh"><Input id="gh" type="number" value={cfg.group_open_hours} onChange={(e) => setCfg({ ...cfg, group_open_hours: num(e.target.value) })} /></Field>
+                <NumberField label="People per group (with the host)" value={cfg.group_max_members} onChange={(n) => setCfg({ ...cfg, group_max_members: whole(n) })} />
+                <NumberField label="Open for (hours)" value={cfg.group_open_hours} onChange={(n) => setCfg({ ...cfg, group_open_hours: whole(n) })} />
               </div>
             </section>
           </fieldset>
           {saveGrowth.error && <ErrorState message={settingsError(saveGrowth.error)} />}
-          {mayChange && <Button className="min-h-11" onClick={() => saveGrowth.run(cfg)} loading={saveGrowth.busy}>Save growth settings v{cfg.version + 1}</Button>}
+          {mayChange && !allThere(cfg) && <NumberMissing />}
+          {mayChange && <Button className="min-h-11" onClick={() => saveGrowth.run(cfg)} loading={saveGrowth.busy} disabled={!allThere(cfg)}>Save growth settings v{cfg.version + 1}</Button>}
         </Card>
       )}
       {unread[0]?.error && <ErrorState message={unread[0].error.message} onRetry={() => unread.forEach((q) => void q.refetch())} />}

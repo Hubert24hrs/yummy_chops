@@ -1,4 +1,4 @@
-import { ApiError, formatWhen, type SupportStats, type SupportTicket } from "@gudmeal/api-client";
+import { ApiError, formatWhen, type SupportStats, type SupportTicket, type WatchAlert } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +39,8 @@ type Asked = { status?: string; category?: string; restaurant_id?: string; rider
 const tickets = vi.fn(async (_asked: Asked): Promise<SupportTicket[]> => [ticket()]);
 const supportStats = vi.fn(async (_days: number) => stats);
 const updateAlert = vi.fn(async (..._sent: unknown[]) => ({}));
-const api = { me: { get: async () => ({ uid: "me1", permissions }) }, admin: { tickets, supportStats, updateAlert } };
+let alerts: WatchAlert[];
+const api = { me: { get: async () => ({ uid: "me1", permissions }) }, admin: { tickets, supportStats, updateAlert, alerts: async () => ({ items: alerts, counts: { urgent: 0, high: 0, normal: 0 } }) } };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 
 const { default: SupportPage } = await import("./page");
@@ -55,6 +56,7 @@ const requests = () => screen.getAllByRole("listitem");
 beforeEach(() => {
   permissions = ["support:manage", "users:read", "orders:read_all"];
   stats = STATS;
+  alerts = [];
   tickets.mockReset().mockResolvedValue([ticket()]);
   supportStats.mockReset().mockImplementation(async () => stats);
 });
@@ -207,6 +209,28 @@ describe("the list of requests", () => {
     await waitFor(() => expect(updateAlert).toHaveBeenCalledWith("watch-2", { status: "in_progress" }));
     expect(screen.getByText(/Alerts about money are only here for those who may see payments/)).toBeTruthy();
     expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("says of an open incident what the overview says of it, also when it is older than the ones on the first page", async () => {
+    const late = ticket({ id: "watch-1", category: "operations", rule: "not_ready", title: "An order is not ready in time", description: "It should be ready.", created_at: ago(45), restaurant_name: null });
+    const solved = ticket({ id: "watch-2", category: "operations", rule: "manual", title: "Admiralty Way is flooded", description: "Riders can't get through.", order_id: null, status: "resolved" });
+    const alert = (id: string, title: string, shop: string): WatchAlert => ({
+      id, rule: "not_ready", title, text: "It should be ready.", priority: "high", status: "open", minutes: 48, created_at: ago(45), order_id: "o1", order_code: "S9HUR4", assigned_name: null, resolution: null,
+      notes: [], shop: { id: shop, name: "Jollof Junction", phone: "+2348011112222" }, rider: null,
+    });
+    tickets.mockResolvedValue([late, solved]);
+    alerts = [alert("watch-1", "An order is not ready in time", "r1"), alert("watch-0", "An older one", "r2")];
+    show("show=incidents");
+    const card = await screen.findByRole("article", { name: "An order is not ready in time" });
+    await waitFor(() => expect(within(screen.getByRole("article", { name: "An order is not ready in time" })).getByRole("link", { name: "Call Jollof Junction" })).toBeTruthy());
+    expect(card.textContent).toContain("For 48 min");
+    expect(within(card).getByRole("link", { name: "Order #S9HUR4" })).toBeTruthy();
+    const titles = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
+    expect(titles()).toEqual(["An order is not ready in time", "An older one", "Admiralty Way is flooded"]);
+    cleanup();
+    show("show=incidents&shop=r1"); // from the page of a shop
+    await screen.findByRole("article", { name: "Admiralty Way is flooded" });
+    await waitFor(() => expect(titles()).toEqual(["An order is not ready in time", "Admiralty Way is flooded"]));
   });
 
   it("does not break on a request from an older server, or an unknown list in the address", async () => {

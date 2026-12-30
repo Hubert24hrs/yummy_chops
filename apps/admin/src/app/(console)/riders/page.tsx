@@ -10,7 +10,7 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { SAYS_SO } from "@/lib/asking";
 import { LiveRidersMap } from "./live-map";
-import { RiderStatus, RiderStep, ordersNow } from "./rider-status";
+import { RiderStatus, RiderStep, SIGN_UP_AGAIN, ordersNow, turnedDown } from "./rider-status";
 
 const WAYS: [Way<RiderProfile>, ...Way<RiderProfile>[]] = [
   { label: "Name", of: (r) => r.name },
@@ -41,12 +41,16 @@ export default function RidersPage() {
                 <span className="block text-xs text-muted first-letter:uppercase">{r.vehicle}</span>
               </>
             ) },
-            { key: "now", header: "Now", render: (r) => (
-              <>
-                {r.is_online ? <Badge tone="success">Online</Badge> : <Badge>Offline</Badge>}
-                {ordersNow(r) && <span className="block text-xs">{ordersNow(r)}</span>}
-                {r.last_location_at && <span className="block text-xs text-muted">Seen {formatWhen(r.last_location_at)}</span>}
-              </>
+            { key: "status", header: "Status", render: (r) => (
+              <div className="space-y-1">
+                <div className="flex flex-wrap gap-1">
+                  <RiderStatus status={r.status} kyc={r.kyc_status} />
+                  {r.status === "active" && (r.is_online ? <Badge tone="success">Online</Badge> : <Badge>Offline</Badge>)}
+                </div>
+                {ordersNow(r) && <p className="text-xs">{ordersNow(r)}</p>}
+                {turnedDown({ status: r.status, kyc: r.kyc_status }) ? <p className="min-w-40 text-xs text-muted">{SIGN_UP_AGAIN}</p>
+                  : r.last_location_at && <p className="text-xs text-muted">Seen {formatWhen(r.last_location_at)}</p>}
+              </div>
             ) },
             { key: "delivered", header: "Delivered", className: "tabular-nums", render: (r) => r.record?.delivered ?? <span className="text-xs text-muted">No data yet</span> },
             { key: "taken", header: "Jobs taken", className: "tabular-nums", render: (r) => orDash(percent(r.record?.acceptance_rate)) },
@@ -56,8 +60,7 @@ export default function RidersPage() {
             { key: "away", header: "Did not come", className: "tabular-nums", render: (r) => orDash(r.record?.taken_away) },
             { key: "complaints", header: "Complaints", className: "tabular-nums", render: (r) => orDash(r.record?.complaints) },
             { key: "rating", header: "Rating", className: "tabular-nums", render: (r) => orDash(r.rating_count ? `${r.rating.toFixed(1)} (${r.rating_count})` : null) },
-            { key: "status", header: "Status", render: (r) => <RiderStatus status={r.status} /> },
-            { key: "actions", header: "", render: (r) => <RiderStep uid={r.uid} name={r.name} status={r.status} /> },
+            { key: "actions", header: "", pinned: true, render: (r) => <RiderStep uid={r.uid} name={r.name} status={r.status} kyc={r.kyc_status} /> },
           ]} />
         </>
       )}

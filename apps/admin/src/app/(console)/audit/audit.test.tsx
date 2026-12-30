@@ -68,7 +68,7 @@ describe("the audit log", () => {
     await screen.findByText("Order: refund requested");
     const said = screen.getAllByRole("term").map((term) => `${term.textContent}${term.nextSibling!.textContent}`);
     expect(said).toEqual([
-      "Amount: ₦5,500", "Approved by itself: no", "Reason code: customer unavailable", "Who bears it: shop", "From: the same as for every shop", "To: 12.5%", "Count: 0",
+      "Amount: ₦5,500", "Approved by itself: no", "Reason code: customer unavailable", "Who bears it: The shop", "From: the same as for every shop", "To: 12.5%", "Count: 0",
       "Roles: Finance, Hub", "Ends at: 1 Jan 2027, 12:30 AM", "Assigned to: Bola Ade", "Account ending: 0042",
       "Skipped: tracking code YCW22222222, reason Not found; tracking code YCW33333333, reason Delivered",
     ]);
@@ -182,7 +182,7 @@ describe("the audit log", () => {
   it("says who of our team opened a photo of a rider's ID", async () => {
     audit.mockResolvedValueOnce([event("e1", { action: "rider_kyc.document_opened", resource_type: "rider_kyc", resource_id: "rider-3", details: { document: "id_card" } })]);
     await show();
-    expect(await screen.findByText("Rider's ID check: document opened")).toBeTruthy();
+    expect(await screen.findByText("Rider's ID card: document opened")).toBeTruthy();
     expect([within(rows()[0]!).getByText("Bola Ade").textContent, ...said()]).toEqual(["Bola Ade", "Document: id card"]);
   });
 
@@ -196,6 +196,75 @@ describe("the audit log", () => {
     expect(long.open).toBe(false);
     expect(long.textContent).toContain('"accept_minutes": 7');
     expect(screen.getAllByRole("definition").map((line) => line.textContent)).toEqual(["3", "4"]);
+  });
+
+  const settings = (action: string, resource_id: string, details: Record<string, unknown>) =>
+    event("e1", { action, resource_type: "config", resource_id, actor_roles: ["super_admin"], details });
+
+  it("says which prices were changed, from what to what", async () => {
+    audit.mockResolvedValueOnce([settings("config.pricing_updated", "pricing", {
+      from_version: 3, to_version: 4, config: { default_commission_bps: 1250 }, changes: [
+        { field: "default_commission_bps", before: 1500, after: 1250 }, { field: "refunds.rules.late_delivery.fees", before: 100, after: 90 },
+        { field: "refunds.rules.late_delivery.auto", before: false, after: true }, { field: "zones.lagos-island.surge_bps", before: 10_000, after: 15_000 },
+        { field: "parcel.base_by_size_kobo.small", before: 100_000, after: 120_000 }, { field: "delivery.road_factor", before: "1.35", after: "1.4" },
+      ],
+    })]);
+    await show();
+    expect(await screen.findByText("Settings: prices changed")).toBeTruthy();
+    expect(said()).toEqual([
+      "From version: 3", "To version: 4", "Commission from shops: 15% → 12.5%", "Refunds, late delivery, fees: 100% → 90%",
+      "Refunds, late delivery, without asking anybody: no → yes", "Zones, lagos island, busy-time factor: 1 → 1.5", "Packages, start, small: ₦1,000 → ₦1,200",
+      "Delivery, road factor: 1.35 → 1.4",
+    ]);
+    expect(screen.getByText("Show 1 more").closest("details")!.textContent).toContain("Delivery, road factor");
+    expect(screen.getByText("Show all of it").closest("details")!.textContent).toContain('"default_commission_bps": 1250');
+  });
+
+  it("calls the times and rules as their own page does, also one that is newer than this page", async () => {
+    audit.mockResolvedValueOnce([settings("config.operations_published", "operations", {
+      from_version: 1, to_version: 2, config: { shops: {} }, changes: [
+        { field: "riders.no_rider_minutes", before: 10, after: 15 }, { field: "shops.accept_seconds", before: 300, after: 420 },
+        { field: "riders.pickup_code", before: false, after: true }, { field: "riders.helmet_check", before: null, after: true },
+      ],
+    })]);
+    await show();
+    await screen.findByText("Settings: times and rules changed");
+    expect(said().slice(2)).toEqual([
+      "Riders: Tell the team when no rider was found for (minutes): 10 → 15", "Shops: Time to answer a new order (minutes): 5 → 7",
+      "Riders: Riders need the code from the shop's order card to collect an order: no → yes", "Riders, helmet check: nothing → yes",
+    ]);
+  });
+
+  it("shows of the points and invitations only what is different, and says when nothing is", async () => {
+    const saved = (id: string, changes: unknown[]) => ({ ...settings("growth_config.saved", "growth", { version: 4, points_enabled: true, referee_reward_kobo: 150_000, changes }), id });
+    audit.mockResolvedValueOnce([saved("e1", [{ field: "referee_reward_kobo", before: 100_000, after: 150_000 }]), saved("e2", [])]);
+    await show();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(said()).toEqual(["New customer's gift: ₦1,000 → ₦1,500", "Changes: none"]);
+    expect(screen.getAllByText("Show all of it")[0]!.closest("details")!.textContent).toContain('"points_enabled": true');
+  });
+
+  it("says what a promo code gives, and what was changed in it", async () => {
+    const code = {
+      code: "WALKTEST10", kind: "percent", value: 1000, max_discount_kobo: 150_000, target: "subtotal", min_subtotal_kobo: 400_000, description: "10% off the order",
+      funded_by: "platform", restaurant_id: null, starts_at: null, ends_at: null, usage_limit: 100, per_customer_limit: 1, used_count: 0, is_active: true, customer_id: null, source: "campaign",
+    };
+    const saved = (id: string, details: Record<string, unknown>) => event(id, { action: "voucher.saved", resource_type: "voucher", resource_id: "WALKTEST10", details });
+    audit.mockResolvedValueOnce([
+      saved("e1", code),
+      saved("e2", { ...code, value: 2000, usage_limit: null, changes: [
+        { field: "value", before: 1000, after: 2000 }, { field: "description", before: "10% off the order", after: "20% off the order" }, { field: "usage_limit", before: 100, after: null },
+      ] }),
+      saved("e3", { ...code, is_active: false, changes: [{ field: "is_active", before: true, after: false }] }),
+    ]);
+    await show();
+    expect(await screen.findAllByText("Promo code: saved")).toHaveLength(3);
+    const gives = (percent: number) => `${percent}% off the order, at most ₦1,500, on orders from ₦4,000`;
+    expect(said()).toEqual([
+      `Gives: ${gives(10)}`, "Who pays for it: Yummy Chops", "Uses in total: 100", "Uses per customer: 1", "Active: yes",
+      `Gives: ${gives(10)} → ${gives(20)}`, "Uses in total: 100 → nothing",
+      `Gives: ${gives(10)}`, "Active: yes → no",
+    ]);
   });
 
   it("shows what one person did, and everything about one thing", async () => {

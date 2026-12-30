@@ -178,4 +178,12 @@ describe("one customer", () => {
     fireEvent.click(button("Try again"));
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ada Obi"));
   });
+
+  it("says that a customer does not exist, and leads back to the search", async () => {
+    customer.mockRejectedValueOnce(new ApiError(404, "not_found", "Customer not found"));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Suspense><CustomerPage params={params("c9")} /></Suspense></QueryClientProvider>);
+    expect((await screen.findByRole("alert")).textContent).toContain("This customer does not exist");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(hrefs()).toEqual(["/customers"]);
+  });
 });

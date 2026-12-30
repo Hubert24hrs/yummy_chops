@@ -47,9 +47,9 @@ describe("the riders in the Command Centre", () => {
       rider("r5", "Emeka New", "active", { active_order_ids: ["o3"] }),
     ];
     show();
-    expect(await cells("Dayo Fast")).toEqual(["Dayo Fastmotorcycle", "Online2 orders nowSeen 2:05 PM", "21", "85%", "90%", "2", "3", "4", "5", "4.8 (12)", "Active", "Suspend"]);
+    expect(await cells("Dayo Fast")).toEqual(["Dayo Fastmotorcycle", "ActiveOnline2 orders nowSeen 2:05 PM", "21", "85%", "90%", "2", "3", "4", "5", "4.8 (12)", "Suspend"]);
     // Nobody has rated them: the 5 stars they start with are not a rating.
-    expect(await cells("Emeka New")).toEqual(["Emeka Newmotorcycle", "Offline1 order now", "No data yet", "—", "—", "—", "—", "—", "—", "—", "Active", "Suspend"]);
+    expect(await cells("Emeka New")).toEqual(["Emeka Newmotorcycle", "ActiveOffline1 order now", "No data yet", "—", "—", "—", "—", "—", "—", "—", "Suspend"]);
     expect(screen.getByRole("link", { name: "Dayo Fast" }).getAttribute("href")).toBe("/riders/r4");
   });
 
@@ -86,6 +86,18 @@ describe("the riders in the Command Centre", () => {
     expect((await row("Ada New")).queryByRole("link", { name: /^Check/ })).toBeNull();
   });
 
+  it("says of somebody whose sign-up we turned down what helps, and never offers to end a suspension", async () => {
+    riders = [rider("r6", "Kelechi No", "suspended", { kyc_status: "rejected", last_location_at: "2026-12-26T13:05:00Z" }), rider("r7", "Lola Out", "suspended", { kyc_status: "verified" })];
+    show();
+    const refused = await row("Kelechi No");
+    expect(refused.getByText("Sign-up turned down")).toBeTruthy();
+    expect(refused.getByText("They can sign up again in the rider app. Then you check their ID card.")).toBeTruthy();
+    expect((await refused.findByRole("link", { name: "ID card: Kelechi No" })).getAttribute("href")).toBe("/rider-kyc?rider=r6");
+    expect([refused.queryByText("Suspended"), refused.queryByRole("button")]).toEqual([null, null]);
+    const suspended = await row("Lola Out");
+    expect([suspended.getByText("Suspended"), suspended.getByRole("button", { name: "End the suspension: Lola Out" })]).toHaveLength(2);
+  });
+
   it("suspends a rider for a reason", async () => {
     show();
     fireEvent.click((await row("Chidi On")).getByRole("button", { name: "Suspend: Chidi On" }));
@@ -103,7 +115,7 @@ describe("the riders in the Command Centre", () => {
     fireEvent.click((await row("Bayo Out")).getByRole("button", { name: "End the suspension: Bayo Out" }));
     const box = within(screen.getByRole("dialog", { name: "End the suspension of Bayo Out?" }));
     fireEvent.change(box.getByLabelText("Reason (required)"), { target: { value: "Back from leave" } });
-    const turnedDown = "This rider's sign-up was turned down. They can sign up again in the rider app, and then you check their ID card under Rider KYC.";
+    const turnedDown = "This rider's sign-up was turned down. They can sign up again in the rider app, and then you check their ID card under Riders' ID cards.";
     api.admin.setRiderStatus.mockRejectedValueOnce(new ApiError(409, "conflict", turnedDown));
     fireEvent.click(box.getByRole("button", { name: "End it" }));
     expect(await box.findByText(turnedDown)).toBeTruthy();

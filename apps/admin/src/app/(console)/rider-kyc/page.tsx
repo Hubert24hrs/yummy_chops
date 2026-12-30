@@ -12,7 +12,7 @@ import { useApi } from "@/lib/api";
 import { useCan } from "@/lib/can";
 import { useReadAgain, useStep } from "@/lib/step";
 
-/** Riders' KYC, checked by hand by the team (ADR-0039): one valid ID card. Verify the rider (the Verified badge; they
+/** The riders' ID cards, checked by hand by the team (ADR-0039): one valid card each. Verify the rider (the Verified badge; they
  * can then go online) or say what they must change. */
 const STATUS_TONE: Record<string, "info" | "success" | "danger" | "progress"> = {
   submitted: "info", verified: "success", needs_changes: "progress", rejected: "danger", draft: "progress",
@@ -39,7 +39,7 @@ function RiderKyc() {
   return (
     <div tabIndex={-1} className="space-y-4 outline-none">
       <Link href="/rider-kyc" className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-strong">All riders</Link>
-      <h1 className="font-display text-3xl">Rider KYC</h1>
+      <h1 className="font-display text-3xl">Riders&apos; ID cards</h1>
       <Card className="max-w-2xl p-4"><KycReview uid={rider} /></Card>
     </div>
   );
@@ -53,14 +53,16 @@ function AllRiders() {
   return (
     <div tabIndex={-1} className="space-y-4 outline-none">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-3xl">Rider KYC</h1>
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-52" aria-label="Status">
-          <option value="submitted">Waiting for review</option>
-          <option value="needs_changes">Changes asked</option>
-          <option value="verified">Verified</option>
-          <option value="draft">Not submitted yet</option>
-          <option value="">All</option>
-        </Select>
+        <h1 className="font-display text-3xl">Riders&apos; ID cards</h1>
+        <div className="w-52 max-w-full">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+            <option value="submitted">Waiting for review</option>
+            <option value="needs_changes">Changes asked</option>
+            <option value="verified">Verified</option>
+            <option value="draft">Not submitted yet</option>
+            <option value="">All</option>
+          </Select>
+        </div>
       </div>
       <p className="text-sm text-muted">Each rider sends a photo of one valid ID card. Once you have verified them they can go online.</p>
       {list.isError && <ErrorState message={list.error.message} onRetry={() => list.refetch()} />}

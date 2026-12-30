@@ -1,4 +1,6 @@
-import { formatDateTime, formatNaira, formatWhen, type OrderEvent, type OrderNotice } from "@gudmeal/api-client";
+import {
+  formatDateTime, formatNaira, formatWhen, type OrderEvent, type OrderNotice, type OrderStatus, type WaybillDetails, type WaybillMilestone, type WaybillStage,
+} from "@gudmeal/api-client";
 import { Badge, Card, StatusBadge } from "@gudmeal/ui";
 
 const WHO: Record<string, string> = { customer: "the customer", restaurant: "the shop", rider: "the rider", staff: "our team", system: "the system" };
@@ -14,9 +16,9 @@ const WAY: Record<string, string> = { email: "e-mail", sms: "text message", what
 type Facts = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-/** Something that happened without a new status, in the team's words. `said`: what the customer reads about it, for a note
+/** Something that happened without a new status, in the team's words. `text`: what the customer reads about it, for a note
  * that this page has no words for. */
-function noteWords(note: string, facts: Facts, said: OrderEvent["text"]): string {
+function noteWords(note: string, { metadata: facts = {}, text: said, actor_type: by }: OrderEvent): string {
   const rider = text(facts.rider_name) || "The rider";
   const gone = text(facts.gone);
   const instead = text(facts.instead);
@@ -28,7 +30,7 @@ function noteWords(note: string, facts: Facts, said: OrderEvent["text"]): string
     late_told: `The customer was told that it arrives at about ${formatWhen(text(facts.arrives_at))}`,
     looking_for_rider_told: "The customer was told that we are still looking for a rider",
     cancel_offered: "The customer may cancel now and get everything back: no rider was found",
-    ready: "The shop marked it ready",
+    ready: by === "staff" ? "Our team marked it ready" : "The shop marked it ready",
     instructions_changed: "The customer changed the delivery instructions",
     problem_reported: `${rider} reported a problem: ${REPORTED[text(facts.kind)] ?? "something else"}`,
     charged_back: `The customer's bank took ${typeof facts.amount_kobo === "number" ? formatNaira(facts.amount_kobo) : "the money"} back`,
@@ -57,25 +59,66 @@ function stepWords({ from_status, to_status, metadata: facts = {} }: OrderEvent)
   ].filter(Boolean);
 }
 
-export function Timeline({ events }: { events: OrderEvent[] }) {
+/** Some steps of a waybill are a step of its order as well: they have one line. The others have only this one. */
+const ALSO: Partial<Record<WaybillStage, OrderStatus[]>> = {
+  at_origin_hub: ["in_transit"], delivered: ["delivered"], cancelled: ["cancelled", "refund_pending", "refunded"],
+};
+
+/** Where a package is, in the server's words (`stage_label` in domain/logistics.py). */
+function stageWords(w: WaybillDetails, stage: WaybillStage): string {
+  const words: Record<WaybillStage, string> = {
+    awaiting_dropoff: `Drop off at ${w.origin_hub_name}`, pickup_scheduled: "Rider pickup booked", picked_up: "Collected by the rider",
+    at_origin_hub: `At the ${w.origin_city_name} hub`, departed: `On the way to ${w.destination_city_name}`, at_destination_hub: `Arrived in ${w.destination_city_name}`,
+    out_for_delivery: "Out for delivery", ready_for_collection: `Ready for collection at ${w.destination_hub_name}`, delivered: "Delivered", cancelled: "Cancelled",
+  };
+  return words[stage] ?? stage.replaceAll("_", " ");
+}
+
+const isStep = (e: OrderEvent) => e.from_status !== e.to_status;
+
+/** Everything that happened to the order, and to the package of a waybill: its order is only "On the way" from the first hub to
+ * the door. */
+export function Timeline({ events, waybill: w }: { events: OrderEvent[]; waybill?: WaybillDetails | null }) {
+  const milestones = w?.milestones ?? [];
+  const eventOf = (m: WaybillMilestone) => events.find((e) => isStep(e) && ALSO[m.stage]?.includes(e.to_status));
+  const lines = [
+    ...events.map((e) => ({ at: e.at, key: e.id, line: <Step event={e} waybill={w} milestone={milestones.find((m) => eventOf(m) === e)} /> })),
+    ...milestones.filter((m) => !eventOf(m)).map((m) => ({ at: m.at, key: `${m.stage} ${m.at}`, line: <Milestone waybill={w!} milestone={m} /> })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return (
     <Card className="p-5">
       <h2 className="mb-3 font-semibold">Timeline</h2>
       <ol className="space-y-2 text-sm">
-        {events.map((e) => {
-          const note = e.from_status === e.to_status ? text(e.metadata?.note) : "";
-          const said = [...(note ? [] : stepWords(e)), ...(e.reason ? [`“${e.reason}”`] : [])];
-          return (
-            <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="w-36 text-muted">{formatDateTime(e.at)}</span>
-              {note ? <span>{noteWords(note, e.metadata ?? {}, e.text)}</span> : <StatusBadge status={e.to_status} />}
-              <span className="text-muted">by {WHO[e.actor_type] ?? e.actor_type}{e.actor_id && e.actor_type !== "system" ? ` (${e.actor_id.slice(0, 10)})` : ""}</span>
-              {said.map((words, i) => <span key={i} className="min-w-0 break-words">{words}</span>)}
-            </li>
-          );
-        })}
+        {lines.map(({ at, key, line }) => (
+          <li key={key} className="flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="w-36 text-muted">{formatDateTime(at)}</span>{line}</li>
+        ))}
       </ol>
     </Card>
+  );
+}
+
+function Step({ event: e, waybill: w, milestone: m }: { event: OrderEvent; waybill?: WaybillDetails | null; milestone?: WaybillMilestone }) {
+  const note = isStep(e) ? "" : text(e.metadata?.note);
+  const said = [...(note ? [] : stepWords(e)), ...(e.reason ? [`“${e.reason}”`] : m?.note ? [m.note] : [])];
+  return (
+    <>
+      {note ? <span>{noteWords(note, e)}</span>
+        : w && m?.stage === "at_origin_hub" ? <Badge tone="progress">{stageWords(w, m.stage)}</Badge> : <StatusBadge status={e.to_status} />}
+      <span className="text-muted">by {WHO[e.actor_type] ?? e.actor_type}{e.by_name && e.actor_type !== "system" && ` (${e.by_name})`}</span>
+      {said.map((words, i) => <span key={i} className="min-w-0 break-words">{words}</span>)}
+    </>
+  );
+}
+
+function Milestone({ waybill: w, milestone: m }: { waybill: WaybillDetails; milestone: WaybillMilestone }) {
+  const words = stageWords(w, m.stage);
+  const hub = m.hub_id === w.origin_hub_id ? w.origin_hub_name : m.hub_id === w.destination_hub_id ? w.destination_hub_name : null;
+  return (
+    <>
+      <Badge tone="progress">{words}</Badge>
+      {hub && !words.includes(hub) && <span className="text-muted">{hub}</span>}
+      {m.note && <span className="min-w-0 break-words">{m.note}</span>}
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatDayLabel, formatNaira, formatPeriod, formatTime, lagosDay, type AuditEvent } from "@gudmeal/api-client";
+import { formatDayLabel, formatNaira, formatPeriod, formatTime, lagosDay, type AuditEvent, type PromoCode } from "@gudmeal/api-client";
 import { Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -9,7 +9,10 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE, SAYS_SO } from "@/lib/asking";
 import { useCan, useMe } from "@/lib/can";
+import { BEARER } from "@/lib/refunds";
 import { STAFF_ROLES, isStaffRole, roleNames } from "@/lib/roles";
+import { settingAt } from "../config/operations-card";
+import { inWords as gives } from "../growth/promo-codes";
 
 /** The server gives the newest ones of the chosen days, and no more than this at once. */
 const MOST = 500;
@@ -27,7 +30,7 @@ const ABOUT: Record<string, { one: string; many: string; open?: [page: string, n
   business: { one: "Business", many: "Businesses" },
   settlement: { one: "Payout to a shop", many: "Payouts to shops" },
   rider: { one: "Rider", many: "Riders", open: ["/riders/", "riders:manage"] },
-  rider_kyc: { one: "Rider's ID check", many: "Riders' ID checks" },
+  rider_kyc: { one: "Rider's ID card", many: "Riders' ID cards" },
   rider_payout: { one: "Payout to a rider", many: "Payouts to riders" },
   application: { one: "Application", many: "Applications" },
   hub: { one: "Hub", many: "Hubs" },
@@ -55,9 +58,21 @@ const CALLED: Record<string, string> = {
   min_select: "They must choose", provider_refund_id: "Number at the payment provider", supports_delivery: "Delivery", supports_pickup: "Pickup",
   trip_reference: "Trip", unit_label: "Size or measure",
 };
+/** Names in the settings and of a promo code that say little to people, as the pages call them on which they are changed. */
+const SETTING: Record<string, string> = {
+  default_commission_bps: "commission from shops", service_fee_min_kobo: "lowest service fee", service_fee_max_kobo: "highest service fee", vat_bps: "VAT",
+  small_order_threshold_kobo: "a small order is below", base_kobo: "start", base_by_size_kobo: "start", per_km_kobo: "each km by road", min_kobo: "lowest",
+  max_kobo: "highest", parcel: "packages", rider_bonus_by_size_kobo: "extra for the rider", surge_bps: "busy-time factor", plus: "Yummy Chops Plus",
+  free_delivery_min_subtotal_kobo: "free delivery on orders from", food: "items", auto: "without asking anybody", liability: "who bears it",
+  pay_shop: "the shop still gets", pay_rider: "the rider still gets", redeem_min_subtotal_kobo: "voucher minimum order", referee_reward_kobo: "new customer's gift",
+  referee_min_subtotal_kobo: "minimum order for the gift", referrer_reward_kobo: "reward for inviting", referrer_monthly_cap: "rewards per inviter per month",
+  funded_by: "who pays for it", restaurant_id: "only at", usage_limit: "uses in total", per_customer_limit: "uses per customer", is_active: "active",
+};
+/** What the words for a promo code say already, and what is not about its rules. */
+const OF_A_CODE = ["code", "kind", "value", "max_discount_kobo", "target", "min_subtotal_kobo", "description", "source", "customer_id", "used_count"];
 const TYPED = ["reason", "note", "title"]; // by a person: shown as it is
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]; // the server counts them from Monday
-const FEW = 5; // new prices, before they have to be opened
+const FEW = 5; // new prices or settings, before the rest has to be opened
 const LINK = "inline-flex min-h-11 items-center text-left font-semibold text-primary-strong";
 const OPENS = "flex min-h-11 cursor-pointer items-center font-semibold text-primary-strong";
 const EVERYTHING = { who: "", kind: "", id: "", from: "", to: "" };
@@ -78,12 +93,14 @@ function daysOf(id: string): string | undefined {
   const [, from, to] = /^(\d{4}-.+)?\.\.(\d{4}-.+)$/.exec(id) ?? [];
   return to && (from ? formatPeriod(from, to) : `Up to ${formatDayLabel(lagosDay(new Date(Date.parse(to) - 1)))}`); // it ends at midnight
 }
+/** Whose id it is, for those who may know it. */
+type NameOf = (uid: string) => string | undefined;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const did = ({ action, resource_type }: AuditEvent) =>
   DID[action] ?? words(action.startsWith(`${resource_type}.`) ? action.slice(resource_type.length + 1) : action);
 
 /** One detail in words; nothing when there is none. */
-function inWords(key: string, value: unknown, nameOf: (uid: string) => string | undefined): string {
+function inWords(key: string, value: unknown, nameOf: NameOf): string {
   if (value === null || value === undefined) return key.endsWith("_bps") ? "the same as for every shop" : "";
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") return key.endsWith("_kobo") ? formatNaira(value) : key.endsWith("_bps") ? `${value / 100}%` : String(value);
@@ -91,6 +108,7 @@ function inWords(key: string, value: unknown, nameOf: (uid: string) => string | 
   if (isRecord(value)) return ofShop(value) ?? Object.entries(value).map(([k, v]) => `${plain(k)} ${inWords(k, v, nameOf)}`).join(", ");
   const text = String(value);
   if (TYPED.includes(key)) return text;
+  if (key === "liability" || key === "funded_by") return BEARER[text] ?? words(text);
   if (isStaffRole(text)) return STAFF_ROLES[text].label;
   if (/^\d{4}-\d\d-\d\dT/.test(text)) return when(text);
   return nameOf(text) ?? (/^[a-z]+(_[a-z]+)*$/.test(text) ? words(text) : text); // "customer_unavailable"
@@ -107,7 +125,7 @@ const byDay = ({ weekly, ...others }: Record<string, unknown>) =>
   (isRecord(weekly) ? { ...Object.fromEntries(DAYS.map((day, i) => [day, weekly[i]])), ...others } : others);
 
 /** What somebody changed: as it is now, and as it was before unless it is new. Of the opening hours only the days that are different. */
-function changes(now: Record<string, unknown>, before: Record<string, unknown> | undefined, nameOf: (uid: string) => string | undefined, of = ""): [what: string, text: string][] {
+function changes(now: Record<string, unknown>, before: Record<string, unknown> | undefined, nameOf: NameOf, of = ""): [what: string, text: string][] {
   return Object.keys(now).flatMap((key): [string, string][] => {
     const [is, was] = [now[key], before?.[key]];
     if (JSON.stringify(is) === JSON.stringify(was)) return [];
@@ -115,6 +133,37 @@ function changes(now: Record<string, unknown>, before: Record<string, unknown> |
     const say = (value: unknown) => inWords(key, value, nameOf) || (DAYS.includes(key) ? "closed" : "nothing");
     return [[of + called(key), before ? `${say(is)} (before: ${say(was)})` : say(is)]];
   });
+}
+
+type Line = [what: string, text: string];
+/** What is different in a document of settings, by the place of each one in it (`what_changed` on the server). */
+interface Different { field: string; before: unknown; after: unknown }
+
+/** "refunds.rules.late_delivery.fees" is "Refunds, late delivery, fees". */
+const settingName = (field: string) =>
+  upper(field.split(".").filter((part) => part !== "rules").map((part) => SETTING[part] ?? plain(part).replaceAll("-", " ")).join(", "));
+
+function settingValue(field: string, value: unknown, nameOf: NameOf): string {
+  if (typeof value !== "number") return inWords(field.split(".").at(-1)!, value ?? "", nameOf) || "nothing";
+  if (field.endsWith("surge_bps")) return String(value / 10_000);
+  if (field.startsWith("refunds.")) return `${value}%`;
+  return inWords(/[^.]+_(kobo|bps)(?=\.|$)/.exec(field)?.[0] ?? field, value, nameOf); // "parcel.base_by_size_kobo.small" is money too
+}
+
+const different = (list: Different[], nameOf: NameOf): Line[] => list.map(({ field, before, after }) => {
+  const known = settingAt(field);
+  const say = (value: unknown) => (known ? known.says(value) || "nothing" : settingValue(field, value, nameOf));
+  return [known?.name ?? settingName(field), `${say(before)} → ${say(after)}`];
+});
+
+/** What a promo code gives, in the words of its own page, and then what else was set or is different. */
+function promoCode(code: Record<string, unknown>, list: Different[] | undefined, nameOf: NameOf): Line[] {
+  const now = gives(code as unknown as PromoCode);
+  const was = gives({ ...code, ...Object.fromEntries((list ?? []).map(({ field, before }) => [field, before])) } as unknown as PromoCode);
+  const others = list ? different(list.filter(({ field }) => !OF_A_CODE.includes(field)), nameOf)
+    : Object.entries(code).filter(([key, value]) => value !== null && !OF_A_CODE.includes(key))
+      .map(([key, value]): Line => [settingName(key), settingValue(key, value, nameOf)]);
+  return [["Gives", was === now ? now : `${was} → ${now}`], ...others];
 }
 
 /** Who did what, when and why: everything that may matter later. The database refuses to change or delete a record. */
@@ -247,28 +296,33 @@ export default function AuditPage() {
 }
 
 /** Why, and with what. Whole settings and the prices of a spreadsheet are long: they open when somebody wants to read them. */
-function Details({ event, nameOf }: { event: AuditEvent; nameOf: (uid: string) => string | undefined }) {
-  const { now, before, prices, prices_changed } = event.details ?? {};
+function Details({ event, nameOf }: { event: AuditEvent; nameOf: NameOf }) {
+  const { changes: listed, ...details } = event.details ?? {};
+  const { now, before, prices, prices_changed } = details;
   const changed = isRecord(now) ? changes(now, isRecord(before) ? before : undefined, nameOf) : [];
   const sheet: unknown[] = Array.isArray(prices) && prices.length > FEW ? prices : [];
+  const list = Array.isArray(listed) ? (listed as Different[]) : undefined; // an older record does not say what changed
+  const code = event.resource_type === "voucher" && typeof details.value === "number";
+  const settings: Line[] = code ? promoCode(details, list, nameOf) : list?.length === 0 ? [["Changes", "none"]] : different(list ?? [], nameOf);
+  const whole = code || (!!list && event.action === "growth_config.saved"); // the record is the document itself
   const said = [ // in another place or in other words
     ...(event.resource_type === "order" ? ["code"] : []), ...(sheet.length > 0 ? ["prices"] : []),
     ...(changed.length > 0 ? ["now", "before", "changed", "price_kobo", "price_before_kobo"] : []),
   ];
-  const all = Object.entries(event.details ?? {}).filter(([key]) => !said.includes(key));
-  const long = all.filter(([, value]) => isRecord(value) && Object.keys(value).length > 0);
-  const lines = all.filter(([, value]) => !isRecord(value)).map(([key, value]) => [key, inWords(key, value, nameOf)] as const).filter(([, text]) => text)
+  const all = Object.entries(details).filter(([key]) => !said.includes(key));
+  const long = whole ? all : all.filter(([, value]) => isRecord(value) && Object.keys(value).length > 0);
+  const lines = (whole ? [] : all).filter(([, value]) => !isRecord(value))
+    .map(([key, value]) => [key, inWords(key, value, nameOf)] as const).filter(([, text]) => text)
     .sort(([a], [b]) => Number(b === "reason") - Number(a === "reason")); // the database keeps them in an order of its own
   return (
     <div className="min-w-64 max-w-xl space-y-1">
-      <dl className="space-y-1">
-        {[...lines.map(([key, text]) => [called(key), text] as const), ...changed].map(([what, text], i) => (
-          <div key={i}>
-            <dt className="inline text-muted">{what}: </dt>
-            <dd className="inline whitespace-pre-wrap break-words">{text}</dd>
-          </div>
-        ))}
-      </dl>
+      <Lines lines={[...lines.map(([key, text]): Line => [called(key), text]), ...changed, ...settings.slice(0, FEW)]} />
+      {settings.length > FEW && (
+        <details>
+          <summary className={OPENS}>Show {settings.length - FEW} more</summary>
+          <Lines lines={settings.slice(FEW)} />
+        </details>
+      )}
       {sheet.length > 0 && (
         <details>
           <summary className={OPENS}>Show the new prices</summary>
@@ -285,3 +339,14 @@ function Details({ event, nameOf }: { event: AuditEvent; nameOf: (uid: string) =
     </div>
   );
 }
+
+const Lines = ({ lines }: { lines: Line[] }) => (
+  <dl className="space-y-1">
+    {lines.map(([what, text], i) => (
+      <div key={i}>
+        <dt className="inline text-muted">{what}: </dt>
+        <dd className="inline whitespace-pre-wrap break-words">{text}</dd>
+      </div>
+    ))}
+  </dl>
+);

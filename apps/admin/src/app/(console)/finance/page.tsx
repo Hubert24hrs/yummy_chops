@@ -4,15 +4,20 @@ import { formatDateTime, formatNaira, formatPeriod, lagosDay, type RiderPayout, 
 import { Badge, Button, Card, DataTable, ErrorState, Field, Input, Select, Skeleton, Stat } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { Dialog, DialogButtons, Refused } from "@/components/dialog";
 import { InView } from "@/components/in-view";
 import { ReasonButton } from "@/components/reason-button";
+import { TransferDialog } from "@/components/transfer-dialog";
 import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE } from "@/lib/asking";
 import { useReadAgain, useStep } from "@/lib/step";
+import { accountName } from "@/lib/words";
 
 /** One change on this page: which part of it shows a "no", which button was pressed, and how it is sent. */
 type Change = { part: "statements" | "withdrawals"; on: string; send: () => Promise<unknown> };
+/** What is asked before the change: the reference of the transfer, or whether they really want to. */
+type Question = { statement: Settlement } | { withdrawal: RiderPayout; approve: boolean };
 
 /** There can be nothing to pay: the shop has had its share already, or it owes something back. */
 const isDue = (s: Settlement) => s.status !== "paid" && s.net_kobo > 0;
@@ -29,10 +34,14 @@ export default function FinancePage() {
   const settlements = useQuery({ queryKey: ["settlements"], queryFn: () => api.admin.settlements(), refetchInterval: 60_000 });
   const [shown, setShown] = useState<Withdrawals>("requested");
   const payouts = useQuery({ queryKey: ["payouts", shown], queryFn: () => api.admin.payouts(shown), refetchInterval: 60_000 });
+  const [question, setQuestion] = useState<Question | null>(null);
   // One at a time for the whole page. After a "no" the lists are read again too: often a colleague was faster.
-  const change = useStep(({ send }: Change) => send(), readAgain, readAgain);
+  const change = useStep(({ send }: Change) => send(), async () => { await readAgain(); setQuestion(null); }, readAgain);
   const working = (on: string) => change.busy && change.input?.on === on;
-  const refused = (part: Change["part"]) => change.error && change.input?.part === part && <InView><ErrorState message={change.error.message} /></InView>;
+  /** Why the server said no: in the dialog as long as that is open. */
+  const refused = (part: Change["part"]) => !question && change.error && change.input?.part === part && <InView><ErrorState message={change.error.message} /></InView>;
+  const ask = (about: Question) => { change.clear(); setQuestion(about); };
+  const close = () => setQuestion(null);
   // Whole days that are over: a day is only ever on one statement, so what a shop still sells today must wait for the next.
   const yesterday = lagosDay(new Date(), -1);
   const [end, setEnd] = useState(yesterday);
@@ -42,28 +51,10 @@ export default function FinancePage() {
     setMade(null);
     change.run({ part: "statements", on: "new", send: async () => setMade((await api.admin.generateSettlements(midnight)).length) });
   };
-  const paySettlement = (s: Settlement) => {
-    const reference = window.prompt(`Reference of the bank transfer of ${formatNaira(toPay(s))}`)?.trim();
-    if (reference === undefined) return;
-    change.run({
-      part: "statements", on: s.id,
-      send: async () => {
-        if (reference.length < 4) throw new Error("A bank reference is required");
-        return api.admin.markSettlementPaid(s.id, reference, toPay(s));
-      },
-    });
-  };
-  /** "Paid" asks for the bank reference and "Reject" asks first. Cancel stops here: the request stays as it is. */
-  const decidePayout = (id: string, approve: boolean) => {
-    const decide = (reference?: string) =>
-      change.run({ part: "withdrawals", on: `${id} ${approve}`, send: () => api.admin.decidePayout(id, approve, reference) });
-    if (!approve) {
-      if (window.confirm("Reject this withdrawal request?")) decide();
-      return;
-    }
-    const reference = window.prompt("Bank transfer reference");
-    if (reference !== null) decide(reference.trim() || undefined);
-  };
+  const paid = (s: Settlement, reference: string) =>
+    change.run({ part: "statements", on: s.id, send: () => api.admin.markSettlementPaid(s.id, reference, toPay(s)) });
+  const decide = ({ id }: RiderPayout, approve: boolean, reference?: string) =>
+    change.run({ part: "withdrawals", on: `${id} ${approve}`, send: () => api.admin.decidePayout(id, approve, reference) });
 
   const tb = ledger.data?.trial_balance;
   const accounts = ledger.data?.accounts ?? [];
@@ -130,16 +121,16 @@ export default function FinancePage() {
             ) : <span className="text-xs text-muted">No bank account yet</span>) },
             { key: "s", header: "Status", render: (s) => (s.net_kobo <= 0 ? <Badge>Nothing to pay out</Badge>
               : <Badge tone={s.status === "paid" ? "success" : "warning"}>{s.status === "paid" ? "Paid" : "Not paid yet"}</Badge>) },
-            { key: "a", header: "", render: (s) => {
+            { key: "a", header: "", pinned: true, render: (s) => {
               const about = `${s.restaurant_name ?? s.restaurant_id}, ${formatPeriod(s.period_start, s.period_end)}`;
               if (isDue(s)) {
                 return (
-                  <Button size="sm" className="min-h-11" loading={working(s.id)} disabled={change.busy || toPay(s) <= 0} onClick={() => paySettlement(s)}
+                  <Button size="sm" className="min-h-11" loading={working(s.id)} disabled={change.busy || toPay(s) <= 0} onClick={() => ask({ statement: s })}
                     aria-label={`Mark paid: ${about}`}>Mark paid</Button>
                 );
               }
               return s.net_kobo > 0 && (
-                <div className="space-y-1">
+                <div className="max-w-40 space-y-1 break-words">
                   <p>{s.payout_reference}</p>
                   {/* A question about one transfer: when a colleague has sent another one meanwhile, it is over. */}
                   <CameBack key={s.payout_reference} about={about} kobo={s.net_kobo} reference={s.payout_reference}
@@ -185,10 +176,10 @@ export default function FinancePage() {
               <span className="text-xs text-danger">No bank account was asked for. Reject it, so the rider asks again with one.</span>
             )) },
             { key: "t", header: "Requested", render: (p) => formatDateTime(p.requested_at) },
-            { key: "x", header: "", render: (p) => {
+            { key: "x", header: "", pinned: true, render: (p) => {
               if (p.status !== "requested") {
                 return (
-                  <div className="space-y-1">
+                  <div className="max-w-40 space-y-1 break-words">
                     <p>{p.reference}</p>
                     {p.status === "paid" && (
                       <CameBack about={`${nameOf(p)}, ${formatNaira(p.amount_kobo)}`} kobo={p.amount_kobo} reference={p.reference}
@@ -201,9 +192,9 @@ export default function FinancePage() {
               }
               const button = (approve: boolean, word: string) => (
                 <Button size="sm" variant={approve ? "primary" : "outline"} className="min-h-11" loading={working(`${p.id} ${approve}`)} disabled={change.busy}
-                  onClick={() => decidePayout(p.id, approve)} aria-label={`${word}: ${nameOf(p)}, ${formatNaira(p.amount_kobo)}`}>{word}</Button>
+                  onClick={() => ask({ withdrawal: p, approve })} aria-label={`${word}: ${nameOf(p)}, ${formatNaira(p.amount_kobo)}`}>{word}</Button>
               );
-              return <div className="flex gap-2">{button(true, "Paid")}{button(false, "Reject")}</div>;
+              return <div className="flex flex-col items-start gap-2 sm:flex-row">{button(true, "Paid")}{button(false, "Reject")}</div>;
             } },
           ]} />
         )}
@@ -213,21 +204,57 @@ export default function FinancePage() {
         <Card className="p-5">
           <h2 className="font-semibold">Chart of accounts</h2>
           <p className="mb-3 mt-1 text-xs text-muted">
-            Not written down here: what the payment provider sends to our bank account, and VAT that was paid to the tax office. So the cash
-            at the provider only grows, cash:bank falls with every payout, and liability:vat is all VAT since the start.
+            Not written down here: what the payment provider sends to our bank account, and VAT that was paid to the tax office. So our money
+            at the provider only grows, our bank account falls with every payout, and the VAT is all VAT since the start.
           </p>
-          <div className="grid gap-x-8 gap-y-1 font-mono text-xs sm:grid-cols-2">
+          <div className="grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
             {accounts.map((a) => (
-              <p key={a.account} className="flex justify-between gap-2 border-b border-border py-1"><span className="min-w-0 break-all">{a.account}</span><span className="shrink-0">{formatNaira(a.balance_kobo)}</span></p>
+              <p key={a.account} className="flex justify-between gap-2 border-b border-border py-1">
+                <span className="min-w-0 break-words">
+                  {accountName(a.account)}
+                  {accountName(a.account) !== a.account && <span className="block break-all font-mono text-xs text-muted">{a.account}</span>}
+                </span>
+                <span className="shrink-0 tabular-nums">{formatNaira(a.balance_kobo)}</span>
+              </p>
             ))}
           </div>
         </Card>
       )}
+      {question && ("statement" in question ? (
+        <TransferDialog title={`Is ${question.statement.restaurant_name ?? question.statement.restaurant_id} paid?`} action="Mark paid" step={change} onClose={close}
+          onSend={(reference) => paid(question.statement, reference)}>
+          <Sent kobo={toPay(question.statement)} to={question.statement.bank && [question.statement.bank.bank_name, `••${question.statement.bank.account_last4}`, question.statement.bank.account_name]} />
+        </TransferDialog>
+      ) : question.approve ? (
+        <TransferDialog title={`Is ${nameOf(question.withdrawal)} paid?`} action="Mark paid" step={change} onClose={close}
+          onSend={(reference) => decide(question.withdrawal, true, reference)}>
+          <Sent kobo={question.withdrawal.amount_kobo} to={[question.withdrawal.bank_name, question.withdrawal.account_number, question.withdrawal.account_name]} />
+        </TransferDialog>
+      ) : (
+        <Dialog title="Reject this withdrawal request?" onClose={close} footer={
+          <DialogButtons onClose={close}>
+            <Button variant="danger" className="min-h-11" loading={change.busy} onClick={() => decide(question.withdrawal, false)}>Reject it</Button>
+          </DialogButtons>
+        }>
+          <div className="space-y-4">
+            <p className="text-sm">
+              Nothing is sent. The {formatNaira(question.withdrawal.amount_kobo)} go back into the balance of {nameOf(question.withdrawal)}, who is told to ask support why.
+            </p>
+            <Refused error={change.error} />
+          </div>
+        </Dialog>
+      ))}
     </div>
   );
 }
 
 const nameOf = (p: RiderPayout) => p.rider_name ?? p.rider_id;
+
+/** What has to be on its way before somebody says that it is paid. `to`: the bank, the number and the name, as far as we know them. */
+function Sent({ kobo, to }: { kobo: number; to?: (string | null | undefined)[] | null }) {
+  const account = to?.filter(Boolean).join(", ");
+  return <p className="break-words text-sm">Only when you have sent <strong>{formatNaira(kobo)}</strong>{account && <> to {account}</>}. This does not send any money.</p>;
+}
 
 /** The bank sent a transfer back that is marked as paid: a wrong or a closed account. */
 function CameBack({ about, kobo, reference, send, children }: {

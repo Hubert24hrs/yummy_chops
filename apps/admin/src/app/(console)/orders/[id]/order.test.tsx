@@ -9,8 +9,8 @@ configure({ asyncUtilTimeout: 4_000 }); // a busy computer needs longer than the
 const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 /** A time of today in Lagos. */
 const at = (time: string) => new Date(`${today}T${time}:00+01:00`).toISOString();
-const event = (id: string, from: string | null, to: string, actor: string, time: string, metadata: object = {}, reason: string | null = null) =>
-  ({ id, order_id: "o1", from_status: from, to_status: to, actor_type: actor, actor_id: actor === "system" ? "dispatch" : `${actor}-1`, reason, at: at(time), metadata });
+const event = (id: string, from: string | null, to: string, actor: string, time: string, metadata: object = {}, reason: string | null = null, by_name: string | null = null) =>
+  ({ id, order_id: "o1", from_status: from, to_status: to, actor_type: actor, actor_id: actor === "system" ? "dispatch" : `${actor}-1`, by_name, reason, at: at(time), metadata });
 const move = (to: string, label: string, more: object = {}) => ({ to, label, needs_refund_amount: false, needs_confirmation: false, ...more }) as OrderMove;
 const offer = (n: number, over: object) => ({
   id: `o1-${n}`, rider_id: `u${n}`, rider_name: `Rider ${n}`, status: "declined", offered_at: at("14:05"), responded_at: at("14:06"), accepted_at: null,
@@ -44,11 +44,11 @@ const ANSWER = {
   order: ORDER as object,
   events: [
     event("e1", "submitted_to_restaurant", "restaurant_accepted", "restaurant", "14:02", { prep_minutes: 20 }),
-    event("e2", "rider_assigned", "preparing", "staff", "14:04", { unassigned_rider: "u9", rider_name: "Musa Bello", by: "staff" }, "His bike broke down"),
+    event("e2", "rider_assigned", "preparing", "staff", "14:04", { unassigned_rider: "u9", rider_name: "Musa Bello", by: "staff" }, "His bike broke down", "Super Admin"),
     event("e3", "preparing", "rider_assigned", "staff", "14:07", { rider_name: "Chidi Okafor", manual: true }),
     event("e4", "rider_assigned", "rider_assigned", "restaurant", "14:10", { note: "more_time", minutes: 15 }),
     event("e5", "rider_assigned", "rider_assigned", "system", "14:11", { note: "late_told", arrives_at: at("14:46") }),
-    event("e6", "rider_assigned", "rider_assigned", "rider", "14:20", { note: "arrived_at_shop", rider_name: "Chidi Okafor", noticed: true }),
+    event("e6", "rider_assigned", "rider_assigned", "rider", "14:20", { note: "arrived_at_shop", rider_name: "Chidi Okafor", noticed: true }, null, "Chidi Okafor"),
     event("e7", "rider_assigned", "rider_assigned", "rider", "14:25", { note: "problem_reported", kind: "shop_not_ready" }),
     event("e8", "rider_assigned", "rider_assigned", "system", "14:26", { note: "something_new" }),
     { ...event("e9", "rider_assigned", "rider_assigned", "restaurant", "14:27", { note: "sold_out" }), kind: "note", text: "Dodo is sold out. You get ₦1,500 back" },
@@ -69,7 +69,7 @@ const ANSWER = {
     { id: "n2", title: "Order accepted", body: "It should arrive at about 2:37 PM", created_at: at("14:02"), queued_at: at("14:02"), sent: {} as Record<string, string>, read_at: at("14:03") },
   ],
 };
-type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[]; refunds?: object[]; payments?: object[] };
+type Answer = Partial<Omit<typeof ANSWER, "order">> & { order: object; ledger?: object[]; refunds?: object[]; payments?: object[]; requests?: object[] };
 const rider = (uid: string, name: string, over: object = {}) => ({ uid, name, vehicle: "motorcycle", status: "active", is_online: true, active_order_ids: [], ...over });
 const RIDERS = [
   rider("u1", "Chidi Okafor"), rider("u2", "Tunde Ade", { is_online: false }), rider("u3", "Musa Bello", { active_order_ids: ["o9"] }),
@@ -141,17 +141,30 @@ describe("the team's page of an order", () => {
     await show();
     const steps = within(screen.getByRole("heading", { name: "Timeline" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent);
     expect(steps).toEqual([
-      expect.stringMatching(/2:02 PMAcceptedby the shop \(restaurant\)ready in 20 minutes$/),
-      expect.stringMatching(/2:04 PMPreparingby our team \(staff-1\)Musa Bello was taken off“His bike broke down”$/),
-      expect.stringMatching(/2:07 PMRider assignedby our team \(staff-1\)Chidi Okafor, chosen by our team$/),
-      expect.stringMatching(/2:10 PMThe shop needs 15 more minutesby the shop \(restaurant\)$/),
+      expect.stringMatching(/2:02 PMAcceptedby the shopready in 20 minutes$/), // nobody knows the name: no piece of an id instead
+      expect.stringMatching(/2:04 PMPreparingby our team \(Super Admin\)Musa Bello was taken off“His bike broke down”$/),
+      expect.stringMatching(/2:07 PMRider assignedby our teamChidi Okafor, chosen by our team$/),
+      expect.stringMatching(/2:10 PMThe shop needs 15 more minutesby the shop$/),
       expect.stringMatching(/2:11 PMThe customer was told that it arrives at about 2:46 PMby the system$/),
-      expect.stringMatching(/2:20 PMChidi Okafor is at the pickup \(seen by their position\)by the rider \(rider-1\)$/),
-      expect.stringMatching(/2:25 PMThe rider reported a problem: the shop is not readyby the rider \(rider-1\)$/),
+      expect.stringMatching(/2:20 PMChidi Okafor is at the pickup \(seen by their position\)by the rider \(Chidi Okafor\)$/),
+      expect.stringMatching(/2:25 PMThe rider reported a problem: the shop is not readyby the rider$/),
       expect.stringMatching(/2:26 PMsomething newby the system$/),
       // What this page has no words for is told as the customer reads it, if they do.
-      expect.stringMatching(/2:27 PMDodo is sold out. You get ₦1,500 backby the shop \(restaurant\)$/),
+      expect.stringMatching(/2:27 PMDodo is sold out. You get ₦1,500 backby the shop$/),
       expect.stringMatching(/2:28 PMThe customer's bank took ₦7,709\.38 backby the system$/),
+    ]);
+  });
+
+  it("says who marked it ready, and why when that was our team", async () => {
+    answer = { ...ANSWER, events: [
+      event("e1", "rider_assigned", "rider_assigned", "restaurant", "14:30", { note: "ready" }),
+      event("e2", "rider_assigned", "rider_assigned", "staff", "14:31", { note: "ready" }, "The kitchen says it is packed", "Super Admin"),
+    ] };
+    await show();
+    const steps = within(screen.getByRole("heading", { name: "Timeline" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent);
+    expect(steps).toEqual([
+      expect.stringMatching(/2:30 PMThe shop marked it readyby the shop$/),
+      expect.stringMatching(/2:31 PMOur team marked it readyby our team \(Super Admin\)“The kitchen says it is packed”$/),
     ]);
   });
 
@@ -160,7 +173,7 @@ describe("the team's page of an order", () => {
     expect(screen.getByText("Late")).toBeTruthy();
     expect(screen.getByText("Allergies: peanuts")).toBeTruthy();
     const time = (what: string) => screen.getByText(what).nextElementSibling!.textContent;
-    expect(["Placed", "Should be ready", "Promised for", "The customer was told", "We expect it"].map(time)).toEqual([
+    expect(["Placed", "Should be ready", "Promised for", "The customer expects it", "We expect it"].map(time)).toEqual([
       "2:00 PM", "2:37 PM35 minutes, first it was 20", "2:37 PM", "2:46 PM", "2:47 PM",
     ]);
     expect(screen.queryByText("Collected")).toBeNull(); // not yet
@@ -192,6 +205,29 @@ describe("the team's page of an order", () => {
     ]);
   });
 
+  it("no longer expects an order that is over", async () => {
+    for (const over of [{ status: "refunded" }, { status: "cancelled" }, { status: "completed", delivered_at: at("14:44") }]) {
+      answer = { ...ANSWER, order: { ...ORDER, ...over } };
+      await show();
+      expect(screen.queryByText("We expect it")).toBeNull();
+      expect(screen.getByText("The customer expected it").nextElementSibling!.textContent).toBe("2:46 PM");
+      cleanup();
+    }
+  });
+
+  it("shows the last five riders who were asked, below what happened, and all of them when somebody wants to see them", async () => {
+    answer = { ...ANSWER, offers: Array.from({ length: 100 }, (_, n) => offer(n, { status: "expired" })) };
+    await show();
+    const card = screen.getByRole("heading", { name: "Riders who were asked" }).parentElement!;
+    const names = () => within(card).getAllByRole("listitem").map((li) => li.querySelector("strong")!.textContent);
+    expect(names()).toEqual(["Rider 0", "Rider 1", "Rider 2", "Rider 3", "Rider 4"]);
+    const timeline = screen.getByRole("heading", { name: "Timeline" }).parentElement!;
+    expect(timeline.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(press("Show all 100"));
+    expect(names()).toHaveLength(100);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
   it("opens an answer from before the order watch", async () => {
     const { ready_by: _1, submitted_at: _2, late: _3, allergy_notes: _4, rider_changes: _5, ...old } = ORDER;
     answer = { order: { ...old, rider_id: null, rider_name: null }, events: [{ ...ANSWER.events[0]!, metadata: undefined as never }] };
@@ -208,10 +244,22 @@ describe("the team's page of an order", () => {
     expect(screen.queryByLabelText("Rider")).toBeNull();
   });
 
-  it("shows the ledger only when the server sends it", async () => {
+  it("shows the ledger only when the server sends it, with the accounts in words and by their own names", async () => {
     answer = { ...ANSWER, ledger: [] };
     await show();
     expect(screen.getByText("No postings yet")).toBeTruthy();
+    cleanup();
+    const line = (direction: string, account: string, amount_kobo: number) => ({ kind: "payment", account, direction, amount_kobo });
+    answer = { ...ANSWER, ledger: [
+      line("debit", "cash:paystack", 770_938), line("credit", "liability:customer_funds", 770_938), line("debit", "liability:restaurant:demo-kitchen", 212_500),
+      line("debit", "expense:delivery_subsidy", 5_000), line("credit", "something:else", 1_000),
+    ] };
+    await show();
+    expect([...screen.getByRole("heading", { name: "Ledger entries" }).parentElement!.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+      "Dr Our money at Paystackcash:paystack₦7,709.38", "Cr Customers' money, until their order is overliability:customer_funds₦7,709.38",
+      "Dr Owed to the shop demo-kitchenliability:restaurant:demo-kitchen₦2,125", "Dr Delivery that cost more than it broughtexpense:delivery_subsidy₦50",
+      "Cr something:elsesomething:else₦10",
+    ]);
   });
 
   it("keeps the order on the screen when it can't be asked again, and can be asked again when there is nothing", async () => {
@@ -224,11 +272,19 @@ describe("the team's page of an order", () => {
     onlineManager.setOnline(true);
     cleanup();
 
-    api.admin.order.mockRejectedValueOnce(new ApiError(404, "not_found", "Order not found"));
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Suspense><OrderDetail params={params} /></Suspense></QueryClientProvider>);
-    expect(await screen.findByText("Order not found")).toBeTruthy();
+    const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Suspense><OrderDetail params={params} /></Suspense></QueryClientProvider>);
+    api.admin.order.mockRejectedValueOnce(new ApiError(503, "unavailable", "The server is busy"));
+    open();
+    expect(await screen.findByText("The server is busy")).toBeTruthy();
     fireEvent.click(press("Try again"));
     expect(await screen.findByRole("heading", { name: "Order #AP3YAH" })).toBeTruthy();
+    cleanup();
+
+    api.admin.order.mockRejectedValueOnce(new ApiError(404, "not_found", "Order not found"));
+    open();
+    expect(await screen.findByText("This order does not exist")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // it would not be there the second time either
+    expect(screen.getByRole("link", { name: "All orders" }).getAttribute("href")).toBe("/orders");
   });
 
   it("opens an incident about this order", async () => {
@@ -237,7 +293,8 @@ describe("the team's page of an order", () => {
     fill("What is wrong?", "Shop on fire");
     fill("What should the team know or do?", "Call the customer");
     fireEvent.click(press("Tell the team"));
-    await waitFor(() => expect(api.admin.openIncident).toHaveBeenCalledWith({ title: "Shop on fire", description: "Call the customer", priority: "normal", order_id: "o1" }));
+    expect((await screen.findByRole("status")).textContent).toBe("The whole team sees your incident now: Shop on fire");
+    expect(api.admin.openIncident.mock.calls).toEqual([[{ title: "Shop on fire", description: "Call the customer", priority: "normal", order_id: "o1" }]]);
   });
 });
 
@@ -333,6 +390,38 @@ describe("who and what an order is about", () => {
     expect(card().textContent).not.toContain("at the shop"); // nobody collects a waybill there
   });
 
+  it("tells of a waybill where the package was, also between the steps of the order, and says only one thing about where it is", async () => {
+    const at_hub = (stage: string, time: string, hub_id: string | null, note: string | null = null) => ({ stage, at: at(time), hub_id, note });
+    const waybill = {
+      ...WAYBILL, first_mile: "dropoff", last_mile: "collect", origin_hub_id: "h1", destination_hub_id: "h2", stage: "ready_for_collection",
+      milestones: [
+        at_hub("awaiting_dropoff", "14:01", "h1"), at_hub("at_origin_hub", "14:20", "h1"), at_hub("departed", "15:00", "h1", "Trip LAG-7"),
+        at_hub("at_destination_hub", "18:00", "h2"), at_hub("ready_for_collection", "18:01", "h2"),
+      ],
+    };
+    const label = "Ready for collection at Utako hub";
+    const steps = () => within(screen.getByRole("heading", { name: "Timeline" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent);
+    const events = [event("e1", "pending_payment", "paid", "system", "14:00"), event("e2", "paid", "in_transit", "staff", "14:20", {}, "Received at Ojota hub", "Hub Agent")];
+    const order = { ...ORDER, vertical: "waybill", status: "in_transit", lines: [], rider_id: null, progress: { step: 4, total_steps: 5, label } };
+    answer = { ...ANSWER, order: { ...order, waybill }, events };
+    await show();
+    expect(screen.queryByText("On the way")).toBeNull();
+    expect(screen.getAllByText(label)).toHaveLength(3); // beside the code, at "Now", and in the timeline
+    expect(steps()).toEqual([
+      expect.stringMatching(/2:00 PMPaidby the system$/), expect.stringMatching(/2:01 PMDrop off at Ojota hub$/),
+      expect.stringMatching(/2:20 PMAt the Lagos hubby our team \(Hub Agent\)“Received at Ojota hub”$/), // one line, not two
+      expect.stringMatching(/3:00 PMOn the way to AbujaOjota hubTrip LAG-7$/), expect.stringMatching(/6:00 PMArrived in AbujaUtako hub$/),
+      expect.stringMatching(/6:01 PMReady for collection at Utako hub$/),
+    ]);
+    cleanup();
+    answer = {
+      ...ANSWER, order: { ...order, status: "delivered", waybill: { ...waybill, milestones: [at_hub("out_for_delivery", "18:10", "h2"), at_hub("delivered", "18:40", "h2", "Delivered by Musa")] } },
+      events: [event("e3", "in_transit", "delivered", "system", "18:40")],
+    };
+    await show();
+    expect(steps()).toEqual([expect.stringMatching(/6:10 PMOut for deliveryUtako hub$/), expect.stringMatching(/6:40 PMDeliveredby the systemDelivered by Musa$/)]);
+  });
+
   it("leads from a rider's job for a waybill to the waybill, which has the money", async () => {
     answer = { ...ANSWER, order: {
       ...ORDER, vertical: "parcel", restaurant_name: "Waybill YCW22222222 (to the hub)", lines: [], parcel: PARCEL, leg_of: "o6",
@@ -362,6 +451,45 @@ describe("who and what an order is about", () => {
     expect(card("Money split").textContent).toBe("Money splitPayment YC-1: Not paidPayment YC-2: PaidPayment YC-3: Flagged");
   });
 
+  it("does not show what was planned as what somebody got when the money went back", async () => {
+    const settlement = { commission_bps: 1500, commission_kobo: 97_500, restaurant_earning_kobo: 552_500, rider_pay_kobo: 80_000 };
+    const ledger = [{ kind: "refund", account: "liability:restaurant:r1", direction: "debit", amount_kobo: 212_500 }];
+    const planned = "Commission (15.0%): ₦975Shop earning: ₦5,525Rider pay: ₦800";
+    const said = async (over: object, more: object = {}) => {
+      answer = { ...ANSWER, order: { ...ORDER, settlement, ...over }, ...more };
+      await show();
+      const { textContent } = card("Money split");
+      cleanup();
+      return textContent!.replace(/^Money split/, "").replace(/Payment YC-1.*$/, "");
+    };
+    const paidBack = { payment: { ...ORDER.payment, status: "refunded" } };
+    expect(await said({ status: "refunded", refund_total_kobo: 770_938, ...paidBack }, { ledger })).toBe(`Planned before the money went back${planned}What was really paid: see the ledger entries`);
+    expect(await said({ status: "partially_refunded", refund_total_kobo: 250_000, ...paidBack })).toBe(
+      `Planned before the money went back${planned}What was really paid is in the books. Finance can look it up.`,
+    );
+    expect(await said({ status: "refund_pending" })).toMatch(/^Planned before the refundCommission/);
+    expect(await said({ status: "completed", refund_total_kobo: 770_938 })).toMatch(/^Planned before the money went back/); // their bank took it back
+    expect(await said({ status: "cancelled", payment: { ...ORDER.payment, status: "unpaid" } })).toBe(""); // nobody paid: nothing to split
+    expect(await said({ status: "completed" })).toBe(planned);
+  });
+
+  it("says why the total is less than what was paid, and what was refunded only when something was", async () => {
+    const change = (state: string, refund_kobo: number) => ({ id: state, item_id: "i1", name: "Dodo", options: [], quantity: 1, replacement: null, allergies: [], note: null, state, asked_at: at("14:05"), answered_at: at("14:06"), refund_kobo, text: "Dodo is off the order" });
+    const refund = (status: string) => ({ id: "f1", amount_kobo: 205_375, reason: "", reason_code: "item_removed", reason_label: "Something was sold out", status, created_at: at("14:06"), requested_by: "system", decided_by: null });
+    const total = () => within(card()).getByText(/^Total/).textContent;
+    await show();
+    expect(total()).toBe("Total ₦7,709.38");
+    cleanup();
+    const changes = [change("removed", 150_000), change("accepted", 55_375), change("waiting", 0)];
+    answer = { ...ANSWER, order: { ...ORDER, changes }, refunds: [refund("succeeded")] };
+    await show();
+    expect(total()).toBe("Total ₦7,709.38 (₦2,053.75 went back for what was sold out)");
+    cleanup();
+    answer = { ...ANSWER, order: { ...ORDER, changes, refund_total_kobo: 100_000 }, refunds: [refund("processing")] };
+    await show();
+    expect(total()).toBe("Total ₦7,709.38 (₦2,053.75 goes back for what was sold out) · refunded ₦1,000");
+  });
+
   it("has the rider's photo of what they handed over, which is fetched once and with our sign-in", async () => {
     answer = { ...ANSWER, order: { ...ORDER, status: "delivered", photo_at: at("14:50") } };
     const again = await show();
@@ -385,10 +513,10 @@ it("lists the refunds with what became of them, who asked and who decided, and l
     ...refund, id: "f2", amount_kobo: 620_938, reason: "They want everything back", reason_label: null, status: "rejected", completed_at: null, requested_by: "customer", requested_by_name: null,
     decided_at: at("15:50"),
   };
-  answer = { ...ANSWER, refunds: [refund, refused] };
+  answer = { ...ANSWER, refunds: [{ ...refund, things: [{ name: "Dodo", quantity: 2 }, { name: "Chapman", quantity: 1 }] }, refused] };
   await show();
   expect(within(screen.getByRole("heading", { name: "Refunds" }).parentElement!).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "₦1,500Paid back3:40 PMSomething was missingAsked for by Tola Ade, 3:10 PMDecided by Ngozi Eze, 3:20 PM",
+    "₦1,500Paid back3:40 PMSomething was missing: 2 × Dodo, 1 × ChapmanAsked for by Tola Ade, 3:10 PMDecided by Ngozi Eze, 3:20 PM",
     "₦6,209.38Not approvedThey want everything backAsked for by the customer, 3:10 PMDecided by Ngozi Eze, 3:50 PM",
   ]);
   await screen.findByRole("button", { name: "Open an incident" }); // their role is known by now
@@ -404,6 +532,20 @@ it("lists the refunds with what became of them, who asked and who decided, and l
     expect(screen.queryByRole("heading", { name: "Refunds" })).toBeNull();
     cleanup();
   }
+});
+
+it("shows what people wrote to us about it, the open ones first and above the refunds, so that nobody pays twice", async () => {
+  const request = (id: string, over: object) => ({ id, reference: `HELP-${id}`, category_label: "Something is missing", status: "open", status_label: "Waiting for our team", created_at: at("15:00"), ...over });
+  answer = { ...ANSWER, refunds: [], requests: [request("t2", { status: "resolved", status_label: "Solved", category_label: "It came late" }), request("t1", {})] };
+  await show();
+  const card = screen.getByRole("heading", { name: "Requests about this order" }).parentElement!;
+  expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Something is missing HELP-t1Waiting for our team3:00 PM", "It came late HELP-t2Solved3:00 PM"]);
+  expect((await within(card).findByRole("link", { name: "Something is missing HELP-t1" })).getAttribute("href")).toBe("/support/t1");
+  expect(card.compareDocumentPosition(screen.getByRole("heading", { name: "Give money back" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+  permissions = ["orders:read_all"]; // finance: they have no page for requests
+  await show();
+  expect(within(screen.getByRole("heading", { name: "Requests about this order" }).parentElement!).queryByRole("link")).toBeNull();
 });
 
 describe("whether an order counts in its shop's figures", () => {

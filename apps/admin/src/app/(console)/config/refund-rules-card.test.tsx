@@ -58,8 +58,57 @@ const BY_ITSELF = "Without asking anybody";
 /** What can be changed for a reason. */
 const open = (reason: string) => [...BACK, WHO, ...PAID, BY_ITSELF].filter((label) => !field(reason, label).disabled);
 
-beforeEach(() => { stored = PRICING; permissions = ["config:read", "config:write"]; });
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+  stored = PRICING;
+  permissions = ["config:read", "config:write"];
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe("the prices", () => {
+  const price = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const enter = (label: string, value: string) => fireEvent.change(price(label), { target: { value } });
+  const COMMISSION = "Commission from shops (%)";
+  const FACTOR = "Busy-time factor: Lekki";
+
+  it("are never published with a field that somebody emptied: that is no 0", async () => {
+    const publish = await show();
+    expect(screen.getByText(/^Example: for a shop 5 km away/)).toBeTruthy();
+    for (const [label, before] of [[COMMISSION, "15"], ["Delivery: start (₦)", "500"], ["Extra for the rider, small (₦)", "0"], [FACTOR, "1"]] as const) {
+      expect(price(label).value).toBe(before);
+      enter(label, "");
+      expect([price(label).value, price(label).getAttribute("aria-invalid"), screen.getByRole("alert").textContent]).toEqual(["", "true", "Enter a number"]);
+      expect([publish.disabled, screen.queryByText("A field is empty. Enter a number there first.")]).toEqual([true, expect.anything()]);
+      expect(screen.queryByText(/NaN/)).toBeNull();
+      fireEvent.click(publish);
+      enter(label, before);
+      expect([publish.disabled, screen.queryByRole("alert"), screen.queryByText(/^A field is empty/)]).toEqual([false, null, null]);
+    }
+    expect(api.admin.updatePricing).not.toHaveBeenCalled();
+    enter("Small-order fee (₦)", "0"); // a 0 that somebody typed is one
+    enter("Service fee (%)", "4.5");
+    enter(FACTOR, "1.5");
+    fireEvent.click(publish);
+    await screen.findByText("Saved as version 8.");
+    expect(api.admin.updatePricing.mock.calls).toEqual([[{ ...PRICING, small_order_fee_kobo: 0, service_fee_bps: 450, zones: [{ ...PRICING.zones[0]!, surge_bps: 15_000 }] }]]);
+  });
+
+  it("ask once more before a commission of 0 % goes out", async () => {
+    const publish = await show();
+    enter(COMMISSION, "0");
+    fireEvent.click(publish);
+    const question = within(screen.getByRole("dialog", { name: "Publish a commission of 0 %?" }));
+    expect(question.getByText("Shops without a commission of their own then pay nothing.")).toBeTruthy();
+    fireEvent.click(question.getByRole("button", { name: "Cancel" }));
+    expect([screen.queryByRole("dialog"), api.admin.updatePricing.mock.calls, price(COMMISSION).value]).toEqual([null, [], "0"]);
+    fireEvent.click(publish);
+    fireEvent.click(screen.getByRole("button", { name: "Publish 0 %" }));
+    await screen.findByText("Saved as version 8.");
+    expect(api.admin.updatePricing.mock.calls).toEqual([[{ ...PRICING, default_commission_bps: 0 }]]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
 
 describe("the refund rules", () => {
   it("say for each reason what goes back, who bears it and who is paid all the same", async () => {

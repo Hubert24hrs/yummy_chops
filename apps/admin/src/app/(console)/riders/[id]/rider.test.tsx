@@ -134,7 +134,7 @@ describe("the team's page of a rider (ADR-0043)", () => {
 
     press("End the suspension: Chidi Okafor");
     const end = within(screen.getByRole("dialog", { name: "End the suspension of Chidi Okafor?" }));
-    expect(end.getByText("If they were still waiting for the check of their ID card, that comes first, under Rider KYC.")).toBeTruthy();
+    expect(end.getByText("If they were still waiting for the check of their ID card, that comes first, under Riders' ID cards.")).toBeTruthy();
     fireEvent.change(end.getByLabelText("Reason (required)"), { target: { value: "It was a mistake" } });
     // They still waited for the check of their ID card: the server says yes, and makes them wait for that again.
     api.admin.setRiderStatus.mockImplementationOnce(async () => { record = () => ({ ...RECORD, rider: { ...RECORD.rider, status: "pending" } }); });
@@ -156,7 +156,7 @@ describe("the team's page of a rider (ADR-0043)", () => {
     fireEvent.change(end.getByLabelText("Reason (required)"), { target: { value: "It was a mistake" } });
     api.admin.setRiderStatus.mockImplementationOnce(async () => {
       record = () => ({ ...RECORD, rider: { ...RECORD.rider, status: "pending" } });
-      throw new ApiError(409, "conflict", "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online.");
+      throw new ApiError(409, "conflict", "Check this rider's ID card first, under Riders' ID cards. Verifying it lets them go online.");
     });
     fireEvent.click(end.getByRole("button", { name: "End it" }));
     expect((await screen.findByRole("status")).textContent).toBe("Their ID card is not verified yet, so they can't go online.");
@@ -166,14 +166,31 @@ describe("the team's page of a rider (ADR-0043)", () => {
 
   it("opens without the list of riders, and can be asked for again when there is nothing", async () => {
     api.admin.riders.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
-    api.admin.riderRecord.mockRejectedValueOnce(new ApiError(404, "not_found", "Rider not found"));
+    api.admin.riderRecord.mockRejectedValueOnce(new ApiError(503, "unavailable", "The figures are not there right now"));
     open();
-    expect(await screen.findByText("Rider not found")).toBeTruthy();
+    expect(await screen.findByText("The figures are not there right now")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Chidi Okafor" })).toBeTruthy();
     expect([screen.queryByRole("link", { name: /^Call/ }), screen.queryByText(/since they started/)]).toEqual([null, null]);
     expect(screen.getByText("We couldn't reach Yummy Chops.")).toBeTruthy(); // their number is missing, and why
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: "Call: +2348000000303" })).toBeTruthy();
+  });
+
+  it("says that a rider does not exist, and leads back to the others", async () => {
+    api.admin.riderRecord.mockRejectedValueOnce(new ApiError(404, "not_found", "Rider not found"));
+    open();
+    expect((await screen.findByRole("alert")).textContent).toContain("This rider does not exist");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("link", { name: "All riders" }).getAttribute("href")).toBe("/riders");
+  });
+
+  it("says of somebody whose sign-up we turned down what helps, with one way to their ID card", async () => {
+    record = () => ({ ...RECORD, rider: { ...RECORD.rider, status: "suspended", kyc_status: "rejected" } });
+    await show();
+    expect(screen.getByText("Sign-up turned down")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("They can sign up again in the rider app. Then you check their ID card.");
+    expect((await screen.findAllByRole("link", { name: "ID card: Chidi Okafor" })).map((link) => link.getAttribute("href"))).toEqual(["/rider-kyc?rider=r1"]);
+    expect(screen.queryByRole("button", { name: /suspension/ })).toBeNull();
   });
 });

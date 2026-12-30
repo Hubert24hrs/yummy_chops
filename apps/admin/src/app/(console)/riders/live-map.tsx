@@ -39,7 +39,7 @@ export function LiveRidersMap() {
           <div className="flex rounded-md border border-border text-xs" role="group" aria-label="City">
             {(Object.keys(CITIES) as City[]).map((c) => (
               <button key={c} type="button" aria-pressed={city === c} onClick={() => { setCity(c); setSelected(null); }}
-                className={`px-2.5 py-1 ${city === c ? "bg-primary text-on-primary" : "text-muted"}`}>
+                className={`min-h-11 px-3 ${city === c ? "bg-primary text-on-primary" : "text-muted"}`}>
                 {CITIES[c].name} ({online.filter((r) => cityOf(r.location!) === c).length})
               </button>
             ))}

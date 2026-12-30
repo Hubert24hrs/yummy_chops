@@ -9,6 +9,7 @@ import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 import { READ_ONCE, SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
+import { count } from "@/lib/words";
 
 const AVERAGES = [
   ["accept_minutes", "Shop answers after"], ["prep_minutes", "Order is ready after"], ["find_rider_minutes", "Rider is found after"],
@@ -38,8 +39,8 @@ export default function Overview() {
   const failedPayments = d.payments_last_hour?.failed ?? 0;
   const overdue = d.overdue_tickets ?? 0;
   const lists = ([
-    ["/applications", `${d.pending_applications} applications`, "applications:review"], ["/support", `${d.open_tickets} open requests`, "support:manage"],
-    ["/refunds", `${d.pending_refunds} refunds to review`, "refunds:request"],
+    ["/applications", count(d.pending_applications, "application"), "applications:review"], ["/support", count(d.open_tickets, "open request"), "support:manage"],
+    ["/refunds", count(d.pending_refunds, "refund to review", "refunds to review"), "refunds:request"],
   ] as const).filter(([, , needs]) => can(needs));
   const { urgent, high, normal } = alerts.data?.counts ?? { urgent: 0, high: 0, normal: 0 };
   return (
@@ -57,7 +58,7 @@ export default function Overview() {
           ? <Stat label="Open alerts" value={alerts.data ? urgent + high + normal : "—"} tone={urgent + high ? "danger" : undefined}
             hint={alerts.data && `${urgent} urgent · ${high} high · ${normal} normal`} />
           : <Stat label="Needs attention" value={d.flagged_payments + d.pending_refunds + failedRefunds} tone={d.flagged_payments + failedRefunds ? "danger" : undefined}
-            hint={`${d.flagged_payments} flagged payments · ${d.pending_refunds + failedRefunds} refunds`} />}
+            hint={`${count(d.flagged_payments, "flagged payment")} · ${count(d.pending_refunds + failedRefunds, "refund")}`} />}
       </div>
       <div key="alerts" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <OpenAlerts />
@@ -111,7 +112,7 @@ export default function Overview() {
         <Card className="space-y-3 p-5">
           <h2 className="font-semibold">Payments, refunds and requests</h2>
           {d.flagged_payments === 0 && failedRefunds === 0 && failedPayments === 0 && <p className="text-sm text-muted">No payment and no refund went wrong.</p>}
-          {d.flagged_payments > 0 && <ToPayments status="flagged" bad>{`${d.flagged_payments} flagged payment(s)`}</ToPayments>}
+          {d.flagged_payments > 0 && <ToPayments status="flagged" bad>{count(d.flagged_payments, "flagged payment")}</ToPayments>}
           {d.payments_last_hour && failedPayments > 0 && <FailedPayments of={d.payments_last_hour} />}
           {failedRefunds > 0 && (
             <p className="text-sm font-semibold text-danger">

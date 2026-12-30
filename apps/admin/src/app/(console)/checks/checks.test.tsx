@@ -14,7 +14,7 @@ const run = (over: Partial<MoneyCheck>): MoneyCheck => ({
 const BAD = run({
   id: "c2", day: "2026-12-23", started_at: "2026-12-24T01:10:00Z", finished_at: null, checked: 40, changed: 2, differences: 3, details: [
     { what: "payment_differs", text: "Paystack received ₦17,670 (YC-2); our books say ₦17,720, succeeded.", reference: "YC-2", order_id: "0f9e6fac4c6d", amount_kobo: 1_767_000 },
-    { what: "unknown_refund", text: "Paystack refunded ₦500 of YC-3, and we know nothing about it.", reference: "YC-3", order_id: null },
+    { what: "unknown_refund", text: "Paystack refunded ₦500 of YC-3, and we know nothing about it.", reference: "YC-3", order_id: "77aa", order_code: "QM25VG" },
   ],
 });
 /** The sample of the server: its stand-in for a payment provider has no lists. */
@@ -61,12 +61,23 @@ describe("the checks", () => {
       "Look at it", "Paystack received ₦17,670 (YC-2); our books say ₦17,720, succeeded.", "Paystack refunded ₦500 of YC-3, and we know nothing about it.",
       "1 more is not in this list.", "2 were not up to date in our books. The check put them right.", "Compared 24 Dec, 2:10 AM: 40 payments and refunds",
     ]) expect(bad.getByText(text)).toBeTruthy();
-    expect(bad.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Order 0f9e6fac", "/orders/0f9e6fac4c6d"]]);
+    expect(bad.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Order 0f9e6fac", "/orders/0f9e6fac4c6d"], ["Order #QM25VG", "/orders/77aa"]]);
 
-    const none = await card("22 Dec: not everything could be compared.");
-    expect(none.getByText("Not finished")).toBeTruthy();
+    const none = await card("22 Dec: nothing could be compared."); // nobody knows yet whether something differs
+    expect(none.getByText("Not compared")).toBeTruthy();
     expect(none.getByText(/the sandbox forgets every payment/)).toBeTruthy();
     expect(none.queryByText(/match/)).toBeNull();
+  });
+
+  it("say of a day that was compared in part only what is true", async () => {
+    const part = { what: "not_compared", text: "Flutterwave could not be compared" };
+    runs = [
+      run({ id: "a", day: "2026-12-21", checked: 12, errors: 1, differences: 1, details: [part] }),
+      run({ id: "b", day: "2026-12-20", checked: 12, errors: 1, differences: 2, details: [part, BAD.details[0]!] }),
+    ];
+    show();
+    expect((await card("21 Dec: not everything could be compared.")).getByText("Not compared")).toBeTruthy();
+    expect((await card("20 Dec: not everything could be compared.")).getByText("Not finished")).toBeTruthy();
   });
 
   it("don't call a day bad that is in order since it was checked again", async () => {

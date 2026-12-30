@@ -85,6 +85,26 @@ describe("the payments", () => {
     expect(replace).toHaveBeenCalledWith("/payments");
   });
 
+  it("name every order that they paid by its code", async () => {
+    rows = [payment({ order_id: null, purpose: "basket", orders: [{ id: "o1", code: "QM25VG" }, { id: "o2", code: "F2PK4U" }] })];
+    show();
+    const paid = await row("YC-1");
+    expect(paid.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Order #QM25VG", "/orders/o1"], ["Order #F2PK4U", "/orders/o2"]]);
+    expect(paid.queryByText("Several orders")).toBeNull();
+  });
+
+  it("say of a share of another payment that it is the same money", async () => {
+    const orders = [{ id: "o1", code: "QM25VG" }, { id: "o2", code: "F2PK4U" }];
+    rows = [
+      payment({ order_id: null, purpose: "basket", orders, part_of: null }),
+      ...orders.map((o, i) => payment({ id: `s${i}`, reference: `YC-1-${i + 1}`, order_id: o.id, orders: [o], part_of: "YC-1" })),
+    ];
+    show();
+    const same = /share of payment YC-1\. It is the same money/;
+    expect((await row("YC-1-2")).getByText(same)).toBeTruthy();
+    expect((await row("YC-1")).queryByText(same)).toBeNull();
+  });
+
   it("can be asked for again", async () => {
     api.admin.payments.mockRejectedValue(new ApiError(503, "unavailable", "The server is busy"));
     show();

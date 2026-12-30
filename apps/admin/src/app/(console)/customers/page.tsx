@@ -3,11 +3,12 @@
 import type { CustomerRow } from "@gudmeal/api-client";
 import { Badge, Button, EmptyState, ErrorState, Input, Skeleton } from "@gudmeal/ui";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Phone } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useApi } from "@/lib/api";
 import { useStep } from "@/lib/step";
-import { FOUND, isGone, type Found } from "./found";
+import { FOUND, day, isGone, type Found } from "./found";
 
 /** The server sends no more than this, and does not say when there are more. */
 const MOST = 20;
@@ -52,7 +53,7 @@ export default function CustomersPage() {
   );
 }
 
-/** Somebody who was found. All of it can be pressed; what a screen reader calls it is the name. */
+/** Somebody who was found. All of it can be pressed, and their number calls them; what a screen reader calls it is the name. */
 function Row({ customer: c }: { customer: CustomerRow }) {
   const gone = isGone(c, c.blocked);
   return (
@@ -63,8 +64,16 @@ function Row({ customer: c }: { customer: CustomerRow }) {
         </Link>
         {c.blocked && !gone && <Badge tone="danger">Blocked</Badge>}
       </p>
-      {(c.phone || c.email) && (
-        <p className="flex flex-wrap gap-x-4">{c.phone && <span className="tabular-nums">{c.phone}</span>}{c.email && <span className="min-w-0 break-all">{c.email}</span>}</p>
+      {(c.phone || c.email || c.since) && (
+        <p className="flex flex-wrap items-center gap-x-4">
+          {c.phone && (
+            <a href={`tel:${c.phone}`} className="relative z-10 inline-flex min-h-11 items-center gap-1 font-semibold tabular-nums text-primary-strong">
+              <Phone className="size-4 shrink-0" aria-hidden="true" /> Call {c.phone}
+            </a>
+          )}
+          {c.email && <span className="min-w-0 break-all">{c.email}</span>}
+          {c.since && <span className="text-muted">With us since {day(c.since)}</span>}
+        </p>
       )}
     </li>
   );

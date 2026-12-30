@@ -1,12 +1,13 @@
 "use client";
 
-import { formatDateTime, formatNaira, formatWhen, type Order, type OrderMove, type Tone } from "@gudmeal/api-client";
+import { formatDateTime, formatNaira, formatWhen, ORDER_STATUS, type Order, type OrderMove, type Refund, type Tone } from "@gudmeal/api-client";
 import { Badge, Button, Card, ErrorState, Skeleton, StatusBadge } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Phone, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { use, useState, type ReactNode } from "react";
 import { AlertCard, IncidentDialog } from "@/components/alerts";
+import { CantOpen } from "@/components/cant-open";
 import { CountsForShop } from "@/components/counts-for-shop";
 import { LONG_LABEL } from "@/components/dialog";
 import { PrivateFile } from "@/components/private-file";
@@ -17,11 +18,13 @@ import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { ORDER_PAYMENT, PAYMENT_STATUS } from "@/lib/payments";
 import { useReadAgain, useStep } from "@/lib/step";
+import { usePageName } from "@/lib/title";
+import { accountName, CHANNEL } from "@/lib/words";
 import { Timeline, ToldCustomer } from "./history";
 import { doorOf, Kind } from "./kind";
 import { MoveCard } from "./move-card";
-import { RefundsCard } from "./refunds";
-import { RiderCard } from "./rider-card";
+import { RefundsCard, RequestsCard } from "./refunds";
+import { RiderCard, RidersAsked } from "./rider-card";
 import { SoldOutCard } from "./sold-out";
 
 export default function OrderDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -29,7 +32,9 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   const api = useApi();
   const can = useCan();
   const d = useQuery({ queryKey: ["admin-order", id], queryFn: () => api.admin.order(id), refetchInterval: 15_000, ...SAYS_SO });
+  usePageName(d.data && `Order ${d.data.order.short_code}`);
   const [reporting, setReporting] = useState(false);
+  const [incident, setIncident] = useState(""); // the title of the one that was opened here
   const readAgain = useReadAgain();
   const [refunding, setRefunding] = useState<OrderMove | null>(null); // stays open when the order moves on meanwhile
   const refund = useStep(
@@ -38,14 +43,13 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
   );
 
   if (d.isLoading) return <Skeleton className="h-96" />;
-  if (!d.data) return <ErrorState message={d.error?.message ?? "Not found"} onRetry={() => d.refetch()} />;
-  const { order: o, events, moves = [], offers, rider_actions: riderActions, alerts = [], notices, payments, refunds, ledger } = d.data;
-  const s = o.settlement;
+  if (!d.data) return <CantOpen what="order" error={d.error} list={["/orders", "All orders"]} onRetry={() => d.refetch()} />;
+  const { order: o, events, moves = [], offers = [], rider_actions: riderActions, alerts = [], notices, payments, refunds, ledger, requests } = d.data;
   const giveBack = moves.find((m) => m.to === "refund_pending");
   const steps = moves.filter((m) => m !== giveBack);
   const notRefunded = refunding ? null : refund.error; // while its dialog is open, that says it
   const fromShop = !o.parcel && !o.waybill;
-  const customer = o.customer_name ?? `customer ${o.customer_id.slice(0, 8)}`;
+  const customer = o.customer_name ?? "a customer without a name"; // a guest, or somebody who saved their account by phone
   const to = fromShop ? o.delivery_address : null;
   // Whom the rider calls: somebody else gets it, or the customer gave another number after the order.
   const atTheDoor = to?.contact_phone && !sameNumber(to.contact_phone, o.customer_phone) ? to.contact_phone : null;
@@ -55,11 +59,12 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       {d.isError && <TryingAgain what="This order" />}
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="font-display text-3xl">Order #{o.short_code}</h1>
-        <StatusBadge status={o.status} />
+        {o.waybill ? <Badge tone={ORDER_STATUS[o.status].tone}>{o.progress.label}</Badge> : <StatusBadge status={o.status} />}
         {o.late && <Badge tone="danger"><TriangleAlert className="size-3" aria-hidden="true" /> Late</Badge>}
-        <Badge>{o.channel}</Badge>
+        <Badge>{CHANNEL[o.channel] ?? o.channel}</Badge>
         {can("support:manage") && <Button variant="outline" className="ml-auto min-h-11" onClick={() => setReporting(true)}>Open an incident</Button>}
       </div>
+      {incident && <p role="status" className="break-words text-sm font-semibold">The whole team sees your incident now: {incident}</p>}
       {o.cancellation && <p className="break-words rounded-md bg-surface-muted p-3 text-sm font-semibold">{o.cancellation.text}</p>}
       {alerts.length > 0 && (
         <section aria-label="Alerts about this order" className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">{alerts.map((a) => <AlertCard key={a.id} alert={a} />)}</section>
@@ -78,7 +83,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
           {o.customer_phone && <Call who="the customer" phone={o.customer_phone} />}
           {!!o.allergy_notes?.length && <p className="font-semibold text-danger">Allergies: {o.allergy_notes.join(" · ")}</p>}
           {o.lines.map((l, i) => <p key={i}>{l.quantity}× {l.name} <span className="text-muted">{formatNaira(l.line_total_kobo)}</span></p>)}
-          <p className="pt-2">Total <strong>{formatNaira(o.breakdown.total_kobo)}</strong> · refunded {formatNaira(o.refund_total_kobo)}</p>
+          <Total order={o} refunds={refunds} />
           {o.scheduled_for && (
             <p>Scheduled for {formatDateTime(o.scheduled_for)}{o.status === "paid" ? ": it waits, and goes out in time for that" : ""}</p>
           )}
@@ -90,11 +95,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
         <Times order={o} />
         <Card className="space-y-2 p-5 text-sm">
           <h2 className="font-semibold">Money split</h2>
-          {s && fromShop && <>
-            <p>Commission ({(s.commission_bps / 100).toFixed(1)}%): {formatNaira(s.commission_kobo)}</p>
-            <p>Shop earning: {formatNaira(s.restaurant_earning_kobo)}</p>
-          </>}
-          {s && <p>Rider pay: {formatNaira(s.rider_pay_kobo)}</p>}
+          <Split order={o} fromShop={fromShop} inBooks={!!ledger?.length} />
           {payments?.length
             ? payments.map((p) => <Paid key={p.id} reference={p.reference} {...PAYMENT_STATUS[p.status] ?? { label: p.status }} />)
             : !o.leg_of && <Paid reference={o.payment.reference} at={o.payment.paid_at} {...ORDER_PAYMENT[o.payment.status] ?? { label: o.payment.status }} />}
@@ -104,6 +105,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <SoldOutCard order={o} moves={moves} />
         {steps.length > 0 && <MoveCard order={o} moves={steps} />}
+        {!!requests?.length && <RequestsCard requests={requests} />}
         {(giveBack || notRefunded) && (
           <Card className="space-y-3 p-5">
             <h2 className="font-semibold">Give money back</h2>
@@ -115,7 +117,7 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
           </Card>
         )}
         {!!refunds?.length && <RefundsCard refunds={refunds} />}
-        {o.fulfillment === "delivery" && !o.waybill && <RiderCard order={o} offers={offers} actions={riderActions} />}
+        {o.fulfillment === "delivery" && !o.waybill && <RiderCard order={o} actions={riderActions} />}
         {o.photo_at && (
           <Card className="space-y-3 p-5 text-sm">
             <h2 className="font-semibold">Photo at the door</h2>
@@ -131,21 +133,67 @@ export default function OrderDetail({ params }: { params: Promise<{ id: string }
           </Card>
         )}
         {ledger && ( // only for those who may see the books
-          <Card className="space-y-2 p-5 text-sm">
+          <Card id="ledger" className="space-y-2 p-5 text-sm">
             <h2 className="font-semibold">Ledger entries</h2>
             {ledger.length ? ledger.map((e, i) => (
-              <p key={i} className="flex justify-between gap-2 font-mono text-xs"><span className="min-w-0 break-all">{e.direction === "debit" ? "Dr" : "Cr"} {e.account}</span><span className="shrink-0">{formatNaira(e.amount_kobo)}</span></p>
+              <p key={i} className="flex justify-between gap-2">
+                <span className="min-w-0 break-words">
+                  {e.direction === "debit" ? "Dr" : "Cr"} {accountName(e.account)}
+                  <span className="block break-all font-mono text-xs text-muted">{e.account}</span>
+                </span>
+                <span className="shrink-0 tabular-nums">{formatNaira(e.amount_kobo)}</span>
+              </p>
             )) : <p className="text-muted">No postings yet</p>}
           </Card>
         )}
       </div>
-      <Timeline events={events} />
-      {reporting && <IncidentDialog order={o} onClose={() => setReporting(false)} />}
+      <Timeline events={events} waybill={o.waybill} />
+      <RidersAsked offers={offers} />
+      {reporting && <IncidentDialog order={o} onOpened={({ title }) => setIncident(title)} onClose={() => setReporting(false)} />}
       {refunding && (
         <RefundDialog orderId={id} title={refunding.label} action={refunding.label} send={refund} noShop={!!(o.parcel || o.waybill)}
           words={{ label: "Reason (required)", hint: "Only our team reads it." }} onClose={() => setRefunding(null)} />
       )}
     </div>
+  );
+}
+
+/** The price, and what went back of it. When something was sold out after it was paid, the total is the smaller one already, and
+ * what went back for that is not in `refund_total_kobo`. */
+function Total({ order: o, refunds = [] }: { order: Order; refunds?: Refund[] }) {
+  const less = (o.changes ?? []).filter((c) => c.state === "removed" || c.state === "accepted").reduce((sum, c) => sum + c.refund_kobo, 0);
+  const paidBack = refunds.filter((r) => r.reason_code === "item_removed" && r.status === "succeeded").reduce((sum, r) => sum + r.amount_kobo, 0);
+  return (
+    <p className="pt-2">
+      Total <strong>{formatNaira(o.breakdown.total_kobo)}</strong>
+      {less > 0 && ` (${formatNaira(less)} ${paidBack >= less ? "went" : "goes"} back for what was sold out)`}
+      {o.refund_total_kobo > 0 && ` · refunded ${formatNaira(o.refund_total_kobo)}`}
+    </p>
+  );
+}
+
+const CALLED_OFF = ["cancelled", "refund_pending", "refunded", "partially_refunded"];
+
+/** Who gets what of the price. When money goes back it is only what was planned: what the shop and the rider got then is in the
+ * books. Nothing at all was planned of an order that nobody paid. */
+function Split({ order: o, fromShop, inBooks }: { order: Order; fromShop: boolean; inBooks: boolean }) {
+  const s = o.settlement;
+  const calledOff = CALLED_OFF.includes(o.status) || o.refund_total_kobo > 0;
+  if (!s || (calledOff && !["paid", "refunded", "partially_refunded"].includes(o.payment.status))) return null;
+  return (
+    <>
+      {calledOff && <p className="font-semibold">{o.status === "refund_pending" ? "Planned before the refund" : "Planned before the money went back"}</p>}
+      <div className={calledOff ? "space-y-2 text-muted" : "space-y-2"}>
+        {fromShop && <>
+          <p>Commission ({(s.commission_bps / 100).toFixed(1)}%): {formatNaira(s.commission_kobo)}</p>
+          <p>Shop earning: {formatNaira(s.restaurant_earning_kobo)}</p>
+        </>}
+        <p>Rider pay: {formatNaira(s.rider_pay_kobo)}</p>
+      </div>
+      {calledOff && (inBooks
+        ? <p><a href="#ledger" className="inline-flex min-h-11 items-center font-semibold text-primary-strong">What was really paid: see the ledger entries</a></p>
+        : <p>What was really paid is in the books. Finance can look it up.</p>)}
+    </>
   );
 }
 
@@ -173,13 +221,15 @@ function About({ href, children }: { href: string; children: ReactNode }) {
 
 /** When things happened, and when they should have. */
 function Times({ order: o }: { order: Order }) {
+  const over = !!o.delivered_at || CALLED_OFF.includes(o.status) || ["delivered", "completed", "disputed"].includes(o.status);
   const later = o.prep_minutes != null && o.prep_promised_minutes != null && o.prep_minutes !== o.prep_promised_minutes;
   const times: [what: string, at: string | null | undefined, more?: string][] = [
     ["Placed", o.created_at], ["The shop got it", o.submitted_at], ["The shop accepted", o.accepted_at],
     ["Should be ready", o.ready_by, later ? `${o.prep_minutes} minutes, first it was ${o.prep_promised_minutes}` : undefined],
     ["Ready", o.ready_at], ["The rider took it", o.rider_assigned_at], ["The rider was at the pickup", o.arrived_at_shop_at],
     ["Collected", o.picked_up_at], ["The rider was at the door", o.arrived_at_door_at], ["Delivered", o.delivered_at],
-    ["Promised for", o.promised_delivery_at], ["The customer was told", o.told_delivery_at], ["We expect it", o.delivered_at ? null : o.estimated_delivery_at],
+    ["Promised for", o.promised_delivery_at], [over ? "The customer expected it" : "The customer expects it", o.told_delivery_at],
+    ["We expect it", over ? null : o.estimated_delivery_at],
   ];
   return (
     <Card className="p-5 text-sm">

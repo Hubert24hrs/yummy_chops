@@ -69,30 +69,66 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a shop's own commission", () => {
-  afterEach(() => { vi.restoreAllMocks(); permissions = ["restaurants:manage", "config:write"]; });
+  afterEach(() => { vi.clearAllMocks(); permissions = ["restaurants:manage", "config:write"]; });
+  /** Opens the question about it, and returns what is in that. */
+  async function ask(shop: string) {
+    fireEvent.click(await screen.findByRole("button", { name: `Change: the commission of ${shop}` }));
+    const box = within(screen.getByRole("dialog"));
+    return {
+      box, percent: box.getByLabelText<HTMLInputElement>("Commission (%)"), send: box.getByRole<HTMLButtonElement>("button", { name: "Change it" }),
+      type: (percent: string, reason: string) => {
+        fireEvent.change(box.getByLabelText("Commission (%)"), { target: { value: percent } });
+        fireEvent.change(box.getByLabelText("Reason (required)"), { target: { value: reason } });
+      },
+    };
+  }
 
-  it("an administrator types it in percent; empty goes back to the standard one", async () => {
-    const answers = ["12.5", "Agreed for the first year"];
-    const prompt = vi.spyOn(window, "prompt").mockImplementation(() => answers.shift() ?? null);
+  it("is typed in percent by an administrator; empty goes back to the standard one", async () => {
+    shops = SHOPS.map((shop) => (shop.business_id ? { ...shop, commission_bps: 800 } : shop));
     show(<RestaurantsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Change the commission of Suya Lane" }));
-    await waitFor(() => expect(api.admin.setCommission).toHaveBeenCalledWith("r-solo", 1250, "Agreed for the first year"));
-    answers.push("", "The first year is over");
-    fireEvent.click(screen.getAllByRole("button", { name: "Change the commission of Ofada Hub" })[0]!);
-    await waitFor(() => expect(api.admin.setCommission).toHaveBeenCalledWith("r-main", null, "The first year is over"));
-    expect(prompt.mock.calls[2]![0]).toContain("all branches of Ofada Hub");
+    const solo = await ask("Suya Lane");
+    expect([solo.percent.value, solo.send.disabled]).toEqual(["", true]);
+    expect(solo.box.getByText("It counts, for orders from now on.")).toBeTruthy();
+    solo.type("12,5", "Agreed for the first year");
+    fireEvent.click(solo.send);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.admin.setCommission.mock.calls).toEqual([["r-solo", 1250, "Agreed for the first year"]]);
+    const lekki = await ask("Ofada Hub, Lekki branch");
+    expect(lekki.percent.value).toBe("8");
+    expect(lekki.box.getByText("It counts for all branches of Ofada Hub, for orders from now on.")).toBeTruthy();
+    lekki.type("", "The first year is over");
+    fireEvent.click(lekki.send);
+    await waitFor(() => expect(api.admin.setCommission).toHaveBeenLastCalledWith("r-lekki", null, "The first year is over"));
   });
 
-  it("refuses a number that can't be right, and colleagues only see it", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("150");
+  it("must be a number that can be right; a refusal is said beside the shop, and changing one's mind is no error", async () => {
     show(<RestaurantsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Change the commission of Suya Lane" }));
-    expect(await screen.findByText("A commission is a number from 0 to 50.")).toBeTruthy();
-    cleanup();
+    const { box, type, send } = await ask("Suya Lane");
+    for (const wrong of ["150", "-1", "ten"]) {
+      type(wrong, "Agreed for the first year");
+      expect(box.getByRole("alert").textContent).toBe("A commission is a number from 0 to 50.");
+      expect(send.disabled).toBe(true);
+    }
+    fireEvent.click(box.getByRole("button", { name: "Cancel" }));
+    expect([screen.queryByRole("dialog"), screen.queryByRole("alert")]).toEqual([null, null]);
+    const again = await ask("Suya Lane");
+    expect(again.percent.value).toBe(""); // not what was wrong before
+    again.type("10", "Agreed for the first year");
+    api.admin.setCommission.mockRejectedValueOnce(new ApiError(409, "conflict", "This shop is closed for good"));
+    fireEvent.click(again.send);
+    expect(await again.box.findByText("This shop is closed for good")).toBeTruthy();
+    fireEvent.click(again.box.getByRole("button", { name: "Cancel" }));
+    expect(within(screen.getByRole("link", { name: "Suya Lane" }).closest("tr")!).getByText("This shop is closed for good")).toBeTruthy();
+    expect(api.admin.setCommission).toHaveBeenCalledTimes(1);
+  });
+
+  it("is only read by colleagues", async () => {
     permissions = ["restaurants:manage"];
+    shops = [branch({ id: "r-solo", name: "Suya Lane", business_id: null, branch_name: null, commission_bps: 1250 })];
     show(<RestaurantsPage />);
-    await screen.findByText("Suya Lane");
-    expect(screen.queryByRole("button", { name: /Change the commission/ })).toBeNull();
+    expect(await screen.findByText("12.5%")).toBeTruthy();
+    await act(async () => { await api.me.get.mock.results.at(-1)!.value; }); // what the role allows is known now
+    expect(screen.queryByRole("button", { name: /^Change/ })).toBeNull();
   });
 });
 
@@ -116,7 +152,7 @@ describe("how the shops are doing, side by side (ADR-0043)", () => {
     expect(cells("Ada's Kitchen").slice(2, 8)).toEqual(["91", "97%", "4%", "99%", "0", "4.6 (12)"]);
     expect(cells("Zuma Pharmacy").slice(2, 7)).toEqual(["Not enough orders yet", "100%", "—", "—", "1"]);
     expect(cells("New Shop").slice(2, 7)).toEqual(["No data yet", "—", "—", "—", "—"]);
-    expect([cells("New Shop"), cells("Bukka")].map((row) => row[10])).toEqual(["Not taking orders", "Taking orders"]);
+    expect([cells("New Shop"), cells("Bukka")].map((row) => row[1])).toEqual(["ActiveNot taking orders", "ActiveTaking orders"]);
     expect(names()).toEqual(["Ada's Kitchen", "Bukka", "Mama Put", "New Shop", "Zuma Pharmacy"]);
     const sort = (by: string) => { fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: within(screen.getByLabelText("Sort by")).getByRole<HTMLOptionElement>("option", { name: by }).value } }); return names(); };
     // The same score: by name. Those without one come last.
@@ -159,7 +195,7 @@ describe("businesses in the Command Centre (ADR-0028)", () => {
   it("shows each shop's business and branch, and every business with its branches and bank", async () => {
     show(<RestaurantsPage />);
     const lekki = (await screen.findAllByText("Lekki branch"))[0]!.closest("tr")!;
-    expect(within(lekki).getByText("YCB-7KQ2MX")).toBeTruthy();
+    expect([within(lekki).getByText("YCB-7KQ2MX"), within(lekki).getByText("Lekki Phase 1")]).toHaveLength(2);
     const businesses = screen.getByRole("heading", { name: "Businesses" }).nextElementSibling as HTMLElement;
     const row = within(businesses).getByText("Ofada Hub").closest("tr")!;
     expect(within(row).getByText("1 taking orders")).toBeTruthy();
@@ -232,6 +268,24 @@ describe("deciding about an application", () => {
       expect(speaks()).toEqual(words);
       cleanup();
     }
+  });
+
+  it("has words for what was asked, and leaves out what nobody answered", async () => {
+    const { location } = APPLICATION.data;
+    api.admin.applications.mockResolvedValueOnce([
+      { ...APPLICATION, data: { business_name: "Good Health", vertical: "pharmacy", location, area: "Yaba", cac_number: "RC1234567", pcn_licence_number: "PCN-1234", cuisines: ["Pain relief", "Vitamins"],
+        email: null, branches: [], bank_name: "", bank_account_last4: null, document_paths: [] } },
+      { ...APPLICATION, id: "app-3", data: { business_name: "Mama Demo", cuisines: ["Nigerian"], bank_account_last4: "6789" } }, // before there were other kinds
+      { ...OTHER, data: { full_name: "Musa Bello", phone: "+2348011112222", vehicle: "motorcycle", plate_number: null, city: "Lagos" } },
+    ]);
+    show(<ApplicationsPage />);
+    expect(await screen.findByRole("heading", { name: "Applications" })).toBeTruthy();
+    await screen.findByText("Good Health");
+    expect([...document.querySelectorAll("dl")].map((list) => [...list.children].map((line) => line.textContent))).toEqual([
+      ["Kind of businessPharmacy", "PCN premises licencePCN-1234", "CAC numberRC1234567", "What they sellPain relief, Vitamins", "AreaYaba"],
+      ["CuisinesNigerian", "Bank account (last 4)6789"],
+      ["WhatsApp number+2348011112222", "CityLagos", "VehicleMotorcycle"],
+    ]);
   });
 
   it("shows every answer whole, and in words what was decided", async () => {

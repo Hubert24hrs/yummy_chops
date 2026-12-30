@@ -16,8 +16,8 @@ import { useReadAgain, useStep } from "@/lib/step";
 /** Until it is collected we look for a rider. What the team can do about it now is in `rider_actions`. */
 const BEFORE_PICKUP = ["restaurant_accepted", "preparing", "ready_for_pickup", "rider_assigned"];
 
-/** Who brings it, who was asked, and what the team can do about it until it is collected. */
-export function RiderCard({ order, offers = [], actions }: { order: Order; offers?: OrderOffer[]; actions?: AdminOrder["rider_actions"] }) {
+/** Who brings it, and what the team can do about it until it is collected. */
+export function RiderCard({ order, actions }: { order: Order; actions?: AdminOrder["rider_actions"] }) {
   const api = useApi();
   const can = useCan();
   const searching = BEFORE_PICKUP.includes(order.status);
@@ -52,22 +52,32 @@ export function RiderCard({ order, offers = [], actions }: { order: Order; offer
         </p>
       </ReasonButton>
       {choose && can("riders:manage") && <ChooseRider order={order} />}
-      {offers.length > 0 && (
-        <div className="space-y-2 border-t border-border pt-4">
-          <h3 className="font-semibold">Riders who were asked</h3>
-          <ul className="space-y-2">
-            {offers.map((offer) => (
-              <li key={offer.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-muted">{formatWhen(offer.offered_at)}</span>
-                <strong className="min-w-0 break-words">{offer.rider_name ?? "A rider"}</strong>
-                <JobBadge status={offer.status} by={offer.by} />
-                {!!offer.distance_km && <span className="text-muted">{offer.distance_km.toFixed(1)} km from the pickup</span>}
-                {offer.reason && <span className="w-full break-words text-muted">“{offer.reason}”</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+    </Card>
+  );
+}
+
+/** So many are shown first: when nobody answers, the server asks again and again. */
+const LAST = 5;
+
+/** Who was asked to bring it, the last ones first. */
+export function RidersAsked({ offers }: { offers: OrderOffer[] }) {
+  const [all, setAll] = useState(false);
+  if (offers.length === 0) return null;
+  return (
+    <Card className="space-y-3 p-5 text-sm">
+      <h2 className="font-semibold">Riders who were asked</h2>
+      <ul className="space-y-2">
+        {(all ? offers : offers.slice(0, LAST)).map((offer) => (
+          <li key={offer.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-muted">{formatWhen(offer.offered_at)}</span>
+            <strong className="min-w-0 break-words">{offer.rider_name ?? "A rider"}</strong>
+            <JobBadge status={offer.status} by={offer.by} />
+            {!!offer.distance_km && <span className="text-muted">{offer.distance_km.toFixed(1)} km from the pickup</span>}
+            {offer.reason && <span className="w-full break-words text-muted">“{offer.reason}”</span>}
+          </li>
+        ))}
+      </ul>
+      {!all && offers.length > LAST && <Button variant="ghost" className="min-h-11" onClick={() => setAll(true)}>Show all {offers.length}</Button>}
     </Card>
   );
 }

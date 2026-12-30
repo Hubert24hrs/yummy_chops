@@ -24,7 +24,7 @@ export function ShopStep({ id, name, status }: { id: string; name: string; statu
   const api = useApi();
   // Each has its own key: when a colleague was faster, an open question goes away and never becomes the opposite one.
   return (
-    <div tabIndex={-1} className="space-y-2 outline-none">
+    <div tabIndex={-1} className="max-w-60 space-y-2 outline-none">
       {status === "active" ? (
         <ReasonButton key="suspend" label="Suspend" about={name} title={`Suspend ${name}?`} action="Suspend it" danger
           send={(reason) => api.admin.setRestaurantStatus(id, "suspended", reason)}>

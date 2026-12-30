@@ -13,6 +13,7 @@ import { SAYS_SO } from "@/lib/asking";
 import { useCan } from "@/lib/can";
 import { PAYMENT_STATUS } from "@/lib/payments";
 import { useReadAgain, useStep } from "@/lib/step";
+import { orderName } from "@/lib/words";
 
 /** What a payment without an order of its own was for. */
 const PURPOSE: Record<string, string> = { plus: "Yummy Chops Plus", basket: "Several orders", group_share: "Group order share" };
@@ -32,6 +33,9 @@ function whyNot({ failure_reason: reason, status }: PaymentView): string[] {
 /** "₦17,670 arrived", when it is not what was asked for. Money in another currency has no amount in naira. */
 const arrived = ({ received_kobo: received, amount_kobo, failure_reason }: PaymentView): string | undefined =>
   received != null && received !== amount_kobo && !failure_reason?.includes("currency_mismatch") ? `${formatNaira(received)} arrived` : undefined;
+
+/** The orders that it paid: several for a cart with more than one shop. An older server only says which one it is. */
+const ordersOf = (p: PaymentView): { id: string; code?: string | null }[] => (p.orders?.length ? p.orders : p.order_id ? [{ id: p.order_id }] : []);
 
 /** `ask`: the money for Yummy Chops Plus. It has no order whose page could ask for it. */
 type Decision = "accept" | "refund" | "ask";
@@ -105,15 +109,15 @@ function Payments() {
           { key: "when", header: "Created", render: (p) => (
             <div className="space-y-1">
               <p className="whitespace-nowrap">{formatDateTime(p.created_at)}</p>
-              {p.order_id
-                ? <Link className="inline-flex min-h-11 items-center text-primary" href={`/orders/${p.order_id}`}>Order {p.order_id.slice(0, 8)}</Link>
-                : <p className="text-muted">{PURPOSE[p.purpose ?? ""] ?? "No order"}</p>}
+              {ordersOf(p).map(({ id, code }) => <Link key={id} className="flex min-h-11 items-center text-primary" href={`/orders/${id}`}>{orderName(code, id)}</Link>)}
+              {ordersOf(p).length === 0 && <p className="text-muted">{PURPOSE[p.purpose ?? ""] ?? "No order"}</p>}
             </div>
           ) },
           { key: "how", header: "How", render: (p) => (
             <div className="space-y-1">
               <p className="first-letter:uppercase">{inWords(p.provider)}{p.channel && `, ${CHANNEL[p.channel] ?? inWords(p.channel)}`}</p>
               <p className="font-mono text-xs">{p.reference}</p>
+              {p.part_of && <p className="max-w-60 break-words text-xs">One order&apos;s share of payment {p.part_of}. It is the same money.</p>}
             </div>
           ) },
           { key: "amount", header: "Amount", render: (p) => (
@@ -129,8 +133,8 @@ function Payments() {
               {whyNot(p).map((why) => <p key={why} className="text-xs first-letter:uppercase">{why}</p>)}
             </div>
           ) },
-          ...(list.data.some((p) => possible(p).length) ? [{ key: "actions", header: "What to do", render: (p: PaymentView) => (
-            <div className="flex min-w-36 flex-col items-start gap-2">
+          ...(list.data.some((p) => possible(p).length) ? [{ key: "actions", header: "What to do", pinned: true, render: (p: PaymentView) => (
+            <div className="flex flex-col items-start gap-2">
               {possible(p).map(([action, label]) => (
                 <Button key={action} size="sm" variant="outline" className="min-h-11" disabled={step.busy} onClick={() => start(p, action)}>{label}</Button>
               ))}
