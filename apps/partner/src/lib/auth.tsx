@@ -125,14 +125,19 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-export function authErrorMessage(err: unknown): string {
+/** `google`: that way has no password which could be wrong. */
+export function authErrorMessage(err: unknown, google = false): string {
   const code = (err as { code?: string })?.code ?? "";
-  if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found")) {
+  if (!google && (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found"))) {
     return "That email and password don't match.";
   }
   if (code.includes("email-already-in-use")) return "An account with this email already exists.";
   if (code.includes("weak-password")) return "Use at least 6 characters for your password.";
   if (code.includes("network-request-failed")) return "We couldn't reach the sign-in service. Check your connection and try again.";
-  if (code.includes("popup-closed")) return "Sign-in was cancelled.";
+  if (code.includes("popup-closed") || code.includes("cancelled-popup")) return "Sign-in was cancelled.";
+  if (code.includes("popup-blocked")) return "Your browser blocked the sign-in window. Allow pop-ups and try again.";
+  if (code.includes("too-many-requests")) return "Too many tries. Wait a few minutes, then try again.";
+  if (code.includes("user-disabled")) return "This account is switched off. Contact customer care.";
+  if (code.includes("operation-not-allowed") || code.includes("unauthorized-domain")) return "This way to sign in is not available right now. Try the other one.";
   return "We couldn't sign you in. Please try again.";
 }

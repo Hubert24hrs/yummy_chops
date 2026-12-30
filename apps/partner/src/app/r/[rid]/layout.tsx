@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Logo, Toggle, cn } from "@gudmeal/ui";
+import { Badge, Logo, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3, Bell, Building2, ClipboardList, Headset, Landmark, MessageSquareWarning, Settings, ShoppingBasket, UtensilsCrossed, type LucideIcon,
@@ -12,6 +12,7 @@ import { BrowserNotices } from "@/components/browser-notices";
 import { Gate } from "@/components/gate";
 import { OrderBell } from "@/components/order-bell";
 import { PauseOrders } from "@/components/pause-orders";
+import { SoundSwitch } from "@/components/sound-switch";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { branchLine } from "@/lib/branch";
@@ -99,7 +100,7 @@ function Shell({ rid, children }: { rid: string; children: ReactNode }) {
                 <Link href={`/r/${rid}/help`} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline">Write to our team</Link>
               </p>
             ) : shop && <PauseOrders shop={shop} />}
-            <Toggle checked={sound.on} onChange={sound.turn} label="Sound for new orders" className="min-h-11" />
+            <SoundSwitch sound={sound} />
             <BrowserNotices />
             <Link href={`/r/${rid}/notices`} aria-current={path.startsWith(`/r/${rid}/notices`) ? "page" : undefined}
               aria-label={news ? `Notices, ${news} new` : "Notices"} className="relative grid size-11 place-items-center rounded-full hover:bg-surface-muted">

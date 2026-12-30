@@ -12,7 +12,7 @@ vi.mock("firebase/auth", () => ({
 }));
 vi.mock("./firebase", () => ({ firebaseAuth: () => firebase }));
 
-const { AuthProvider, useAuth } = await import("./auth");
+const { AuthProvider, authErrorMessage, useAuth } = await import("./auth");
 
 afterEach(() => {
   cleanup();
@@ -37,6 +37,22 @@ describe("what one account loaded never shows to the next", () => {
     qc.setQueryData(["addresses"], ["seen while signed out"]);
     act(() => tell({ uid: "bayo" })); // someone else signs in
     expect(kept()).toBeUndefined();
+  });
+});
+
+describe("why somebody can't sign in", () => {
+  const say = (code: string, google = false) => authErrorMessage({ code: `auth/${code}` }, google);
+
+  it.each([
+    ["too-many-requests", "Too many tries. Wait a few minutes, then try again."],
+    ["user-disabled", "This account is switched off. Contact customer care."],
+    ["popup-blocked", "Your browser blocked the sign-in window. Allow pop-ups and try again."],
+    ["cancelled-popup-request", "Sign-in was cancelled."],
+  ])("%s has its own words, not only \"please try again\"", (code, words) => expect(say(code, true)).toBe(words));
+
+  it("speaks of a wrong password only to somebody who typed one", () => {
+    expect(say("invalid-credential")).toBe("That email and password don't match.");
+    expect(say("invalid-credential", true)).toBe("We couldn't sign you in. Please try again.");
   });
 });
 

@@ -1,10 +1,11 @@
 "use client";
 
-import { Button, EmptyState, ErrorState, Skeleton, Toggle } from "@gudmeal/ui";
+import { Button, EmptyState, ErrorState, Skeleton } from "@gudmeal/ui";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { Gate } from "@/components/gate";
 import { OrderBell } from "@/components/order-bell";
+import { SoundSwitch } from "@/components/sound-switch";
 import { branchLine } from "@/lib/branch";
 import { useSignOut } from "@/lib/browser-notices";
 import { useMyShops } from "@/lib/shops";
@@ -39,7 +40,7 @@ function Pick() {
       <OrderBell sound={sound} />
       <div className="mx-auto max-w-lg space-y-3 p-4 sm:p-8">
         <h1 className="font-display text-2xl">Choose a shop or branch</h1>
-        <Toggle checked={sound.on} onChange={sound.turn} label="Sound for new orders" className="min-h-11" />
+        <SoundSwitch sound={sound} />
         {mine.data.map(({ restaurant, role }) => (
           <button key={restaurant.id} onClick={() => router.push(`/r/${restaurant.id}/orders`)}
             className="flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4 text-left hover:border-primary">
