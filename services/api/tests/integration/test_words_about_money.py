@@ -62,6 +62,23 @@ async def test_a_request_shows_the_money_that_goes_back(flow, client, container,
     assert (r.json()["refund"]["status"], r.json()["refund"]["amount_kobo"]) == seen
 
 
+@pytest.mark.parametrize("arrived", [False, True])
+async def test_whether_it_is_decided_that_the_money_goes_back(flow, client, container, arrived):
+    """Our team called the order off: all of it goes back, and only the sum is looked at. After a delivery it is a question."""
+    order_id = (await flow.paid_order())["id"]
+    if arrived:
+        await flow.deliver(order_id)
+    else:
+        await flow.accept(order_id)
+    more = {"refund_amount_kobo": 50_000} if arrived else {"reason_code": "cancelled_after_preparation"}
+    assert (await ask(client, order_id, **more)).status_code == 200
+    [seen] = (await client.get(f"/v1/orders/{order_id}/refunds", headers=auth("customer"))).json()
+    assert seen["status"] == "reviewing"
+    assert seen["text"].startswith(
+        "We are checking this refund" if arrived else "We check the amount before the money"
+    )
+
+
 async def test_a_refund_that_was_refused_is_no_refund_in_the_history(flow, client, container):
     order_id = (await flow.paid_order())["id"]
     await flow.deliver(order_id)

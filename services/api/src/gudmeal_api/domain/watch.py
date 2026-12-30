@@ -150,11 +150,20 @@ def over_because(rule: str, order: Order) -> str:
     }.get(rule, "its reason is gone")
 
 
+def called(order: Order) -> str:
+    """An order in a sentence for our team. A package comes from no shop, and a waybill's rider job names its waybill."""
+    if order.is_leg:
+        return f"the rider job {order.short_code} of {order.restaurant_name}"
+    if order.is_parcel:
+        return f"package {order.short_code}"
+    return f"order {order.short_code} from {order.restaurant_name}"
+
+
 def order_findings(
     order: Order, cfg: OperationsConfig, now: datetime, *, seen_at: datetime | None = None
 ) -> list[Finding]:
     """What is wrong with this order right now. `seen_at`: when its rider's phone last said where it is."""
-    code, shop = order.short_code, order.restaurant_name
+    code, shop, what = order.short_code, order.restaurant_name, called(order)
     found: list[Finding] = []
 
     def check(rule: Rule, since: datetime, title: str, text: str) -> None:
@@ -187,7 +196,7 @@ def order_findings(
             "no_rider",
             order.search_since + timedelta(minutes=cfg.riders.no_rider_minutes),
             "No rider found",
-            f"Nobody has taken order {code} from {shop} yet. Choose a rider on the order page.",
+            f"Nobody has taken {what} yet. Operations can choose a rider on the order page.",
         )
     if order.status in ON_THE_WAY and order.rider_id is not None:
         rider = order.rider_name or "The rider"
@@ -198,13 +207,13 @@ def order_findings(
                 leaves_for_shop(order, shop_lead_minutes(cfg.riders))
                 + timedelta(minutes=cfg.riders.to_shop_minutes),
                 "A rider is not at the pickup",
-                f"{rider} took order {code} but has not reached {shop}.",
+                f"{rider} took {what} but has not reached the pickup.",
             )
         check(
             "rider_silent",
             max(seen_at or since, since) + timedelta(minutes=cfg.riders.silent_minutes),
             "A rider's phone is silent",
-            f"We don't know where {rider} is with order {code}. Call them.",
+            f"We don't know where {rider} is with {what}. Call them.",
         )
     if (
         order.promised_delivery_at is not None
@@ -215,7 +224,7 @@ def order_findings(
             "delivery_late",
             order.promised_delivery_at + timedelta(minutes=cfg.delivery.late_minutes),
             "A delivery is late",
-            f"Order {code} from {shop} should have arrived by now.",
+            f"{what[0].upper()}{what[1:]} should have arrived by now.",
         )
     if (
         order.status == S.READY_FOR_PICKUP

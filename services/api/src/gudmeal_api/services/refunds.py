@@ -14,10 +14,8 @@ from ..domain.notices import Notice, Way
 from ..domain.order_rules import NOT_PAID, no_refund_now
 from ..domain.refunds import (
     ABOUT_ITEMS,
-    AFTERWARDS,
     IN_WORDS,
     PARTS,
-    WHILE_OPEN,
     ReasonCode,
     RefundLine,
     Taken,
@@ -25,6 +23,8 @@ from ..domain.refunds import (
     line_values,
     paid_parts,
     propose,
+    reason_label,
+    reasons_for,
 )
 from ..domain.wording import REFUND_STEP, back_to, paid_all_the_same, refund_news, refund_text
 from ..errors import NotFound, ValidationFailed
@@ -229,7 +229,7 @@ class RefundService:
         else:
             things = {at: line.quantity for at, line in enumerate(order.lines)}
             taken = Taken(parts=paid_parts(order), lines=things)
-        reasons = WHILE_OPEN if order.completed_at is None else AFTERWARDS
+        reasons = reasons_for(order)
         code = reason_code or why_it_ends(order)
         if code not in reasons:
             raise ValidationFailed("This reason does not fit the order now", details={"field": "reason_code"})
@@ -246,7 +246,9 @@ class RefundService:
             "left_kobo": sum(left[part] for part in PARTS),
             # It stops the order, and everything goes back.
             "in_full": why_not is None and order.completed_at is None,
-            "reasons": [{"code": r, "label": IN_WORDS[r], "about_items": r in ABOUT_ITEMS} for r in reasons],
+            "reasons": [
+                {"code": r, "label": reason_label(r, order), "about_items": r in ABOUT_ITEMS} for r in reasons
+            ],
             "lines": [
                 {
                     "line": at,
@@ -275,7 +277,13 @@ def _for_payer(row: dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "amount_kobo": row["amount_kobo"],
         "status": REFUND_STEP[status],
-        "text": refund_text(status, destination, sent_at=row["sent_at"], paid_at=row["completed_at"]),
+        "text": refund_text(
+            status,
+            destination,
+            sent_at=row["sent_at"],
+            paid_at=row["completed_at"],
+            reason_code=row["reason_code"],
+        ),
         "destination": destination,
         "parts": row["parts"],
         "requested_at": row["created_at"],

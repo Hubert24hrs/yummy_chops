@@ -14,6 +14,14 @@ VerifyStatus = Literal["success", "failed", "abandoned", "pending", "reversed", 
 RefundStatus = Literal["pending", "processing", "processed", "failed", "needs_attention"]
 
 
+#: What people call the providers. The sandbox of a test server is none, so it has no name of its own.
+NAMES = {"paystack": "Paystack", "flutterwave": "Flutterwave", "local_sandbox": "The test sandbox"}
+
+
+def name_of(provider: str) -> str:
+    return NAMES.get(provider) or provider.replace("_", " ").capitalize()
+
+
 class ProviderOutcomeUnknown(PaymentProviderError):
     """The provider may have received the request but gave no usable answer (a timeout, a dropped connection, a
     server error): what was asked may or may not have happened, so the caller must not treat it as refused."""

@@ -4,6 +4,7 @@ person who asked can do with it, and who sees what of it."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from statistics import median
@@ -248,6 +249,28 @@ def things_now(ticket: SupportTicket, order: Order | None) -> list[dict[str, Any
     return found
 
 
+def still_missing(
+    ticket: SupportTicket, order: Order, refunds: Iterable[Mapping[str, Any]]
+) -> list[dict[str, int]]:
+    """What of the things that a request is about has not been given back since they wrote (`refunds`: those of the order that
+    count), and still can be."""
+    ever: Counter[int] = Counter()
+    since: Counter[int] = Counter()
+    for refund in refunds:
+        for line in refund["lines"]:
+            ever[line["line"]] += line["quantity"]
+            if refund["created_at"] >= ticket.created_at:
+                since[line["line"]] += line["quantity"]
+    found = []
+    for thing in things_now(ticket, order):
+        at = thing["line"]
+        if at is not None and at < len(order.lines):
+            left = min(thing["quantity"] - since[at], order.lines[at].quantity - ever[at])
+            if left > 0:
+                found.append({"line": at, "quantity": left})
+    return found
+
+
 def team_view(
     ticket: SupportTicket,
     targets: SupportTargets,
@@ -261,6 +284,7 @@ def team_view(
     return {
         **ticket.model_dump(exclude={"photos", "waits_since", "shop_response", "refund_steps"}),
         **_shared(ticket, names=True),
+        "description": ticket.description.removeprefix(EMERGENCY).removeprefix(CLOSE_ACCOUNT).strip(),
         "lines": things_now(ticket, order),
         "rider_name": rider_name,
         "refund": refund,

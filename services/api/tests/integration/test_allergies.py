@@ -43,6 +43,16 @@ async def test_a_plan_keeps_to_the_saved_diet_unless_told_otherwise(client, cont
     # Nothing is marked halal yet: say that, not that nobody delivers.
     none = await plan(client, dietary=["halal"])
     assert none["plans"] == [] and "halal" in " ".join(none["notes"])
+    assert "Not every kitchen has marked its dishes" in none["notes"][0]
+
+
+async def test_a_plan_is_cooked_by_kitchens(client, container):
+    """Not from a store that sells rice by the sack."""
+    shops = await container.repos.restaurants.find()
+    kitchens = [s for s in shops if s.vertical == "food" and s.status == "active"]
+    found = await plan(client, budget_kobo=10_000_000, max_options=5)
+    assert found["restaurants_considered"] == len(kitchens) < len([s for s in shops if s.status == "active"])
+    assert {p["restaurant_id"] for p in found["plans"]} <= {s.id for s in kitchens}
 
 
 async def test_the_quote_warns_about_an_allergy(client, container):

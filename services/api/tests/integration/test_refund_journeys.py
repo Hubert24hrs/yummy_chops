@@ -712,7 +712,11 @@ async def test_a_check_that_could_not_be_finished_is_made_up_for(flow, client, c
     with monkeypatch.context() as m:
         m.setattr(container.sandbox, "charges_between", down)
         assert (await check(client))["errors"] == 1
-    assert "could not be compared" in (await flow.alerts("finance"))["books_differ"]["text"]
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert alert["title"] == "The books could not be compared yet"  # not that they don't match
+    assert (
+        alert["text"].startswith("The test sandbox could not be compared") and "Check again" in alert["text"]
+    )
     later = container.money_checks
     real = later._unfinished
     seen = []

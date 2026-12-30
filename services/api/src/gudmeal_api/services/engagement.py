@@ -50,6 +50,7 @@ from .notices import Notifier
 from .orders import OrderService
 from .payments import ENDED_REFUNDS, PaymentService
 from .proofs import Proofs
+from .quotes import QuoteService
 from .rider_kyc import RiderKycService
 from .support import SupportService
 from .whatsapp import WhatsAppService
@@ -914,8 +915,9 @@ class MealPlanInput(BaseModel):
 
 
 class MealPlanService:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(self, repos: Repositories, quotes: QuoteService) -> None:
         self.repos = repos
+        self.quotes = quotes
 
     async def plan(self, principal: Principal, data: MealPlanInput) -> PlannerResult:
         profile = await self.repos.customers.get(principal.uid)
@@ -931,17 +933,19 @@ class MealPlanService:
         )
         catalog = []
         for r in restaurants:
+            if r.vertical != Vertical.FOOD:  # a sack of rice from a store is no dinner for tonight
+                continue
             items = await self.repos.list_items(r.menu_id)
             groups = await self.repos.list_option_groups(r.menu_id)
             catalog.append((r, items, groups))
-        deliver_by = data.deliver_by
+        now, deliver_by = utcnow(), data.deliver_by
         if deliver_by is not None and deliver_by.tzinfo is None:
             deliver_by = deliver_by.replace(tzinfo=UTC)
         req = PlannerRequest(
             budget_kobo=data.budget_kobo,
             party_size=data.party_size,
             location=data.location,
-            now=utcnow(),
+            now=now,
             deliver_by=deliver_by,
             dietary=dietary,
             exclude_allergens=allergens,
@@ -949,4 +953,6 @@ class MealPlanService:
             include_drinks=data.include_drinks,
             max_options=data.max_options,
         )
-        return plan_meals(req, catalog, await self.repos.get_pricing_config())
+        cfg = await self.repos.get_pricing_config()
+        plus = await self.quotes.plus_for(principal.uid, Vertical.FOOD.value, cfg, now)
+        return plan_meals(req, catalog, cfg, plus=plus)

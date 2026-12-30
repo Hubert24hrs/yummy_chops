@@ -566,7 +566,7 @@ async def refund_bank_details(
 
 
 @router.get("/banks")
-async def banks(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, str]]:
+async def banks(c: Ctr, principal: CurrentPrincipal) -> list[dict[str, Any]]:
     return await c.businesses.banks()
 
 

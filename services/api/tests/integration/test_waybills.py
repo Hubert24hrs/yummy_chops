@@ -122,6 +122,8 @@ async def test_quote_validation(client):
     assert "Door delivery isn't available in Abuja" in await rejected(422, destination_city="abuja")
     assert "up to 5 kg" in await rejected(422, weight_kg=7)
     assert "pickup address" in await rejected(422, sender={"name": "Ada Obi", "phone": "+2348022222222"})
+    # Eleven digits are an own number, ten are a slip: nobody could call it.
+    assert "recipient's phone" in await rejected(422, recipient={**ENUGU_RECIPIENT, "phone": "0806666666"})
     far = {**SENDER, "location": {"lat": 7.40, "lng": 3.90}}  # Ibadan: outside our Lagos zones
     assert "outside our Lagos delivery area" in await rejected(409, sender=far)
     assert "collection point" in await rejected(
@@ -316,6 +318,12 @@ async def test_dropoff_and_hub_collection(client, container):
     code = w["tracking_code"]
     assert order["status"] == "paid" and w["stage"] == "awaiting_dropoff" and w["first_mile_order_id"] is None
     assert order["fulfillment"] == "pickup" and order["delivery_address"] is None
+    # The sender reads where to bring it, and when somebody is there; the recipient, that it is not there yet.
+    assert "Independence Layout" in w["origin_hub_address"] and w["origin_hub_hours"]
+    early = (await client.get(f"/v1/track/{code}")).json()
+    assert (
+        early["label"] == early["milestones"][-1]["label"] == "Waiting for the sender to bring it to the hub"
+    )
 
     await hub(client, "receive", {"hub_id": "enugu-independence", "tracking_code": code})
     await hub(
@@ -332,7 +340,11 @@ async def test_dropoff_and_hub_collection(client, container):
 
     codes = (await client.get(f"/v1/orders/{order['id']}/codes", headers=auth("customer"))).json()
     wrong = "0000" if codes["pickup_code"] != "0000" else "1111"
-    await hub(client, "collect", {"hub_id": "abuja-utako", "tracking_code": code, "code": wrong}, expect=422)
+    at_the_counter = {"hub_id": "abuja-utako", "tracking_code": code, "code": wrong}
+    refused = await hub(client, "collect", at_the_counter, expect=422)
+    assert refused["error"]["message"].startswith("This is not the collection code.")
+    found = await client.get("/v1/admin/orders", params={"code": code.lower()}, headers=auth("support"))
+    assert [o["id"] for o in found.json()] == [order["id"]]
     collected = await hub(
         client, "collect", {"hub_id": "abuja-utako", "tracking_code": code, "code": codes["pickup_code"]}
     )

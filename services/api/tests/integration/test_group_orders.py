@@ -33,8 +33,8 @@ async def create(client, who: str = "customer", **body) -> dict:
     return r.json()
 
 
-async def join(client, code: str, who: str) -> dict:
-    r = await client.post("/v1/group-orders/join", json={"code": code}, headers=auth(who))
+async def join(client, code: str, who: str, **more) -> dict:
+    r = await client.post("/v1/group-orders/join", json={"code": code, **more}, headers=auth(who))
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -296,6 +296,18 @@ async def test_a_delivery_group_needs_a_number_the_rider_can_call_before_friends
     await add(client, g["id"], "customer2", JOLLOF)
     placed = await place(client, g["id"], "customer2")
     assert placed["order"]["status"] == "pending_payment"
+
+
+async def test_friends_read_the_name_that_a_guest_typed(client):
+    """An account without a name was "Host" or "Guest" for everybody, however many of them there were."""
+    g = await create(client, name="  Ada   from work ")
+    await join(client, g["code"], "customer2", name="Bayo B.")
+    g = await join(client, g["code"], "customer3")  # their account has a name
+    assert [m["name"] for m in g["members"]] == ["Ada from work", "Bayo B.", "Chika"]
+    r = await client.post(
+        "/v1/group-orders/join", json={"code": g["code"], "name": "<b>Bayo</b>"}, headers=auth("rider1")
+    )
+    assert r.status_code == 422, r.text
 
 
 async def test_a_group_starts_only_in_a_way_that_its_shop_offers(client, container):

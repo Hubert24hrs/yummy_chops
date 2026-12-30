@@ -8,7 +8,7 @@ from test_chargebacks import bank_takes
 from test_money_fixes import FakePaystack, make_older, paystack_event, refund_event, use_paystack
 from test_refund_attempts import Bank
 
-from conftest import auth, idem, join_plus
+from conftest import ADDRESS, auth, idem, join_plus
 from gudmeal_api.ledger.tables import PaymentRecord
 
 PRICE = 150_000  # ₦1,500 per 30 days, VAT included
@@ -30,6 +30,20 @@ async def plus(client, who: str = "customer") -> dict:
 async def notes(container, uid: str) -> list[str]:
     found = await container.repos.notifications.find(where=[("recipient_uid", "==", uid)], limit=100)
     return [n.title for n in found]
+
+
+async def test_a_meal_plan_costs_a_member_what_a_member_pays(client):
+    body = {"budget_kobo": 3_000_000, "location": ADDRESS["location"], "max_options": 1}
+
+    async def dearest() -> dict:
+        r = await client.post("/v1/meal-plans", json=body, headers=auth("customer"))
+        assert r.status_code == 200, r.text
+        return r.json()["plans"][0]["breakdown"]
+
+    assert (await dearest())["plus_savings_kobo"] == 0
+    await join_plus(client)
+    price = await dearest()
+    assert price["plus_savings_kobo"] > 0 and price["delivery_fee_kobo"] == 0
 
 
 async def test_join_and_get_member_prices(flow, client, container):

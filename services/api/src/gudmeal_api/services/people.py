@@ -11,8 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from ..domain.models import BlockedCustomer, CustomerProfile, Order, PlainText
-from ..domain.order_state import OrderStatus
+from ..domain.models import BlockedCustomer, CustomerProfile, Order, OrderEvent, PlainText
+from ..domain.order_state import ActorType, OrderStatus
 from ..domain.people import name_matches, order_code, phone_forms, waybill_code
 from ..domain.reliability import shops_fault
 from ..domain.search import words_of
@@ -88,6 +88,7 @@ class People:
         self.identity = identity
         self.audit = audit
         self.admin = admin
+        self._names: dict[str, tuple[datetime, str | None]] = {}
 
     # ============================================================================ customers
     async def search(self, principal: Principal, data: SearchInput) -> list[dict[str, Any]]:
@@ -110,7 +111,7 @@ class People:
         for rows in await asyncio.gather(*looks):
             for row in rows:
                 found.setdefault(row["uid"], row)
-        rows = list(found.values())[:FOUND]
+        rows = await _all(self._with_a_number(row) for row in list(found.values())[:FOUND])
         # Who looked, and how much they got to see. Not what they typed: that is somebody's name or number.
         logger.info(
             "customers searched", extra={"extra_fields": {"staff_uid": principal.uid, "found": len(rows)}}
@@ -124,6 +125,15 @@ class People:
             {**row, "blocked": row["uid"] in blocked or not known.isdisjoint(marks[row["uid"]])}
             for row in rows
         ]
+
+    async def _with_a_number(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Somebody whose account has none gave one with their orders: the last of them."""
+        if row["phone"]:
+            return row
+        latest = await self.repos.orders.find(
+            where=[("customer_id", "==", row["uid"])], order_by=[("created_at", "desc")], limit=5
+        )
+        return {**row, "phone": _number_in(latest)}
 
     async def _blocked_as(self, phones: list[str], emails: list[str]) -> list[dict[str, Any]]:
         """Whom we have blocked under this number or address: also when their account is deleted."""
@@ -176,12 +186,9 @@ class People:
         )
         ordered = [o for o in orders if o.status not in (OrderStatus.DRAFT, OrderStatus.PENDING_PAYMENT)]
         codes = {o.id: o.short_code for o in orders}
+        who = _row(profile) if profile else _row_of_order(orders[0]) if orders else _row_of_nobody(uid)
         return {
-            "customer": _row(profile)
-            if profile
-            else _row_of_order(orders[0])
-            if orders
-            else _row_of_nobody(uid),
+            "customer": {**who, "phone": who["phone"] or _number_in(orders)},
             "blocked": block.model_dump(mode="json", exclude={"uid", "marks"}) if block else None,
             "counts": {
                 "orders": len(ordered),
@@ -264,6 +271,35 @@ class People:
             details={"reason": data.reason},
         )
         return await self.customer(principal, uid, known=True)
+
+    # ============================================================================ names
+    async def who_did(self, order: Order, events: Iterable[OrderEvent]) -> dict[str, str]:
+        """The names of those who took the steps of an order, by their ids. Whose name we don't know is not in it."""
+        names = {order.customer_id: order.customer_name, order.rider_id or "": order.rider_name}
+        riders, others = set[str](), set[str]()
+        for event in events:
+            if event.actor_id in names:
+                continue
+            if event.actor_type == ActorType.RIDER:
+                riders.add(event.actor_id)
+            elif event.actor_type in (ActorType.STAFF, ActorType.RESTAURANT):
+                others.add(event.actor_id)
+        names |= {uid: r.name for uid, r in (await self.repos.riders.get_many(sorted(riders))).items()}
+        names |= await self._called(sorted(others))
+        return {uid: name for uid, name in names.items() if uid and name}
+
+    async def _called(self, uids: Sequence[str]) -> dict[str, str | None]:
+        """What the sign-in service calls these people. Kept for a while: an open page asks every few seconds."""
+        now = utcnow()
+        new = [uid for uid in uids if uid not in self._names or self._names[uid][0] < now - SEEN_AGAIN]
+        try:
+            people = await _all(self.identity.person(uid) for uid in new)
+        except Exception:  # the page that shows them matters more
+            logger.exception("names not found")
+            people = []
+        for uid, person in zip(new, people, strict=False):
+            self._names[uid] = (now, person["name"] if person else None)
+        return {uid: self._names[uid][1] for uid in uids if uid in self._names}
 
     # ============================================================================ our team
     async def seen(self, principal: Principal) -> None:
@@ -387,6 +423,10 @@ def _row(profile: CustomerProfile) -> dict[str, Any]:
         "email": profile.email,
         "since": profile.created_at,
     }
+
+
+def _number_in(orders: Iterable[Order]) -> str | None:
+    return next((o.customer_phone for o in orders if o.customer_phone), None)
 
 
 def _row_of_nobody(uid: str) -> dict[str, Any]:

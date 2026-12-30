@@ -1716,6 +1716,18 @@
             "$ref": "#/components/schemas/Fulfillment",
             "default": "delivery"
           },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "restaurant_id": {
             "maxLength": 80,
             "title": "Restaurant Id",
@@ -1744,6 +1756,18 @@
             "minLength": 6,
             "title": "Code",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           }
         },
         "required": [
@@ -9393,6 +9417,7 @@
     },
     "/v1/admin/orders": {
       "get": {
+        "description": "The newest first; `before` (`created_at` of the last one) for older ones. `code`: only what has this order code,\ntracking number or id, whatever its status.",
         "operationId": "orders_v1_admin_orders_get",
         "parameters": [
           {
@@ -9421,6 +9446,40 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
             }
           },
           {
@@ -14260,9 +14319,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": {
-                      "type": "string"
-                    },
+                    "additionalProperties": true,
                     "type": "object"
                   },
                   "title": "Response Banks V1 Banks Get",

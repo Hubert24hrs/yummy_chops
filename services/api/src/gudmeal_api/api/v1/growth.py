@@ -100,7 +100,7 @@ async def create_group_order(data: GroupCreateInput, c: Ctr, principal: CurrentP
 
 @router.post("/group-orders/join", dependencies=[Depends(limit("group_join"))])
 async def join_group_order(data: GroupJoinInput, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
-    return await c.groups.join(principal, data.code)
+    return await c.groups.join(principal, data.code, data.name)
 
 
 @router.get("/group-orders/{group_id}")

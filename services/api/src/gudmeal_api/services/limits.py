@@ -8,7 +8,7 @@ from typing import Any
 
 from ..domain.operations import OperationsConfig, with_defaults
 from ..errors import VersionConflict
-from ..ledger.audit import AuditLog
+from ..ledger.audit import AuditLog, what_changed
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 
@@ -47,7 +47,7 @@ class OperationsLimits:
         """Publish new limits. The page sends back the version it loaded, so that nobody undoes a colleague's change."""
         require(principal, Permission.CONFIG_WRITE)
 
-        async def fn(tx: Transaction) -> OperationsConfig:
+        async def fn(tx: Transaction) -> tuple[OperationsConfig, OperationsConfig]:
             doc = await tx.get(OPERATIONS_PATH)
             current = OperationsConfig.model_validate(doc) if doc else OperationsConfig()
             if data.version != current.version:
@@ -57,9 +57,9 @@ class OperationsLimits:
                 )
             new = data.model_copy(update={"version": current.version + 1})
             tx.set(OPERATIONS_PATH, to_doc(new))
-            return new
+            return current, new
 
-        new = await self.repos.store.run_transaction(fn)
+        before, new = await self.repos.store.run_transaction(fn)
         self._kept = None
         await self.audit.record(
             actor_id=principal.uid,
@@ -70,6 +70,7 @@ class OperationsLimits:
             details={
                 "from_version": new.version - 1,
                 "to_version": new.version,
+                "changes": what_changed(before.filled(**self._own), new.filled(**self._own)),
                 "config": new.model_dump(mode="json"),
             },
         )

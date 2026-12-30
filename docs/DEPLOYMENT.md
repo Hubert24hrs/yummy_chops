@@ -132,7 +132,7 @@ rehearses the first shop, the first rider, the first order and the first payout 
 2. **Prices and rewards:** check them in the Command Centre → Config and Growth, and publish the owner's numbers.
 3. **Shops** apply at https://yummy247.com/partner-with-us; the team approves them (Applications), and each shop enters
    its menu in the partner dashboard, by hand or from the spreadsheet template (ADR-0034), then opens for orders.
-4. **Riders** sign up in the rider app, send a photo of one valid ID card, and are approved under Rider KYC (ADR-0039).
+4. **Riders** sign up in the rider app, send a photo of one valid ID card, and are approved under Riders' ID cards (ADR-0039).
    They add the bank account their withdrawals go to under Earnings.
 5. **Support contacts:** the variables `SUPPORT_PHONE`, `SUPPORT_WHATSAPP` and `SUPPORT_HOURS` (section 3), then deploy;
    until then the phone and WhatsApp show as "coming soon".

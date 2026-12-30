@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -281,11 +282,14 @@ def event_view(
     }
 
 
-def team_event_view(event: OrderEvent, order: Order) -> dict[str, Any]:
-    """The same line for the team, with who did it and all its facts. `text` is what the customer reads, None when they
-    don't see it."""
+def team_event_view(
+    event: OrderEvent, order: Order, names: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """The same line for the team, with who did it (`names`: by their ids) and all its facts. `text` is what the customer
+    reads, None when they don't see it."""
     return {
         **event.model_dump(mode="json"),
+        "by_name": (names or {}).get(event.actor_id),
         "kind": "note" if is_note(event) else "step",
         "text": event_text(event, order),
     }

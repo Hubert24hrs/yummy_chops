@@ -31,6 +31,15 @@ async def test_new_limits_count_at_once_and_are_written_down(client, container):
         rows = (await s.execute(select(AuditEvent))).scalars().all()
     row = next(x for x in rows if x.action == "config.operations_published")
     assert row.actor_id == "admin-1" and row.details["config"]["shops"]["accept_seconds"] == 300
+    # The one that was left open counted as the server's own.
+    assert row.details["changes"] == [
+        {"field": "shops.accept_seconds", "before": doc["defaults"]["shops"]["accept_seconds"], "after": 300},
+        {
+            "field": "riders.no_rider_minutes",
+            "before": doc["defaults"]["riders"]["no_rider_minutes"],
+            "after": 7,
+        },
+    ]
 
 
 async def test_nobody_undoes_a_colleagues_change(client):

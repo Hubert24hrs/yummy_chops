@@ -53,6 +53,17 @@ SANDBOX_BANKS = [
     {"code": "057", "name": "Zenith Bank"},
     {"code": "999992", "name": "OPay"},
 ]
+#: What people call a bank, by words of the name that Paystack has for it: the lists find it by both.
+SHORT_NAMES: dict[str, list[str]] = {
+    "guaranty trust": ["GTB", "GTBank", "GTCO"],
+    "united bank for africa": ["UBA"],
+    "first city monument": ["FCMB"],
+    "first bank of nigeria": ["FBN", "FirstBank"],
+    "union bank": ["UBN", "UnionBank"],
+    "standard chartered": ["SCB"],
+    "9payment service": ["9PSB"],
+    "vfd microfinance": ["VBank", "V Bank"],
+}
 
 
 def utcnow() -> datetime:
@@ -95,7 +106,7 @@ class BusinessService:
         self.audit = audit
         self.paystack = paystack
         self.notifier = notifier
-        self._banks: list[dict[str, str]] | None = None
+        self._banks: list[dict[str, Any]] | None = None
 
     # ------------------------------------------------------------------------------------------------ creating
     async def new_id(self) -> str:
@@ -265,11 +276,21 @@ class BusinessService:
         return await self.view(business)
 
     # ------------------------------------------------------------------------------------------------ the bank
-    async def banks(self) -> list[dict[str, str]]:
-        if self.paystack is None:
-            return SANDBOX_BANKS
+    async def banks(self) -> list[dict[str, Any]]:
         if self._banks is None:
-            self._banks = sorted(await self.paystack.list_banks(), key=lambda b: b["name"].lower())
+            banks = await self.paystack.list_banks() if self.paystack else SANDBOX_BANKS
+            self._banks = [
+                {
+                    **bank,
+                    "also": [
+                        s
+                        for words, also in SHORT_NAMES.items()
+                        if words in bank["name"].lower()
+                        for s in also
+                    ],
+                }
+                for bank in sorted(banks, key=lambda b: b["name"].lower())
+            ]
         return self._banks
 
     async def check_account(self, data: BankInput, *, sandbox_name: str) -> tuple[str, str]:

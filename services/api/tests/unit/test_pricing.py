@@ -238,7 +238,10 @@ class TestComputePrice:
                 Voucher(code="OTHER", kind="fixed", value=100, restaurant_id="r2"),
                 "not valid at this shop",
             ),
-            (Voucher(code="MIN", kind="fixed", value=100, min_subtotal_kobo=naira(50_000)), "minimum"),
+            (
+                Voucher(code="MIN", kind="fixed", value=100, min_subtotal_kobo=naira(50_000)),
+                "works on orders of ₦50,000 or more, before delivery and fees. Yours is ₦5,500",
+            ),
         ],
     )
     def test_voucher_rules(self, voucher, msg):

@@ -476,8 +476,10 @@ async def build_container(
         carriers=CarrierService(repos=repos, db=db, ledger=ledger),
         waybills=waybills,
         membership=MembershipService(repos, payments, db=db, ledger=ledger, notifier=notifier),
-        rewards=RewardsService(repos, payments, notifier=notifier, audit=audit),
-        receipts=ReceiptService(repos),
+        rewards=RewardsService(
+            repos, payments, notifier=notifier, audit=audit, web_url=settings.public_web_url
+        ),
+        receipts=ReceiptService(repos, payments),
         refunds=RefundService(repos, payments, orders, businesses, notifier),
         money_checks=MoneyChecks(db, ledger, payments, watch),
         reports=ReportService(db),
@@ -516,7 +518,7 @@ async def build_container(
         menu_tools=MenuToolsService(repos, catalog, file_store, settings.public_base_url),
         reviews=ReviewService(repos, orders),
         support=support,
-        meal_plans=MealPlanService(repos),
+        meal_plans=MealPlanService(repos, quotes),
         analytics=analytics,
         records=records,
         rider_records=rider_records,
@@ -564,6 +566,9 @@ def register_handlers(c: Container) -> None:
     for step in ("approved", "needs_details", "failed", "succeeded", "rejected"):
         h.on(f"refund.{step}", partial(c.refunds.tell, step))
     h.on("refund.rejected", c.support.on_refund_rejected)
+    # Our team decided about an order that a customer says never came: their request is answered with that.
+    h.on("order.refund_pending", c.support.on_order_decided)
+    h.on("order.completed", c.support.on_order_decided)
     h.on("order.paid_all_the_same", c.refunds.tell_who_is_paid)
     h.on("payment.disputed", c.watch.on_disputed)
     h.on("refund.doubled", c.watch.on_doubled_refund)

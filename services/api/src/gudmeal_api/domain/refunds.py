@@ -63,6 +63,11 @@ IN_WORDS: dict[ReasonCode, str] = {
     "item_removed": "Something was sold out",
     "other": "Something else",
 }
+#: The same for a package: no shop accepts or prepares it.
+OF_A_PACKAGE: dict[str, str] = {
+    "customer_cancelled": "Cancelled before it was collected",
+    "cancelled_after_preparation": "Cancelled when the rider had come for it",
+}
 #: How far a refund is, to go on from "this refund is already …", for our team.
 SO_FAR: dict[str, str] = {
     "requested": "waiting for a decision",
@@ -100,6 +105,12 @@ WHILE_OPEN: tuple[ReasonCode, ...] = (
     "customer_cancelled",
     "cancelled_after_accept",
     "shop_cannot_fulfil",
+    "no_rider",
+    "cancelled_after_preparation",
+    "not_delivered",
+)
+OPEN_PACKAGE: tuple[ReasonCode, ...] = (
+    "customer_cancelled",
     "no_rider",
     "cancelled_after_preparation",
     "not_delivered",
@@ -333,6 +344,19 @@ def _percent(amount_kobo: int, percent: int) -> int:
 def bearer(order: Order, wanted: Liability) -> Liability:
     """Only a shop can bear a refund instead of us; a package has none."""
     return "platform" if order.is_parcel or order.is_waybill or order.is_leg else wanted
+
+
+def reasons_for(order: Order) -> tuple[ReasonCode, ...]:
+    """What our team can choose from now."""
+    if order.completed_at is not None:
+        return AFTERWARDS
+    return OPEN_PACKAGE if order.is_parcel or order.is_waybill else WHILE_OPEN
+
+
+def reason_label(code: str | None, order: Order | None = None) -> str | None:
+    """A reason in our team's words, as they fit the order."""
+    package = order is not None and (order.is_parcel or order.is_waybill)
+    return (OF_A_PACKAGE.get(code or "") if package else None) or IN_WORDS.get(code or "")  # type: ignore[call-overload,no-any-return]
 
 
 def propose(

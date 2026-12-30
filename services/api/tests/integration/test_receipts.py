@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from conftest import auth, idem
-from gudmeal_api.domain.receipts import build_receipt
+from gudmeal_api.domain.receipts import build_receipt, paid_by
 
 PICKUP = {
     "name": "Ada Obi",
@@ -59,7 +59,7 @@ async def test_a_receipt_repeats_what_was_paid_and_is_kept_once_printed(flow, cl
     assert charges["Service fee"] == b["service_fee_kobo"] > 0
     assert charges["VAT"] == b["vat_kobo"] > 0
     assert sum(charges.values()) == shown["total_kobo"] == b["total_kobo"]
-    assert shown["paid_with"] == "Card, bank transfer or USSD"
+    assert shown["paid_with"] == "Card"
     assert shown["payment_reference"] == order["payment_reference"] and shown["paid_at"]
 
     # PRINT keeps it under "My receipts"; printing again counts the copy and keeps one receipt.
@@ -75,6 +75,12 @@ async def test_a_receipt_repeats_what_was_paid_and_is_kept_once_printed(flow, cl
 
     # Somebody else's receipts are their own.
     assert await kept(client, "customer2") == []
+
+
+def test_how_it_was_paid():
+    assert paid_by(["card"]) == "Card" and paid_by(["bank_transfer", "bank"]) == "Bank transfer"
+    assert paid_by(["card", "ussd", "card"]) == "Card, USSD"  # friends who shared the bill
+    assert paid_by(["card", None]) == paid_by(["qr"]) == paid_by([]) == "Card, bank transfer or USSD"
 
 
 async def test_no_receipt_before_payment_and_only_for_the_customer(flow, client):

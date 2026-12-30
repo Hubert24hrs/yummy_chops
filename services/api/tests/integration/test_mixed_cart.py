@@ -67,6 +67,13 @@ async def test_one_card_payment_pays_an_order_per_shop(flow, client, container):
         ]
     after = await balances(client)
     assert after["cash:local_sandbox"] - before.get("cash:local_sandbox", 0) == total
+    rows = (await client.get("/v1/admin/payments", headers=auth("finance"))).json()
+    [whole] = [p for p in rows if p["part_of"] is None]
+    codes = [{"id": o["id"], "code": o["short_code"]} for o in (meal, pills)]
+    assert (whole["reference"], whole["amount_kobo"], whole["orders"]) == (co["reference"], total, codes)
+    parts = {p["order_id"]: p for p in rows if p["part_of"] == co["reference"]}
+    assert [parts[o["id"]]["orders"] for o in codes] == [[o] for o in codes] and len(rows) == 3
+    assert await container.payments.orders_paid_with(co["reference"].lower()) == [meal["id"], pills["id"]]
     async with container.db.session() as s:
         shares = list(
             (await s.execute(select(PaymentRecord).where(PaymentRecord.parent_id.is_not(None)))).scalars()

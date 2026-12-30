@@ -53,6 +53,7 @@ from ..domain.watch import (
     WATCHED,
     Priority,
     again_after,
+    called,
     is_watched,
     order_findings,
     over_because,
@@ -64,6 +65,7 @@ from ..ledger.audit import AuditLog
 from ..ledger.db import Database
 from ..ledger.tables import PaymentRecord, RefundRecord
 from ..logging_setup import log_event
+from ..payments.base import name_of
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .arrivals import Arrivals
@@ -479,7 +481,7 @@ class OrderWatch:
         words = words_for(kind, collected=collected, package=order.is_parcel, waybill=order.is_leg)
         rider = order.rider_name or "The rider"
         said = " ".join((note or "").split())[:500]
-        text = f"{rider} has order {order.short_code} from {order.restaurant_name}."
+        text = f"{rider} has {called(order)}."
         alert_id = f"watch-rider_report-{order.id}-{kind}"
         await self._raise(
             alert_id,
@@ -577,8 +579,7 @@ class OrderWatch:
                 f"watch-rider_suspended-{order.id}",
                 "rider_suspended",
                 "A suspended rider still has an order",
-                f"{rider.name} was suspended while carrying order {order.short_code} from {order.restaurant_name}. "
-                "Call them and decide what happens with it.",
+                f"{rider.name} was suspended while carrying {called(order)}. Call them and decide what happens with it.",
                 since=now,
                 now=now,
                 order=order,
@@ -608,8 +609,8 @@ class OrderWatch:
                 f"watch-shop_rejections-{order.restaurant_id}-{day}",
                 "shop_rejections",
                 "A shop turns orders down",
-                f"{order.restaurant_name} did not take {times} orders in the last 24 hours. Ask them what is wrong, or "
-                "pause the shop.",
+                f"{order.restaurant_name} did not take {times} orders in the last 24 hours. Ask them what is wrong. "
+                "Operations can pause the shop.",
                 since=now,
                 now=now,
                 restaurant_id=order.restaurant_id,
@@ -930,7 +931,7 @@ class OrderWatch:
 
     async def on_unread(self, payload: dict[str, Any]) -> None:
         """A payment provider sent a message of a kind that we don't read. It can be the one that has to be answered in time."""
-        there, reference = str(payload["provider"]).capitalize(), payload.get("reference")
+        there, reference = name_of(str(payload["provider"])), payload.get("reference")
         about = f" about the payment {reference}" if reference else ""
         await self.books_differ(
             f"unread-{re.sub(r'[^A-Za-z0-9.-]+', '-', str(payload['key']))}",
@@ -942,7 +943,7 @@ class OrderWatch:
 
     async def on_paid_again(self, payload: dict[str, Any]) -> None:
         """The same payment page brought money a second time."""
-        there = str(payload["provider"]).capitalize()
+        there = name_of(str(payload["provider"]))
         await self.books_differ(
             f"again-{payload['reference']}-{payload['number']}",
             f"{there} tells of a second payment for {payload['reference']}, with the number {payload['number']}. Our books "

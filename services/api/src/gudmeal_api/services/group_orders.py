@@ -39,6 +39,7 @@ from ..domain.models import (
     DeliveryAddress,
     Fulfillment,
     IfUnavailable,
+    OptionalPlainText,
     Order,
     OrderStatus,
     QuoteRequest,
@@ -86,10 +87,19 @@ class GroupCreateInput(BaseModel):
     fulfillment: Fulfillment = Fulfillment.DELIVERY
     delivery_address: DeliveryAddress | None = None
     split_mode: SplitMode = "each"
+    name: OptionalPlainText = Field(default=None, max_length=40)  # see `_called`
 
 
 class GroupJoinInput(BaseModel):
     code: str = Field(min_length=6, max_length=12)
+    name: OptionalPlainText = Field(default=None, max_length=40)
+
+
+def _called(principal: Principal, given: str | None, otherwise: str) -> str:
+    """What the others read. A guest's account has no name: the page asks for one, or everybody would be a "Guest"."""
+    if given and given.strip():
+        return " ".join(given.split())[:40]
+    return (principal.name or otherwise).split(" ")[0][:40]
 
 
 class GroupLinesInput(BaseModel):
@@ -380,7 +390,7 @@ class GroupOrderService:
         now = utcnow()
         if sum(1 for g in mine if self._status(g, now) in BEFORE_ORDER) >= MAX_ACTIVE_GROUPS_PER_HOST:
             raise ValidationFailed("You already have open group orders; finish or cancel one first")
-        name = (principal.name or "Host").split(" ")[0][:40]
+        name = _called(principal, data.name, "Host")
         for _ in range(6):
             g = GroupOrder(
                 id=uuid.uuid4().hex,
@@ -411,7 +421,7 @@ class GroupOrderService:
                 return await self.view(g, principal.uid)
         raise Conflict("Could not create a group code, please try again")
 
-    async def join(self, principal: Principal, raw_code: str) -> dict[str, Any]:
+    async def join(self, principal: Principal, raw_code: str, given: str | None = None) -> dict[str, Any]:
         code = normalise_code(raw_code)
         if not re.match(GROUP_CODE_PATTERN, code):
             raise ValidationFailed("Group codes are 6 letters and numbers")
@@ -423,7 +433,7 @@ class GroupOrderService:
             return await self.view(g, principal.uid)
         self._expect(g, EDITABLE)
         cfg = await self.repos.get_growth_config()
-        name = (principal.name or "Guest").split(" ")[0][:40]
+        name = _called(principal, given, "Guest")
 
         def add(current: GroupOrder) -> GroupOrder:
             if current.member(principal.uid) is not None:

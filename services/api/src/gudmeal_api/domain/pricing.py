@@ -361,7 +361,8 @@ def voucher_discount(
         raise VoucherInvalid("This voucher is not valid at this shop")
     if subtotal_kobo < voucher.min_subtotal_kobo:
         raise VoucherInvalid(
-            "Order does not meet the voucher minimum",
+            f"This voucher works on orders of {format_naira(voucher.min_subtotal_kobo)} or more, before delivery and fees. "
+            f"Yours is {format_naira(subtotal_kobo)}.",
             details={"min_subtotal_kobo": voucher.min_subtotal_kobo},
         )
     base = subtotal_kobo if voucher.target == "subtotal" else delivery_fee_kobo

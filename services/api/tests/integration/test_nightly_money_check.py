@@ -119,6 +119,9 @@ async def test_a_refund_on_our_books_has_the_number_of_another_payment(flow, cli
     assert set(found(run)) == {"refund_of_another_payment", "unknown_refund"}
     [wrong] = [d for d in run["details"] if d["what"] == "refund_of_another_payment"]
     assert wrong["order_id"] == mine["id"] and other["payment_reference"] in wrong["text"]
+    assert wrong["order_code"] == mine["short_code"]
+    [last, *_] = (await client.get("/v1/admin/checks", headers=auth("finance"))).json()
+    assert last["details"] == run["details"]
 
 
 async def test_a_refund_that_the_provider_does_not_have(flow, client, container):
@@ -448,9 +451,11 @@ async def test_a_provider_without_lists(flow, client, container, monkeypatch):
     )
     async with container.db.transaction() as s:
         await s.execute(update(PaymentRecord).values(provider="flutterwave"))
+    container.payments.providers["local_sandbox"].charges.clear()  # so it was never paid there
     [day] = [d for d in (await tonight(container))["details"] if d["what"] == "not_compared"]
     assert "Payments through Flutterwave: 1, together ₦17,720" in day["text"]
-    assert "Flutterwave: 1" in (await flow.alerts("finance"))["books_differ"]["text"]
+    alert = (await flow.alerts("finance"))["books_differ"]
+    assert "Flutterwave: 1" in alert["text"] and alert["title"] == "Some payments have to be compared by hand"
 
 
 async def test_a_message_that_nobody_reads(flow, client, container):

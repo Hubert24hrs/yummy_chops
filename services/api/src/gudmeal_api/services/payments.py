@@ -34,6 +34,7 @@ from ..domain.refunds import (
     left_of,
     long_haul,
     paid_parts,
+    reason_label,
     share_of,
     spread,
     stage_of,
@@ -72,6 +73,7 @@ from ..payments.base import (
     SplitInstruction,
     WebhookEvent,
     has_none,
+    name_of,
 )
 from ..repositories import Repositories
 from ..security.rbac import Permission, Principal, require
@@ -119,6 +121,8 @@ APART = (*OTHER_PAYMENT, SMALLER_ORDER)
 # How a bank ends a dispute when the customer gets the money. "declined" is the other way round.
 GIVEN_TO_THE_CUSTOMER = ("merchant-accepted", "auto-accepted")
 WENT_BACK = "went back on the payment provider's own pages"
+# What our team reads about another refund of the same order.
+ANOTHER = ("id", "amount_kobo", "status", "reason_label", "created_at", "things")
 # What a payment is for. Money that arrives for anything else is flagged for finance, never guessed at.
 Purpose = Literal["order", "basket", "plus", "group_share"]
 # The gateway a request asks for. Any word is let in, so that one we do not have gets an answer in plain words
@@ -162,6 +166,11 @@ def payment_view(rec: PaymentRecord) -> dict[str, Any]:
         "created_at": rec.created_at,
         "failure_reason": rec.failure_reason,
     }
+
+
+def _paid_for(rec: PaymentRecord) -> list[str]:
+    """The orders of a payment: one, or those of a mixed cart."""
+    return [str(i) for i in (rec.order_id, *(c["order_id"] for c in rec.covers or ())) if i]
 
 
 @dataclass(frozen=True)
@@ -227,6 +236,22 @@ def refund_view(rec: RefundRecord) -> dict[str, Any]:
         "created_at": rec.created_at,
         "decided_at": rec.decided_at,
         "completed_at": rec.completed_at,
+    }
+
+
+def refund_of(rec: RefundRecord, order: Order | None) -> dict[str, Any]:
+    """A refund for our team, with the order as people know it: its code, and which things of it the refund is about. Not of
+    something that was sold out: it is off the order, and the reason names it."""
+    lines = order.lines if order and rec.reason_code not in APART else []
+    return {
+        **refund_view(rec),
+        "reason_label": reason_label(rec.reason_code, order),
+        "order_code": order.short_code if order else None,
+        "things": [
+            {"name": lines[each["line"]].name, "quantity": each["quantity"]}
+            for each in rec.lines or []
+            if each["line"] < len(lines)
+        ],
     }
 
 
@@ -2034,7 +2059,7 @@ class PaymentService:
                 payment = await s.get(PaymentRecord, rec.payment_id)
                 assert payment is not None
             if not self.provider(payment.provider).supports_lists:
-                name = payment.provider.capitalize()
+                name = name_of(payment.provider)
                 raise ValidationFailed(
                     f"We can't look through {name}'s refunds ourselves. Find this one on {name}'s own pages and give the "
                     "number that it has there. If it is not there, make it there first",
@@ -3015,15 +3040,30 @@ class PaymentService:
             )
             return [{**refund_view(rec), "channel": channel} for rec, channel in rows]
 
-    async def refunds_of(self, order_id: str) -> list[dict[str, Any]]:
+    async def refunds_of(self, order: Order) -> list[dict[str, Any]]:
         """All refunds of an order, for our team."""
         async with self.db.session() as s:
             rows = await s.scalars(
                 select(RefundRecord)
-                .where(RefundRecord.order_id == order_id)
+                .where(RefundRecord.order_id == order.id)
                 .order_by(RefundRecord.created_at, RefundRecord.id)
             )
-            return [refund_view(rec) for rec in rows]
+            return [refund_of(rec, order) for rec in rows]
+
+    async def _about(self, order_ids: Iterable[str | None]) -> dict[str, Order]:
+        return await self.repos.orders.get_many(list(dict.fromkeys(i for i in order_ids if i)))
+
+    async def codes_of(self, order_ids: Iterable[str | None]) -> dict[str, str]:
+        """What everybody calls these orders."""
+        return {i: order.short_code for i, order in (await self._about(order_ids)).items()}
+
+    async def orders_paid_with(self, reference: str) -> list[str]:
+        """The orders that this payment was for: a mixed cart has several, Plus has none."""
+        async with self.db.session() as s:
+            payment = await s.scalar(
+                select(PaymentRecord).where(PaymentRecord.reference.in_({reference, reference.upper()}))
+            )
+        return _paid_for(payment)[:30] if payment else []
 
     async def refunds_to(self, payer: str, limit: int | None = None) -> list[dict[str, Any]]:
         """The refunds to somebody, the latest first, with how they had paid."""
@@ -3163,8 +3203,28 @@ class PaymentService:
         stmt = select(RefundRecord).order_by(RefundRecord.created_at.desc()).limit(min(limit, 500))
         if status:
             stmt = stmt.where(RefundRecord.status == status)
+        # What else goes back for the same order: whoever agrees to one has to see that.
+        same: dict[str, list[RefundRecord]] = {}
         async with self.db.session() as s:
-            return [refund_view(r) for r in (await s.execute(stmt)).scalars()]
+            rows = list(await s.scalars(stmt))
+            for rec in await s.scalars(
+                select(RefundRecord)
+                .where(
+                    RefundRecord.order_id.in_({r.order_id for r in rows if r.order_id}),
+                    RefundRecord.status.not_in(ENDED_REFUNDS),
+                )
+                .order_by(RefundRecord.created_at, RefundRecord.id)
+            ):
+                same.setdefault(str(rec.order_id), []).append(rec)
+        orders = await self._about(r.order_id for r in rows)
+        found = []
+        for rec in rows:
+            order = orders.get(rec.order_id or "")
+            others = [refund_of(r, order) for r in same.get(rec.order_id or "", ()) if r.id != rec.id]
+            found.append(
+                {**refund_of(rec, order), "others": [{key: r[key] for key in ANOTHER} for r in others]}
+            )
+        return found
 
     async def list_payments(
         self, principal: Principal, status: str | None = None, limit: int = 100
@@ -3174,7 +3234,17 @@ class PaymentService:
         if status:
             stmt = stmt.where(PaymentRecord.status == status)
         async with self.db.session() as s:
-            return [payment_view(r) for r in (await s.execute(stmt)).scalars()]
+            rows = list(await s.scalars(stmt))
+        codes = await self.codes_of(i for r in rows for i in _paid_for(r))
+        return [
+            {
+                **payment_view(r),
+                "orders": [{"id": i, "code": codes[i]} for i in _paid_for(r) if i in codes],
+                # An order's share of a mixed cart's payment: the same money, not money that came as well.
+                "part_of": r.reference.rsplit("-", 1)[0] if r.parent_id else None,
+            }
+            for r in rows
+        ]
 
     async def payments_for_order(self, order_id: str) -> list[dict[str, Any]]:
         async with self.db.session() as s:

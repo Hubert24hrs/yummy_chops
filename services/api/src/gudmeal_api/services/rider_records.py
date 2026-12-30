@@ -49,8 +49,14 @@ class RiderRecords:
         latest = sorted(jobs, key=lambda j: j.offered_at, reverse=True)[:100]
         known = {o.id: o for o in orders}
         known |= await self.repos.orders.get_many([j.order_id for j in latest if j.order_id not in known])
+        check = await self.repos.rider_kyc.get(uid)
         return {
-            "rider": {"uid": rider.uid, "name": rider.name, "status": rider.status.value},
+            "rider": {
+                "uid": rider.uid,
+                "name": rider.name,
+                "status": rider.status.value,
+                "kyc_status": check.status if check else None,
+            },
             **await self._figures(rider, jobs, orders, days),
             "jobs": [
                 {

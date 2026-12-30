@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from conftest import ADDRESS, LEKKI, auth, idem
 from gudmeal_api.services import orders as orders_mod
 
@@ -163,6 +165,23 @@ async def test_parcel_quote_validation_and_pricing(client):
         await client.post("/v1/parcels/quotes", json={"pickup": PICKUP}, headers=auth("customer"))
     ).status_code == 422
     assert (await client.post("/v1/parcels/quotes", json={})).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("typed", "right"),
+    [
+        *(("0803 333 3333", True), ("+234 803 333 3333", True), ("+44 20 7946 0958", True)),
+        *(("0803 333 333", False), ("0803 333 33333", False), ("1234567", False)),
+    ],
+)
+async def test_a_package_needs_numbers_that_a_rider_can_call(client, typed, right):
+    body = {"pickup": PICKUP, "dropoff": {**DROPOFF_VI, "phone": typed}, "size": "small"}
+    r = await client.post("/v1/parcels/quotes", json=body, headers=auth("customer"))
+    assert r.status_code == (201 if right else 422), r.text
+    if right:
+        assert r.json()["details"]["dropoff"]["phone"] == typed
+    else:
+        assert "recipient's phone number" in r.json()["error"]["message"]
 
 
 async def test_a_package_may_go_to_another_home_in_the_same_neighbourhood(client):

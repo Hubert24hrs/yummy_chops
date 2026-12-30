@@ -203,8 +203,11 @@ _STAGE_STEP = {
 }
 
 
-def stage_label(details: WaybillDetails, stage: WaybillStage | None = None) -> str:
+def stage_label(details: WaybillDetails, stage: WaybillStage | None = None, *, public: bool = False) -> str:
+    """`public`: for whoever has the tracking number, which can be the recipient."""
     stage = stage or details.stage
+    if public and stage == WaybillStage.AWAITING_DROPOFF:
+        return "Waiting for the sender to bring it to the hub"
     origin = details.origin_city_name or details.origin_city
     destination = details.destination_city_name or details.destination_city
     return {

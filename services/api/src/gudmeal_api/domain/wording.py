@@ -13,7 +13,7 @@ from .models import Fulfillment, Order, OrderChange, OrderEvent, PricedLine, Ver
 from .money import format_naira
 from .order_rules import AT_THE_SHOP, WAITING, customer_may_cancel, free_window, needs_ready, open_changes
 from .order_state import ActorType, OrderStatus, progress_label
-from .refunds import SMALLER_ORDER
+from .refunds import ALL_BACK, SMALLER_ORDER
 from .times import PARCEL_DISPATCH_LEAD
 
 S = OrderStatus
@@ -793,9 +793,22 @@ def on_day(at: datetime) -> str:
     return f"on {day.day} {day.strftime('%B')}"
 
 
-def refund_text(status: str, destination: str, *, sent_at: datetime | None, paid_at: datetime | None) -> str:
+def refund_text(
+    status: str,
+    destination: str,
+    *,
+    sent_at: datetime | None,
+    paid_at: datetime | None,
+    reason_code: str | None = None,
+) -> str:
     """What comes next, for the customer who waits for this refund."""
     match status:
+        case "requested" if (
+            reason_code in ALL_BACK
+        ):  # nobody asks whether they get it, only whether the sum is right
+            return (
+                "We check the amount before the money goes back to you, and tell you when it is on its way."
+            )
         case "requested":
             return "We are checking this refund, and tell you as soon as it is decided."
         case "failed":

@@ -300,7 +300,8 @@ async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_b
         )
     ).json()
     banks = (await client.get("/v1/partner/banks", headers=auth("owner"))).json()
-    assert {"code": "058", "name": "Guaranty Trust Bank"} in banks
+    assert {"code": "058", "name": "Guaranty Trust Bank", "also": ["GTB", "GTBank", "GTCO"]} in banks
+    assert {"code": "044", "name": "Access Bank", "also": []} in banks
     r = await client.put(
         f"/v1/partner/business/{business['id']}/bank",
         json={"bank_code": "058", "account_number": "0123456789"},

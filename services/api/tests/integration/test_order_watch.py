@@ -61,7 +61,7 @@ async def test_no_rider_is_found(flow, client, container):
     await flow.later(order["id"], minutes=11)
     await flow.sweep()
     alert = (await flow.alerts())["no_rider"]
-    assert "Choose a rider" in alert["text"]
+    assert "Operations can choose a rider" in alert["text"]  # support reads it as well, and can't
     assert flow.told("customer").count("Still looking for a rider") == 1
     seen = await flow.get(order["id"])
     assert seen["waiting"]["text"] == "We are still looking for a rider." and not seen["actions"]["cancel"]

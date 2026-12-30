@@ -52,6 +52,13 @@ async def test_a_customer_is_found_by_name_number_address_and_order(flow, client
     # The number they gave for the door is another one.
     await container.repos.orders.update(order["id"], {"customer_phone": "08055556666"})
     assert [r["uid"] for r in await look(client, "+234 805 555 6666")] == [uid]
+    # Somebody without a number on their account: the one of their last order.
+    theirs = await flow.paid_order("customer2")
+    await container.repos.orders.update(theirs["id"], {"customer_phone": "08077778888"})
+    for said in ("ada bello", theirs["short_code"]):
+        assert [r["phone"] for r in await look(client, said)] == ["08077778888"], said
+    page = await client.get(f"/v1/admin/customers/{theirs['customer_id']}", headers=auth("support"))
+    assert page.json()["customer"]["phone"] == "08077778888"
 
 
 async def test_a_profile_from_before_is_found_once_its_owner_is_back(client, container):

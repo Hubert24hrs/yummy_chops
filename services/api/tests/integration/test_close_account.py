@@ -28,6 +28,7 @@ async def test_a_rider_asks_from_the_app_and_the_team_gets_what_it_needs(client,
     # Who it is and how to reach them, without looking anything up.
     for part in ("Chidi Okafor", "+234", "rider"):
         assert part in ticket["description"], ticket["description"]
+    assert "[" not in ticket["description"], "our mark is for the server"
     # Dealt with: asking later starts afresh.
     r = await client.patch(
         f"/v1/admin/support/tickets/{ticket['id']}",

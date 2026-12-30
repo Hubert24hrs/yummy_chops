@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from conftest import PRINCIPALS, auth
-from gudmeal_api.services.support import PHOTOS
+from gudmeal_api.services.support import COUNTS_AS_DONE, MONEY_ASKED_FOR, PHOTOS
 
 DESK = "/v1/admin/support/tickets"
 MINE = "/v1/support/tickets"
@@ -338,6 +338,10 @@ async def test_passing_on_when_the_answer_does_not_help_or_does_not_come(flow, c
     assert team["priority"] == "urgent" and team["assigned_to"] is None
     assert team["escalation_reason"] == "You said that last week"
     assert (await do(client, ticket, "escalate")).status_code == 409, "once"
+    # Solved, and open again: why it went up then is no news now.
+    await answer(client, ticket, status="resolved", resolution="It arrived today")
+    assert (await do(client, ticket, "reopen", text="It did not")).status_code == 200
+    assert (await seen(client, ticket, "support"))["escalation_reason"] is None
 
     slow = await ask(client, category="rider", description="The rider was rude to me")
     await later(container, slow, hours=3)  # we want to answer this kind within two hours
@@ -532,6 +536,49 @@ async def test_an_order_that_never_came(flow, client, container):
         headers=auth("ops"),
     )
     assert (r.status_code, r.json()["status"]) == (200, "completed"), r.text
+    # That is the answer to what they wrote. It is told once, and they can say that it is wrong.
+    theirs = await seen(client, asked, "customer2")
+    assert (theirs["status"], theirs["messages"][-1]["text"]) == ("resolved", COUNTS_AS_DONE)
+    assert await desk(client, status="active") == []
+    page = (await client.get(f"/v1/admin/orders/{other['id']}", headers=auth("ops"))).json()
+    step = next(e for e in page["events"] if (e["from_status"], e["to_status"]) == ("disputed", "completed"))
+    facts = {"event_id": step["id"], "from": "disputed", "to": "completed", "actor_type": "staff"}
+    news = {"order_id": other["id"], **facts, "metadata": {}}
+    await container.handlers.dispatch("order.completed", news)
+    assert flow.told("customer2").count("Your request is solved") == 1
+    assert (await do(client, asked, "reopen", "customer2", text="She has nothing")).status_code == 200
+    await container.handlers.dispatch("order.completed", news)
+    assert await desk(client, status="active") == [asked["id"]]
+
+
+@pytest.mark.parametrize("agreed", [True, False])
+async def test_a_refund_on_the_orders_page_answers_who_says_that_it_never_came(flow, client, agreed):
+    """Their request stayed on the list, and went up as late, although the money was on its way."""
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+    r = await client.post(f"/v1/orders/{order['id']}/dispute", json={}, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    [ticket] = (await client.get(MINE, headers=auth("customer"))).json()
+    r = await client.post(
+        f"/v1/admin/orders/{order['id']}/transition",
+        json={"to": "refund_pending", "reason": "The photo shows another door"},
+        headers=auth("ops"),
+    )
+    assert r.status_code == 200, r.text
+    theirs = await seen(client, ticket)
+    assert (theirs["status"], theirs["messages"][-1]["text"]) == ("resolved", MONEY_ASKED_FOR)
+    assert "Your request is solved" not in flow.told("customer")  # the refund has news of its own
+    [refund] = (await client.get("/v1/admin/refunds", headers=auth("finance"))).json()
+    r = await client.post(
+        f"/v1/admin/refunds/{refund['id']}/decision",
+        json={"approve": agreed, "note": "It is their own door"},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    team = await seen(client, ticket, "support")
+    assert team["status"] == ("resolved" if agreed else "open")
+    if not agreed:
+        assert team["notes"][-1]["text"] == "The refund was not approved: It is their own door"
 
 
 async def test_saying_twice_that_it_never_came(flow, client):
@@ -607,6 +654,9 @@ async def test_a_ticket_about_a_payment_of_ones_own(flow, client):
     )
     assert ticket["payment_reference"] == order["payment_reference"]
     assert await desk(client, q=order["payment_reference"]) == [ticket["id"]]
+    # Their bank's message shows this reference; what they wrote about the order is found with it, too.
+    other = await ask(client, order_id=order["id"])
+    assert await desk(client, q=order["payment_reference"]) == [other["id"], ticket["id"]]
     r = await client.post(
         MINE,
         json={

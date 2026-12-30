@@ -56,6 +56,10 @@ async def test_points_on_completed_orders_double_for_plus_and_redeeming(flow, cl
     now = await rewards(client)
     assert now["points"] == earned == now["lifetime_points"]
     assert now["history"][0]["kind"] == "earned" and now["history"][0]["order_id"] == order["id"]
+    assert (now["history"][0]["order_code"], now["history"][0]["shop"]) == (
+        order["short_code"],
+        "Jollof Junction",
+    )
     await container.handlers.dispatch("order.completed", {"order_id": order["id"]})  # replayed event
     assert (await rewards(client))["points"] == earned
 
@@ -182,6 +186,27 @@ async def test_referrals(flow, client, container):
     r = await client.post("/v1/rewards/referral", json={"code": code}, headers=auth("customer3"))
     assert r.status_code == 422 and "new customers" in r.json()["error"]["message"]
     assert chika["referral"]["can_apply"] is True
+
+
+async def test_an_invitation_that_is_typed_as_a_voucher(client):
+    """New customers look for a place for their friend's code, and checkout has one that says "Voucher"."""
+    ada = (await rewards(client))["referral"]
+    assert ada["share_text"] == (
+        "Get ₦1,000 off your first Yummy Chops order of ₦3,000 or more: order on http://localhost:3000 and enter my code "
+        f"{ada['code']} at checkout."
+    )
+    r = await quote_with(client, f" {ada['code'].lower()} ", "customer2")
+    assert "friend's invitation" in why_not(r) and r.json()["error"]["details"] == {"invitation": ada["code"]}
+    r = await quote_with(client, "ADAO0000", "customer2")
+    assert why_not(r) == "Voucher code not recognised"
+
+
+async def test_why_a_voucher_does_not_work_on_a_small_order(client):
+    drink = [{"item_id": "r-jollof-junction-drink-0", "quantity": 1}]
+    r = await quote_with(client, "WELCOME500", lines=drink)
+    assert why_not(r) == (
+        "This voucher works on orders of ₦3,000 or more, before delivery and fees. Yours is ₦2,500"
+    )
 
 
 async def about(container, title: str) -> list[str]:

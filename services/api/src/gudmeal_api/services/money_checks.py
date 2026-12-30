@@ -20,7 +20,7 @@ from ..ledger import ledger as postings
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..ledger.tables import CheckRun, PaymentEvent, PaymentRecord, RefundRecord, new_id
-from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund, has_none
+from ..payments.base import PaymentProvider, ProviderCharge, ProviderRefund, has_none, name_of
 from ..security.rbac import Permission, Principal, require
 from .payments import PaymentService, by_dispute
 from .watch import OrderWatch
@@ -36,6 +36,9 @@ MARGIN = timedelta(hours=1)
 #: So many payments on one day, and the provider has told us of none of them: its messages go somewhere else.
 TOLD_OF_NONE = 3
 MOST_DETAILS = 200
+#: Titles of the alert when nothing is known to be wrong: the provider did not answer, or has no lists that we can read.
+NOT_YET = "The books could not be compared yet"
+BY_HAND = "Some payments have to be compared by hand"
 #: Our refunds that the provider was never asked to make, and what is the matter with them.
 NOT_SENT = {
     "requested": "still waits for a decision",
@@ -118,7 +121,7 @@ class MoneyChecks:
             if heard:
                 await self.watch.books_agree(f"messages-{name}", "its messages reach us again")
             elif many >= TOLD_OF_NONE:
-                there = name.capitalize()
+                there = name_of(name)
                 await self.watch.books_differ(
                     f"messages-{name}",
                     f"{there} took {many} payments {on_day(since)} and told us of none of them. Orders go on all the same, "
@@ -170,7 +173,8 @@ class MoneyChecks:
             runs = await s.scalars(
                 select(CheckRun).order_by(CheckRun.started_at.desc()).limit(min(max(limit, 1), 100))
             )
-            return [_view(r) for r in runs]
+            views = [_view(r) for r in runs]
+        return await self._with_codes(views)
 
     async def _unfinished(self, day: date) -> bool:
         """The check of this day could not see everything; or there was none, although there is something to compare."""
@@ -212,7 +216,7 @@ class MoneyChecks:
                 await self._refunds(name, provider, since, until, found)
             except DomainError as exc:
                 found.errors += 1
-                found.differs("not_compared", f"{name.capitalize()} could not be compared: {exc.message}")
+                found.differs("not_compared", f"{name_of(name)} could not be compared: {exc.message}")
                 logger.warning("daily money check stopped", extra={"extra_fields": {"provider": name}})
         await self._books(found)
         async with self.db.transaction() as s:
@@ -233,14 +237,28 @@ class MoneyChecks:
             await s.flush()
             view = _view(run)
         if found.differences:
-            first = " ".join(d["text"] for d in found.differences[:3])
+            text = " ".join(d["text"] for d in found.differences[:3])
             more = len(found.differences) - 3
-            await self.watch.books_differ(
-                day.isoformat(), f"{first}{f' And {more} more: see the Checks page.' if more > 0 else ''}"
-            )
+            if more > 0:
+                text += f" And {more} more: see the Checks page."
+            if found.errors:
+                text += (
+                    " The next nightly check tries this day again, or press Check again on the Checks page."
+                )
+            unclear = all(d["what"] == "not_compared" for d in found.differences)  # they may well match
+            title = {"title": NOT_YET if found.errors else BY_HAND} if unclear else {}
+            await self.watch.books_differ(day.isoformat(), text, **title)
         else:
             await self.watch.books_agree(day.isoformat())
-        return view
+        return (await self._with_codes([view]))[0]
+
+    async def _with_codes(self, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Every order that the team reads about, with the code that everybody knows it by."""
+        about = [d for view in views for d in view["details"] if d.get("order_id")]
+        codes = await self.payments.codes_of(d["order_id"] for d in about)
+        for d in about:
+            d["order_code"] = codes.get(d["order_id"])
+        return views
 
     # ============================================================================ comparing
     async def _not_compared(self, name: str, since: datetime, until: datetime, found: _Found) -> None:
@@ -258,7 +276,7 @@ class MoneyChecks:
                 )
             ).one()
         if many:
-            there = name.capitalize()
+            there = name_of(name)
             found.differs(
                 "not_compared",
                 f"Payments through {there}: {many}, together {format_naira(int(kobo))}. They are not compared, because we "
@@ -299,7 +317,7 @@ class MoneyChecks:
                 found.differs(
                     "missing_at_provider",
                     f"Our books say that {format_naira(rec.amount_kobo)} was paid ({rec.reference}), but it is not on "
-                    f"{name.capitalize()}'s list.",
+                    f"{name_of(name)}'s list.",
                     reference=rec.reference,
                     order_id=rec.order_id,
                     amount_kobo=rec.amount_kobo,
@@ -312,7 +330,7 @@ class MoneyChecks:
         if rec is None:
             found.differs(
                 "unknown_payment",
-                f"{name.capitalize()} received {format_naira(charge.amount_kobo)} ({charge.reference}), and we don't know "
+                f"{name_of(name)} received {format_naira(charge.amount_kobo)} ({charge.reference}), and we don't know "
                 "what for.",
                 **facts,
             )
@@ -321,7 +339,7 @@ class MoneyChecks:
         if rec.status != "flagged" and (rec.status != "succeeded" or rec.amount_kobo != charge.amount_kobo):
             found.differs(
                 "payment_differs",
-                f"{name.capitalize()} received {format_naira(charge.amount_kobo)} ({charge.reference}); our books say "
+                f"{name_of(name)} received {format_naira(charge.amount_kobo)} ({charge.reference}); our books say "
                 f"{format_naira(rec.amount_kobo)}, {rec.status}.",
                 order_id=rec.order_id,
                 **facts,
@@ -337,7 +355,7 @@ class MoneyChecks:
                     created_by="daily-check",
                     reference=rec.reference,
                     order_id=rec.order_id,
-                    description=f"{name.capitalize()}'s fee for {rec.reference}",
+                    description=f"{name_of(name)}'s fee for {rec.reference}",
                 )
 
     async def _refunds(
@@ -357,7 +375,7 @@ class MoneyChecks:
             found.checked += 1
             found.differs(
                 "refund_missing_at_provider",
-                f"Our books say that {format_naira(rec.amount_kobo)} of {reference} was refunded, but {name.capitalize()} "
+                f"Our books say that {format_naira(rec.amount_kobo)} of {reference} was refunded, but {name_of(name)} "
                 "has no such refund.",
                 reference=reference,
                 provider_refund_id=rec.provider_refund_id,
@@ -369,7 +387,7 @@ class MoneyChecks:
         self, name: str, made: ProviderRefund, rec: RefundRecord | None, attempt: _Attempt, found: _Found
     ) -> None:
         """What the provider made, next to what our books say about it."""
-        money, there = format_naira(made.amount_kobo), name.capitalize()
+        money, there = format_naira(made.amount_kobo), name_of(name)
         which = made.reference or "a payment that it does not name"
         facts = {
             "reference": made.reference,
@@ -595,5 +613,5 @@ def _view(run: CheckRun) -> dict[str, Any]:
         "changed": run.changed,
         "errors": run.errors,
         "differences": run.differences,
-        "details": run.details.get("differences", []),
+        "details": [dict(d) for d in run.details.get("differences", [])],
     }

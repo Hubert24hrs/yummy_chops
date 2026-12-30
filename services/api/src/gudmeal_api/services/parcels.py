@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from ..domain.geo import haversine_km
 from ..domain.models import ParcelDetails, ParcelQuote, ParcelQuoteRequest, ParcelStop
+from ..domain.people import international
 from ..domain.pricing import (
     PricingConfig,
     PricingResult,
@@ -36,6 +37,14 @@ def refuse_cash_on_delivery(amount_kobo: int | None) -> None:
     if amount_kobo:
         raise ValidationFailed(
             "Riders do not collect money from your buyer. Ask your buyer to pay you directly."
+        )
+
+
+def reachable(who: str, phone: str) -> None:
+    """The rider calls this number at the door. One that nobody can call is found now, not then."""
+    if international(phone) is None:
+        raise ValidationFailed(
+            f"Check the {who}'s phone number: write it like 0803 000 0000", details={"field": f"{who}.phone"}
         )
 
 
@@ -87,6 +96,8 @@ class ParcelService:
         a quote on the same kilometres.
         """
         now = now or datetime.now(UTC)
+        reachable("sender", req.pickup.phone)
+        reachable("recipient", req.dropoff.phone)
         cfg = await self.repos.get_pricing_config()
         city, surge = self._city(cfg, req)
         sched = self._check_schedule(req.scheduled_for, now)

@@ -98,6 +98,8 @@ AT_THE_SHOP_KM = 0.15
 #: ... and has been there for this long: others only ride past. (A phone that lies still says so every minute.)
 STANDS_THERE = timedelta(seconds=45)
 GOOD_ACCURACY_M = 100.0
+#: Why a rider has an order that our team gave them, when nobody typed more.
+CHOSEN = "Chosen by our team"
 #: Not worth a timer: the search may begin now.
 SOON = timedelta(seconds=30)
 EndedBy = Literal["rider", "staff", "watch", "system"]
@@ -721,6 +723,8 @@ class DispatchService:
         actor_id = who if by_team else "dispatch"
         free = {*DISPATCHABLE, S.RIDER_ASSIGNED} if by_team else DISPATCHABLE
 
+        instead = "Our team chose another rider" + (f": {reason}" if reason not in (None, CHOSEN) else "")
+
         async def fn(tx: Transaction) -> tuple[list[tuple[Order, OrderStatus, OrderEvent]], dict[str, str]]:
             offer = None
             if offer_id is not None:
@@ -764,15 +768,13 @@ class DispatchService:
             for order in orders:
                 at = now
                 if order.rider_id:
-                    updates, event = self._without_rider(
-                        order, actor, actor_id, reason or "Another rider", now, by="staff"
-                    )
+                    updates, event = self._without_rider(order, actor, actor_id, instead, now, by="staff")
                     OrderService.write_transition(tx, order.id, updates, event)
                     if order.assignment_id:
                         ended = {"status": AssignmentStatus.CANCELLED.value, "ended_by": "staff"}
                         tx.update(
                             f"delivery_assignments/{order.assignment_id}",
-                            {**ended, "decline_reason": reason, "responded_at": now},
+                            {**ended, "decline_reason": instead, "responded_at": now},
                         )
                     order = Order.model_validate({**order.model_dump(), **updates})
                     at = now + timedelta(milliseconds=1)  # the history shows it after the other one left
@@ -1023,7 +1025,7 @@ class DispatchService:
                 [order_id, *(o.id for o in others)],
                 who=principal.uid,
                 by_team=True,
-                reason=reason or "Chosen by our team",
+                reason=reason or CHOSEN,
                 suits=None if override else suits,
             )
         except DomainError:  # its offer is gone: somebody has to be asked again

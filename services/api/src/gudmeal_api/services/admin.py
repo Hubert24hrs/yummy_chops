@@ -30,7 +30,7 @@ from ..domain.watch import WAITING_FOR_RIDER, WATCHED
 from ..domain.wording import account_news
 from ..errors import Conflict, NotFound, ValidationFailed
 from ..ledger import ledger as postings
-from ..ledger.audit import AuditLog
+from ..ledger.audit import AuditLog, what_changed
 from ..ledger.db import Database
 from ..ledger.ledger import LedgerService
 from ..ledger.tables import (
@@ -440,8 +440,13 @@ class AdminService:
         """Every rider, with how they did lately (as of last night)."""
         require(principal, Permission.RIDERS_MANAGE)
         kept = await self.rider_records.kept()
+        checks = {k.uid: k.status for k in await self.repos.rider_kyc.find(limit=2000)}
         return [
-            {**rider.model_dump(mode="json"), "record": kept.get(rider.uid)}
+            {
+                **rider.model_dump(mode="json"),
+                "record": kept.get(rider.uid),
+                "kyc_status": checks.get(rider.uid),  # one that was turned down is "suspended" as well
+            }
             for rider in await self.repos.riders.find(limit=2000)
         ]
 
@@ -457,11 +462,11 @@ class AdminService:
             if kyc is not None and kyc.status == "rejected":
                 raise Conflict(
                     "This rider's sign-up was turned down. They can sign up again in the rider app, and then you check "
-                    "their ID card under Rider KYC."
+                    "their ID card under Riders' ID cards."
                 )
             if rider.status == RiderStatus.PENDING:
                 raise Conflict(
-                    "Check this rider's ID card first, under Rider KYC. Verifying it lets them go online."
+                    "Check this rider's ID card first, under Riders' ID cards. Verifying it lets them go online."
                 )
             # The end of a suspension is no check of their ID card. (Some rode before there were checks: they go on.)
             checked = kyc is None or kyc.status == "verified" or rider.suspended_from == RiderStatus.ACTIVE
@@ -569,23 +574,26 @@ class AdminService:
         if data.restaurant_id and await self.repos.restaurants.get(data.restaurant_id) is None:
             raise ValidationFailed("There is no shop with that id.")
 
-        async def fn(tx: Transaction) -> Voucher:
+        async def fn(tx: Transaction) -> tuple[Voucher | None, Voucher]:
             doc = await tx.get(f"vouchers/{code}")
             existing = Voucher.model_validate(doc) if doc else None
             if existing is not None and (existing.customer_id or existing.source != "campaign"):
                 raise Conflict("That code is a customer's personal voucher. Choose another code.")
             saved = Voucher(**data.model_dump(), code=code, used_count=existing.used_count if existing else 0)
             tx.set(f"vouchers/{code}", to_doc(saved))
-            return saved
+            return existing, saved
 
-        voucher = await self.repos.store.run_transaction(fn)
+        before, voucher = await self.repos.store.run_transaction(fn)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
             action="voucher.saved",
             resource_type="voucher",
             resource_id=voucher.code,
-            details=voucher.model_dump(mode="json"),
+            details={
+                **voucher.model_dump(mode="json"),
+                **({"changes": what_changed(before, voucher)} if before else {}),
+            },
         )
         return voucher
 
@@ -595,7 +603,7 @@ class AdminService:
         require(principal, Permission.CONFIG_WRITE)
         check_prices(cfg)
 
-        async def fn(tx: Transaction) -> PricingConfig:
+        async def fn(tx: Transaction) -> tuple[PricingConfig, PricingConfig]:
             doc = await tx.get(PRICING_PATH)
             current = PricingConfig.model_validate(doc) if doc else PricingConfig()
             if cfg.version != current.version:
@@ -605,9 +613,9 @@ class AdminService:
                 )
             new_cfg = cfg.model_copy(update={"version": current.version + 1})
             tx.set(PRICING_PATH, to_doc(new_cfg))
-            return new_cfg
+            return current, new_cfg
 
-        new_cfg = await self.repos.store.run_transaction(fn)
+        before, new_cfg = await self.repos.store.run_transaction(fn)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
@@ -617,6 +625,7 @@ class AdminService:
             details={
                 "from_version": new_cfg.version - 1,
                 "to_version": new_cfg.version,
+                "changes": what_changed(before, new_cfg),
                 "config": new_cfg.model_dump(mode="json"),
             },
         )

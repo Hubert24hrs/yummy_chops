@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from ..domain.allergens import found_in
 from ..domain.geo import haversine_km
-from ..domain.growth import PlusConfig, membership_active
+from ..domain.growth import REFERRAL_PATTERN, PlusConfig, membership_active, normalise_code
 from ..domain.hours import is_open, scheduled_start
 from ..domain.models import (
     CartLine,
@@ -74,6 +75,11 @@ def measured_ride(route: RouteEstimate | None) -> int | None:
     return route.duration_minutes
 
 
+def starts_on(shop: Restaurant, wanted: datetime, lead: timedelta, now: datetime) -> datetime:
+    """When a shop starts on an order for later: not before it opens, and not while it is paused."""
+    return scheduled_start(shop.opening_hours, wanted, lead, max(now, shop.paused_until or now))
+
+
 def ensure_offers(shop: Restaurant, fulfillment: Fulfillment) -> None:
     """Refuses a way to get an order that the shop does not have."""
     if fulfillment == Fulfillment.DELIVERY and not shop.supports_delivery:
@@ -102,6 +108,8 @@ class QuoteService:
         if not code:
             return None
         voucher = await self.repos.vouchers.get(code.strip().upper())
+        if voucher is None:
+            await self._maybe_an_invitation(code)
         if voucher is None or (voucher.customer_id is not None and voucher.customer_id != customer_id):
             raise VoucherInvalid("Voucher code not recognised")  # personal vouchers belong to one account
         used = await self.repos.store.get(f"vouchers/{voucher.code}/redemptions/{customer_id}")
@@ -120,6 +128,21 @@ class QuoteService:
             times = int(used.get("count", 0)) if used else 0
             await ensure_theirs(self.repos, voucher, customer_id, numbers, used=times)
         return voucher
+
+    async def _maybe_an_invitation(self, code: str) -> None:
+        """New customers type a friend's code here: it is their first order, and this is the only field for a code."""
+        code = normalise_code(code)
+        if (
+            not re.match(REFERRAL_PATTERN, code)
+            or not (await self.repos.get_growth_config()).referrals_enabled
+        ):
+            return
+        if await self.repos.store.get(f"referral_codes/{code}") is not None:
+            raise VoucherInvalid(
+                "This is a friend's invitation code, for new customers. Enter it in your Profile, under “Yummy points and "
+                "invite friends”: you get a voucher for it.",
+                details={"invitation": code},
+            )
 
     async def plus_for(
         self, customer_id: str, vertical: str, cfg: PricingConfig, now: datetime
@@ -140,19 +163,22 @@ class QuoteService:
     ) -> datetime:
         if restaurant.status != RestaurantStatus.ACTIVE:
             raise RestaurantUnavailable("This shop is not available")
-        if not restaurant.is_accepting_orders:
-            back = restaurant.paused_until
+        later = scheduled_for
+        if later is not None and later.tzinfo is None:
+            later = later.replace(tzinfo=UTC)
+        back = restaurant.paused_until
+        over_by_then = back is not None and later is not None and later >= back + MIN_SCHEDULE_LEAD
+        if not restaurant.is_accepting_orders and not over_by_then:
             raise RestaurantUnavailable(
                 f"{restaurant.name} is not taking orders right now."
                 + (f" It takes them again {at_time(back, now)}." if back else "")
             )
         ensure_offers(restaurant, fulfillment)
         target = now
-        if scheduled_for is not None:
-            sched = scheduled_for if scheduled_for.tzinfo else scheduled_for.replace(tzinfo=UTC)
-            if sched < now + MIN_SCHEDULE_LEAD or sched > now + MAX_SCHEDULE_AHEAD:
+        if later is not None:
+            if later < now + MIN_SCHEDULE_LEAD or later > now + MAX_SCHEDULE_AHEAD:
                 raise ValidationFailed("Scheduled orders must be between 30 minutes and 7 days ahead")
-            target = sched
+            target = later
         if not is_open(restaurant.opening_hours, target):
             raise RestaurantUnavailable(
                 f"{restaurant.name} is closed at the requested time", details={"restaurant_id": restaurant.id}
@@ -324,9 +350,7 @@ class QuoteService:
         items = await self.repos.items.get_many([line.item_id for line in req.lines])
         warned = self.allergies(profile, items.values(), restaurant.vertical)
         lead = timedelta(minutes=eta)
-        start = (
-            now if req.scheduled_for is None else scheduled_start(restaurant.opening_hours, target, lead, now)
-        )
+        start = now if req.scheduled_for is None else starts_on(restaurant, target, lead, now)
         quote = Quote(
             id=uuid.uuid4().hex,
             customer_id=principal.uid,

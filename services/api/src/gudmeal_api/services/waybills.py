@@ -65,7 +65,7 @@ from ..errors import (
     QuoteExpired,
     ValidationFailed,
 )
-from ..ledger.audit import AuditLog
+from ..ledger.audit import AuditLog, what_changed
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .infra import TaskQueue
@@ -78,7 +78,7 @@ from .orders import (
     new_code,
     unused_code,
 )
-from .parcels import refuse_cash_on_delivery
+from .parcels import reachable, refuse_cash_on_delivery
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -318,6 +318,8 @@ class WaybillService:
     ) -> tuple[PricingResult, WaybillDetails, float | None, float | None, WaybillNetwork]:
         """Validate a shipment against the live network and price it. All amounts come from `pricing.py`."""
         now = now or utcnow()
+        reachable("sender", req.sender.phone)
+        reachable("recipient", req.recipient.phone)
         net = await self.open_network()
         cfg = await self.repos.get_pricing_config()
         if req.origin_city == req.destination_city:
@@ -402,6 +404,8 @@ class WaybillService:
             origin_hub_id=origin_hub.id,
             destination_hub_id=dest_hub.id,
             origin_hub_name=origin_hub.name,
+            origin_hub_address=origin_hub.address,
+            origin_hub_hours=origin_hub.hours,
             destination_hub_name=dest_hub.name,
             destination_hub_address=dest_hub.address,
             destination_hub_hours=dest_hub.hours,
@@ -1133,7 +1137,9 @@ class WaybillService:
             raise ValidationFailed(f"This package is collected at {w.destination_hub_name}")
         if parent.status != S.IN_TRANSIT or w.stage != W.READY_FOR_COLLECTION:
             raise _refused(parent)
-        await self.orders.verify_code(parent.id, "pickup_code", data.code, ask=ASK_RECIPIENT)
+        await self.orders.verify_code(
+            parent.id, "pickup_code", data.code, ask=ASK_RECIPIENT, called="collection"
+        )
         updated = await self._deliver(
             parent,
             actor=A.STAFF,
@@ -1168,7 +1174,7 @@ class WaybillService:
             "origin": w.origin_city_name,
             "destination": w.destination_city_name,
             "stage": w.stage.value if w.stage else None,
-            "label": stage_label(w)
+            "label": stage_label(w, public=True)
             if order.status not in (S.REFUND_PENDING, S.REFUNDED, S.CANCELLED)
             else "Cancelled",
             "step": stage_step(w),
@@ -1181,7 +1187,7 @@ class WaybillService:
             "milestones": [
                 {
                     "stage": m.stage.value,
-                    "label": stage_label(w, m.stage),
+                    "label": stage_label(w, m.stage, public=True),
                     "at": m.at,
                     "place": place(m.hub_id),
                 }
@@ -1216,7 +1222,11 @@ class WaybillService:
             action="config.waybill_network_updated",
             resource_type="config",
             resource_id="logistics",
-            details={"from_version": current.version, "to_version": updated.version},
+            details={
+                "from_version": current.version,
+                "to_version": updated.version,
+                "changes": what_changed(current, updated),
+            },
         )
         return updated
 

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..domain.changes import called_off_while_asking
 from ..domain.geo import haversine_km
-from ..domain.hours import availability, scheduled_start
+from ..domain.hours import availability
 from ..domain.models import (
     AssignmentStatus,
     DeliveryAddress,
@@ -47,11 +47,9 @@ from ..domain.order_rules import (
     waited_too_long,
 )
 from ..domain.order_state import ACTIVE_FULFILMENT, SO_FAR, ActorType, OrderStatus, assert_transition
-from ..domain.people import dialled, first_profile
+from ..domain.people import dialled, first_profile, order_code, waybill_code
 from ..domain.refunds import (
-    AFTERWARDS,
     SMALLER_ORDER,
-    WHILE_OPEN,
     Liability,
     ReasonCode,
     RefundConfig,
@@ -61,6 +59,7 @@ from ..domain.refunds import (
     by_hand,
     left_of,
     propose,
+    reasons_for,
     stage_of,
 )
 from ..domain.times import COOKING, PARCEL_DISPATCH_LEAD, ready_by
@@ -100,7 +99,7 @@ from .blocks import Blocks
 from .infra import Emitter, TaskQueue
 from .limits import OperationsLimits
 from .notices import Notifier
-from .quotes import QuoteService, quoted_route
+from .quotes import QuoteService, quoted_route, starts_on
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -404,10 +403,30 @@ class OrderService:
         )
 
     async def list_all(
-        self, principal: Principal, status: OrderStatus | None = None, limit: int = 100
+        self,
+        principal: Principal,
+        status: OrderStatus | None = None,
+        limit: int = 100,
+        *,
+        code: str | None = None,
+        before: datetime | None = None,
     ) -> list[Order]:
+        """The newest first; `before` turns the page. `code`: what somebody reads out on the phone, whatever the order's
+        status: its code, a tracking number, or its id."""
         require(principal, Permission.ORDERS_READ_ALL)
-        where = [("status", "==", status.value)] if status else []
+        if asked := (code or "").strip():
+            for field, value in (
+                ("short_code", order_code(asked)),
+                ("waybill.tracking_code", waybill_code(asked)),
+                ("id", asked),
+            ):
+                found = await self.repos.orders.find(where=[(field, "==", value)], limit=20) if value else []
+                if found:
+                    return sorted(found, key=lambda o: o.created_at, reverse=True)
+            return []
+        where: list[Any] = [("status", "==", status.value)] if status else []
+        if before is not None:
+            where.append(("created_at", "<", before))
         return await self.repos.orders.find(
             where=where, order_by=[("created_at", "desc")], limit=min(limit, 500)
         )
@@ -498,7 +517,7 @@ class OrderService:
         )
         release_at = None
         if quote.scheduled_for is not None:
-            release_at = scheduled_start(restaurant.opening_hours, target, timedelta(minutes=eta), now)
+            release_at = starts_on(restaurant, target, timedelta(minutes=eta), now)
         if result.breakdown.total_kobo != quote.breakdown.total_kobo:
             raise PriceChanged(
                 "Prices changed since your quote; please review your cart",
@@ -867,7 +886,7 @@ class OrderService:
             ended = o.completed_at is not None
             if ended and o.version != order.version:  # with another refund `taken` would not be true any more
                 raise Conflict("This order has just changed. Please look at it again")
-            if reason_code is not None and reason_code not in (AFTERWARDS if ended else WHILE_OPEN):
+            if reason_code is not None and reason_code not in reasons_for(o):
                 raise ValidationFailed(
                     "Choose a reason that fits an order the customer has received"
                     if ended
@@ -1725,6 +1744,8 @@ class OrderService:
                 _change_guard(order, S.READY_FOR_PICKUP, actor)
                 updates = done
                 event = OrderEvent.note(order, "ready", actor_type=actor, actor_id=actor_id, at=now)
+                if actor != A.RESTAURANT:
+                    event = event.model_copy(update={"reason": reason})
             else:
                 updates, event = self.build_transition(
                     order,
@@ -2038,10 +2059,11 @@ class OrderService:
         *,
         ask: str,
         linked: Sequence[str] = (),
+        called: str | None = None,
     ) -> None:
         """Check a confirmation code; too many wrong tries lock it, and only it: tries at the shop's counter don't count at
         the customer's door. `linked` orders (the rest of a trip) that have the same code share its tries and its lock.
-        `ask` is what to do about a wrong one."""
+        `ask` is what to do about a wrong one, `called` what the page calls this code."""
         path = self.repos.codes_path(order_id)
         max_attempts = self.code_max_attempts
         tries, lock = (
@@ -2077,7 +2099,7 @@ class OrderService:
             raise PermissionDenied("Too many incorrect codes. Please contact support.")
         if outcome == "missing":
             raise InvalidTransition("This order has no confirmation code")
-        kind = "pickup" if field == "pickup_code" else "delivery"
+        kind = called or ("pickup" if field == "pickup_code" else "delivery")
         raise IncorrectCode(f"This is not the {kind} code. {ask}.")
 
     async def complete_after_delivery(self, payload: dict[str, Any]) -> None:
@@ -2454,6 +2476,8 @@ def why_it_ends(order: Order) -> ReasonCode:
         return "other"
     if order.picked_up_at is not None or order.delivered_at is not None:
         return "not_delivered"
+    if order.is_parcel or order.is_waybill:  # it is ready as soon as it is paid
+        return "customer_cancelled" if order.arrived_at_shop_at is None else "cancelled_after_preparation"
     if order.ready_at is not None:
         return "cancelled_after_preparation"
     return "customer_cancelled" if order.accepted_at is None else "cancelled_after_accept"

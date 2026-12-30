@@ -196,6 +196,23 @@ def test_a_rider_has_time_to_ride_there_and_no_reason_to_be_early():
     assert rules(order(S.RIDER_ASSIGNED, **early, prep_minutes=50, ready_at=ago(9)), seen_at=NOW) == set()
 
 
+def test_the_team_reads_what_waits_for_a_rider():
+    """Only operations can choose a rider, and a package comes from no shop ("from Package from Ada")."""
+
+    def text(o: Order) -> str:
+        return next(f.text for f in order_findings(o, CFG, NOW) if f.rule == "no_rider")
+
+    waits = {"search_since": ago(60), "ready_at": ago(50), "accepted_at": ago(70), "prep_minutes": 10}
+    says = "yet. Operations can choose a rider on the order page."
+    assert text(order(S.READY_FOR_PICKUP, **waits)) == (
+        f"Nobody has taken order ABC123 from Jollof Junction {says}"
+    )
+    package = parcel(S.READY_FOR_PICKUP, restaurant_name="Package from Ada", **waits)
+    assert text(package) == f"Nobody has taken package ABC123 {says}"
+    leg = order(S.READY_FOR_PICKUP, restaurant_name="Waybill YCW7K2M9Q (to the hub)", leg_of="w1", **waits)
+    assert text(leg) == f"Nobody has taken the rider job ABC123 of Waybill YCW7K2M9Q (to the hub) {says}"
+
+
 def test_the_team_hears_of_an_order_that_nobody_collects():
     ready = {"fulfillment": Fulfillment.PICKUP, "ready_at": ago(60)}
     [found] = order_findings(order(S.READY_FOR_PICKUP, **ready), CFG, NOW)

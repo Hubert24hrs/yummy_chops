@@ -7,12 +7,13 @@ or order with it, nobody was told, and the Support page did not show it at first
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
-from conftest import Flow, auth
+from conftest import PRINCIPALS, Flow, auth
 
 ALERT = "/v1/rider/emergency"
 SPOT = {"lat": 6.4478, "lng": 3.4723}
@@ -49,7 +50,21 @@ async def test_the_team_sees_who_where_when_and_which_order(flow: Flow, client: 
         assert 35 <= alert["location_age_seconds"] <= 60
         assert alert["order_id"] == order["id"]
         assert "A car hit my bike" in alert["description"]
-        assert alert["status"] == "escalated"
+        assert (alert["status"], alert["assigned_name"]) == ("escalated", None)
+    # One of us takes it: the others read who, or "Our team" when the sign-in has no name.
+    path = f"/v1/admin/support/tickets/{alert['id']}"
+    for name, shown in ((None, "Our team"), ("Emeka", "Emeka")):
+        container.verifier._fallback.principals["support"] = replace(PRINCIPALS["support"], name=name)
+        r = await client.patch(path, json={"assigned_to": "me"}, headers=auth("support"))
+        assert r.status_code == 200, r.text
+        assert (await _open(client, "ops"))[0]["assigned_name"] == shown
+    # And gives it to somebody else.
+    container.identity.users["ops-1"] = {"uid": "ops-1", "name": "Ngozi"}
+    container.identity.claims["ops-1"] = {"roles": ["operations_manager"]}
+    r = await client.patch(path, json={"assigned_to": "ops-1"}, headers=auth("support"))
+    assert r.status_code == 200, r.text
+    assert "[" not in r.json()["description"]
+    assert (await _open(client))[0]["assigned_name"] == "Ngozi"
     for who in ("finance", "customer", "rider2", "owner"):
         assert (await client.get("/v1/admin/emergencies", headers=auth(who))).status_code == 403
 

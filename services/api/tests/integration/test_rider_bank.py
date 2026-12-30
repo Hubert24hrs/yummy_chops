@@ -66,7 +66,7 @@ async def test_a_withdrawal_goes_to_the_bank_account_the_rider_gave(client, cont
     assert r.status_code == 422 and "bank account" in r.json()["error"]["message"], r.text
 
     banks = (await client.get("/v1/rider/banks", headers=auth("rider1"))).json()
-    assert {"code": "058", "name": "Guaranty Trust Bank"} in banks
+    assert "Guaranty Trust Bank" in [b["name"] for b in banks if b["code"] == "058"]
     r = await client.put("/v1/rider/bank", json=GTB, headers=auth("rider1"))
     assert r.status_code == 200, r.text
     assert r.json()["bank_name"] == "Guaranty Trust Bank" and r.json()["account_last4"] == "6789"

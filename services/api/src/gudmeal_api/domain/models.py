@@ -459,6 +459,8 @@ class WaybillDetails(Model):
     origin_hub_id: str
     destination_hub_id: str
     origin_hub_name: str = ""
+    origin_hub_address: str = ""  # where the sender brings it (first_mile = dropoff)
+    origin_hub_hours: str = ""
     destination_hub_name: str = ""
     destination_hub_address: str = ""  # where the recipient collects (last_mile = collect)
     destination_hub_hours: str = ""

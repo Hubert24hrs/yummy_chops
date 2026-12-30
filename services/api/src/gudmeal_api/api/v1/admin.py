@@ -139,17 +139,24 @@ async def orders(
     principal: CurrentPrincipal,
     status: OrderStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    code: Annotated[str | None, Query(max_length=64)] = None,
+    before: AwareDatetime | None = None,
 ) -> list[dict[str, Any]]:
-    return [staff_view(o) for o in await c.orders.list_all(principal, status, limit)]
+    """The newest first; `before` (`created_at` of the last one) for older ones. `code`: only what has this order code,
+    tracking number or id, whatever its status."""
+    found = await c.orders.list_all(principal, status, limit, code=code, before=before)
+    return [staff_view(o) for o in found]
 
 
 @router.get("/orders/{order_id}")
 async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> dict[str, Any]:
     require(principal, Permission.ORDERS_READ_ALL)
     order = await c.orders.get(order_id)
+    events = await c.orders.events(principal, order_id)
+    names = await c.people.who_did(order, events)
     detail: dict[str, Any] = {
         "order": staff_view(order),
-        "events": [team_event_view(e, order) for e in await c.orders.events(principal, order_id)],
+        "events": [team_event_view(e, order, names) for e in events],
         "moves": [m.view() for m in staff_moves(order)] if principal.can(Permission.ORDERS_INTERVENE) else [],
         "rider_actions": {"choose": may_choose_rider(order), "take_off": may_take_rider_off(order)}
         if principal.can(Permission.DISPATCH_MANUAL)
@@ -161,7 +168,9 @@ async def order_detail(order_id: str, c: Ctr, principal: CurrentPrincipal) -> di
     if principal.can(Permission.PAYMENTS_READ):
         detail["payments"] = await c.payments.payments_for_order(order_id)
     if principal.can(Permission.REFUNDS_REQUEST):
-        detail["refunds"] = await c.payments.refunds_of(order_id)
+        detail["refunds"] = await c.payments.refunds_of(order)
+    if principal.can(Permission.SUPPORT_MANAGE):
+        detail["requests"] = await c.support.about_order(order_id)
     if principal.can(Permission.LEDGER_READ):
         detail["ledger"] = await c.admin.order_ledger(principal, order_id)
     return detail

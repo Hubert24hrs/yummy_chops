@@ -35,13 +35,14 @@ from ..domain.notices import Notice
 from ..domain.operations import Priority, SupportTargets
 from ..domain.order_rules import no_refund_now
 from ..domain.order_state import ActorType, OrderStatus
-from ..domain.refunds import FROM_CATEGORY, Liability, ReasonCode, RefundLine
+from ..domain.refunds import FROM_CATEGORY, OTHER_PAYMENT, Liability, ReasonCode, RefundLine
 from ..domain.support import (
     ACTIVE,
     CLOSE_ACCOUNT,
     EMERGENCY,
     ENDED,
     IN_WORDS,
+    STATUS_IN_WORDS,
     answer_text,
     by_urgency,
     can_do,
@@ -56,6 +57,7 @@ from ..domain.support import (
     reference_of,
     said,
     shop_view,
+    still_missing,
     team_view,
     waiting_since,
 )
@@ -98,6 +100,9 @@ TICKET_NEWS = {
     "resolved": ("Your request is solved", _LOOK_AGAIN),
     "closed": ("Your request is closed", _LOOK_AGAIN),
 }
+#: To whoever says that an order never came, when our team decides about it on the order's page.
+MONEY_ASKED_FOR = "We looked into this and asked for your money back. The refund is checked once more, and we tell you when it is on its way."
+COUNTS_AS_DONE = f"We looked into this, and your order counts as completed. {_LOOK_AGAIN}"
 ANSWERED = "We answered your request"
 RECEIVED = "We have your request"
 #: Orders whose refund was asked for and not refused.
@@ -473,6 +478,7 @@ class SupportService:
                 "resolved_at": None,
                 "waits_since": now,
                 "priority": more_urgent(ticket.priority),
+                "escalation_reason": None,
                 "rating": None,
                 "rating_comment": None,
                 "messages": [
@@ -605,6 +611,7 @@ class SupportService:
                     "id": t.id,
                     "reference": reference_of(t),
                     "status": t.status,
+                    "assigned_name": t.assigned_name,
                     "description": t.description.removeprefix(EMERGENCY),
                     "created_at": t.created_at,
                     "order_id": t.order_id,
@@ -682,7 +689,23 @@ class SupportService:
             raise NotFound("Ticket not found")
         if not _may_read(principal, ticket):
             raise PermissionDenied("You do not have permission to perform this action")
-        return await self._team_view(ticket)
+        return await self._team_view(ticket, principal)
+
+    async def about_order(self, order_id: str) -> list[dict[str, Any]]:
+        """What people wrote to us about an order, the newest first."""
+        tickets = await self.repos.tickets.find(where=[("order_id", "==", order_id)], limit=100)
+        return [
+            {
+                "id": t.id,
+                "reference": reference_of(t),
+                "category_label": label(t),
+                "status": t.status,
+                "status_label": STATUS_IN_WORDS[t.status],
+                "created_at": t.created_at,
+            }
+            for t in sorted(tickets, key=lambda t: t.created_at, reverse=True)
+            if t.category in REQUESTS
+        ]
 
     async def update(self, principal: Principal, ticket_id: str, data: TicketUpdate) -> dict[str, Any]:
         """Somebody of our team answers, writes a note, takes it on, passes it on, gives money back or closes it."""
@@ -720,7 +743,7 @@ class SupportService:
                 "reason_code": data.reason_code,
             },
         )
-        return await self._team_view(after)
+        return await self._team_view(after, principal)
 
     async def stats(self, principal: Principal, days: int = 30) -> dict[str, Any]:
         """How the desk is doing, from the requests of the last days."""
@@ -829,9 +852,59 @@ class SupportService:
         except Conflict:
             return
 
+    async def on_order_decided(self, payload: Mapping[str, Any]) -> None:
+        """Our team decided on the order's page about one that a customer says never came. That answers what they wrote to us,
+        which would wait on our list otherwise, and be passed on as late."""
+        to = payload.get("to")
+        ours = payload.get("actor_type") == ActorType.STAFF.value
+        if not ours or payload.get("from") != OrderStatus.DISPUTED.value:
+            return
+        if (payload.get("metadata") or {}).get("ticket_id"):
+            return  # decided from the request itself: the answer is what they typed there
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None:
+            return
+        step, refund = str(payload["event_id"]), to == OrderStatus.REFUND_PENDING.value
+        words = MONEY_ASKED_FOR if refund else COUNTS_AS_DONE
+
+        def write(ticket: SupportTicket, now: datetime) -> dict[str, Any]:
+            if not is_active(ticket) or any(n.get("step_id") == step for n in ticket.notes):
+                return {}
+            how = "The refund was asked for" if refund else "The order was completed"
+            note = _note(now, "Yummy Chops", f"{how} on the order's page", step_id=step)
+            return {
+                "status": "resolved",
+                "resolved_at": now,
+                "resolution": words,
+                "waits_since": None,
+                "first_answer_at": ticket.first_answer_at or now,
+                "messages": [*said(ticket), TicketMessage(at=now, sender="team", text=words)],
+                "notes": [*ticket.notes, note],
+                "refund_steps": [*ticket.refund_steps, *([step] if refund else [])],
+            }
+
+        for ticket in await self._of(order.customer_id):
+            if (ticket.order_id, ticket.category) != (order.id, "not_received"):
+                continue
+            before, after = await self._change(ticket.id, write)
+            answered = after.status == "resolved" and any(n.get("step_id") == step for n in after.notes)
+            if answered and not refund:  # a refund has its own news; this one twice is told once
+                await self._tell(before, after, TicketUpdate(status="resolved", resolution=words))
+
+    async def _answered_with(self, payload: Mapping[str, Any]) -> str | None:
+        """The request that a refund was the answer to: it names it, or it was asked for on the order's page."""
+        if payload.get("ticket_id") or not payload.get("order_id"):
+            return payload.get("ticket_id")
+        if payload.get("reason_code") in OTHER_PAYMENT:
+            return None
+        about = await self.repos.tickets.find(where=[("order_id", "==", str(payload["order_id"]))], limit=100)
+        answered = [t for t in about if t.category == "not_received" and t.refund_steps]
+        return max(answered, key=lambda t: t.created_at).id if answered else None
+
     async def on_refund_rejected(self, payload: Mapping[str, Any]) -> None:
         """Finance did not agree to the refund that a ticket promised: it is not solved."""
-        if not payload.get("ticket_id"):
+        ticket_id = await self._answered_with(payload)
+        if ticket_id is None:
             return
         refund_id = str(payload.get("refund_id"))
 
@@ -852,7 +925,7 @@ class SupportService:
             return {"notes": [*ticket.notes, note], **({} if is_active(ticket) else again)}
 
         try:
-            await self._change(str(payload["ticket_id"]), write)
+            await self._change(ticket_id, write)
         except NotFound:
             return
 
@@ -973,6 +1046,9 @@ class SupportService:
             ("id", q),
         ):
             found = await self.repos.tickets.find(where=[(field, "==", value)], limit=50)
+            if field == "payment_reference" and (paid := await self.payments.orders_paid_with(value)):
+                about = await self.repos.tickets.find(where=[("order_id", "in", paid)], limit=50)
+                found = list({t.id: t for t in (*found, *about)}.values())
             if found:
                 return sorted(found, key=lambda t: t.created_at, reverse=True)
         # Tickets from before they had a number of their own show the start of their id as one.
@@ -1064,17 +1140,24 @@ class SupportService:
             refund=_refund_for(refunds.get(ticket.id, []), ticket.opened_by),
         )
 
-    async def _team_view(self, ticket: SupportTicket) -> dict[str, Any]:
+    async def _team_view(self, ticket: SupportTicket, principal: Principal) -> dict[str, Any]:
+        """On its own page: also what went back for its order in other ways, for whoever may ask for money."""
         refunds = await self._refunds([ticket])
         rider = await self.repos.riders.get(ticket.rider_id) if ticket.rider_id else None
-        return team_view(
+        order = await self.repos.orders.get(ticket.order_id) if ticket.order_id else None
+        view = team_view(
             ticket,
             await self._targets(),
             utcnow(),
             refund=_refund_for(refunds.get(ticket.id, [])),
             rider_name=rider.name if rider else None,
-            order=await self.repos.orders.get(ticket.order_id) if ticket.lines and ticket.order_id else None,
+            order=order,
         )
+        if order is None or not principal.can(Permission.REFUNDS_REQUEST):
+            return view
+        given = await self.payments.refunds_of(order)
+        counts = [r for r in given if r["status"] not in ENDED_REFUNDS and r["things"]]
+        return {**view, "order_refunds": given, "still_missing": still_missing(ticket, order, counts)}
 
     async def _confirm(self, ticket: SupportTicket) -> None:
         """It has arrived, with its number and when they hear from us: also for somebody who asked in a chat, or closed the
@@ -1316,7 +1399,7 @@ def _by_team(
         if ends and was_active:
             changes["resolved_at"] = now
         elif not ends and not was_active:  # our team opened it again
-            changes |= {"resolved_at": None, "reopened_at": now}
+            changes |= {"resolved_at": None, "reopened_at": now, "escalation_reason": None}
             if not data.resolution:
                 changes["waits_since"] = now
         if status == "escalated":
@@ -1370,6 +1453,10 @@ def _refund_for(rows: Sequence[Mapping[str, Any]], payer: str | None = None) -> 
         "amount_kobo": sum(int(r["amount_kobo"]) for r in rows if REFUND_STEP[r["status"]] == step),
         "status": step,
         "text": refund_text(
-            least["status"], destination, sent_at=least["sent_at"], paid_at=least["completed_at"]
+            least["status"],
+            destination,
+            sent_at=least["sent_at"],
+            paid_at=least["completed_at"],
+            reason_code=least["reason_code"],
         ),
     }

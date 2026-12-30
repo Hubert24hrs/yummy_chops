@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from ..errors import DomainError
 from .allergens import found_in, suits
 from .geo import GeoPoint, haversine_km
+from .growth import PlusConfig
 from .hours import is_open
 from .models import (
     CartLine,
@@ -163,7 +164,10 @@ def plan_meals(
     req: PlannerRequest,
     catalog: list[tuple[Restaurant, list[MenuItem], dict[str, OptionGroup]]],
     cfg: PricingConfig,
+    *,
+    plus: PlusConfig | None = None,
 ) -> PlannerResult:
+    """`plus`: the plan of a customer who is a member, for the prices they pay."""
     if req.budget_kobo <= 0:
         return PlannerResult(
             plans=[], restaurants_considered=0, restaurants_eligible=0, notes=["Budget must be positive"]
@@ -250,6 +254,7 @@ def plan_meals(
                         cfg=cfg,
                         surge_bps=surge,
                         now=req.now,
+                        plus=plus,
                     )
                 except DomainError:
                     continue  # e.g. below the restaurant's minimum order
@@ -313,8 +318,8 @@ def plan_meals(
                 f" without {' or '.join(sorted(req.exclude_allergens))}" if req.exclude_allergens else ""
             )
             notes.append(
-                f"No open kitchen that delivers here lists a {wanted} main dish{without}. Kitchens may not have "
-                "marked all their dishes: the customer can ask one directly"
+                f"No open kitchen that delivers here lists a {wanted} main dish{without}. Not every kitchen has marked "
+                "its dishes, so one that fits may be missing here"
             )
         elif eligible_count == 0:
             notes.append("No open restaurant can deliver to this address in time")

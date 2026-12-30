@@ -197,6 +197,11 @@ async def test_turning_down_a_sign_up_keeps_the_rider_offline(client, container)
     profile = (await client.get("/v1/rider/profile", headers=auth("new_rider"))).json()
     assert profile["status"] == "suspended"
     assert (await client.get("/v1/rider/kyc", headers=auth("new_rider"))).json()["status"] == "rejected"
+    # On our team's list it is no rider who was suspended for something.
+    riders = (await client.get("/v1/admin/riders", headers=auth("ops"))).json()
+    assert {r["uid"]: (r["status"], r["kyc_status"]) for r in riders}["cust-2"] == ("suspended", "rejected")
+    page = (await client.get("/v1/admin/riders/cust-2/record", headers=auth("ops"))).json()
+    assert page["rider"]["kyc_status"] == "rejected"
     r = await client.put("/v1/rider/availability", json={"online": True}, headers=auth("new_rider"))
     assert r.status_code == 403
     r = await client.post(PHOTO, json={"data": b64(JPEG)}, headers=auth("new_rider"))
@@ -233,7 +238,7 @@ async def set_status(client: httpx.AsyncClient, uid: str, status: str) -> httpx.
 async def test_only_the_id_card_lets_a_new_rider_go_online(client, container):
     await sign_up(client, container)
     r = await set_status(client, "cust-2", "active")
-    assert r.status_code == 409 and "under Rider KYC" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "under Riders' ID cards" in r.json()["error"]["message"]
     await send_id_card(client)
     decide = {
         "url": "/v1/admin/rider-kyc/cust-2/decision",

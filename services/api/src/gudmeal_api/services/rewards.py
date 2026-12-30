@@ -34,7 +34,7 @@ from ..domain.models import Order, OrderStatus, Voucher
 from ..domain.money import format_naira
 from ..domain.notices import Notice
 from ..errors import Conflict, ValidationFailed
-from ..ledger.audit import AuditLog
+from ..ledger.audit import AuditLog, what_changed
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .newcomers import GIFT, known_number
@@ -59,6 +59,14 @@ class ReferralInput(BaseModel):
     code: str = Field(min_length=3, max_length=20)
 
 
+def _which(order: Order | None) -> dict[str, str | None]:
+    """The order that points came from, as its customer knows it."""
+    if order is None:
+        return {"order_code": None, "shop": None}
+    package = order.is_parcel or order.is_waybill
+    return {"order_code": order.short_code, "shop": None if package else order.restaurant_name}
+
+
 def voucher_view(v: Voucher) -> dict[str, Any]:
     return {
         "code": v.code,
@@ -72,8 +80,15 @@ def voucher_view(v: Voucher) -> dict[str, Any]:
 
 class RewardsService:
     def __init__(
-        self, repos: Repositories, payments: PaymentService, *, notifier: Notifier, audit: AuditLog
+        self,
+        repos: Repositories,
+        payments: PaymentService,
+        *,
+        notifier: Notifier,
+        audit: AuditLog,
+        web_url: str,
     ) -> None:
+        self.web_url = web_url.rstrip("/")
         self.repos = repos
         self.payments = payments
         self.notifier = notifier
@@ -88,9 +103,13 @@ class RewardsService:
         account = await self._ensure_code(principal.uid, principal.name)
         pricing = await self.repos.get_pricing_config()
         member = membership_active(await self.repos.memberships.get(principal.uid), utcnow())
-        entries = await self.repos.store.query(
-            f"{self._account_path(principal.uid)}/entries", order_by=[("at", "desc")], limit=20
-        )
+        entries = [
+            PointsEntry.model_validate(doc)
+            for doc in await self.repos.store.query(
+                f"{self._account_path(principal.uid)}/entries", order_by=[("at", "desc")], limit=20
+            )
+        ]
+        about = await self.repos.orders.get_many(sorted({e.order_id for e in entries if e.order_id}))
         step = cfg.redeem_step_points
         balance = account.points
         return {
@@ -123,10 +142,10 @@ class RewardsService:
                 "can_apply": cfg.referrals_enabled
                 and account.referred_by is None
                 and not await self._has_ordered(principal.uid),
-                "share_text": invitation_to_send(cfg, account.referral_code),
+                "share_text": invitation_to_send(cfg, account.referral_code, self.web_url),
             },
             "vouchers": [voucher_view(v) for v in await self.my_vouchers(principal.uid)],
-            "history": [PointsEntry.model_validate(e).model_dump(mode="json") for e in entries],
+            "history": [e.model_dump(mode="json") | _which(about.get(e.order_id or "")) for e in entries],
         }
 
     async def my_vouchers(self, uid: str) -> list[Voucher]:
@@ -513,7 +532,7 @@ class RewardsService:
         """Like the prices: the page sends back the version it loaded, so a colleague's change is never undone."""
         require(principal, Permission.CONFIG_WRITE)
 
-        async def fn(tx: Transaction) -> GrowthConfig:
+        async def fn(tx: Transaction) -> tuple[GrowthConfig, GrowthConfig]:
             doc = await tx.get(GROWTH_PATH)
             current = GrowthConfig.model_validate(doc) if doc else GrowthConfig()
             if cfg.version != current.version:
@@ -523,16 +542,16 @@ class RewardsService:
                 )
             new_cfg = cfg.model_copy(update={"version": current.version + 1})
             tx.set(GROWTH_PATH, to_doc(new_cfg))
-            return new_cfg
+            return current, new_cfg
 
-        saved = await self.repos.store.run_transaction(fn)
+        before, saved = await self.repos.store.run_transaction(fn)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=sorted(principal.roles),
             action="growth_config.saved",
             resource_type="config",
             resource_id="growth",
-            details=saved.model_dump(mode="json"),
+            details={**saved.model_dump(mode="json"), "changes": what_changed(before, saved)},
         )
         return saved
 

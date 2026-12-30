@@ -108,6 +108,14 @@ async def test_places_need_sign_in_and_fall_back_without_a_key(client):
     )
     assert far.status_code == 404  # Abuja: not a city we serve
 
+    # Their page still stands on Lagos: what is only in Enugu is found there.
+    for city, where in (("enugu", "Enugu"), ("lagos", "Enugu")):
+        ask = {"q": "independence lay", "city": city}
+        r = await client.get("/v1/places/autocomplete", params=ask, headers=auth("customer"))
+        assert [(s["title"], s["subtitle"]) for s in r.json()["suggestions"]] == [
+            ("Independence Layout", where)
+        ]
+
     bad = await client.get(
         "/v1/places/autocomplete", params={"q": "lekki", "session": "no spaces!"}, headers=auth("customer")
     )

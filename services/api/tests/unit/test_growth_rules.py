@@ -199,8 +199,9 @@ class TestPointsAndCodes:
 def test_an_invitation_promises_what_it_brings(friend, you, most, says):
     cfg = GrowthConfig(referee_reward_kobo=friend, referrer_reward_kobo=you, referrer_monthly_cap=most)
     assert invitation_terms(cfg) == says
-    sent = invitation_to_send(cfg, "ADAO7K2P")
+    sent = invitation_to_send(cfg, "ADAO7K2P", "https://www.yummy247.com")
     assert "ADAO7K2P" in sent and ("₦1,000 off" in sent) is bool(friend) and "₦0" not in sent
+    assert "https://www.yummy247.com" in sent and "at checkout" in sent  # where the code is typed
 
 
 def test_plus_promises_points_only_while_there_are_any():
