@@ -81,6 +81,7 @@ function Callback() {
     if (status !== "succeeded") return;
     void qc.invalidateQueries({ queryKey: ["orders"] });
     void qc.invalidateQueries({ queryKey: ["order-summary"] });
+    void qc.invalidateQueries({ queryKey: ["plus"] }); // a membership begins with its payment
   }, [status, qc]);
   // An order that has just been paid for: straight to the receipt printer (ADR-0019).
   const router = useRouter();

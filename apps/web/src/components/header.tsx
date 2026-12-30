@@ -7,6 +7,7 @@ import { useCart } from "@/lib/cart";
 import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
 import { GudyArt } from "./illustrations";
 import { NoticeBell } from "./notice-bell";
+import { WhenOpen } from "./when-open";
 
 /**
  * The first services in the owner's order (ADR-0025), as many as fit beside the area and the cart; all six are the
@@ -41,11 +42,14 @@ export function Header() {
           </Select>
         </label>
         <nav className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Main">
-          {LINKS.map((l) => (
-            <Link key={l.href} href={l.href} className={cn("hidden whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold hover:bg-surface-muted", l.show)}>
-              {l.label}
-            </Link>
-          ))}
+          {LINKS.map((l) => {
+            const link = (
+              <Link key={l.href} href={l.href} className={cn("hidden whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold hover:bg-surface-muted", l.show)}>
+                {l.label}
+              </Link>
+            );
+            return l.href === "/pharmacy" ? <WhenOpen key={l.href} vertical="pharmacy">{link}</WhenOpen> : link;
+          })}
           {/* Theme colours like the links beside it: a fixed dark brown vanished on the dark header (contrast 1.2:1). */}
           <Link href="/assistant" className="hidden items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold hover:bg-surface-muted sm:flex">
             <GudyArt className="size-6" /> Ask Yummy

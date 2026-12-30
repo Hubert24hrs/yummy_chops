@@ -1,13 +1,13 @@
 "use client";
 
 import { formatDateTime, formatNaira, ORDER_STATUS, type Order, type OrderSummary } from "@gudmeal/api-client";
-import { Badge, ErrorState, Price, Skeleton, cn } from "@gudmeal/ui";
+import { Badge, Button, ErrorState, Price, Skeleton, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { CircleHelp, Package, Receipt, ShoppingBag, ShoppingCart, Truck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { OrderAgainButton } from "@/components/order-again-button";
-import { ArrivalTime, StaleNote } from "@/components/order-parts";
+import { ArrivalTime, Problem, StaleNote } from "@/components/order-parts";
 import { RequireAuth } from "@/components/require-auth";
 import { EmptyBlock } from "@/components/storefront";
 import { useApi } from "@/lib/api";
@@ -17,6 +17,8 @@ import { SERVICE_NAMES as SERVICE, serviceCopy } from "@/lib/services";
 
 /** How often the list looks again while an order is in progress: its status moves on by itself. */
 const ORDERS_REFRESH_MS = 10_000;
+const LATEST = 50;
+const MOST = 100; // that the server gives
 
 export default function OrdersPage() {
   return <RequireAuth><Orders /></RequireAuth>;
@@ -29,15 +31,19 @@ function Orders() {
   // paying was kept), and every 10 s while an order is in progress. Also without a connection ("always"): the page then
   // says so.
   const orders = useQuery({
-    queryKey: ["orders"], queryFn: () => api.orders.list(50), networkMode: "always", refetchOnReconnect: true,
+    queryKey: ["orders"], queryFn: () => api.orders.list(LATEST), networkMode: "always", refetchOnReconnect: true,
     staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: true,
     refetchInterval: (q) => (q.state.data?.some(isInProgress) ? ORDERS_REFRESH_MS : false),
   });
+  // The ones before them, only when somebody asks: they don't change any more, so they are read once.
+  const older = useQuery({ queryKey: ["orders", "older"], queryFn: () => api.orders.list(MOST), networkMode: "always", enabled: false });
   const summary = useQuery({
     queryKey: ["order-summary"], queryFn: () => api.orders.summary(), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: true,
   });
   const { cart, shops, count, subtotalKobo } = useCart();
-  const list = (orders.data ?? []).filter((o) => isInProgress(o) === (tab === "progress"));
+  const latest = orders.data ?? [];
+  const known = tab === "progress" ? latest : [...latest, ...(older.data ?? []).filter((o) => !latest.some((l) => l.id === o.id))];
+  const list = known.filter((o) => isInProgress(o) === (tab === "progress"));
 
   return (
     <div className="container-page max-w-3xl pb-28 pt-6 md:pb-12">
@@ -63,6 +69,13 @@ function Orders() {
         ) : (
           <ul className="space-y-3">{list.map((o) => <OrderRow key={o.id} o={o} />)}</ul>
         )}
+        {tab === "history" && latest.length === LATEST && !older.data && (
+          <div className="space-y-2 text-center">
+            <Problem error={older.isFetching ? null : older.error} />
+            <Button variant="outline" className="min-h-11" loading={older.isFetching} onClick={() => older.refetch()}>Show older orders</Button>
+          </div>
+        )}
+        {tab === "history" && older.data?.length === MOST && <p className="text-center text-sm text-muted">These are your last {MOST} orders.</p>}
       </div>
 
       {tab === "progress" && (

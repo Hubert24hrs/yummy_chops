@@ -144,10 +144,11 @@ export function GroupView({ id }: { id: string }) {
         )}
         {g.cancel_reason && <p className="text-sm font-semibold text-danger">{g.cancel_reason}</p>}
       </Card>
-      {/* Only the host can open the order itself: everybody sees here what comes back of their own share. */}
-      {g.order && iPaid && (
-        <RefundCards orderId={g.order.id} news={g}
-          expected={g.status === "cancelled" || ["refund_pending", "partially_refunded", "refunded"].includes(g.order.status)} />
+      {/* Only the host can open the order itself: everybody sees here what comes back of their own money, also when they paid
+          too late or for a share that was paid already, which the list of shares does not say. */}
+      {g.order && (
+        <RefundCards orderId={g.order.id} news={g} late={!iPaid}
+          expected={iPaid && (g.status === "cancelled" || ["refund_pending", "partially_refunded", "refunded"].includes(g.order.status))} />
       )}
 
       {g.status === "open" && (

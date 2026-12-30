@@ -189,7 +189,7 @@ export function ReceiptPrinter({ receipt, onPrint, notice, className, children }
           }}
           aria-label={soundOff ? "Turn sound on" : "Turn sound off"}
           aria-pressed={soundOff}
-          className="absolute bottom-4 right-4 z-40 grid size-10 cursor-pointer place-items-center rounded-full bg-white/70 text-[#2b2a27] shadow-[0_1px_2px_rgb(0_0_0/0.08),0_6px_16px_-8px_rgb(0_0_0/0.3)] ring-1 ring-black/5 backdrop-blur transition-[transform,background-color] duration-200 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4231a] active:scale-95"
+          className="absolute bottom-4 right-4 z-40 grid size-11 cursor-pointer place-items-center rounded-full bg-white/70 text-[#2b2a27] shadow-[0_1px_2px_rgb(0_0_0/0.08),0_6px_16px_-8px_rgb(0_0_0/0.3)] ring-1 ring-black/5 backdrop-blur transition-[transform,background-color] duration-200 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4231a] active:scale-95"
         >
           {soundOff ? <VolumeX className="size-[18px]" strokeWidth={2} /> : <Volume2 className="size-[18px]" strokeWidth={2} />}
         </button>
@@ -449,7 +449,7 @@ function Segment({ copy, first, receipt }: { copy: Copy; first: boolean; receipt
 /** The whole receipt on paper, not animated: for "My receipts" and for reading a long receipt. */
 export function ReceiptPaper({ receipt, className }: { receipt: Receipt; className?: string }) {
   return (
-    <div className={cn("mx-auto shadow-[0_10px_24px_-6px_rgb(40_35_25/0.35)]", className)} style={{ "--u": "1.12px", width: u(PAPER_W) } as CSSProperties}>
+    <div className={cn("mx-auto max-w-full shadow-[0_10px_24px_-6px_rgb(40_35_25/0.35)]", className)} style={{ "--u": "1.12px", width: u(PAPER_W) } as CSSProperties}>
       <Paper receipt={receipt} />
     </div>
   );

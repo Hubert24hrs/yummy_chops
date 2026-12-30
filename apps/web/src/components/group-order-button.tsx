@@ -1,6 +1,8 @@
 "use client";
 
-import { ApiError, type DeliveryAddress, type Fulfillment, type GroupCreateRequest, type GroupOrder, type PlaceLookup, type SplitMode } from "@gudmeal/api-client";
+import {
+  ApiError, type DeliveryAddress, type Fulfillment, type GroupCreateRequest, type GroupOrder, type PlaceLookup, type RestaurantCard, type SplitMode,
+} from "@gudmeal/api-client";
 import { Button, Dialog, Field, Input, Select, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Users } from "lucide-react";
@@ -14,15 +16,17 @@ import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { AREAS, CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { useAction } from "@/lib/order-actions";
+import { possibleWay } from "@/lib/shop-state";
 
 /** "Order with friends": start a group order at this store, then share the code. */
-export function GroupOrderButton({ restaurantId, canOrder }: { restaurantId: string; canOrder: boolean }) {
+export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard, "id" | "name" | "supports_delivery" | "supports_pickup">; canOrder: boolean }) {
   const api = useApi();
   const { user } = useAuth();
   const router = useRouter();
   const { area } = useLocation();
   const [open, setOpen] = useState(false);
-  const [fulfillment, setFulfillment] = useState<Fulfillment>("delivery");
+  const [wanted, setWanted] = useState<Fulfillment>("delivery");
+  const { way: fulfillment, missing: notOffered } = possibleWay(wanted, [shop]);
   const [split, setSplit] = useState<SplitMode>("each");
   /** The saved address that the customer chose, or "new". Null until then: it is the first saved one. */
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -79,7 +83,7 @@ export function GroupOrderButton({ restaurantId, canOrder }: { restaurantId: str
       {open && (
         <Dialog open onClose={() => setOpen(false)} title="Start a group order" footer={
           <Button block size="lg" loading={create.isPending} disabled={fulfillment === "delivery" && (!address || (addressId === "new" && picked?.serviceable === false))}
-            onClick={() => create.mutate({ restaurant_id: restaurantId, fulfillment, delivery_address: address, split_mode: split })}>
+            onClick={() => create.mutate({ restaurant_id: shop.id, fulfillment, delivery_address: address, split_mode: split })}>
             Start and get a code
           </Button>
         }>
@@ -87,12 +91,13 @@ export function GroupOrderButton({ restaurantId, canOrder }: { restaurantId: str
             <p className="text-sm text-muted">Friends join with a code and add their own items. You place one order when everyone is ready.</p>
             <div role="radiogroup" aria-label="Delivery or pickup" className="grid grid-cols-2 gap-2">
               {(["delivery", "pickup"] as const).map((f) => (
-                <button key={f} type="button" role="radio" aria-checked={fulfillment === f} onClick={() => setFulfillment(f)}
-                  className={cn("min-h-11 rounded-md border p-2.5 text-sm font-semibold", fulfillment === f ? "border-primary bg-primary-soft" : "border-border")}>
+                <button key={f} type="button" role="radio" aria-checked={fulfillment === f} disabled={Boolean(notOffered[f])} onClick={() => setWanted(f)}
+                  className={cn("min-h-11 rounded-md border p-2.5 text-sm font-semibold disabled:opacity-50", fulfillment === f ? "border-primary bg-primary-soft" : "border-border")}>
                   {f === "delivery" ? "Delivery" : "Pickup"}
                 </button>
               ))}
             </div>
+            {Object.values(notOffered).map((why) => <p key={why} className="text-sm text-muted">{why}</p>)}
             {fulfillment === "delivery" && (
               <div className="space-y-3">
                 <AddressesProblem addresses={addresses} />

@@ -9,6 +9,7 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock("@/components/when-open", () => ({ WhenOpen: () => null })); // asks the server
 const publicConfig = vi.fn(async (): Promise<unknown> => ({ fees_text: "A 4% service fee applies, at least ₦100." }));
 vi.mock("@/lib/server-api", () => ({
   serverApi: { catalog: { publicConfig: () => publicConfig() } },

@@ -62,7 +62,7 @@ export function ShopPage({ read, openItemId }: { read: { detail: RestaurantDetai
           {/* Group orders are for restaurants and beauty shops (ADR-0016). */}
           {!service.retail && (
             <div className="mt-4">
-              <GroupOrderButton restaurantId={r.id} canOrder={!closed} />
+              <GroupOrderButton shop={r} canOrder={!closed} />
             </div>
           )}
         </div>

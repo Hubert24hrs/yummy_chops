@@ -20,8 +20,7 @@ vi.mock("next/link", () => ({
 
 const { default: CallbackPage } = await import("./page");
 
-function show() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function show(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(<QueryClientProvider client={qc}><CallbackPage /></QueryClientProvider>);
 }
 
@@ -130,6 +129,16 @@ describe("payment return page", () => {
     show();
     await waitFor(() => expect(screen.getByRole("heading", { name: "Payment not completed" })).toBeTruthy());
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("a paid membership is read again by its page, also when that page was open a moment ago", async () => {
+    auth.user = { uid: "cust-1" };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["plus"], { member: false });
+    verify.mockResolvedValue({ status: "succeeded", order_id: null, purpose: "plus" });
+    show(qc);
+    expect((await screen.findByRole("link", { name: "See my membership" })).getAttribute("href")).toBe("/plus");
+    await waitFor(() => expect(qc.getQueryState(["plus"])!.isInvalidated).toBe(true));
   });
 
   it("says “not charged” only when the API said the payment failed", async () => {

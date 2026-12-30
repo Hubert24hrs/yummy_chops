@@ -29,7 +29,7 @@ export default async function HomePage() {
       <section className="gm-hero pb-12">
         <div className="container-page pt-4 md:pt-8">
           <div className="mx-auto max-w-2xl">
-            <h1 className="sr-only">Yummy Chops: order food, pharmacy, beauty & skin care, groceries, foodstuff and package delivery in Lagos and Enugu</h1>
+            <h1 className="sr-only">Yummy Chops: order food, beauty & skin care, groceries, foodstuff and package delivery in Lagos and Enugu</h1>
             <div className="flex justify-center"><AddressPill onDark /></div>
             <ServiceBubbles
               height={372}

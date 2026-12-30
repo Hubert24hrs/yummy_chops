@@ -1,6 +1,6 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,7 @@ let shops: RestaurantCard[] = [];
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
+vi.mock("next/font/google", () => ({ Nunito: () => ({ variable: "" }), Plus_Jakarta_Sans: () => ({ variable: "" }) }));
 vi.mock("@/lib/api", () => ({
   useApi: () => ({}),
   publicApi: {
@@ -23,11 +24,14 @@ vi.mock("@/lib/api", () => ({
 }));
 
 const { VerticalPage } = await import("./vertical-page");
+const { Header } = await import("./header");
+const { Footer } = await import("./footer");
+const { CartProvider } = await import("@/lib/cart");
 const { LocationProvider } = await import("@/lib/location");
 
 function show(page: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><LocationProvider>{page}</LocationProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><LocationProvider><CartProvider>{page}</CartProvider></LocationProvider></QueryClientProvider>);
 }
 const card = {
   id: "p-1", vertical: "pharmacy", city: "lagos", promotions: [], name: "Admiralty Pharmacy", slug: "ap", description: "", cuisines: ["Vitamins"], tags: [],
@@ -45,6 +49,28 @@ describe("a service that is not open yet", () => {
     expect(await screen.findByText("Pharmacies are coming soon")).toBeTruthy();
     for (const gone of ["All pharmacies", "No matches nearby", "Pickup", "Clear filters"]) expect(screen.queryByText(gone), gone).toBeNull();
     expect(screen.queryByPlaceholderText("Search in Pharmacy")).toBeNull();
+  });
+
+  it("the menus lead there only once it is open", async () => {
+    const menus = <><Header /><Footer /></>;
+    features = { pharmacies: false };
+    show(menus);
+    await act(async () => {}); // the answer is there
+    expect(screen.getAllByRole("link", { name: "Order Food" })).toHaveLength(2);
+    expect(document.body.textContent).not.toMatch(/pharmac|medicine/i);
+    cleanup();
+    features = { pharmacies: true };
+    show(menus);
+    const links = await screen.findAllByRole("link", { name: "Pharmacy" });
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/pharmacy", "/pharmacy"]);
+  });
+
+  it("what search engines read of the website offers no medicines", async () => {
+    const pages = await Promise.all([import("@/app/layout"), import("@/app/assistant/page"), import("@/app/discover/layout")]);
+    for (const { metadata } of pages) {
+      expect(JSON.stringify(metadata)).toMatch(/groceries/);
+      expect(JSON.stringify(metadata)).not.toMatch(/pharmac|medicine/i);
+    }
   });
 
   it("other services do not mind", async () => {

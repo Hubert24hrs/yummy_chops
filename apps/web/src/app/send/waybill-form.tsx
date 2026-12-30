@@ -16,11 +16,12 @@ import { Building2, Home, Package, Truck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BookingProblem } from "@/components/pay-problem";
-import { goToPaymentPage, HowToPay } from "@/components/payment-page";
+import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS } from "@/lib/location";
+import { usePayForBooking } from "./pay-for-booking";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
   { id: "small", label: "Small", hint: "Documents, phone, shoes · up to 5 kg" },
@@ -76,7 +77,7 @@ export function WaybillForm() {
   const [error, setError] = useState<ApiError | string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("waybill"));
-  const [sendCheckout] = useState(() => idempotentCalls("checkout"));
+  const payForBooking = usePayForBooking();
 
   useEffect(() => {
     setSender((s) => ({ ...s, name: s.name || user?.displayName || "", phone: s.phone || user?.phoneNumber || "" }));
@@ -141,7 +142,7 @@ export function WaybillForm() {
       // A new price is a new request with a new key, and so is trying again after a refusal; only a request the API
       // may not have answered keeps its key. Booking one quote twice gives the same order.
       const order = await sendBooking({ quote: quote.id }, (key) => api.waybills.book(quote.id, key));
-      goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
+      await payForBooking(order.id);
     } catch (e) {
       setError(e instanceof ApiError ? e : "Couldn’t book the waybill. Please try again.");
       // The price is no longer held: the button goes back to asking for a new one.

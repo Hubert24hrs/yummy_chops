@@ -75,7 +75,7 @@ export default function CartPage() {
       ) : shops.length === 0 ? (
         <div className="py-12">
           <EmptyState icon={<ShoppingBag className="size-8" />} title="Your cart is empty"
-            body="Add food, medicines, groceries and more, from as many shops as you like."
+            body="Add food, groceries, beauty products and more, from as many shops as you like."
             action={<Link href="/restaurants"><Button className="min-h-11">Browse shops</Button></Link>} />
         </div>
       ) : (

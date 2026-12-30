@@ -243,6 +243,16 @@ describe("money that comes back", () => {
     expect(api.orders.refunds).not.toHaveBeenCalled();
   });
 
+  it("also for whoever paid when the order was called off already: it is looked for again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-25T12:30:00Z") });
+    await show({ status: "cancelled", progress: progress(-1, "Cancelled"), cancellation: { by: "system", text: "Not paid in time" }, actions: { ...nothing } });
+    expect(await screen.findByText("Not paid in time")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Refund/ })).toBeNull();
+    api.orders.refunds.mockResolvedValue([{ ...refund, amount_kobo: 450_000 }]); // the server has written it meanwhile
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(await screen.findByRole("heading", { name: "Refund of ₦4,500" })).toBeTruthy();
+  });
+
   it("is there for a waybill too, which is still at the first step when it was paid", async () => {
     api.orders.refunds.mockResolvedValue([{ ...refund, amount_kobo: 80_000, text: "We could not collect it. ₦800 goes back to your card." }]);
     await show({ vertical: "waybill", waybill, status: "paid", payment: paid, progress: progress(0, "Drop it off at the hub"), actions: { ...nothing } });
@@ -835,6 +845,20 @@ describe("a package", () => {
     await lookAgain({ status: "picked_up", progress: progress(3, "Package picked up") });
     expect(await screen.findByText("Musa Test is on the way to Ngozi Test")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/restaurant|kitchen|food|dish/i);
+  });
+
+  it("that was booked for later says when it is collected, until the rider has it", async () => {
+    const { lookAgain } = await show({
+      ...booked, status: "paid", progress: progress(1, "Booking confirmed"), actions: { ...nothing, cancel: true },
+      scheduled_for: "2026-12-28T09:00:00Z", estimated_delivery_at: "2026-12-28T10:15:00Z",
+    });
+    const pickup = () => screen.queryByText(/^Pickup:/);
+    expect((await screen.findByText(/^Pickup:/)).textContent).toMatch(/^Pickup: Mon 28 Dec,? 10:00 AM$/);
+    expect(screen.getByText(/^28 Dec,? 11:15 AM$/).parentElement!.textContent).toMatch(/^Arrives about/);
+    await lookAgain({ status: "rider_assigned", progress: progress(2, "Rider heading to pickup"), rider: onTheWay.rider });
+    expect(pickup()).toBeTruthy();
+    await lookAgain({ status: "picked_up", progress: progress(3, "Package picked up") });
+    await waitFor(() => expect(pickup()).toBeNull());
   });
 
   it("asks the sender to check with the recipient first", async () => {

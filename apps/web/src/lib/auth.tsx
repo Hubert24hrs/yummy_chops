@@ -27,7 +27,7 @@ import {
 } from "firebase/auth";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { INVALID_PHONE } from "./contact-phone";
+import { forgetPhone, INVALID_PHONE } from "./contact-phone";
 import { firebaseAuth } from "./firebase";
 
 /**
@@ -331,6 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionEnded,
       continueAsGuest: async () => {
         rememberSavedAccount(false);
+        forgetPhone();
         setSessionEnded(false);
         await signInGuest();
       },
@@ -377,6 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       signOut: async () => {
         rememberSavedAccount(false); // first: other tabs hear of it at once
+        forgetPhone();
         await signOut(firebaseAuth());
       },
     };

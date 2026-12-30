@@ -22,30 +22,41 @@ type Found = BankDetails & { bank_name: string; account_name: string };
 
 /**
  * What goes back to the customer for an order, one card per refund. When and where is only said by the server's `text`.
- * `expected`: the order says that money goes back, so a list that is missing is missed. `news`: what they belong to, read
- * from the server every few seconds; when it changes, there may be another refund.
+ * `expected`: the order says that money goes back, so a list that is missing is missed. `late`: somebody may have paid too
+ * late or twice. That money goes back by itself, but its refund is only written a moment after the payment: an empty list is
+ * asked for again a few times. `news`: what they belong to, read from the server every few seconds; when it changes, there
+ * may be another refund.
  */
-export function RefundCards({ orderId, expected = false, news }: { orderId: string; expected?: boolean; news: unknown }) {
+export function RefundCards({ orderId, expected = false, late = false, news }: { orderId: string; expected?: boolean; late?: boolean; news: unknown }) {
   const api = useApi();
   const qc = useQueryClient();
+  const newsCame = useRef(0);
   const refunds = useQuery({
     queryKey: ["refunds", orderId], networkMode: "always",
     queryFn: async () => {
       try {
         return await api.orders.refunds(orderId);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return []; // somebody in a group who paid nothing
+        if (error instanceof ApiError && error.status === 404) return null; // somebody in a group who paid nothing
         throw error;
       }
     },
-    refetchInterval: (q) => (q.state.data?.some((r) => MOVES_ON.has(r.status)) || (expected && !q.state.data?.length) ? 30_000 : false),
+    refetchInterval: ({ state: { data } }) => {
+      if (data === null) return false;
+      if (data?.length) return data.some((r) => MOVES_ON.has(r.status)) ? 30_000 : false;
+      if (late && Date.now() - newsCame.current < 30_000) return 5_000;
+      return expected ? 30_000 : false;
+    },
   });
-  useEffect(() => { void qc.invalidateQueries({ queryKey: ["refunds", orderId] }); }, [qc, orderId, news]);
-  if (!refunds.data) {
+  useEffect(() => {
+    newsCame.current = Date.now();
+    void qc.invalidateQueries({ queryKey: ["refunds", orderId] });
+  }, [qc, orderId, news]);
+  if (refunds.data === undefined) {
     if (!expected) return null;
     return refunds.error ? <ErrorState message={refunds.error.message} onRetry={() => refunds.refetch()} /> : <Skeleton className="h-28" />;
   }
-  return refunds.data.map((r) => <RefundCard key={r.id} orderId={orderId} refund={r} />);
+  return refunds.data?.map((r) => <RefundCard key={r.id} orderId={orderId} refund={r} />);
 }
 
 function RefundCard({ orderId, refund: r }: { orderId: string; refund: CustomerRefund }) {

@@ -10,6 +10,7 @@ vi.mock("next/link", () => ({
 
 const search = { deleted: "" };
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search) }));
+vi.mock("@/components/when-open", () => ({ WhenOpen: () => null })); // asks the server
 
 const { default: PrivacyPage } = await import("./privacy/page");
 const { default: DeleteAccountPage } = await import("./delete-account/page");

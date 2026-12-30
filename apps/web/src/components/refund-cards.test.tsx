@@ -23,9 +23,9 @@ const BANKS = [
 ];
 const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
 
-async function show({ expected = true }: { expected?: boolean } = {}) {
+async function show({ expected = true, late = false }: { expected?: boolean; late?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const page = (news: object) => <QueryClientProvider client={qc}><RefundCards orderId="o1" expected={expected} news={news} /></QueryClientProvider>;
+  const page = (news: object) => <QueryClientProvider client={qc}><RefundCards orderId="o1" expected={expected} late={late} news={news} /></QueryClientProvider>;
   let view!: ReturnType<typeof render>;
   await act(async () => { view = render(page({ status: "refund_pending" })); });
   /** The order has changed. */
@@ -39,6 +39,7 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 beforeEach(() => { api.banks.mockImplementation(async () => BANKS); });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.resetAllMocks();
   api.orders.refunds.mockImplementation(async () => []);
 });
@@ -86,6 +87,27 @@ describe("the refunds of an order", () => {
     await show();
     await waitFor(() => expect(document.querySelector(".gm-skeleton")).toBeNull());
     expect(document.body.textContent).toBe("");
+  });
+
+  it("money that came too late is looked for again for half a minute, and not for ever", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await show({ expected: false, late: true });
+    expect(api.orders.refunds).toHaveBeenCalledTimes(1);
+    await wait(6_000);
+    expect(api.orders.refunds).toHaveBeenCalledTimes(2);
+    await wait(60_000);
+    const asked = api.orders.refunds.mock.calls.length;
+    expect(asked).toBeLessThan(9);
+    await wait(60_000);
+    expect(api.orders.refunds).toHaveBeenCalledTimes(asked);
+    cleanup();
+
+    vi.clearAllMocks();
+    api.orders.refunds.mockRejectedValue(new ApiError(404, "not_found", "Order not found")); // nothing was paid at all
+    await show({ expected: false, late: true });
+    await wait(60_000);
+    expect(api.orders.refunds).toHaveBeenCalledTimes(1);
   });
 
   it("a state from later has no mark, and still shows its words", async () => {

@@ -1,5 +1,5 @@
 import type { MyTicket, Order } from "@gudmeal/api-client";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { problemsWith, whichThings, written } from "./requests";
 
 const order = (over: object = {}) => ({
@@ -9,6 +9,9 @@ const order = (over: object = {}) => ({
 }) as unknown as Order;
 const step = (n: number) => ({ progress: { step: n, total_steps: 5, label: "" } });
 const labels = (o: Order | null) => problemsWith(o).map((p) => p.label);
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-26T12:00:00Z") }); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe("what can be wrong with an order", () => {
   it("that is there: everything about its things, the way it came, the money and the people", () => {
@@ -24,6 +27,14 @@ describe("what can be wrong with an order", () => {
     expect(labels(order({ status: "preparing", rider: null, ...step(2) }))).toEqual(["It is late", "Payment or refund", "About the shop", "Something else"]);
     // It waits for the time that they chose, so it can't be late.
     expect(labels(order({ status: "paid", rider: null, scheduled_for: "2026-12-27T12:00:00Z", ...step(1) }))).not.toContain("It is late");
+  });
+
+  it("a package that was booked for later is not late before its time", () => {
+    const booked = order({ vertical: "parcel", parcel: { size: "small" }, status: "paid", rider: null, scheduled_for: "2026-12-27T09:00:00Z", ...step(1) });
+    expect(labels(booked)).toEqual(["Payment or refund", "Something else"]);
+    expect(labels({ ...booked, status: "rider_assigned", ...step(2) })).not.toContain("It is late");
+    vi.setSystemTime(new Date("2026-12-27T09:30:00Z"));
+    expect(labels(booked)).toContain("It is late");
   });
 
   it("not paid, called off, or under review", () => {

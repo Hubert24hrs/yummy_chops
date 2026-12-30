@@ -170,6 +170,7 @@ describe("cart page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Empty cart" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Empty your cart?" })).getByRole("button", { name: "Empty cart" }));
     expect(screen.getByText("Your cart is empty")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/pharmac|medicine/i); // they wait for their licence
     expect(saved()).toEqual([]);
   });
 

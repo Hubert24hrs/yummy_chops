@@ -4,6 +4,7 @@ import {
   ApiError,
   formatNaira,
   formatTime,
+  formatWhen,
   idempotentCalls,
   type ParcelCategory,
   type ParcelQuote,
@@ -20,12 +21,13 @@ import { useEffect, useState } from "react";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
 import { BookingProblem } from "@/components/pay-problem";
-import { goToPaymentPage, HowToPay } from "@/components/payment-page";
+import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 import { fromLagosField } from "@/lib/schedule";
+import { usePayForBooking } from "./pay-for-booking";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
   { id: "small", label: "Small", hint: "Documents, phone, shoes · up to 5 kg" },
@@ -57,7 +59,7 @@ export function SendForm() {
   const [error, setError] = useState<ApiError | string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
-  const [sendCheckout] = useState(() => idempotentCalls("checkout"));
+  const payForBooking = usePayForBooking();
   const interstateOpen = useInterstateOpen();
 
   useEffect(() => {
@@ -118,8 +120,7 @@ export function SendForm() {
       // A new price is a new request with a new key, and so is trying again after a refusal; only a request the API
       // may not have answered keeps its key. Booking one quote twice gives the same order.
       const order = await sendBooking({ quote: quote.id }, (key) => api.parcels.book(quote.id, key));
-      // The provider's own page: card details never touch Yummy Chops.
-      goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
+      await payForBooking(order.id); // on the provider's own page: card details never touch Yummy Chops
     } catch (e) {
       setError(e instanceof ApiError ? e : "Couldn’t book the delivery. Please try again.");
       // This price cannot be booked any more: the button asks for a new one.
@@ -245,7 +246,7 @@ export function SendForm() {
           <div className="my-2 border-t border-border" />
           <Row label="Total" value={b.total_kobo} bold />
           <p className="mt-2 text-xs text-muted">
-            {quote.scheduled_for ? "Scheduled pickup" : "Rider assigned after payment"} · delivered around {formatTime(quote.estimated_delivery_at)} · price held until {formatTime(quote.expires_at)}
+            {quote.scheduled_for ? "Scheduled pickup" : "Rider assigned after payment"} · delivered around {formatWhen(quote.estimated_delivery_at)} · price held until {formatTime(quote.expires_at)}
           </p>
         </div>
       )}

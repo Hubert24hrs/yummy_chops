@@ -89,6 +89,31 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(screen.queryByRole("button", { name: /points →/ })).toBeNull();
   });
 
+  it("says what an invitation brings in the server's words, and how many friends have ordered with it", () => {
+    const terms = "Friends get ₦1,000 off their first order; you get ₦1,000 off when it's delivered, for up to 10 friends a month.";
+    const invite = (over: object) => render(<RewardsSummary data={{ ...rewards, referral: { ...rewards.referral, ...over } }} />);
+    invite({ terms });
+    expect(screen.getByText(terms)).toBeTruthy();
+    expect(screen.getByText("2 friends have ordered with your code.")).toBeTruthy(); // some of them were over the month's limit
+    expect(document.body.textContent).not.toMatch(/rewarded/);
+    cleanup();
+    invite({ terms: "", friends_rewarded: 1 }); // it brings nothing now: no promise of our own either
+    expect(screen.getByText("1 friend has ordered with your code.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Friends get|you get/i);
+    cleanup();
+    invite({}); // a server from before
+    expect(document.body.textContent).toContain("Friends get ₦1,000 off their first order; you get ₦1,000 when it's delivered.");
+  });
+
+  it("promises nothing for points while our team has switched them off", () => {
+    render(<RewardsSummary data={{ ...rewards, redeem: { ...rewards.redeem, enabled: false } }} onRedeem={vi.fn()} />);
+    expect(screen.getByText("1,240")).toBeTruthy(); // they are still theirs
+    expect(screen.getByText("Yummy points are not available right now.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Worth|per ₦100|Turn points/);
+    expect(screen.queryByRole("button", { name: /points →/ })).toBeNull();
+    expect(screen.getByText("YCP-3K7P9Q")).toBeTruthy(); // a voucher from before still works
+  });
+
   it("shows who has paid their share and what is left", () => {
     render(<GroupBill group={group} />);
     const rows = within(screen.getByRole("list", { name: "Shares" })).getAllByRole("listitem");

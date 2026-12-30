@@ -204,6 +204,7 @@ export function Toggle({ checked, onChange, label, disabled, ariaLabel, classNam
 // ------------------------------------------------------------------------------------- Dialog
 export function Dialog({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const name = useId();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -213,13 +214,14 @@ export function Dialog({ open, onClose, title, children, footer }: { open: boole
   return (
     <dialog
       ref={ref}
+      aria-labelledby={name}
       onClose={onClose}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
       className="m-auto w-[min(560px,calc(100vw-32px))] rounded-xl border border-border bg-surface p-0 text-text shadow-raised backdrop:bg-black/40"
     >
       <div className="flex max-h-[85vh] flex-col">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <h2 className="font-display text-xl">{title}</h2>
+          <h2 id={name} className="font-display text-xl">{title}</h2>
           <button type="button" onClick={onClose} className="-my-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-muted" aria-label="Close">✕</button>
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>

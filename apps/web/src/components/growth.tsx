@@ -70,15 +70,18 @@ export function RewardsSummary({ data, onRedeem, redeeming = false }: {
   data: RewardsOverview; onRedeem?: (points: number) => void; redeeming?: boolean;
 }) {
   const { redeem, referral } = data;
-  const steps = Math.min(10, Math.floor(redeem.redeemable_points / redeem.step_points));
+  const steps = redeem.enabled ? Math.min(10, Math.floor(redeem.redeemable_points / redeem.step_points)) : 0;
   const progress = Math.max(0, Math.min(100, ((redeem.step_points - redeem.points_to_next) / redeem.step_points) * 100));
   return (
     <div className="space-y-5">
       <div className="rounded-3xl bg-gradient-to-br from-[#6B2410] to-[#3A0D05] p-6 text-white shadow-card">
         <p className="flex items-center gap-2 text-sm font-semibold text-white/90"><Gift className="size-4" aria-hidden="true" /> Yummy points</p>
         <p className="mt-1 text-5xl font-black tracking-tight" aria-live="polite">{data.points.toLocaleString()}</p>
-        <p className="text-sm text-white/90">Worth {formatNaira(data.points_value_kobo)} · {data.earn.points_per_100_naira} {data.earn.points_per_100_naira === 1 ? "point" : "points"} per ₦100 on completed orders
-          {data.earn.plus_multiplier > 1 && ` (${data.earn.plus_multiplier}× with Yummy Chops Plus${data.earn.member ? ", that's you" : ""})`}</p>
+        {/* While our team has switched the points off, nothing is promised that the server refuses. */}
+        {redeem.enabled ? (
+          <p className="text-sm text-white/90">Worth {formatNaira(data.points_value_kobo)} · {data.earn.points_per_100_naira} {data.earn.points_per_100_naira === 1 ? "point" : "points"} per ₦100 on completed orders
+            {data.earn.plus_multiplier > 1 && ` (${data.earn.plus_multiplier}× with Yummy Chops Plus${data.earn.member ? ", that's you" : ""})`}</p>
+        ) : <p className="text-sm text-white/90">Yummy points are not available right now.</p>}
         {steps === 0 && redeem.enabled && (
           <div className="mt-4">
             <div className="h-2 overflow-hidden rounded-full bg-white/25"><div className="h-full rounded-full bg-white" style={{ width: `${progress}%` }} /></div>
@@ -122,12 +125,18 @@ export function RewardsSummary({ data, onRedeem, redeeming = false }: {
       {referral.enabled && (
         <Card className="space-y-3 p-5">
           <h2 className="flex items-center gap-2 text-lg font-extrabold"><Users className="size-5 text-primary" aria-hidden="true" /> Invite friends</h2>
-          <p className="text-sm">Friends get <strong>{formatNaira(referral.friend_gets_kobo)}</strong> off their first order; you get <strong>{formatNaira(referral.you_get_kobo)}</strong> when it&apos;s delivered.</p>
+          {referral.terms !== "" && (
+            <p className="text-sm">
+              {referral.terms ?? <>Friends get <strong>{formatNaira(referral.friend_gets_kobo)}</strong> off their first order; you get <strong>{formatNaira(referral.you_get_kobo)}</strong> when it&apos;s delivered.</>}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <code className="rounded-lg border-2 border-dashed border-primary px-4 py-2 font-mono text-xl font-black tracking-widest" aria-label="Your referral code">{referral.code}</code>
             <ShareButton text={referral.share_text} label="Share my code" />
           </div>
-          {referral.friends_rewarded > 0 && <p className="text-sm text-muted">{referral.friends_rewarded} friend{referral.friends_rewarded === 1 ? "" : "s"} rewarded so far.</p>}
+          {referral.friends_rewarded > 0 && (
+            <p className="text-sm text-muted">{referral.friends_rewarded === 1 ? "1 friend has" : `${referral.friends_rewarded} friends have`} ordered with your code.</p>
+          )}
         </Card>
       )}
 

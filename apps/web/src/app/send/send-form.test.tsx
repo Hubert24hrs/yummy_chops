@@ -37,6 +37,10 @@ vi.mock("@/lib/api", () => ({
 const user = { uid: "u1", isAnonymous: false, displayName: "Ada" };
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user, isGuest: false, loading: false }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a> }));
+/** Another page of the website, instead of the form. */
+const replace = vi.fn();
+const router = { replace };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 const { SendForm } = await import("./send-form");
 const { LocationProvider } = await import("@/lib/location");
@@ -65,6 +69,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -118,6 +123,15 @@ describe("sending a package", () => {
     expect(api.parcels.quote.mock.calls[0]![0].scheduled_for).toBe("2026-12-27T09:00:00.000Z");
   });
 
+  it("says on which day it is there, when that is not today", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T11:00:00Z") });
+    api.parcels.quote.mockResolvedValueOnce({ ...quote, scheduled_for: "2026-12-27T09:00:00Z" as never, estimated_delivery_at: "2026-12-27T10:15:00Z" });
+    show();
+    fillIn();
+    seePrice();
+    expect(await screen.findByText(/^Scheduled pickup · delivered around 27 Dec,? 11:15 AM · price held until 12:30 PM$/)).toBeTruthy();
+  });
+
   it("is booked and paid for on the payment page, with nothing collected at the door", async () => {
     show();
     expect(screen.queryByRole("checkbox")).toBeNull();
@@ -131,6 +145,29 @@ describe("sending a package", () => {
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
     expect(api.parcels.book).toHaveBeenCalledWith("q1", expect.stringMatching(/^parcel-/));
     expect(api.orders.checkout).toHaveBeenCalledWith("o1", expect.stringMatching(/^checkout-/));
+  });
+
+  it("when paying can't start, the booking's own page offers it: a change in the form would be a second booking", async () => {
+    show();
+    fillIn();
+    seePrice();
+    api.orders.checkout.mockRejectedValueOnce(new ApiError(502, "provider_unavailable", "The payment page did not open. Please try again."));
+    fireEvent.click(await screen.findByRole("button", { name: /Book & pay/ }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders/o1"));
+    expect(goTo).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Book & pay/ })).toHaveProperty("disabled", true); // until that page is there
+    expect(api.parcels.book).toHaveBeenCalledTimes(1);
+  });
+
+  it("so it does when they come back from the payment page to the form as it was", async () => {
+    show();
+    fillIn();
+    seePrice();
+    fireEvent.click(await screen.findByRole("button", { name: /Book & pay/ }));
+    await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));
+    expect(replace).not.toHaveBeenCalled();
+    fireEvent(window, new Event("pageshow"));
+    expect(replace).toHaveBeenCalledWith("/orders/o1");
   });
 
   it("an expired price is asked for again instead of being sent for ever", async () => {

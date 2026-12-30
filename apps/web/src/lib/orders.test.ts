@@ -1,6 +1,6 @@
 import type { Order } from "@gudmeal/api-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { arrival, codeHint, isCollected, isInProgress, openQuestions, orderSteps, orderTitle, riderNews } from "./orders";
+import { arrival, codeHint, isCollected, isInProgress, openQuestions, orderSteps, orderTitle, pickupTime, riderNews } from "./orders";
 
 const parcel = { dropoff: { name: "Ngozi Test" } } as Order["parcel"];
 const waybill = { recipient: { name: "Obi Test" } } as Order["waybill"];
@@ -49,6 +49,16 @@ describe("orderSteps", () => {
   it("has its own words for packages, and for orders the customer collects", () => {
     expect(steps("parcel", { parcel })).toEqual(["Booked", "Rider found", "Heading to pickup", "On the way", "Delivered"]);
     expect(steps("beauty", { fulfillment: "pickup" })).toEqual(["Order placed", "Accepted", "Packing", "Ready", "Collected"]);
+  });
+});
+
+describe("pickupTime", () => {
+  it("is there for a package that was booked for later, until a rider has it", () => {
+    const at = (step: number, over: Partial<Order> = {}) => pickupTime({ progress: { step, total_steps: 5, label: "" }, parcel, scheduled_for: "2026-12-28T09:00:00Z", ...over });
+    for (const step of [1, 2]) expect(at(step)).toMatch(/^Mon 28 Dec,? 10:00 AM$/); // in Lagos
+    for (const step of [-1, 0, 3, 5]) expect(at(step), String(step)).toBeNull(); // called off, not paid, collected, delivered
+    expect(at(1, { scheduled_for: null })).toBeNull(); // as soon as possible
+    expect(at(1, { parcel: null })).toBeNull(); // an order from a shop has its own card
   });
 });
 

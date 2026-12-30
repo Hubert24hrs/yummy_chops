@@ -1,5 +1,5 @@
 import type { MyTicket, Order, TicketCategory, TicketMessage } from "@gudmeal/api-client";
-import { isPackage, isWaitingForItsTime } from "./orders";
+import { isPackage } from "./orders";
 
 /** What somebody can ask our team about, in words to choose from. The server has its own for a request that was sent. */
 const WORDS: Record<TicketCategory, string> = {
@@ -38,13 +38,16 @@ export function problemsWith(order: Order | null): Problem[] {
   return (Object.keys(WORDS) as TicketCategory[]).filter((id) => fits(id, order)).map((id) => ({ id, label: labelFor(id, order) }));
 }
 
+/** Something for later can't be late before its time. */
+const isEarly = (o: Order) => Boolean(o.scheduled_for) && Date.parse(o.scheduled_for!) > Date.now();
+
 function fits(id: TicketCategory, o: Order | null): boolean {
   if (!o) return ["payment", "rider", "shop", "account", "other"].includes(id);
   const { step } = o.progress; // below 0: called off or under review, 0: not paid yet, from 5 on: it is there
   switch (id) {
     case "missing_item": case "wrong_order": case "quality": case "substitution": return step >= 5 && !isPackage(o);
     case "damaged": return step >= 5;
-    case "late_delivery": return step > 0 && (o.fulfillment === "delivery" || Boolean(o.waybill)) && !isWaitingForItsTime(o);
+    case "late_delivery": return step > 0 && (o.fulfillment === "delivery" || Boolean(o.waybill)) && !isEarly(o);
     case "not_received": return Boolean(o.actions?.not_received);
     case "rider": return Boolean(o.rider ?? o.rider_name ?? o.waybill) && step !== 0;
     case "shop": return step !== 0 && !isPackage(o);
@@ -63,4 +66,10 @@ function labelFor(id: TicketCategory, o: Order | null): string {
 /** What was written since they asked. An answer from before conversations were kept has only the last thing that we said. */
 export function written(t: MyTicket): TicketMessage[] {
   return t.messages ?? (t.resolution ? [{ at: t.updated_at, from: "team", text: t.resolution }] : []);
+}
+
+/** Our team has taken it up or written back. The notice that we have the request is no answer, and neither is that it is
+ * urgent now: the server says so by itself when nobody of us has answered in time. */
+export function isAnswered(t: MyTicket): boolean {
+  return ["in_progress", "resolved", "closed"].includes(t.status) || written(t).some((m) => m.from === "team");
 }

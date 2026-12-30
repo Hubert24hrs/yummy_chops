@@ -30,6 +30,8 @@ import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 import { useAction } from "@/lib/order-actions";
 import { fromLagosField, lagosField } from "@/lib/schedule";
+import { possibleWay } from "@/lib/shop-state";
+import { needsNewPrice, NOT_PAID, useUnpaidOrders, type UnpaidOrder } from "@/lib/unpaid-orders";
 
 /** The most orders (shops) one payment can cover (`POST /v1/checkouts`). */
 const MAX_SHOPS_PER_PAYMENT = 10;
@@ -51,6 +53,9 @@ function useSettled<T>(value: T, ms = 500): T {
   }, [key, ms]);
   return settled;
 }
+
+/** What a shop's order has in it, as text: the same text is the same order. */
+const inText = (shop: CartShop): string => JSON.stringify(toCartLines(shop.items));
 
 /** What the time field shows for the next quarter of an hour that is `ms` or more from now. */
 const quarterFromNow = (ms: number): string => lagosField(Math.ceil((Date.now() + ms) / 9e5) * 9e5);
@@ -87,9 +92,14 @@ type SheetName = "allergies" | "address" | "instructions" | "phone" | "far";
 function Checkout() {
   const api = useApi();
   const router = useRouter();
-  const { shops, clear, ready, tell } = useCart();
+  const { shops, clear, ready, remove, tell } = useCart();
   const { area } = useLocation();
-  const [fulfillment, setFulfillment] = useState<Fulfillment>("delivery");
+  const [wanted, setWanted] = useState<Fulfillment>("delivery");
+  // What the shops offer is with their menus, which the cart has read a moment ago.
+  const menus = useQueries({
+    queries: shops.map((s) => ({ queryKey: ["restaurant", s.restaurant_id], queryFn: () => api.catalog.restaurant(s.restaurant_id), staleTime: 120_000 })),
+  });
+  const { way: fulfillment, missing: notOffered } = possibleWay(wanted, menus.map((m) => m.data?.restaurant));
   const [addressId, setAddressId] = useState<string>("new");
   const [line1, setLine1] = useState("");
   /** The area chosen in the list. Until the customer chooses one, it is their delivery area (Lagos or Enugu). */
@@ -127,6 +137,8 @@ function Checkout() {
     return send;
   };
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
+  const unpaid = useUnpaidOrders();
+  const [calledOff, setCalledOff] = useState(false);
   /** The new address already saved by an earlier press of Pay (as text): trying again does not save it twice. */
   const [savedNew] = useState(() => ({ address: null as string | null }));
   // The address with its instructions and phone number, and the allergy note are part of the quote (the order takes its
@@ -200,20 +212,42 @@ function Checkout() {
   const scheduledFor = when === "later" && scheduleOk ? new Date(atMs).toISOString() : null;
 
   const quoteReady = priced.length > 0 && (fulfillment === "pickup" || Boolean(address)) && scheduleOk;
+  /**
+   * What was ordered here and is not paid is called off as soon as it is wanted another way: nobody gets a thing twice. What
+   * turns out to be paid is not ordered a second time: its page opens. Says whether nothing is left of them, as far as we know.
+   */
+  async function callOff(which: (o: UnpaidOrder) => boolean, why: string): Promise<boolean> {
+    const { cancelled, paid, sure } = await unpaid.callOff(which, why);
+    if (cancelled) setCalledOff(true);
+    const theirs = (shop: CartShop) => paid.find((o) => o.restaurant_id === shop.restaurant_id && o.lines === inText(shop));
+    const bought = shops.filter(theirs);
+    if (!bought.length) return sure;
+    bought.forEach((shop) => shop.items.forEach((i) => remove(i.key)));
+    router.replace(`/orders/${theirs(bought[0]!)!.order}`);
+    throw new ApiError(409, "already_paid", "You have paid for this order already.");
+  }
   // One quote per shop, same fulfilment, address and time. The voucher goes with the first shop's quote only. The API
   // allows a burst of about 30 quotes, then one every two seconds: a shop is asked again only when its own items change.
   const quotes = useQueries({
     queries: priced.map((shop, i) => {
       const voucher = i === 0 ? appliedVoucher : null;
+      // With the phone number: an order that is collected has it as well, only not in an address.
+      const queryKey = ["quote", shop.restaurant_id, shop.lines, fulfillment, address, contact, voucher, scheduledFor, ifSoldOut];
       return {
-        queryKey: ["quote", shop.restaurant_id, shop.lines, fulfillment, address, voucher, scheduledFor, ifSoldOut],
+        queryKey,
         // Not while the page is still settling (the phone number and instructions are filled in as it opens, the
         // customer is typing): each shop is asked once for the settled values, not once more for the values before.
         enabled: quoteReady && !typing,
-        queryFn: () => api.orders.quote({
-          restaurant_id: shop.restaurant_id, lines: shop.lines, fulfillment, delivery_address: address, voucher_code: voucher,
-          scheduled_for: scheduledFor, if_unavailable: ifSoldOut,
-        }),
+        queryFn: async () => {
+          await unpaid.settled(); // what is being paid right now is left alone
+          const shown = qc.getQueryData<Quote>(queryKey);
+          if (shown && unpaid.has(shown.id)) return shown; // ordered for this price: paying again goes on with that order
+          await callOff((o) => o.restaurant_id === shop.restaurant_id, "Changed before it was paid");
+          return api.orders.quote({
+            restaurant_id: shop.restaurant_id, lines: shop.lines, fulfillment, delivery_address: address, voucher_code: voucher,
+            scheduled_for: scheduledFor, if_unavailable: ifSoldOut,
+          });
+        },
         retry: false,
       };
     }),
@@ -223,20 +257,14 @@ function Checkout() {
   // Remembered for the moments without a quote, when something else was changed. It is never sent: only a choice made here is.
   const quoted = quotes.find((q) => q.data?.if_unavailable)?.data?.if_unavailable;
   if (quoted && quoted !== lastTime) setLastTime(quoted);
-  /** Quotes an order has already been made from (the API gives the same order for the same quote again). */
-  const [ordered] = useState(() => new Set<string>());
-  /**
-   * New prices for the shops that have no order yet. A shop whose order was already made from its quote keeps that
-   * quote, so pressing Pay again gives the same order, not a second one.
-   */
-  const refetchQuotes = () => quotes.forEach((q) => { if (!q.data || !ordered.has(q.data.id)) void q.refetch(); });
   const tooManyShops = shops.length > MAX_SHOPS_PER_PAYMENT;
 
   /** Delivery needs a number the rider can call; pickup does not. */
   const missingPhone = fulfillment === "delivery" ? phoneProblem(phone) : null;
 
   const placeOrder = useAction<CheckoutResult | MultiCheckoutResult, Quote[]>({
-    mutationFn: async (qs) => {
+    mutationFn: (qs) => unpaid.pay(async () => {
+      setCalledOff(false);
       const contact = contactPhone ?? undefined;
       if (fulfillment === "delivery" && !contact) throw new Error(phoneProblem(phone) ?? "");
       if (addressId === "new" && address && fulfillment === "delivery") {
@@ -246,18 +274,27 @@ function Checkout() {
           await api.me.addAddress(toSave).then(() => { savedNew.address = text; }, () => undefined);
         }
       }
+      // A price can come from memory: then nothing was called off for it yet.
+      await callOff((o) => !qs.some((q) => q.id === o.quote), "Changed before it was paid");
       // Each request keeps its key only until the API answers it: a new quote or phone number is a new request, and
       // so is trying again after a refusal. Asking twice for one quote gives the same order.
       const ids: string[] = [];
       for (const q of qs) {
-        const order = await sendOrder(q.id)({ quote: q.id, contact }, (key) => api.orders.create(q.id, key, "web", contact));
-        ordered.add(q.id);
-        ids.push(order.id);
+        const lines = inText(shops.find((s) => s.restaurant_id === q.restaurant_id)!);
+        ids.push(await unpaid.make({ quote: q.id, restaurant_id: q.restaurant_id, lines }, () =>
+          sendOrder(q.id)({ quote: q.id, contact }, (key) => api.orders.create(q.id, key, "web", contact))));
       }
-      // Several shops: one payment for all their orders. One shop: that order's own checkout (the same answer).
-      return sendCheckout({ orders: ids }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
-        ids.length === 1 ? api.orders.checkout(ids[0]!, key) : api.orders.checkoutMany(ids, key));
-    },
+      try {
+        // Several shops: one payment for all their orders. One shop: that order's own checkout (the same answer).
+        const started = await sendCheckout({ orders: ids }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
+          ids.length === 1 ? api.orders.checkout(ids[0]!, key) : api.orders.checkoutMany(ids, key));
+        unpaid.forget(qs.map((q) => q.id)); // from here on they are on Orders
+        return started;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "invalid_transition") || !(await callOff(() => true, NOT_PAID))) throw e;
+        throw new ApiError(409, "quote_expired", "This order was not paid in time, so it is cancelled. Check the new price and order again. Nothing was charged.");
+      }
+    }),
     onSuccess: (res) => {
       clear();
       // The new orders are on Orders straight away (an earlier answer is not kept).
@@ -268,8 +305,9 @@ function Checkout() {
       goToPaymentPage(res);
     },
     onError: (e) => {
-      // The price is no longer valid: get new ones, so the next press of the button can go through.
-      if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) refetchQuotes();
+      // The price is no longer valid: get new ones, so the next press of the button can go through. (A shop that was
+      // ordered from keeps its price and its order.)
+      if (needsNewPrice(e)) quotes.forEach((q) => void q.refetch());
     },
   });
 
@@ -299,7 +337,7 @@ function Checkout() {
   if (!shops.length) {
     return (
       <div className="container-page py-16">
-        <EmptyState title="Your cart is empty" body="Add food, medicines, groceries and more, from as many shops as you like."
+        <EmptyState title="Your cart is empty" body="Add food, groceries, beauty products and more, from as many shops as you like."
           action={<Link href="/restaurants"><Button className="min-h-11">Browse shops</Button></Link>} />
       </div>
     );
@@ -307,12 +345,13 @@ function Checkout() {
 
   const firstError = quotes[0]?.error;
   const voucherError = firstError instanceof ApiError && firstError.code === "voucher_invalid" ? firstError.message : null;
+  const promoShown = promoOpen || Boolean(voucherError); // there is no price then: the reason is never folded away
   const several = shops.length > 1;
   const summary = cartSummary(shops);
   const eta = allQuotes ? Math.max(...allQuotes.map((q) => q.eta_minutes)) : null;
   const standardText = fulfillment === "pickup"
     ? (eta != null ? `Ready in about ${eta} min` : "As soon as it's ready")
-    : (eta != null ? `${eta}–${eta + 10} min` : "As soon as possible");
+    : (eta != null ? `About ${eta} min` : "As soon as possible");
   const canPay = Boolean(allQuotes) && !typing && !tooManyShops && !missingPhone && !placeOrder.isPending;
   const payLabel = `Pay to order${totalKobo != null ? ` · ${formatNaira(totalKobo)}` : ""}`;
   const pay = () => { if (allQuotes) placeOrder.mutate(allQuotes); };
@@ -339,13 +378,14 @@ function Checkout() {
 
         <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-surface-muted p-1" role="radiogroup" aria-label="Fulfilment">
           {([["delivery", "Delivery", Bike], ["pickup", "Pickup", Store]] as const).map(([value, label, Icon]) => (
-            <button key={value} type="button" role="radio" aria-checked={fulfillment === value} onClick={() => setFulfillment(value)}
-              className={cn("flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold transition",
-                fulfillment === value ? "bg-surface text-text shadow-sm" : "text-muted hover:text-text")}>
+            <button key={value} type="button" role="radio" aria-checked={fulfillment === value} disabled={Boolean(notOffered[value])} onClick={() => setWanted(value)}
+              className={cn("flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold transition disabled:opacity-50",
+                fulfillment === value ? "bg-surface text-text shadow-sm" : "text-muted enabled:hover:text-text")}>
               <Icon className="size-4" aria-hidden="true" /> {label}
             </button>
           ))}
         </div>
+        {Object.values(notOffered).map((why) => <p key={why} className="mt-2 text-sm text-muted">{why}</p>)}
 
         <Row icon={<WheatOff className="size-6" />} title="Any allergies?" subtitle={allergies.trim() || null} onClick={() => setSheet("allergies")} />
 
@@ -437,16 +477,16 @@ function Checkout() {
           )}
           <HowToPay className="mt-2 py-4 font-semibold" />
 
-          <button type="button" aria-expanded={promoOpen} onClick={() => setPromoOpen((o) => !o)}
+          <button type="button" aria-expanded={promoShown} onClick={() => setPromoOpen((o) => !o)}
             className="flex w-full items-center gap-4 border-t border-border py-4 text-left">
             <TicketPercent className="size-6 shrink-0" aria-hidden="true" />
             <span className="flex-1">
               <span className="block font-semibold">Got a promo code?</span>
               {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && <span className="block text-sm text-success">{appliedVoucher} applied</span>}
             </span>
-            <ChevronDown className={cn("size-5 shrink-0 transition", promoOpen && "rotate-180")} aria-hidden="true" />
+            <ChevronDown className={cn("size-5 shrink-0 transition", promoShown && "rotate-180")} aria-hidden="true" />
           </button>
-          {promoOpen && (
+          {promoShown && (
             <div className="space-y-3 pb-4">
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setAppliedVoucher(voucher.trim().toUpperCase() || null); }}>
                 <label htmlFor="voucher" className="sr-only">Voucher code</label>
@@ -463,7 +503,12 @@ function Checkout() {
                   ))}
                 </div>
               )}
-              {voucherError && <p className="text-sm text-danger" role="alert">{voucherError}</p>}
+              {voucherError && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-danger" role="alert">{voucherError}</p>
+                  <Button variant="outline" className="min-h-11" onClick={() => { setVoucher(""); setAppliedVoucher(null); }}>Continue without it</Button>
+                </div>
+              )}
               {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && <p className="text-sm text-success">Voucher {appliedVoucher} applied.</p>}
               {several && <p className="text-xs text-muted">Voucher applies to one shop&apos;s order ({shops[0]!.restaurant_name}).</p>}
             </div>
@@ -527,6 +572,7 @@ function Checkout() {
             </p>
           )}
           {placeOrder.error && <PayProblem error={placeOrder.error} toCart={(problem) => toCart(problem, shops)} />}
+          {calledOff && <p role="status" className="text-sm font-semibold">We cancelled the order that was not paid. Nothing was charged.</p>}
           {missingPhone && allQuotes && (
             <button type="button" onClick={() => setSheet("phone")} className="flex min-h-11 w-full items-center gap-2 text-left text-sm font-semibold text-danger">
               <Smartphone className="size-4 shrink-0" aria-hidden="true" /> {missingPhone}
@@ -716,7 +762,7 @@ function QuoteNotes({ quote }: { quote: Quote }) {
         ? `Delivery priced on a ${quote.road_distance_km.toFixed(1)} km road trip${isMeasured(quote.route_source) ? " (measured with live traffic)" : " (estimate)"}. `
         : null}
       {quote.fulfillment === "delivery" ? `Estimated arrival ${formatWhen(quote.estimated_delivery_at)}`
-        : quote.scheduled_for ? `Ready around ${formatWhen(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
+        : quote.scheduled_for ? `Ready about ${formatWhen(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
       {" · "}price held until {formatTime(quote.expires_at)}
     </p>
   );

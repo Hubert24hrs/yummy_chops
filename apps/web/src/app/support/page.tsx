@@ -9,8 +9,9 @@ import { useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { publicApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { BUSINESS } from "@/lib/legal";
 import { useNotices } from "@/lib/notices";
-import { written } from "@/lib/requests";
+import { isAnswered, written } from "@/lib/requests";
 
 const FAQ = [
   ["How do refunds work?", "If the shop turns your order down, or you cancel while the order still shows “Cancel”, everything you paid goes back to you without you asking. When no rider is found we tell you, and you can cancel and get everything back too. For something missing, wrong or damaged, open the order and press “Report a problem”: our team looks into it and refunds what was affected if they agree. The money goes back the way you paid. If the bank can't tell which account that was, we ask for your bank account on the order's page."],
@@ -21,8 +22,6 @@ const FAQ = [
 ];
 
 export default function SupportPage() {
-  const config = useQuery({ queryKey: ["public-config"], queryFn: () => publicApi.catalog.publicConfig() });
-  const support = (config.data?.support ?? null) as SupportContacts | null;
   return (
     <div className="container-page max-w-3xl space-y-5 pb-28 pt-6 md:pb-12">
       <div>
@@ -50,16 +49,7 @@ export default function SupportPage() {
 
       <YourRequests />
 
-      {/* A contact that is not set up yet comes back empty and shows as "coming soon". */}
-      <div className="divide-y divide-border rounded-2xl border border-border">
-        <Contact icon={<MessageCircle className="size-5" />} title="WhatsApp" value={support?.whatsapp}
-          href={support?.whatsapp ? `https://wa.me/${support.whatsapp.replace(/[^0-9]/g, "")}` : undefined} />
-        <Contact icon={<Phone className="size-5" />} title="Call us" value={support?.phone}
-          href={support?.phone ? `tel:${support.phone.replace(/\s/g, "")}` : undefined} />
-        <Contact icon={<Mail className="size-5" />} title="Email" value={support?.email}
-          href={support?.email ? `mailto:${support.email}` : undefined} />
-        {support?.hours && <p className="px-4 py-2 text-xs text-muted">{support.hours}</p>}
-      </div>
+      <Contacts />
 
       <section>
         <h2 className="mb-2 text-xl font-extrabold">Frequently asked</h2>
@@ -73,6 +63,33 @@ export default function SupportPage() {
         </div>
         <p className="mt-1 text-sm"><Link href="/help" className="inline-flex min-h-11 items-center font-semibold text-primary">Fees, privacy and terms →</Link></p>
       </section>
+    </div>
+  );
+}
+
+/** The other ways to reach us. One that is not set up yet comes back empty and shows as "coming soon". */
+function Contacts() {
+  const config = useQuery({ queryKey: ["public-config"], queryFn: () => publicApi.catalog.publicConfig() });
+  if (config.isPending) return <Skeleton className="h-56" />;
+  const support = (config.data?.support ?? null) as SupportContacts | null;
+  const email = support ? support.email : BUSINESS.email; // the website knows this one by itself
+  return (
+    <div className="space-y-3">
+      {!config.data && (
+        <ErrorState message={`Our phone number and WhatsApp are not here yet. ${config.error.message}`} onRetry={() => config.refetch()} />
+      )}
+      <div className="divide-y divide-border rounded-2xl border border-border">
+        {config.data && (
+          <>
+            <Contact icon={<MessageCircle className="size-5" />} title="WhatsApp" value={support?.whatsapp}
+              href={support?.whatsapp ? `https://wa.me/${support.whatsapp.replace(/[^0-9]/g, "")}` : undefined} />
+            <Contact icon={<Phone className="size-5" />} title="Call us" value={support?.phone}
+              href={support?.phone ? `tel:${support.phone.replace(/\s/g, "")}` : undefined} />
+          </>
+        )}
+        <Contact icon={<Mail className="size-5" />} title="Email" value={email} href={email ? `mailto:${email}` : undefined} />
+        {support?.hours && <p className="px-4 py-2 text-xs text-muted">{support.hours}</p>}
+      </div>
     </div>
   );
 }
@@ -106,6 +123,8 @@ function YourRequests() {
   });
   const news = new Set(useNotices(60_000).data?.filter((n) => n.kind === "support" && !n.read_at).map((n) => n.data.ticket_id));
   const list = requests.data;
+  const isNew = (t: MyTicket) => news.has(t.id) && isAnswered(t);
+  const shown = (list ?? []).filter((t, i) => all || i < 5 || isNew(t)); // an answer that waits is never hidden
   return (
     <section className="space-y-3">
       <h2 className="text-xl font-extrabold">Your requests</h2>
@@ -121,9 +140,9 @@ function YourRequests() {
         ) : (
           <>
             <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
-              {(all ? list : list.slice(0, 5)).map((t) => <li key={t.id}><RequestLink request={t} isNew={news.has(t.id)} /></li>)}
+              {shown.map((t) => <li key={t.id}><RequestLink request={t} isNew={isNew(t)} /></li>)}
             </ul>
-            {!all && list.length > 5 && <Button variant="ghost" className="min-h-11" onClick={() => setAll(true)}>Show all {list.length}</Button>}
+            {shown.length < list.length && <Button variant="ghost" className="min-h-11" onClick={() => setAll(true)}>Show all {list.length}</Button>}
           </>
         )
       ) : requests.error ? (

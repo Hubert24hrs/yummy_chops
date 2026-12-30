@@ -52,7 +52,10 @@ function show(over: Partial<GroupOrder> = {}) {
   return { lookAgain: () => act(() => qc.refetchQueries({ queryKey: ["group", "g1"] })) };
 }
 
-beforeEach(() => vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/group/g1"), { assign: goTo })));
+beforeEach(() => {
+  vi.stubGlobal("location", Object.assign(new URL("http://localhost:3000/group/g1"), { assign: goTo }));
+  api.orders.refunds.mockResolvedValue([]);
+});
 afterEach(() => {
   cleanup();
   onlineManager.setOnline(true);
@@ -211,10 +214,33 @@ describe("when something is wrong with paying", () => {
     expect(api.orders.refunds).toHaveBeenCalledWith("o1");
   });
 
-  it("nothing is asked for whoever paid nothing themselves", async () => {
+  it("so does whoever paid too late, although their share says that it is not paid", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.orders.refunds.mockResolvedValue([]); // the refund is written a moment after the payment
+    show({ ...off, shares: [{ ...paidShare, status: "unpaid" }], my_share: { ...ordered.my_share!, status: "unpaid" } });
+    expect(await screen.findByText("Not everybody paid in time", undefined, patient)).toBeTruthy();
+    await waitFor(() => expect(api.orders.refunds).toHaveBeenCalledWith("o1"));
+    expect(screen.queryByRole("heading", { name: /^Refund/ })).toBeNull();
+    api.orders.refunds.mockResolvedValue([{ id: "rf1", amount_kobo: 375_000, status: "needs_details", text: "Your bank did not take it back. Add your bank details." }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(await screen.findByRole("heading", { name: "Refund of ₦3,750" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add bank details" })).toBeTruthy();
+  });
+
+  it("and whoever paid for a share that the host had paid already, while the order goes on", async () => {
+    api.orders.refunds.mockResolvedValue([{ id: "rf1", amount_kobo: 375_000, status: "on_the_way", text: "It is on its way to the card you paid with." }]);
+    show({ is_host: false, can_pay: false, can_cover_rest: false, order: { ...ordered.order!, status: "preparing" }, shares: [{ ...paidShare, paid_by_host: true }] });
+    expect(await screen.findByRole("heading", { name: "Refund of ₦3,750" }, patient)).toBeTruthy();
+  });
+
+  it("whoever paid nothing themselves reads nothing about money that comes back", async () => {
+    api.orders.refunds.mockRejectedValue(new ApiError(404, "not_found", "Order not found"));
     show({ ...off, shares: [{ ...paidShare, paid_by_host: true }] });
     expect(await screen.findByText("Not everybody paid in time")).toBeTruthy();
-    expect(api.orders.refunds).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.orders.refunds).toHaveBeenCalled());
+    await act(() => new Promise((later) => setTimeout(later, 20)));
+    expect(screen.queryByText(/refund|not found/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });
 

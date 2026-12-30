@@ -1,4 +1,4 @@
-import { formatWhen, type Order, type OrderChange } from "@gudmeal/api-client";
+import { formatDateTime, formatWhen, type Order, type OrderChange } from "@gudmeal/api-client";
 import { serviceCopy } from "./services";
 
 const OVER = new Set<Order["status"]>(["completed", "cancelled", "partially_refunded", "refunded"]);
@@ -62,6 +62,14 @@ export function arrival(o: Timed): { words: string; at: string; was: string | nu
     at: formatWhen(o.estimated_delivery_at),
     was: o.late && o.promised_delivery_at ? formatWhen(o.promised_delivery_at) : null,
   };
+}
+
+/** When a package that was booked for later is collected: "Thu 28 Dec, 10:00 AM". Null once a rider has it, and for all else. */
+export function pickupTime(o: Pick<Order, "parcel" | "scheduled_for" | "progress">): string | null {
+  const { step } = o.progress; // 1: booked, 2: a rider is on the way to it
+  if (!o.parcel || !o.scheduled_for || step < 1 || step > 2) return null;
+  const day = new Date(o.scheduled_for).toLocaleDateString("en-NG", { weekday: "short", timeZone: "Africa/Lagos" });
+  return `${day} ${formatDateTime(o.scheduled_for)}`;
 }
 
 /** The rider's name, as far as we have it. */

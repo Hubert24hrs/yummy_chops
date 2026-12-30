@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PrivatePhoto } from "@/components/private-photo";
 import { useApi } from "@/lib/api";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
-import { arrival, codeHint, isInProgress, isPackage, orderSteps, riderName, riderNews, type Timed } from "@/lib/orders";
+import { arrival, codeHint, isInProgress, isPackage, orderSteps, pickupTime, riderName, riderNews, type Timed } from "@/lib/orders";
 
 /** For buttons whose label may need two lines with large letters on a narrow phone; by itself a button has one line. */
 export const LONG_LABEL = "h-auto! whitespace-normal! py-2";
@@ -45,10 +45,12 @@ export function ArrivalTime({ order }: { order: Timed }) {
 /** What is happening, in the server's words, and when it arrives. `live`: the rider's position, only while it is fresh. */
 export function OrderHead({ order: o, live }: { order: Order; live?: Tracking }) {
   const eta = arrival(o);
+  const pickup = pickupTime(o);
   return (
     <div>
       <p className="text-sm text-muted">{isPackage(o) ? "Booking" : "Order"} #{o.short_code} · {formatDateTime(o.created_at)}</p>
       <h1 className="font-display text-3xl" aria-live="polite">{o.progress.label}</h1>
+      {pickup && <p className="mt-1 text-lg">Pickup: <strong>{pickup}</strong></p>}
       {eta && <p className="mt-1 text-lg"><ArrivalTime order={o} /></p>}
       {eta && !!live?.eta_minutes && (
         <p className="text-sm text-muted">In about {live.eta_minutes} min {isMeasured(live.eta_source) ? "(live traffic)" : "(estimate)"}</p>

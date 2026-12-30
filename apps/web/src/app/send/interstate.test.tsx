@@ -14,6 +14,10 @@ const destinations = vi.fn(async (origin: string) => ({
 }));
 /** Where the browser is sent to pay. */
 const goTo = vi.fn();
+/** Another page of the website, instead of the form. */
+const replace = vi.fn();
+const router = { replace };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const api = {
   request: vi.fn(async () => ({})),
   orders: {
@@ -45,6 +49,7 @@ vi.mock("next/link", () => ({
 
 const { SendForm } = await import("./send-form");
 const { WaybillForm } = await import("./waybill-form");
+const { default: SendPage } = await import("./page");
 const { LocationProvider } = await import("@/lib/location");
 
 function show(ui: ReactElement) {
@@ -78,6 +83,13 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     expect(screen.queryByText("Route")).toBeNull();
   });
 
+  it("the two kinds of delivery are large enough to press", async () => {
+    config = { waybills: { bookable: false } };
+    show(await SendPage({ searchParams: Promise.resolve({ mode: "interstate" }) }));
+    expect(await screen.findByText("Coming soon")).toBeTruthy();
+    for (const name of ["Within the city", "Interstate"]) expect(screen.getByRole("link", { name }).className).toMatch(/\bmin-h-11\b/);
+  });
+
   it("where routes can be booked, and with a server that does not say, both forms stay as they were", async () => {
     for (const answer of [{ waybills: { bookable: true } }, {}]) {
       config = answer;
@@ -103,7 +115,8 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     origins = [LAGOS];
   });
 
-  it("a price that ran out is asked for again, and a real carrier is never called a sample", async () => {
+  /** The form for a parcel to Abuja, filled in as far as its price. */
+  async function filledIn() {
     config = { waybills: { bookable: true } };
     destinations.mockResolvedValueOnce({
       origin: { id: "lagos", name: "Lagos", home_pickup: true }, dropoff_hubs: [], max_kg_by_size: {},
@@ -113,7 +126,6 @@ describe("interstate waybills while no route can be booked (every hub and carrie
       id: "q1", eta_text: "in 2 days", breakdown: { linehaul_fee_kobo: 500_000, service_fee_kobo: 20_000, delivery_fee_kobo: 0, vat_kobo: 39_000, total_kobo: 559_000 },
       details: { origin_city_name: "Lagos", destination_city_name: "Abuja", weight_kg: 1, first_mile: "dropoff", last_mile: "collect", origin_hub_name: "Ikeja hub", destination_hub_name: "Utako hub", carrier_name: "GUO Logistics" },
     });
-    api.waybills.book.mockRejectedValueOnce(new ApiError(409, "quote_expired", "Your price quote expired; please get a new price"));
     show(<WaybillForm />);
     await screen.findByRole("option", { name: /Abuja/ });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "abuja" } });
@@ -122,6 +134,11 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     for (const [label, value] of [["Sender name", "Ada Obi"], ["Sender phone", "08031234567"], ["Recipient name", "Bola"], ["Recipient phone", "08035550000"]] as const) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
+  }
+
+  it("a price that ran out is asked for again, and a real carrier is never called a sample", async () => {
+    await filledIn();
+    api.waybills.book.mockRejectedValueOnce(new ApiError(409, "quote_expired", "Your price quote expired; please get a new price"));
     fireEvent.click(screen.getByRole("button", { name: "See price" }));
     fireEvent.click(await screen.findByRole("button", { name: /Book & pay/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("get a new price");
@@ -140,5 +157,16 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     api.waybills.book.mockResolvedValueOnce({ id: "o7" });
     fireEvent.click(screen.getByRole("button", { name: "Book & pay ₦5,590" }));
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o7"));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("when paying can't start, the waybill's own page offers it: a change in the form would be a second booking", async () => {
+    await filledIn();
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    api.waybills.book.mockResolvedValueOnce({ id: "o8" });
+    api.orders.checkout.mockRejectedValueOnce(new ApiError(502, "provider_unavailable", "The payment page did not open. Please try again."));
+    fireEvent.click(await screen.findByRole("button", { name: "Book & pay ₦5,590" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders/o8"));
+    expect(goTo).not.toHaveBeenCalledWith("https://checkout.test/o8");
   });
 });

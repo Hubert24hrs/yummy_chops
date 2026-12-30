@@ -9,7 +9,7 @@ const order = (status: string, over: object = {}) => ({
   breakdown: { total_kobo: 450_000 }, created_at: "2026-11-24T12:00:00Z", progress: { step: 2, total_steps: 5, label: "Preparing your food" },
   estimated_delivery_at: null, ...over,
 });
-const api = { orders: { list: vi.fn(async () => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorderLines: vi.fn() } };
+const api = { orders: { list: vi.fn(async (_limit: number) => [] as object[]), summary: vi.fn(async () => ({ orders_count: 0 })), reorderLines: vi.fn() } };
 const menu = {
   restaurant: { id: "r1", name: "Ofada Hub" }, option_groups: {},
   sections: [{ category: {}, items: [{ id: "ofada", name: "Ofada rice", price_kobo: 350_000, is_available: true, option_group_ids: [] }] }],
@@ -138,6 +138,37 @@ describe("orders page", () => {
     expect(await screen.findByText(offline.message)).toBeTruthy();
     expect(screen.getByText(/^What you see here is from /)).toBeTruthy();
     expect(screen.getByText("Ofada Hub")).toBeTruthy();
+  });
+
+  it("shows the orders before the last 50 when somebody asks for them, in the history only", async () => {
+    const all = [order("preparing"), ...Array.from({ length: 119 }, (_, i) => order("completed", { id: `p${i}`, restaurant_name: `Kitchen ${i}` }))];
+    api.orders.list.mockImplementation(async (limit) => all.slice(0, limit));
+    show();
+    expect(await screen.findByText("Ofada Hub")).toBeTruthy();
+    const more = () => screen.queryByRole("button", { name: "Show older orders" });
+    expect(more()).toBeNull(); // what is under way is all there
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(screen.getAllByText(/^Kitchen \d+$/)).toHaveLength(49);
+
+    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
+    api.orders.list.mockRejectedValueOnce(offline);
+    fireEvent.click(more()!);
+    expect((await screen.findByText(offline.message)).getAttribute("role")).toBe("alert"); // next to the button, and the list stays
+    expect(screen.getAllByText(/^Kitchen \d+$/)).toHaveLength(49);
+    fireEvent.click(more()!);
+    expect(await screen.findByText("Kitchen 98")).toBeTruthy();
+    expect(screen.getAllByText(/^Kitchen \d+$/)).toHaveLength(99); // each of them once
+    expect(api.orders.list).toHaveBeenLastCalledWith(100);
+    expect(more()).toBeNull();
+    expect(screen.getByText("These are your last 100 orders.")).toBeTruthy(); // the server gives no more
+  });
+
+  it("offers no older orders when there are none", async () => {
+    api.orders.list.mockResolvedValue([order("completed")]);
+    show();
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }));
+    expect(await screen.findByText("Ofada Hub")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show older orders" })).toBeNull();
   });
 
   it("names a package by who it goes to", async () => {

@@ -14,9 +14,10 @@ const api = {
   support: { mine: vi.fn(async (_role?: string) => requests) },
   me: { notifications: vi.fn(async (_app: string) => notices) },
 };
+const publicConfig = vi.fn(async (): Promise<object> => ({ support }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/api", () => ({
-  publicApi: { catalog: { publicConfig: async () => ({ support }) } },
+  publicApi: { catalog: { publicConfig: () => publicConfig() } },
   useApi: () => api,
 }));
 vi.mock("next/link", () => ({ default: (props: ComponentProps<"a">) => <a {...props} /> }));
@@ -75,12 +76,39 @@ describe("a customer's requests", () => {
     expect(within(await list()).getAllByRole("link")[1]!.className).not.toContain("font-bold");
   });
 
+  it("a request that was only received has no new answer yet", async () => {
+    const sent: MyTicket = { ...request, status: "open", status_label: "Waiting for our team", resolution: null, messages: [] };
+    const written = [{ at: "2025-12-25T17:50:00Z", from: "team" as const, text: "Which drink was it?" }];
+    const late = { status: "escalated" as const, status_label: "A senior colleague will look at it" }; // nobody answered in time
+    requests = [
+      sent, { ...sent, id: "t2", ...late }, // no word from our team
+      { ...sent, id: "t3", messages: written }, { ...sent, id: "t4", ...late, messages: written },
+      { ...sent, id: "t5", status: "in_progress", status_label: "Our team is on it" },
+    ];
+    notices = requests.map((t) => ({ id: `n-${t.id}`, kind: "support", title: "We have your request", body: t.reference!, data: { ticket_id: t.id, role: "customer" }, created_at: t.created_at, read_at: null }));
+    show();
+    const badges = await screen.findAllByText("New answer");
+    expect(badges.map((b) => b.closest("a")!.getAttribute("href"))).toEqual(["/support/t3", "/support/t4", "/support/t5"]);
+  });
+
   it("shows the newest five, and all of them on request", async () => {
     requests = Array.from({ length: 7 }, (_, i) => ({ ...request, id: `t${i}` }));
     show();
     expect(await within(await list()).findAllByRole("link")).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
     expect(within(await list()).getAllByRole("link")).toHaveLength(7);
+  });
+
+  it("an answer that waits is never hidden behind the newest five", async () => {
+    requests = Array.from({ length: 8 }, (_, i) => ({ ...request, id: `t${i}` }));
+    notices = [{ id: "n1", kind: "support", title: "Our answer", body: "Sorry!", data: { ticket_id: "t6" }, created_at: "2025-12-25T17:45:54Z", read_at: null }];
+    show();
+    expect((await screen.findByText("New answer")).closest("a")!.getAttribute("href")).toBe("/support/t6");
+    const links = async () => within(await list()).getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(await links()).toEqual(["t0", "t1", "t2", "t3", "t4", "t6"].map((id) => `/support/${id}`));
+    fireEvent.click(screen.getByRole("button", { name: "Show all 8" }));
+    expect(await links()).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
   });
 
   it("an answer from before the conversations were kept has only the last thing that we said", async () => {
@@ -133,6 +161,29 @@ describe("the ways to reach us", () => {
     expect(screen.getAllByText("Coming soon. Write to our team here for now.")).toHaveLength(2);
     expect(screen.queryByRole("link", { name: /WhatsApp/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /Call us/ })).toBeNull();
+  });
+
+  it("says nothing is coming soon before it knows", async () => {
+    let answer = () => {};
+    publicConfig.mockImplementationOnce(() => new Promise((done) => { answer = () => done({ support }); }));
+    show();
+    expect(await screen.findByText(/^Nothing yet\./)).toBeTruthy(); // the rest of the page is there
+    expect(screen.queryByText(/Coming soon/)).toBeNull();
+    answer();
+    expect(await screen.findAllByText(/^Coming soon/)).toHaveLength(2);
+  });
+
+  it("when they can't be read it says so, keeps the e-mail address and our team, and tries again", async () => {
+    support = { whatsapp: "+234 812 345 6789", phone: "", email: "customercare@yummy247.com", hours: "", placeholders: true };
+    publicConfig.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again."));
+    show();
+    const said = await screen.findByText("Our phone number and WhatsApp are not here yet. We couldn't reach Yummy Chops. Check your connection and try again.");
+    expect(screen.queryByText(/Coming soon/)).toBeNull();
+    expect(screen.getByRole("link", { name: /^Email/ }).getAttribute("href")).toBe("mailto:customercare@yummy247.com");
+    expect(screen.getByRole("link", { name: /Talk to a person/ }).getAttribute("href")).toBe("/support/new");
+    fireEvent.click(within(said.parentElement!).getByRole("button", { name: "Try again" }));
+    expect((await screen.findByRole("link", { name: /WhatsApp/ })).getAttribute("href")).toBe("https://wa.me/2348123456789");
+    expect(screen.queryByText(/not here yet/)).toBeNull();
   });
 
   it("links every contact once all three exist", async () => {

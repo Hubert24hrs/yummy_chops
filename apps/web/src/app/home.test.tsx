@@ -46,6 +46,8 @@ describe("website home", () => {
       ["Shop & Groceries", "/groceries"], ["Buy Foodstuff", "/foodstuff"], ["Package Delivery", "/send"]]) {
       expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
     }
+    // While pharmacies wait for their licence, their page says "coming soon", and the title offers no medicines.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toMatch(/pharmac|medicine/i);
     expect(screen.getByText("These are for you")).toBeTruthy();
     // One shop of each kind among the picks, so people find the newer services from the home page too.
     for (const shop of ["Ivie & Oak Beauty", "Lekki Health Pharmacy", "Admiralty Fresh Mart", "Lekki Market Shopper"]) {

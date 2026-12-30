@@ -128,7 +128,7 @@ function ChatInner() {
       <div className="flex-1 space-y-4" aria-live="polite">
         {turns.length === 0 && (
           <Card className="space-y-2 p-5 text-sm">
-            <p className="font-semibold">Hi! I’m Yummy. I can find food, groceries, foodstuff, pharmacy items and beauty products, plan a meal within your budget, send packages across Lagos and Enugu, track orders and tell you how much you’ve spent. Write in English, Pidgin, Igbo, Yoruba or Hausa.</p>
+            <p className="font-semibold">Hi! I’m Yummy. I can find food, groceries, foodstuff and beauty products, plan a meal within your budget, send packages across Lagos and Enugu, track orders and tell you how much you’ve spent. Write in English, Pidgin, Igbo, Yoruba or Hausa.</p>
             <p className="pt-1 text-muted">Try asking:</p>
             {["I have ₦10,000. Find me the best meal for two people, order it, and deliver before 8pm.",
               "What do you offer?", "How much have I spent?", "Find me a good sunscreen", "Abeg, where my order dey?", "I want to talk to a person"].map((s) => (
@@ -358,15 +358,18 @@ function CardView({ card }: { card: ChatCard }) {
     );
   }
   if (card.type === "restaurants") {
-    const items = (card.items as { restaurant_id: string; name: string; service?: string; eta_minutes?: number | null; delivery_fee?: string | null }[]) ?? [];
+    const items = (card.items as { restaurant_id: string; name: string; eta_minutes?: number | null; delivery_fee?: string | null; no_orders_now?: string }[]) ?? [];
     return (
       <ul className="divide-y divide-border rounded-md border border-border bg-background">
         {items.slice(0, 5).map((r) => (
           <li key={r.restaurant_id}>
             <Link href={`/restaurants/${r.restaurant_id}`} className="flex items-center gap-2 p-2 text-xs hover:bg-surface-muted">
-              <Store className="size-4 text-primary" aria-hidden="true" />
-              <span className="flex-1 font-semibold">{r.name}</span>
-              <span className="text-muted">{[r.eta_minutes ? `${r.eta_minutes} min` : null, r.delivery_fee].filter(Boolean).join(" · ")}</span>
+              <Store className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">{r.name}</span>
+                {r.no_orders_now && <span className="block text-muted">{r.no_orders_now}</span>}
+              </span>
+              {!r.no_orders_now && <span className="text-muted">{[r.eta_minutes ? `${r.eta_minutes} min` : null, r.delivery_fee].filter(Boolean).join(" · ")}</span>}
             </Link>
           </li>
         ))}
@@ -389,6 +392,13 @@ function CardView({ card }: { card: ChatCard }) {
     return (
       <Link href="/support" className="inline-flex items-center gap-1.5 rounded-full bg-primary-soft px-4 py-2 text-xs font-bold text-primary-strong">
         <Headset className="size-4" aria-hidden="true" /> Open Support
+      </Link>
+    );
+  }
+  if (card.type === "support_ticket") {
+    return (
+      <Link href={`/support/${String(card.ticket_id)}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-primary-soft px-4 py-2 text-xs font-bold text-primary-strong">
+        <Headset className="size-4" aria-hidden="true" /> Your request {String(card.reference ?? "")}
       </Link>
     );
   }
@@ -424,8 +434,9 @@ function CardView({ card }: { card: ChatCard }) {
 }
 
 function ApprovalCard({ approval, onDecide, busy }: { approval: ChatApproval; onDecide: (ok: boolean) => void; busy: boolean }) {
-  const order = approval.preview.order as undefined | { items: string[]; subtotal: string; delivery_fee: string; service_fee: string; vat: string; discount: string | null; total: string; estimated_arrival: string | null };
+  const order = approval.preview.order as undefined | { items: string[]; subtotal: string; delivery_fee: string; service_fee: string; service_fee_includes?: string | null; vat: string; discount: string | null; total: string; estimated_arrival: string | null; fulfillment?: string | null; service?: string | null };
   const parcel = approval.preview.parcel as undefined | { from: string; to: string; delivery_fee: string; service_fee: string; vat: string; total: string; estimated_delivery: string | null };
+  const collect = order?.fulfillment === "pickup" && order.service !== "waybill"; // a waybill's recipient collects it
   return (
     <div className="space-y-3 rounded-md border-2 border-primary/40 bg-background p-4">
       <p className="flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-secondary" /> {approval.preview.title}</p>
@@ -433,12 +444,16 @@ function ApprovalCard({ approval, onDecide, busy }: { approval: ChatApproval; on
         <dl className="space-y-1 text-xs">
           {order.items.map((i) => <p key={i}>{i}</p>)}
           <div className="flex justify-between pt-1"><dt className="text-muted">Subtotal</dt><dd>{order.subtotal}</dd></div>
-          <div className="flex justify-between"><dt className="text-muted">Delivery</dt><dd>{order.delivery_fee}</dd></div>
-          <div className="flex justify-between"><dt className="text-muted">Service fee</dt><dd>{order.service_fee}</dd></div>
+          {!collect && <div className="flex justify-between"><dt className="text-muted">Delivery</dt><dd>{order.delivery_fee}</dd></div>}
+          <div className="flex justify-between gap-3">
+            {/* One amount for both: "a small order fee of ₦300", which has a row of its own at checkout. */}
+            <dt className="text-muted">Service fee{order.service_fee_includes && <span className="block">Includes {order.service_fee_includes}</span>}</dt>
+            <dd>{order.service_fee}</dd>
+          </div>
           <div className="flex justify-between"><dt className="text-muted">VAT</dt><dd>{order.vat}</dd></div>
           {order.discount && <div className="flex justify-between text-secondary"><dt>Discount</dt><dd>-{order.discount}</dd></div>}
           <div className="flex justify-between border-t border-border pt-1 text-sm font-bold"><dt>Total</dt><dd>{order.total}</dd></div>
-          {order.estimated_arrival && <p className="text-muted">Estimated arrival {order.estimated_arrival}</p>}
+          {order.estimated_arrival && <p className="text-muted">{collect ? "Ready about" : "Estimated arrival"} {order.estimated_arrival}</p>}
         </dl>
       )}
       {parcel && (
@@ -453,8 +468,8 @@ function ApprovalCard({ approval, onDecide, busy }: { approval: ChatApproval; on
       )}
       {approval.preview.message && <p className="text-xs text-muted">{approval.preview.message}</p>}
       <div className="flex gap-2">
-        <Button size="sm" onClick={() => onDecide(true)} disabled={busy}>Approve</Button>
-        <Button size="sm" variant="outline" onClick={() => onDecide(false)} disabled={busy}>Not now</Button>
+        <Button size="sm" className="min-h-11" onClick={() => onDecide(true)} disabled={busy}>Approve</Button>
+        <Button size="sm" variant="outline" className="min-h-11" onClick={() => onDecide(false)} disabled={busy}>Not now</Button>
       </div>
     </div>
   );

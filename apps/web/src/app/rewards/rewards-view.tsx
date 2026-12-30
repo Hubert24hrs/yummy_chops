@@ -48,7 +48,8 @@ export function RewardsView() {
           <h2 className="text-lg font-extrabold">Got a friend&apos;s code?</h2>
           <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); if (code.trim()) apply.mutate(); }}>
             <div className="min-w-48 flex-1">
-              <Field label="Referral code" htmlFor="ref-code" hint={`Get ${formatNaira(data.referral.friend_gets_kobo)} off your first order`}>
+              <Field label="Referral code" htmlFor="ref-code"
+                hint={data.referral.friend_gets_kobo > 0 ? `Get ${formatNaira(data.referral.friend_gets_kobo)} off your first order` : undefined}>
                 <Input id="ref-code" value={code} onChange={(e) => setCode(e.target.value)} className="uppercase" autoComplete="off" />
               </Field>
             </div>

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** Where the browser is sent to pay. */
 const goTo = vi.fn();
 const push = vi.fn();
+const replace = vi.fn();
 let quotes = 0;
 /** Which shop each quote was for. */
 const quoteShop = new Map<string, string>();
@@ -22,6 +23,8 @@ const quoteFor = (req: QuoteRequest): Quote => ({
   fulfillment: req.fulfillment, delivery_address: req.delivery_address ?? null, distance_km: 2, eta_minutes: 30,
   estimated_delivery_at: "2026-11-24T12:30:00Z", scheduled_for: req.scheduled_for ?? null, created_at: "2026-11-24T12:00:00Z", expires_at: "2026-11-24T12:10:00Z",
 });
+/** A shop as it comes with its menu. */
+const shopWith = (over: object) => ({ restaurant: { id: "r1", name: "Ofada Hub", supports_delivery: true, supports_pickup: true, ...over }, sections: [] });
 const api = {
   me: {
     addresses: vi.fn(async () => [] as object[]), addAddress: vi.fn(async (a: object) => ({ id: "a1", ...a })),
@@ -39,14 +42,19 @@ const api = {
       order_ids: orderIds, provider: "paystack", reference: "ref-cart", authorization_url: "https://checkout.test/cart",
       amount_kobo: 900_000, currency: "NGN", payment_status: "pending", orders: [],
     })),
+    getQuote: vi.fn(async (id: string) => ({ id, order_id: null as string | null })),
+    get: vi.fn(async (id: string) => ({ id, status: "pending_payment", payment: { reference: null as string | null } })),
+    cancel: vi.fn(async (id: string, _why?: string) => ({ id, status: "cancelled" })),
   },
+  payments: { verify: vi.fn(async (reference: string) => ({ reference, status: "pending" })) },
   places: { suggestions: vi.fn(async () => ({ suggestions: [] })), details: vi.fn(), reverse: vi.fn() },
   plus: { get: vi.fn(async () => ({ member: false, membership: null, plan: { enabled: true } })) },
+  catalog: { restaurant: vi.fn(async (id: string) => shopWith({ id })) },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 // A guest (ADR-0032): checkout works with no sign-in.
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), usePathname: () => "/checkout" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace }), usePathname: () => "/checkout" }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; "aria-label"?: string }) =>
     <a href={href} aria-label={rest["aria-label"]}>{children}</a>,
@@ -114,6 +122,8 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "geolocation");
   api.me.addresses.mockImplementation(async () => []);
   api.orders.create.mockImplementation(async () => ({ id: "o1" }));
+  api.orders.quote.mockImplementation(async (req) => quoteFor(req));
+  api.catalog.restaurant.mockImplementation(async (id) => shopWith({ id }));
 });
 
 describe("checkout", () => {
@@ -313,6 +323,70 @@ describe("checkout", () => {
     await waitFor(() => expect(api.me.updateAddress.mock.calls).toEqual([
       ["a1", { ...rest, estate: "Test Estate", building: "House 7", gate: "Second gate", contact_phone: "+2348031234567" }],
     ]));
+  });
+
+  it("an empty cart leads to the shops, and offers no medicines while pharmacies wait for their licence", async () => {
+    saveCart([]);
+    show();
+    expect(await screen.findByText("Your cart is empty", undefined, ready)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Browse shops" }).getAttribute("href")).toBe("/restaurants");
+    expect(document.body.textContent).not.toMatch(/pharmac|medicine/i);
+  });
+
+  describe("delivery or pickup", () => {
+    const way = (name: string) => screen.getByRole<HTMLButtonElement>("radio", { name });
+
+    it("only what the shop has can be chosen, and why is written there", async () => {
+      api.catalog.restaurant.mockImplementation(async (id) => shopWith({ id, supports_pickup: false }));
+      api.me.addresses.mockResolvedValue([home]);
+      show();
+      expect(await screen.findByText("Ofada Hub does not offer pickup", undefined, ready)).toBeTruthy();
+      expect([way("Delivery").disabled, way("Pickup").disabled]).toEqual([false, true]);
+      expect(way("Delivery").getAttribute("aria-checked")).toBe("true");
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      // When it arrives is the server's own time, with no later end that nobody knows of.
+      expect(screen.getByText("About 30 min")).toBeTruthy();
+    });
+
+    it("a shop without delivery is priced for pickup straight away, and nobody is asked for an address", async () => {
+      api.catalog.restaurant.mockImplementation(async (id) => shopWith({ id, supports_delivery: false }));
+      show();
+      expect(await screen.findByText("Ofada Hub does not offer delivery", undefined, ready)).toBeTruthy();
+      expect(way("Pickup").getAttribute("aria-checked")).toBe("true");
+      expect(screen.queryByRole("region", { name: "Delivery address" })).toBeNull();
+      await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+      expect(api.orders.quote.mock.calls.map(([req]) => [req.fulfillment, req.delivery_address])).toEqual([["pickup", null]]);
+    });
+
+    it("both can be chosen as long as the shop could not be read: the server decides", async () => {
+      api.catalog.restaurant.mockRejectedValue(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+      show();
+      await screen.findByText(/1 product from/, undefined, ready);
+      await waitFor(() => expect(api.catalog.restaurant).toHaveBeenCalledWith("r1"));
+      expect([way("Delivery").disabled, way("Pickup").disabled]).toEqual([false, false]);
+      expect(screen.queryByText(/does not offer|couldn't reach/)).toBeNull();
+    });
+  });
+
+  it("a voucher that is refused is never folded away with its reason, and the order can go on without it", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.orders.quote.mockImplementation(async (req) => {
+      if (req.voucher_code) throw new ApiError(422, "voucher_invalid", "This voucher has expired");
+      return quoteFor(req);
+    });
+    show();
+    const promo = await screen.findByRole("button", { name: /Got a promo code/ }, ready);
+    fireEvent.click(promo);
+    fireEvent.change(screen.getByLabelText("Voucher code"), { target: { value: "old1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(promo); // folded away before the server has answered
+    expect((await screen.findByText("This voucher has expired", undefined, ready)).getAttribute("role")).toBe("alert");
+    expect(promo.getAttribute("aria-expanded")).toBe("true");
+    expect(payButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(screen.queryByText("This voucher has expired")).toBeNull();
+    expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull();
   });
 
   describe("if something is sold out", () => {
@@ -609,6 +683,299 @@ describe("checkout", () => {
     expect(quoteShop.get(calls[3]!)).toBe("p1");
     expect(calls[3]).not.toBe(calls[1]);
     expect(api.orders.checkoutMany.mock.calls[0]![0]).toEqual([`o-${calls[0]}`, `o-${calls[3]}`]);
+    expect(api.orders.cancel).not.toHaveBeenCalled(); // nothing was changed: paying again goes on with it
+  });
+
+  describe("an order that was made here and is not paid", () => {
+    const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again.");
+    const noPage = new ApiError(502, "payment_provider_error", "The payment page can't be opened right now.");
+    const NOTICE = "We cancelled the order that was not paid. Nothing was charged.";
+    /** The orders that the server has, and what was asked of it, one after the other. */
+    let has: Map<string, { status: string; reference?: string }>;
+    let asked: string[];
+    /** The website keeps an answer for thirty seconds (components/providers.tsx). */
+    const memory = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 }, mutations: { retry: false } } });
+    const open = () => [...has].filter(([, o]) => o.status !== "cancelled").map(([id]) => id);
+    const payable = () => waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    /** Presses Pay, and the payment page can't be opened. */
+    async function payInVain(why = noPage) {
+      await payable();
+      api.orders.checkout.mockRejectedValueOnce(why);
+      fireEvent.click(payButton());
+      expect(await screen.findByText(why.message)).toBeTruthy();
+    }
+    const change = () => fireEvent.click(screen.getByRole("radio", { name: "Pickup" }));
+
+    beforeEach(() => {
+      has = new Map();
+      asked = [];
+      for (const fn of [api.orders.get, api.orders.getQuote, api.orders.cancel, api.payments.verify]) fn.mockClear();
+      api.me.addresses.mockResolvedValue([home]);
+      api.orders.quote.mockImplementation(async (req) => {
+        // As the server does: a voucher is on one order at a time.
+        if (req.voucher_code && open().length) throw new ApiError(422, "voucher_invalid", "This voucher is on an order you have not paid for yet.");
+        const q = quoteFor(req);
+        asked.push(`price ${q.id}`);
+        return q;
+      });
+      api.orders.create.mockImplementation(async (quote) => {
+        const id = `o-${quote}`;
+        asked.push(`order ${id}`);
+        if (!has.has(id)) has.set(id, { status: "draft" });
+        return { id };
+      });
+      api.orders.getQuote.mockImplementation(async (id) => ({ id, order_id: has.has(`o-${id}`) ? `o-${id}` : null }));
+      api.orders.get.mockImplementation(async (id) => {
+        asked.push(`look at ${id}`);
+        return { id, status: has.get(id)!.status, payment: { reference: has.get(id)!.reference ?? null } };
+      });
+      api.orders.cancel.mockImplementation(async (id) => {
+        asked.push(`cancel ${id}`);
+        has.set(id, { status: "cancelled" });
+        return { id, status: "cancelled" };
+      });
+      api.payments.verify.mockImplementation(async (reference) => { asked.push(`ask about ${reference}`); return { reference, status: "abandoned" }; });
+    });
+    afterEach(async () => {
+      cleanup();
+      await new Promise((done) => setTimeout(done)); // leaving the page calls off what is left
+    });
+
+    it("is called off before there is another price, so that nobody orders a thing twice", async () => {
+      show();
+      await payInVain();
+      inSheet(/Any allergies\?/, () => type("Allergies", "peanuts"));
+      expect((await screen.findByText(NOTICE, undefined, ready)).getAttribute("role")).toBe("status");
+      await payable();
+      expect(asked).toEqual(["price q1", "order o-q1", "look at o-q1", "cancel o-q1", "price q2"]);
+      expect(api.orders.cancel).toHaveBeenCalledWith("o-q1", "Changed before it was paid");
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q2"));
+      expect(open()).toEqual(["o-q2"]);
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("also when only the number to call is changed, for an order that they collect", async () => {
+      show();
+      await payable();
+      change();
+      await waitFor(() => expect(api.orders.quote).toHaveBeenCalledTimes(2), ready);
+      await payInVain();
+      inSheet(/Phone number/, () => type("Phone number", "08031234567"));
+      await waitFor(() => expect(api.orders.cancel).toHaveBeenCalledWith("o-q2", "Changed before it was paid"), ready);
+      await payable();
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q3"));
+      expect(api.orders.create.mock.calls.at(-1)![3]).toBe("+2348031234567");
+      expect(open()).toEqual(["o-q3"]);
+    });
+
+    it("gives its voucher back for the next price", async () => {
+      show();
+      await payable();
+      fireEvent.click(screen.getByRole("button", { name: /Got a promo code\?/ }));
+      fireEvent.change(screen.getByLabelText("Voucher code"), { target: { value: "welcome500" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(api.orders.quote).toHaveBeenCalledTimes(2), ready);
+      await payInVain();
+      change();
+      await waitFor(() => expect(api.orders.quote).toHaveBeenLastCalledWith(expect.objectContaining({ fulfillment: "pickup", voucher_code: "WELCOME500" })), ready);
+      await payable();
+      expect(screen.queryByText(/This voucher is on an order/)).toBeNull();
+      expect(asked).toEqual(["price q1", "price q2", "order o-q2", "look at o-q2", "cancel o-q2", "price q3"]);
+    });
+
+    it("its price does not come back from memory: what was chosen before is priced anew", async () => {
+      show(memory());
+      await payInVain();
+      change();
+      await waitFor(() => expect(asked.at(-1)).toBe("price q2"), ready);
+      fireEvent.click(screen.getByRole("radio", { name: "Delivery" }));
+      await waitFor(() => expect(asked.at(-1)).toBe("price q3"), ready);
+      await payable();
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q3"));
+      expect(open()).toEqual(["o-q3"]);
+    });
+
+    it("is called off at the latest when they pay for another price that was still in memory", async () => {
+      show(memory());
+      await payable();
+      change();
+      await waitFor(() => expect(asked.at(-1)).toBe("price q2"), ready);
+      await payInVain();
+      fireEvent.click(screen.getByRole("radio", { name: "Delivery" })); // q1 is still there
+      await payable();
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q1"));
+      expect(asked).toEqual(["price q1", "price q2", "order o-q2", "look at o-q2", "cancel o-q2", "order o-q1"]);
+    });
+
+    it("with several shops: is called off when they go back to the cart for what the other shop has not", async () => {
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), line("g1", "Fresh Mart", "milk", "Milk")]);
+      const qc = memory();
+      const page = show(qc);
+      await payable();
+      const order = api.orders.create.getMockImplementation()!;
+      api.orders.create.mockImplementationOnce(order)
+        .mockRejectedValueOnce(new ApiError(409, "item_unavailable", "Milk is sold out", { item_id: "milk" }));
+      fireEvent.click(payButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Back to the cart" }));
+      expect(push).toHaveBeenCalledWith("/cart");
+      expect(open()).toEqual(["o-q1"]);
+      page.unmount(); // the cart opens
+      await waitFor(() => expect(api.orders.cancel.mock.calls).toEqual([["o-q1", "Not paid at checkout"]]));
+
+      show(qc); // the same things again: the shop has milk after all
+      await payable();
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/cart"));
+      expect(open()).toEqual(["o-q3", "o-q4"]);
+      expect(api.orders.checkoutMany.mock.calls.at(-1)![0]).toEqual(["o-q3", "o-q4"]);
+    });
+
+    it("so are all of them when something is sold out before they are paid", async () => {
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), line("g1", "Fresh Mart", "milk", "Milk")]);
+      const page = show();
+      await payable();
+      api.orders.checkoutMany.mockRejectedValueOnce(new ApiError(409, "no_longer_available", "Milk is sold out at Fresh Mart now.", { items: ["Milk"] }));
+      fireEvent.click(payButton());
+      expect(await screen.findByText("Milk is sold out at Fresh Mart now.")).toBeTruthy();
+      expect(open()).toEqual(["o-q1", "o-q2"]);
+      page.unmount();
+      await waitFor(() => expect(open()).toEqual([]));
+    });
+
+    it("is not cancelled when it has been paid after all: it is shown, and its things are not ordered again", async () => {
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice"), line("g1", "Fresh Mart", "milk", "Milk")]);
+      show();
+      await payable();
+      api.orders.checkoutMany.mockRejectedValueOnce(noPage);
+      fireEvent.click(payButton());
+      expect(await screen.findByText(noPage.message)).toBeTruthy();
+      has.set("o-q1", { status: "submitted_to_restaurant", reference: "ref-1" }); // from Orders, in another tab
+      change();
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders/o-q1"), ready);
+      expect(api.orders.cancel.mock.calls.map(([id]) => id)).toEqual(["o-q2"]);
+      const left = (JSON.parse(window.localStorage.getItem("gudmeal.cart.v2")!) as { items: { name: string }[] }).items;
+      expect(left.map((i) => i.name)).toEqual(["Milk"]);
+    });
+
+    it("asks the payment company first when its payment was begun", async () => {
+      show();
+      await payInVain(offline); // the answer got lost: nobody knows whether the page can be paid on
+      has.set("o-q1", { status: "pending_payment", reference: "ref-1" });
+      api.payments.verify.mockImplementationOnce(async (reference) => { asked.push(`ask about ${reference}`); return { reference, status: "succeeded" }; });
+      change();
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/orders/o-q1"), ready);
+      expect(asked).toEqual(["price q1", "order o-q1", "look at o-q1", "ask about ref-1"]);
+      cleanup();
+
+      saveCart([line("r1", "Ofada Hub", "ofada", "Ofada rice")]);
+      show();
+      await payInVain(offline);
+      has.set("o-q2", { status: "pending_payment", reference: "ref-2" });
+      asked = [];
+      change();
+      await waitFor(() => expect(asked).toEqual(["look at o-q2", "ask about ref-2", "cancel o-q2", "price q3"]), ready);
+    });
+
+    it("keeps nobody from ordering when it can't be called off, and is tried again when they pay", async () => {
+      show();
+      await payInVain();
+      api.orders.get.mockRejectedValueOnce(offline);
+      change();
+      await waitFor(() => expect(asked).toEqual(["price q1", "order o-q1", "price q2"]), ready);
+      await payable();
+      expect(screen.queryByText(NOTICE)).toBeNull();
+      expect(open()).toEqual(["o-q1"]);
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q2"));
+      expect(asked.slice(3)).toEqual(["look at o-q1", "cancel o-q1", "order o-q2"]);
+      expect(open()).toEqual(["o-q2"]);
+    });
+
+    it("holds up the next price for ten seconds at most", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        show();
+        await payInVain();
+        api.orders.cancel.mockImplementationOnce(() => new Promise(() => {})); // a line that is there and carries nothing
+        change();
+        await waitFor(() => expect(api.orders.cancel).toHaveBeenCalled(), ready);
+        expect(api.orders.quote).toHaveBeenCalledTimes(1);
+        await act(() => vi.advanceTimersByTimeAsync(10_000));
+        await waitFor(() => expect(api.orders.quote).toHaveBeenCalledTimes(2), ready);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is found when the answer to ordering got lost, and one that never arrived is not made", async () => {
+      show();
+      await payable();
+      api.orders.create.mockImplementationOnce(async (quote) => { has.set(`o-${quote}`, { status: "draft" }); throw offline; });
+      fireEvent.click(payButton());
+      expect(await screen.findByText(offline.message)).toBeTruthy();
+      change();
+      await waitFor(() => expect(asked).toEqual(["price q1", "look at o-q1", "cancel o-q1", "price q2"]), ready);
+      await payable();
+      api.orders.create.mockRejectedValueOnce(offline);
+      fireEvent.click(payButton());
+      expect(await screen.findByText(offline.message)).toBeTruthy();
+      fireEvent.click(screen.getByRole("radio", { name: "Delivery" }));
+      await waitFor(() => expect(asked.at(-1)).toBe("price q3"), ready);
+      expect([...has.keys()]).toEqual(["o-q1"]);
+      expect(api.orders.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("is remembered when the page is loaded again", async () => {
+      const page = show();
+      await payInVain();
+      api.orders.get.mockRejectedValueOnce(offline); // it could not be called off as the page went
+      page.unmount();
+      await waitFor(() => expect(api.orders.get).toHaveBeenCalledTimes(1));
+      expect(open()).toEqual(["o-q1"]);
+      asked = [];
+      show();
+      expect(await screen.findByText(NOTICE, undefined, ready)).toBeTruthy();
+      await payable();
+      expect(asked).toEqual(["look at o-q1", "cancel o-q1", "price q2"]);
+    });
+
+    it("is left alone while it is being paid, and from the moment that its payment page opens", async () => {
+      const page = show();
+      await payable();
+      let opened = () => {};
+      const slow = new Promise<void>((done) => { opened = done; });
+      const start = api.orders.checkout.getMockImplementation()!;
+      api.orders.checkout.mockImplementationOnce(async (id, key) => { await slow; return start(id, key); });
+      fireEvent.click(payButton());
+      await waitFor(() => expect(api.orders.checkout).toHaveBeenCalled());
+      change(); // too late
+      await new Promise((done) => setTimeout(done, 50));
+      expect(asked).toEqual(["price q1", "order o-q1"]);
+      opened();
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q1"));
+      page.unmount();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(api.orders.get).not.toHaveBeenCalled();
+      expect(open()).toEqual(["o-q1"]);
+    });
+
+    it("was not paid in time: says so, and the next press orders for a new price", async () => {
+      show();
+      await payInVain();
+      has.set("o-q1", { status: "cancelled" }); // by the server, after half an hour
+      api.orders.checkout.mockRejectedValueOnce(new ApiError(409, "invalid_transition", "This order is already cancelled"));
+      fireEvent.click(payButton());
+      expect(await screen.findByText(/^This order was not paid in time, so it is cancelled\. Check the new price and order again\./)).toBeTruthy();
+      await waitFor(() => expect(asked.at(-1)).toBe("price q2"), ready);
+      expect(api.orders.cancel).not.toHaveBeenCalled();
+      await payable();
+      fireEvent.click(payButton());
+      await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o-q2"));
+    });
   });
 
   it("a new address is saved once, even when paying is tried again", async () => {
@@ -706,6 +1073,9 @@ describe("checkout", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Schedule/ }));
     await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].scheduled_for).not.toBeNull(), ready);
     expect(await screen.findByText(/Estimated arrival 24 Nov/, undefined, ready)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Pickup" }));
+    expect(await screen.findByText(/^Ready about 24 Nov/, undefined, ready)).toBeTruthy(); // nothing arrives
+    fireEvent.click(screen.getByRole("radio", { name: "Delivery" }));
     await waitFor(() => expect(payButton().disabled).toBe(false), ready);
     fireEvent.click(payButton());
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o1"));

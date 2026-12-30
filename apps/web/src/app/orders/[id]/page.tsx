@@ -90,7 +90,7 @@ function OrderDetail({ id }: { id: string }) {
             <p className="font-semibold">{o.cancellation.text}</p>
           </Card>
         )}
-        {paid && <RefundCards orderId={o.id} expected={moneyBack} news={o} />}
+        {paid && <RefundCards orderId={o.id} expected={moneyBack} late={o.status === "cancelled" && o.payment.status !== "paid"} news={o} />}
         <OrderRequest order={o} />
 
         {waiting && (

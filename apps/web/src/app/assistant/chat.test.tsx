@@ -133,6 +133,63 @@ describe("where Yummy delivers to", () => {
   });
 });
 
+describe("what Yummy shows under an answer", () => {
+  const ask = async (res: object) => {
+    agents.chat.mockResolvedValueOnce({ thread_id: "t1", status: "ok", reply: "Here it is.", cards: [], approval: null, ...res });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    expect(document.body.textContent).not.toMatch(/pharmac|medicine/i); // nothing offers them while pharmacies wait for their licence
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+
+  it("the way to the request that it has sent to our team", async () => {
+    await ask({ cards: [{ type: "support_ticket", ticket_id: "tk1", reference: "HELP-7K2M9P" }] });
+    expect((await screen.findByRole("link", { name: "Your request HELP-7K2M9P" })).getAttribute("href")).toBe("/support/tk1");
+  });
+
+  it("why a shop takes no orders now, in place of its minutes and its fee", async () => {
+    await ask({ cards: [{ type: "restaurants", items: [
+      { restaurant_id: "r1", name: "Ofada Hub", eta_minutes: 30, delivery_fee: "₦800" },
+      { restaurant_id: "r2", name: "Mama Put", eta_minutes: null, delivery_fee: "₦900", no_orders_now: "Not taking orders right now, back at 6:30 PM" },
+    ] }] });
+    expect((await screen.findByRole("link", { name: /Ofada Hub/ })).textContent).toBe("Ofada Hub30 min · ₦800");
+    expect(screen.getByRole("link", { name: /Mama Put/ }).textContent).toBe("Mama PutNot taking orders right now, back at 6:30 PM");
+  });
+
+  const order = {
+    items: ["1 × Ofada rice"], subtotal: "₦3,500", delivery_fee: "₦800", service_fee: "₦200", vat: "₦15", discount: null, total: "₦4,515", estimated_arrival: "7:35 PM", service: "food",
+  };
+  const approve = (over: object) => ask({
+    status: "approval_required", reply: null, approval: { tool: "confirm_order", tool_call_id: "c1", preview: { title: "Place order #AB12?", order: { ...order, ...over } } },
+  });
+
+  it("when an order arrives and what the delivery costs", async () => {
+    await approve({ fulfillment: "delivery" });
+    expect(await screen.findByText("Estimated arrival 7:35 PM")).toBeTruthy();
+    expect(screen.getByText("₦800")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/small order fee/i); // this one has none
+    for (const name of ["Approve", "Not now"]) expect(screen.getByRole("button", { name }).className).toMatch(/\bmin-h-11\b/);
+  });
+
+  it("when an order to collect is ready, and nothing about a delivery", async () => {
+    await approve({ fulfillment: "pickup", delivery_fee: "₦0" });
+    expect(await screen.findByText("Ready about 7:35 PM")).toBeTruthy();
+    expect(screen.queryByText(/Delivery|arrival|₦0$/)).toBeNull();
+  });
+
+  it("the small order fee, which is part of the service fee's amount here", async () => {
+    await approve({ fulfillment: "delivery", service_fee: "₦500", service_fee_includes: "a small order fee of ₦300" });
+    const fee = await screen.findByText("Includes a small order fee of ₦300");
+    expect(fee.closest("div")!.textContent).toBe("Service feeIncludes a small order fee of ₦300₦500");
+  });
+
+  it("a waybill that is collected at the other end still has its price", async () => {
+    await approve({ fulfillment: "pickup", service: "waybill", estimated_arrival: null });
+    expect(await screen.findByText("Delivery")).toBeTruthy();
+    expect(screen.queryByText(/Ready about/)).toBeNull();
+  });
+});
+
 describe("an approval that did not get through", () => {
   it("can be given again: the card comes back instead of leaving the chat stuck", async () => {
     agents.chat.mockResolvedValueOnce({

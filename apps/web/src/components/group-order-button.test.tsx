@@ -26,9 +26,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 const { GroupOrderButton } = await import("./group-order-button");
 const { LocationProvider } = await import("@/lib/location");
 
-function open() {
+function open(over: object = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={qc}><LocationProvider><GroupOrderButton restaurantId="r1" canOrder /></LocationProvider></QueryClientProvider>);
+  const shop = { id: "r1", name: "Jollof Junction", supports_delivery: true, supports_pickup: true, ...over };
+  render(<QueryClientProvider client={qc}><LocationProvider><GroupOrderButton shop={shop} canOrder /></LocationProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: /Order with friends/ }));
 }
 const start = () => screen.getByRole("button", { name: "Start and get a code" }) as HTMLButtonElement;
@@ -53,6 +54,11 @@ describe("starting a group order", () => {
     fireEvent.click(start());
     await waitFor(() => expect(push).toHaveBeenCalledWith("/group/g1"));
     expect(api.groups.create.mock.calls[0]![0].delivery_address).toMatchObject({ line1: "5 Admiralty Way", contact_phone: "+2348031234567" });
+  });
+
+  it("the dialog is announced by its name", () => {
+    open();
+    expect(screen.getByRole("dialog", { name: "Start a group order" })).toBeTruthy();
   });
 
   it("starts with the saved address and its number", async () => {
@@ -118,5 +124,21 @@ describe("starting a group order", () => {
     open();
     fireEvent.click(await screen.findByRole("radio", { name: "Pickup" }));
     expect(start().disabled).toBe(false);
+  });
+
+  it("offers only the ways that the shop has: it can't be changed once friends have joined", async () => {
+    open({ supports_pickup: false });
+    expect(screen.getByText("Jollof Junction does not offer pickup")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("radio", { name: "Pickup" }).disabled).toBe(true);
+    expect(screen.getByLabelText("Phone number")).toBeTruthy();
+    cleanup();
+
+    open({ supports_delivery: false });
+    expect(screen.getByText("Jollof Junction does not offer delivery")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Pickup" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByLabelText("Phone number")).toBeNull();
+    fireEvent.click(start());
+    await waitFor(() => expect(api.groups.create).toHaveBeenCalled());
+    expect(api.groups.create.mock.calls[0]![0]).toMatchObject({ restaurant_id: "r1", fulfillment: "pickup", delivery_address: null });
   });
 });

@@ -43,3 +43,12 @@ export function rememberPhone(phone: string): void {
     // private window or blocked storage: the saved address still has it
   }
 }
+
+/** With the account that leaves this browser: a rider must not call the last customer about the next one's order. */
+export function forgetPhone(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // blocked storage: none was kept
+  }
+}

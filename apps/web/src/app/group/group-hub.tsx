@@ -24,7 +24,7 @@ export function GroupHub() {
     <div className="container-page max-w-2xl space-y-5 py-8 pb-28 md:pb-12">
       <div>
         <h1 className="font-display text-3xl">Group orders</h1>
-        <p className="text-muted">Order together from one store. Everyone picks their own food, and pays their own share or lets the host pay.</p>
+        <p className="text-muted">Order together from one store. Everyone picks their own items, and pays their own share or lets the host pay.</p>
       </div>
 
       <Card className="space-y-3 p-5">
