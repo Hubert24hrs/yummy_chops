@@ -52,7 +52,8 @@
 - On Windows, write files from Python with `encoding="utf-8"` (default cp1252 breaks on ₦).
 - Android builds: `mobile/*/android/gradle.properties` caps the Gradle heap at 3 GB and compiles Kotlin in-process.
   Flutter's default (8 GB) made Windows grow its page file until the owner's disk was full. Build one app at a time.
-- The Firestore emulator needs Java 21; without it, API tests use the in-memory DocumentStore (same contract).
+- The Firestore emulator needs Java 21 (the one inside Android Studio is enough: `JAVA_HOME` = its `jbr` folder, `jbr/bin` on the path);
+  without it, API tests use the in-memory DocumentStore (same contract).
 - Postgres-only tests run when `TEST_DATABASE_URL` points to PostgreSQL (CI does this).
 - Servers that keep running (the local stack, the phone test) start as preview servers from `.claude/launch.json`
   (the app allows five at once, so `phone-test` is four services in one), never in a background shell: a shell

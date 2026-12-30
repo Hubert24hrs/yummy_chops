@@ -36,7 +36,7 @@ banners (`assets/store`).
 | 8 | **A production server** with an empty database, backups and alerts ([DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production"). Paid: about $430 to $820 a month at 300 orders a day, less at the start ([COST_ESTIMATE.md](COST_ESTIMATE.md)) | You approve the cost, then code |
 | 9 | Vercel Pro for the websites ($20 a month): the free plan is for non-commercial use only | You |
 | 10 | One online test payment, then one small real payment with a refund ([PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments") | You |
-| 11 | A full round on two or three real phones, one of them cheap and old: order, pay, deliver, withdraw | You, with a checklist |
+| 11 | A full round on two or three real phones, one of them cheap and old: order, pay, deliver, withdraw. On the cheap one also the photo of the ID card: a phone with little memory may close the app while the camera is open, and then the photo has to be chosen from the phone | You, with a checklist |
 
 ### Google Play itself
 

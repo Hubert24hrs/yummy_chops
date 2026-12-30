@@ -54,6 +54,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+.kotlin/
 *.sqlite3
 *.db
 .pgdata/

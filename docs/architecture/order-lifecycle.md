@@ -116,6 +116,9 @@ The exhaustive table — including which actor may perform each transition and i
 - **restaurant transitions** require the actor to hold a restaurant role for `order.restaurant_id`.
 - Every transition is a compare-and-set on the current status (Firestore transaction) and appends an
   `order_events` record with actor, reason and timestamps.
+- **Several people at one order in the same second** (the shop, the rider, our team): Firestore lets one go first. The others start
+  anew with what the order says then, each after a short pause of a length of its own, for up to ten seconds
+  (`repositories/firestore_store.py`), so nobody is refused only because of the crowd and nobody's change is lost.
 
 ## Readiness vs. assignment
 

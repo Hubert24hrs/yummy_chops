@@ -5,6 +5,7 @@ The Firestore variant runs only when FIRESTORE_EMULATOR_HOST is set (CI starts t
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -109,6 +110,22 @@ async def test_transactions_are_atomic(store):
     with pytest.raises(Conflict):
         await store.run_transaction(conflicting)
     assert (await store.get(f"{c}/counter"))["n"] == 1
+
+
+async def test_everybody_at_the_same_document_gets_a_turn(store):
+    """The shop, the rider and our team at one order in the same second: nobody is refused, and nobody's change is lost."""
+    c = col()
+    await store.set(f"{c}/order", {"id": "order", "n": 0})
+
+    async def one_more(tx):
+        doc = await tx.get(f"{c}/order")
+        await asyncio.sleep(0.02)
+        tx.update(f"{c}/order", {"n": doc["n"] + 1})
+
+    beside = [store.update(f"{c}/order", {f"note_{i}": i}) for i in range(2)]
+    await asyncio.gather(*(store.run_transaction(one_more) for _ in range(5)), *beside)
+    doc = await store.get(f"{c}/order")
+    assert doc["n"] == 5 and doc["note_0"] == 0 and doc["note_1"] == 1
 
 
 async def test_get_many_preserves_order(store):

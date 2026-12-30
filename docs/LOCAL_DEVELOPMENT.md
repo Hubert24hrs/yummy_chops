@@ -8,7 +8,7 @@
 | Node.js | 22.12+ | npm workspaces |
 | Flutter | 3.47 (Dart 3.13) | Android SDK for device builds |
 | Firebase CLI | 14.x | Auth emulator works without Java |
-| Java | 21 (optional) | required only for the Firestore/Storage emulators and rules tests |
+| Java | 21 (optional) | required only for the Firestore/Storage emulators and rules tests; the one inside Android Studio is enough (`JAVA_HOME` = its `jbr` folder, and `jbr/bin` on the path) |
 | PostgreSQL | 16 (optional) | SQLite is used by default for the money DB locally |
 
 ```bash
