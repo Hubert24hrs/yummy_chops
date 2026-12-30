@@ -67,10 +67,11 @@ const targets = {
     cwd: join(root, "services/api"),
     env: {
       // Local dev creates tables directly (no migrations): bump the file name when the money schema changes
-      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030; v6: riders' bank accounts).
+      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030; v6: riders' bank accounts; v7: more
+      // about each refund, ADR-0041). tests/unit/test_local_database.py notices when it was forgotten.
       // --empty: no demo shops, riders, menus or vouchers, as on the first day of production.
       DATA_BACKEND: "memory", SEED_DEMO_DATA: empty ? "false" : "true",
-      DATABASE_URL: `sqlite+aiosqlite:///./gudmeal_local_${empty ? "empty_" : ""}v6.db`,
+      DATABASE_URL: `sqlite+aiosqlite:///./gudmeal_local_${empty ? "empty_" : ""}v7.db`,
       // With --lan the payment sandbox page is opened by the phone, so its links use the Wi-Fi address.
       PUBLIC_BASE_URL: `http://${ip ?? "localhost"}:8000`, PAYMENT_CALLBACK_URL: "http://localhost:3000/checkout/callback",
       // ...and they follow this computer when it joins another Wi-Fi and gets a new address.

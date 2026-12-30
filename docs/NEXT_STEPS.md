@@ -90,6 +90,8 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
 - [ ] **Look at the new limits and refund rules** in the Command Centre → Configuration, best with the people who will work with
   them: how long a shop may take to answer, when another rider is called, how soon customer care answers, what goes back for which
   reason and who bears it. They start with sensible values and change without a release.
+- [ ] **Say who gets the alarms** when somebody is needed and the Command Centre is open nowhere: an e-mail address, and a phone
+  that wakes them at night. Setting it up is one command ([DEPLOYMENT.md](DEPLOYMENT.md) §4c).
 - [x] **Plus minimum basket** for supermarkets and market shoppers: **₦3,000**, the same as food (decided 22 Nov).
 - [ ] **Two more things for Pharmacy, Shop & Groceries and Buy Foodstuff** ([ADR-0025](adr/0025-six-services.md)): the
   commission for these shops (now the platform default; it can be set per shop in the Command Centre), and before real
