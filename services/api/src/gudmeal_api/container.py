@@ -508,6 +508,7 @@ async def build_container(
             blocks=blocks,
             whatsapp=whatsapp,
             idempotency=idempotency,
+            emitter=emitter,
         ),
         applications=ApplicationService(repos, identity, audit, notifier, kyc=kyc, businesses=businesses),
         businesses=businesses,
@@ -605,6 +606,7 @@ def register_handlers(c: Container) -> None:
     h.on("order.preparing", c.watch.on_rider_gone)
     h.on("order.ready_for_pickup", c.watch.on_rider_gone)
     h.on("rider.claims_order", c.watch.on_claim)
+    h.on("account.deleted", c.whatsapp.forget_chats)
 
     r = c.task_router
     r.route(orders_mod.TASK_RESTAURANT_TIMEOUT, c.orders.restaurant_timeout)

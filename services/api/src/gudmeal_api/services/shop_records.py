@@ -76,7 +76,7 @@ class ShopRecords:
             **figures(orders, rules, await self._paid_for(orders)),
             "late_tolerance_minutes": rules.late_tolerance_minutes,  # what "late" means here
             "net_earnings_kobo": await self.payments.earned_by_shop(shop_id, [o.id for o in orders]),
-            "complaints": await self._complaints(shop_id, since),
+            "complaints": await self._complaints(shop_id, since, orders),
             "rating": shop.rating if shop else 0.0,
             "rating_count": shop.rating_count if shop else 0,
             "reviews": [
@@ -122,7 +122,7 @@ class ShopRecords:
             "figures": numbers,
             "reliability": score(numbers, shop.rating, shop.rating_count, rules),
             "rules": rules.model_dump(),
-            "complaints": await self._complaints(shop.id, utcnow() - timedelta(days=rules.days)),
+            "complaints": await self._complaints(shop.id, utcnow() - timedelta(days=rules.days), orders),
             "rating": shop.rating,
             "rating_count": shop.rating_count,
             "counted": counted[:SHOWN],
@@ -165,7 +165,7 @@ class ShopRecords:
         orders = await self._orders(shop, rules)
         numbers = figures(orders, rules, await self._paid_for(orders))
         found = score(numbers, shop.rating, shop.rating_count, rules)
-        complaints = await self._complaints(shop.id, utcnow() - timedelta(days=rules.days))
+        complaints = await self._complaints(shop.id, utcnow() - timedelta(days=rules.days), orders)
         record = ShopRecord(
             id=shop.id,
             score=found["score"],
@@ -209,10 +209,13 @@ class ShopRecords:
         """The orders that the shop had to pay a refund for, once the customer had them."""
         return await self.payments.charged_to_shops([o.id for o in orders if o.completed_at is not None])
 
-    async def _complaints(self, shop_id: str, since: datetime) -> dict[str, int]:
+    async def _complaints(self, shop_id: str, since: datetime, orders: list[Order]) -> dict[str, int]:
+        """What customers complained about. An order of these that our team left out says nothing about the shop."""
+        left_out = {o.id for o in orders if o.not_counted is not None}
         tickets = await self.repos.tickets.find(
             where=[("restaurant_id", "==", shop_id), ("created_at", ">=", since)],
             order_by=[("created_at", "desc")],
             limit=2000,
         )
-        return dict(Counter(t.category for t in tickets if is_complaint(t)).most_common())
+        counted = [t.category for t in tickets if is_complaint(t) and t.order_id not in left_out]
+        return dict(Counter(counted).most_common())

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from .allergens import TOLD, told_in
 from .models import Order, OrderChange, PriceBreakdown, PricedLine, SettlementTerms
 from .pricing import after_change
 from .refunds import PARTS, Part, paid_parts, parts_of
@@ -16,6 +17,8 @@ from .refunds import PARTS, Part, paid_parts, parts_of
 SOLD_OUT = "item_sold_out"
 #: What rounding can add up to over all changes of an order.
 PARTS_OF_KOBO = 100
+#: The most that the note of a line may hold (`CartLine.notes`).
+NOTE = 200
 Answer = Literal["accept", "remove", "cancel_order"]
 #: Who decided: the customer, what they chose at checkout, or nobody in time.
 By = Literal["customer", "rule", "nobody"]
@@ -62,7 +65,23 @@ def _lines_after(order: Order, change: OrderChange, offer: PricedLine | None) ->
             update={"quantity": left, "line_total_kobo": unit_price(line) * left}
         )
         return [*lines, offer] if offer else lines  # at the end: the others keep their places
-    lines[change.line : change.line + 1] = [offer] if offer else []
+    if offer:
+        lines[change.line] = offer
+        return lines
+    return _still_told([*lines[: change.line], *lines[change.line + 1 :]], line)
+
+
+def _still_told(lines: list[PricedLine], gone: PricedLine) -> list[PricedLine]:
+    """What a customer is allergic to is written on one line of theirs only. When that one comes off, another one says it:
+    the kitchen still cooks for them."""
+    theirs = [i for i, line in enumerate(lines) if line.member_uid == gone.member_uid]
+    told = {what for i in theirs for what in told_in(lines[i].notes)}
+    missing = [f"{TOLD} {what}" for what in told_in(gone.notes) if what not in told]
+    if not theirs or not missing:
+        return lines
+    notes = {i: " · ".join([*missing, *([lines[i].notes] if lines[i].notes else [])]) for i in theirs}
+    at = next((i for i in theirs if len(notes[i]) <= NOTE), theirs[0])
+    lines[at] = lines[at].model_copy(update={"notes": notes[at][:NOTE]})  # what is cut is not the allergy
     return lines
 
 

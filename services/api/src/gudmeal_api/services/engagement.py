@@ -44,7 +44,7 @@ from ..security.rbac import Permission, Principal, Role, require
 from .blocks import Blocks
 from .business import BranchInput, BusinessService
 from .catalog import slugify
-from .infra import IdentityAdmin
+from .infra import Emitter, IdentityAdmin
 from .notices import Notifier
 from .orders import OrderService
 from .payments import ENDED_REFUNDS, PaymentService
@@ -186,6 +186,7 @@ class ProfileService:
         blocks: Blocks,
         whatsapp: WhatsAppService,
         idempotency: IdempotencyService,
+        emitter: Emitter,
     ) -> None:
         self.repos = repos
         self.identity = identity
@@ -197,6 +198,7 @@ class ProfileService:
         self.blocks = blocks
         self.whatsapp = whatsapp
         self.idempotency = idempotency
+        self.emitter = emitter
 
     async def get(self, principal: Principal) -> CustomerProfile:
         doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
@@ -355,6 +357,7 @@ class ProfileService:
                 resource_id=uid,
                 details=summary,
             )
+        await self.emitter.emit("account.deleted", {"uid": uid})  # their chats with Yummy go too
         if self.identity is not None:
             await self.identity.delete_user(uid)
         return {"deleted": True, **summary}

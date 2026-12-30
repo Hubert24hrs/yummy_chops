@@ -30,7 +30,10 @@ to bear and finance agreed to: a complaint alone counts for nothing. What a cust
 
 A part without data gives its weight to the others. With fewer than `min_orders` decisions there is no score. It is worked out every
 night for the list, and at once on a shop's page, where every order that counted is listed with the reason. Our team can leave an
-order out, with a reason (audited).
+order out, with a reason (audited); then complaints about it count no more either, and the stars that the customer gave stay.
+
+Customers give the shop and the delivery their stars apart, on the website and in the app, so that a shop does not pay for a slow
+rider, nor a rider for cold food. For an order that is collected they rate only the shop, and for a package only the delivery.
 
 **3. The score changes nothing by itself.** Only when the owner switches on `affects_listing` do shops below `low_score` come after other
 shops that are as near. The shop sees its own figures, with the reasons and the latest reviews, but not the score.

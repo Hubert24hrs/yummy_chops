@@ -246,6 +246,11 @@ async def test_app_check_is_required_when_on_and_channel_tokens_are_exempt():
             "/v1/chat", json={**ask, "channel": "whatsapp"}, headers={"Authorization": f"Bearer {token}"}
         )
         assert r.status_code == 200, r.text
+        # So does its request to erase the chats of a deleted account (services/whatsapp.py, forget_chats).
+        api = {"Authorization": f"Bearer {token}"}
+        assert len((await client.get("/v1/threads", headers=api)).json()) == 2
+        assert (await client.delete("/v1/threads", headers=api)).status_code == 204
+        assert (await client.get("/v1/threads", headers=api)).json() == []
         # A made-up channel token is no way round App Check: its signature is checked.
         r = await client.post("/v1/chat", json=ask, headers={"Authorization": "Bearer gmc1.x.y"})
         assert r.status_code == 401

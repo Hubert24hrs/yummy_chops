@@ -175,6 +175,22 @@ async def test_the_team_sees_every_order_behind_the_score_and_can_leave_one_out(
     assert {"order.left_out_of_score", "order.counts_again"} <= {row["action"] for row in rows}
 
 
+async def test_a_complaint_about_an_order_that_was_left_out_does_not_count(flow, client, container):
+    mine, other = await flow.paid_order(), await flow.paid_order("customer2")
+    for order, who in ((mine, "customer"), (other, "customer2")):
+        await flow.deliver(order["id"], who)
+        about = {"category": "quality", "order_id": order["id"], "description": "The rice was cold"}
+        r = await client.post("/v1/support/tickets", json=about, headers=auth(who))
+        assert r.status_code == 201, r.text
+    kept = container.records.kept
+    assert (await record(client))["complaints"] == (await analytics(client))["complaints"] == {"quality": 2}
+    assert (await leave_out(client, mine["id"])).status_code == 200
+    assert (await record(client))["complaints"] == (await analytics(client))["complaints"] == {"quality": 1}
+    assert (await kept())[SHOP].complaints == 1  # what the list of shops shows
+    assert (await leave_out(client, mine["id"], excluded=False, reason="")).status_code == 200
+    assert (await record(client))["complaints"] == {"quality": 2} and (await kept())[SHOP].complaints == 2
+
+
 async def test_only_those_who_manage_shops_see_a_record(client):
     for who, status in (("customer", 403), ("owner", 403), ("support", 403), ("admin", 200)):
         r = await client.get(f"/v1/admin/restaurants/{SHOP}/record", headers=auth(who))

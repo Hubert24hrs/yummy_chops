@@ -377,6 +377,20 @@ def test_a_customer_hears_the_reason_and_that_the_money_comes_back():
     assert body == "Jollof Junction could not take your order: no more goat. You get all your money back."
 
 
+def test_who_calls_off_an_unpaid_order_is_not_told_so():
+    """The checkout does it too, when something is changed after a payment that did not work: "Order cancelled" on the phone
+    would then frighten somebody who is ordering the same things again."""
+    off, called_off = {"cancelled_at": NOW}, event(S.CANCELLED, S.PENDING_PAYMENT)
+    mine = order(S.CANCELLED, **off, cancelled_by="customer", cancellation_reason="Cancelled by customer")
+    assert wording.news_for_customer(mine, called_off) is None
+    for by in ("staff", "system"):
+        theirs = order(S.CANCELLED, **off, cancelled_by=by, cancellation_reason="The shop closed for good")
+        assert wording.news_for_customer(theirs, called_off) == (
+            "Order cancelled",
+            "Your order from Jollof Junction was cancelled",
+        )
+
+
 def test_the_customer_hears_that_their_money_arrived():
     """Until the shop answered, minutes later, nothing told them that the payment had worked."""
     now, sent = order(S.SUBMITTED_TO_RESTAURANT), event(S.SUBMITTED_TO_RESTAURANT, S.PAID)

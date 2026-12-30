@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from conftest import ADDRESS, auth, idem
+from gudmeal_api.domain.models import CustomerProfile
 
 JOLLOF = {
     "item_id": "jj-party-jollof",
@@ -156,6 +157,23 @@ async def test_split_bill_end_to_end(flow, client, container):
     for who, name in (("customer", "Ada"), ("customer2", "Bayo"), ("customer3", "Chika")):
         points = (await client.get("/v1/rewards", headers=auth(who))).json()["points"]
         assert points == shares[name]["amount_kobo"] // 10_000
+
+
+async def test_a_friend_is_warned_of_what_they_are_allergic_to(client, container):
+    """From what they told us in their own account. It is nobody else's business in the group."""
+    await container.repos.customers.save(CustomerProfile(uid="cust-2", allergens=["egg"]))
+    g = await create(client)
+    await join(client, g["code"], "customer2")
+    moimoi = {"item_id": "jj-moimoi", "quantity": 1}  # lists egg
+    host = await add(client, g["id"], "customer", moimoi)
+    assert [ln["allergies"] for ln in host["lines"]] == [[]]
+    friend = await add(client, g["id"], "customer2", moimoi, DRINK)
+    assert [(ln["member"], ln["allergies"]) for ln in friend["lines"]] == [
+        ("Ada", []),
+        ("Bayo", ["egg"]),
+        ("Bayo", []),
+    ]
+    assert all(ln["allergies"] == [] for ln in (await view(client, g["id"]))["lines"])
 
 
 async def test_unpaid_shares_expire_and_paid_shares_come_back(client, container):

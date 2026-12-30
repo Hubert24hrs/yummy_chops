@@ -192,7 +192,7 @@ class GroupOrderService:
         shop = await self.repos.restaurants.get(g.restaurant_id)
         return shop.menu_id if shop else g.restaurant_id
 
-    async def _price_lines(self, g: GroupOrder) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    async def _price_lines(self, g: GroupOrder, viewer: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
         """Live menu prices of everyone's lines (estimates: the checkout quote is the price)."""
         menu = await self._menu_of(g)
         items = await self.repos.items.get_many([ln.item_id for ln in g.lines])
@@ -200,6 +200,9 @@ class GroupOrderService:
             sorted({gid for i in items.values() for gid in i.option_group_ids})
         )
         names = {m.uid: m.name for m in g.members}
+        own = [items[ln.item_id] for ln in g.lines if ln.member_uid == viewer and ln.item_id in items]
+        reader = await self.repos.customers.get(viewer) if own else None
+        warned = self.quotes.allergies(reader, own, g.vertical)
         per_member: dict[str, int] = {}
         out: list[dict[str, Any]] = []
         for ln in g.lines:
@@ -228,6 +231,8 @@ class GroupOrderService:
                     "notes": ln.notes,
                     "line_total_kobo": total,
                     "problem": problem,
+                    # What in it the reader told us they are allergic to. The others in the group don't see it.
+                    "allergies": warned.get(ln.item_id, []) if ln.member_uid == viewer else [],
                 }
             )
         return out, per_member
@@ -235,7 +240,7 @@ class GroupOrderService:
     async def view(self, g: GroupOrder, viewer: str) -> dict[str, Any]:
         cfg = await self.repos.get_growth_config()
         now = utcnow()
-        lines, per_member = await self._price_lines(g)
+        lines, per_member = await self._price_lines(g, viewer)
         order = await self.repos.orders.get(g.order_id) if g.order_id else None
         awaiting = order is not None and order.status in (S.DRAFT, S.PENDING_PAYMENT)
         paid = sum(s.amount_kobo for s in g.shares if s.status == "paid")

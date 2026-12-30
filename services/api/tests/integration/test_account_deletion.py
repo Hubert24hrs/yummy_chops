@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from sqlalchemy import func, select, update
 from test_group_orders import DRINK, JOLLOF, add, card, create, join, pay, place, three_friends
@@ -22,6 +23,7 @@ from gudmeal_api.domain.models import Application
 from gudmeal_api.errors import NotFound
 from gudmeal_api.ledger import tables
 from gudmeal_api.ledger.tables import AuditEvent, FinancialTransaction, LedgerEntry
+from gudmeal_api.services.whatsapp import AgentsClient, AgentsError
 
 
 async def books(container) -> tuple[int, int]:
@@ -298,6 +300,27 @@ async def test_whatsapp_is_disconnected_with_the_account(client, container):
     assert not container.repos.store._collections.get("whatsapp_accounts")
     await say(client, container, ADA_PHONE, text="jollof please")
     assert agents.calls == [], "Yummy does not talk for an account that is gone"
+
+
+async def test_the_chats_with_yummy_go_also_when_the_app_could_not_reach_it(client, container, pubsub):
+    """The apps ask Yummy first and go on without an answer. The server asks by itself, and again until it worked."""
+    yummy = container.whatsapp.agents
+    assert (await client.delete("/v1/me", headers=auth("customer"))).status_code == 200
+    assert await pubsub.deliver("account.deleted") == 1 and yummy.forgotten == ["cust-1"]
+
+    asked = []
+
+    def answers(request: httpx.Request) -> httpx.Response:
+        asked.append((request.method, str(request.url), request.headers["authorization"].split(".")[0]))
+        return httpx.Response(503 if len(asked) == 1 else 204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answers)) as http:
+        container.whatsapp.agents = AgentsClient(http, "http://yummy.test/")
+        event = {"uid": "cust-1"}
+        with pytest.raises(AgentsError):  # the bus brings the event again
+            await container.handlers.dispatch("account.deleted", event)
+        await container.handlers.dispatch("account.deleted", event)
+    assert asked == [("DELETE", "http://yummy.test/v1/threads", "Bearer gmc1")] * 2
 
 
 async def test_a_refund_that_is_still_owed_keeps_the_account(flow, client, container):

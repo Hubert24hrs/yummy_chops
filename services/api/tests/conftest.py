@@ -13,13 +13,14 @@ import httpx
 import pytest
 
 import firestore_rules
-from gudmeal_api.config import Settings
+from gudmeal_api.config import DEFAULT_CHANNEL_TOKEN_SECRET, Settings
 from gudmeal_api.container import Container, build_container
 from gudmeal_api.domain.hours import OpeningHours
 from gudmeal_api.domain.models import DeliveryAssignment, Order
 from gudmeal_api.ledger.db import Database
 from gudmeal_api.main import create_app
 from gudmeal_api.repositories import MemoryDocumentStore
+from gudmeal_api.security import channel_tokens
 from gudmeal_api.security.auth import StaticTokenVerifier
 from gudmeal_api.security.rbac import Principal
 from gudmeal_api.seed import seed
@@ -117,6 +118,7 @@ async def make_container(
         task_queue=RecordingTaskQueue,
         files=MemoryFileStore(),  # tests never reach a real bucket, whatever FILE_STORE says
     )
+    c.whatsapp.agents = NoYummy()
     if not demo:
         return c
     await seed(c.repos)
@@ -163,6 +165,16 @@ async def container() -> AsyncIterator[Container]:
     c = await make_container(url or "sqlite+aiosqlite:///:memory:", db=db)
     yield c
     await c.close()
+
+
+class NoYummy:
+    """In place of the assistant's own service, which no test reaches. It only erases the chats of a deleted account."""
+
+    def __init__(self) -> None:
+        self.forgotten: list[str] = []
+
+    async def forget(self, token: str) -> None:
+        self.forgotten.append(channel_tokens.verify(DEFAULT_CHANNEL_TOKEN_SECRET, token)["uid"])
 
 
 class PubSub:

@@ -286,6 +286,45 @@ class TestDecision:
         assert plan.amount_kobo + left.refund_kobo == o.breakdown.total_kobo
 
 
+class TestAllergies:
+    """The apps write them on one line of the order only, and the kitchen must read them until the last dish is packed."""
+
+    @staticmethod
+    def off(o: Order, at: int = 0, **more) -> list[str | None]:
+        left = without(o, change(o, at, **more), replaced="offer" in more)
+        assert left is not None
+        return [ln.notes for ln in left.lines]
+
+    def test_another_line_says_it_when_that_one_comes_off(self):
+        o = cooking()
+        o.lines[0].notes, o.lines[1].notes = "Allergies: peanuts, milk · less pepper", "very cold"
+        assert self.off(o) == ["Allergies: peanuts, milk · very cold"]
+        o.lines[1].notes = None
+        assert self.off(o) == ["Allergies: peanuts, milk"]
+        o.lines[1].notes = "Allergies: peanuts, milk"
+        assert self.off(o) == ["Allergies: peanuts, milk"]  # said once is enough
+
+    def test_a_line_that_stays_keeps_its_note(self):
+        o = cooking()
+        o.lines[0].notes = "Allergies: peanuts"
+        assert self.off(o, quantity=1) == ["Allergies: peanuts", None]
+        assert self.off(o, at=1) == ["Allergies: peanuts"]
+        instead = line("Fried rice", 600000).model_copy(update={"notes": "Allergies: peanuts"})
+        assert self.off(o, offer=instead) == ["Allergies: peanuts", None]
+
+    def test_what_is_cut_for_want_of_room_is_not_the_allergy(self):
+        o = cooking()
+        o.lines[0].notes, o.lines[1].notes = "Allergies: peanuts", "x" * 200
+        [note] = self.off(o)
+        assert note.startswith("Allergies: peanuts · xxx") and len(note) == 200
+
+    def test_a_friend_does_not_get_what_somebody_else_is_allergic_to(self):
+        o = cooking()
+        o.lines[0].notes = "Allergies: peanuts"
+        o.lines[0].member_uid, o.lines[1].member_uid = "ada", "bayo"
+        assert self.off(o) == [None]
+
+
 class TestWhoMay:
     @pytest.mark.parametrize("status", list(S))
     def test_only_while_the_shop_works_on_it(self, status):

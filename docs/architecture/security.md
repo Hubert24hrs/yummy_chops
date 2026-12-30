@@ -2,7 +2,13 @@
 
 ## Identity & roles
 
-- Firebase Authentication for every user type (phone OTP, email/password, Google where enabled).
+- Firebase Authentication for every user type:
+  - customers start as guests ([ADR-0032](../adr/0032-guest-mode-and-profile-sign-in.md)) and keep their account with Google,
+    Apple (where it is set up), a code sent to their phone, or an e-mail address and a password
+  - riders: Google, a code sent to their phone, or e-mail and password
+  - shops: e-mail and password, or Google
+  - our own team: e-mail and password only
+  - Firebase sends the codes and ends them after a few minutes; the apps and the website offer another one only after a wait
 - Roles are Firebase **custom claims** set only by the API's admin endpoints:
   `roles: [..]`, `restaurant_roles: {restaurantId: "owner"|"manager"|"staff"}`.
 - Roles: `customer`, `restaurant_owner`, `restaurant_manager`, `restaurant_staff`, `rider`,

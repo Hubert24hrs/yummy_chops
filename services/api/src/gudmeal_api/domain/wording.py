@@ -367,6 +367,9 @@ def news_for_customer(order: Order, event: OrderEvent, now: datetime | None = No
             "Not paid in time",
             f"Order {order.short_code} was not paid in time, so it was not sent to {shop}",
         )
+    if status == S.CANCELLED and cancelled_by(order) == "customer":
+        # Never paid, and their own doing. After a change the checkout does it too, while they order the same things again.
+        return None
     if status == S.PAID and order.release_at is not None and order.release_at > now:
         return "Payment received", f"We send your order to {shop} {at_time(order.release_at, now)}"
     if status == S.PAID and order.is_parcel and order.scheduled_for is not None:

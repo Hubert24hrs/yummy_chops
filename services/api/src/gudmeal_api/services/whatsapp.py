@@ -127,10 +127,16 @@ class AgentsClient:
         self.http = http
         self.base = base_url.rstrip("/")
 
-    async def _post(self, path: str, token: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _send(
+        self, method: str, path: str, token: str, body: dict[str, Any] | None = None
+    ) -> httpx.Response:
         try:
-            r = await self.http.post(
-                f"{self.base}{path}", json=body, headers={"Authorization": f"Bearer {token}"}, timeout=90
+            r = await self.http.request(
+                method,
+                f"{self.base}{path}",
+                json=body,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=90,
             )
         except httpx.HTTPError as exc:
             raise AgentsError(503, "Yummy is not reachable") from exc
@@ -140,7 +146,10 @@ class AgentsClient:
             except ValueError:
                 detail = r.text
             raise AgentsError(r.status_code, str(detail)[:200])
-        return dict(r.json())
+        return r
+
+    async def _post(self, path: str, token: str, body: dict[str, Any]) -> dict[str, Any]:
+        return dict((await self._send("POST", path, token, body)).json())
 
     async def chat(
         self, token: str, message: str, thread_id: str | None, delivery_address: dict[str, Any] | None = None
@@ -159,6 +168,10 @@ class AgentsClient:
             f"/v1/chat/{thread_id}/approval", token, {"approved": approved, "tool_call_id": tool_call_id}
         )
 
+    async def forget(self, token: str) -> None:
+        """Erases every conversation of the customer that the token is for."""
+        await self._send("DELETE", "/v1/threads", token)
+
 
 class Agents(Protocol):
     async def chat(
@@ -168,6 +181,8 @@ class Agents(Protocol):
     async def approve(
         self, token: str, thread_id: str, approved: bool, tool_call_id: str | None
     ) -> dict[str, Any]: ...
+
+    async def forget(self, token: str) -> None: ...
 
 
 # ------------------------------------------------------------------------------------------- the channel
@@ -322,6 +337,12 @@ class WhatsAppService:
             f"Got it, I'll deliver to {place or 'the location you shared'} in this chat. What would you like? For "
             "example: jollof rice for 2 under ₦10,000.",
         )
+
+    async def forget_chats(self, payload: dict[str, Any]) -> None:
+        """An account was deleted. The apps ask Yummy to erase its chats before that, and go on without an answer; as an
+        event, this is tried again until it worked (ADR-0035)."""
+        secret = self.settings.channel_token_secret.get_secret_value()
+        await self.agents.forget(mint(secret, uid=str(payload["uid"]), channel="whatsapp"))
 
     async def _address(self, wa_id: str, link: dict[str, Any]) -> dict[str, Any] | None:
         """Where this chat delivers: the location shared in it, else the customer's saved address. A saved address without a

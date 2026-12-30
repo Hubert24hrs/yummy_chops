@@ -16,7 +16,8 @@ something else and hope. The first lets the customer down for a drink; the secon
 
 **1. The shop says what is missing, and may offer something else.** From the moment it takes the order until it is ready, for some or all
 of a line. An offer comes from its own menu, with its options, and must be there in the number that is needed. The customer reads the offer
-next to what it changes, and a warning when it contains something they are allergic to.
+next to what it changes, and a warning when it contains something they are allergic to. What they wrote about allergies at checkout is
+kept in the note of one line; when that line comes off the order, another line of theirs takes it over, so the kitchen still reads it.
 
 **2. Nothing is replaced without a yes.** The customer has a few minutes (`changes.answer_minutes`, 8 by default) to take what is offered,
 have the thing left out, or cancel the order. Silence means *left out and refunded*, never *replaced*. At checkout they can say it

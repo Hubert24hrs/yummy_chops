@@ -54,6 +54,8 @@ _OTHER = {
     "garden egg": "aubergine",
 }
 _NOT_IN_VEGAN = frozenset({"dairy", "egg", "fish", "shellfish"})
+#: How the apps and Yummy start the note of one line of the order, in front of the customer's own words about it.
+TOLD = "Allergies:"
 _FILLER = frozenset({"allergy", "allergic", "allergies", "the", "any", "all", "not", "none", "have", "food"})
 
 
@@ -86,6 +88,12 @@ def _groups(text: str, terms: dict[str, tuple[str, ...]]) -> set[str]:
         if f" {word} " in text:
             found.update(groups)
     return found
+
+
+def told_in(note: str | None) -> list[str]:
+    """What a customer says they are allergic to, in the note of a line of their order."""
+    parts = (part.strip() for part in (note or "").split(" · "))
+    return [what for part in parts if part.startswith(TOLD) and (what := part.removeprefix(TOLD).strip())]
 
 
 def _meanings(word: str) -> set[str]:

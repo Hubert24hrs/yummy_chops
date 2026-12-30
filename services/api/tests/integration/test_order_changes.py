@@ -447,6 +447,25 @@ async def test_what_can_not_be_offered(flow, client, container):
     assert question["allergies"] == ["egg"] == (await flow.get(order_id))["changes"][1]["allergies"]
 
 
+async def test_the_kitchen_still_reads_what_they_are_allergic_to(flow, client):
+    """The apps write it on the first thing of the order. That one is sold out, and the rest is still to be cooked."""
+    lines = [
+        {"item_id": CHAPMAN, "quantity": 2, "notes": "Allergies: peanuts · no ice"},
+        {"item_id": DODO, "quantity": 3, "notes": "soft please"},
+    ]
+    order_id = await cooking(flow, lines=lines)
+    question = await reported(client, order_id, line=0)
+    assert (await shop_page(client, order_id))["allergy_notes"] == ["peanuts"]
+    await answered(client, order_id, question["id"], "remove")
+    page = await shop_page(client, order_id)
+    assert [(ln["item_id"], ln["notes"]) for ln in page["lines"]] == [
+        (DODO, "Allergies: peanuts · soft please")
+    ]
+    assert page["allergy_notes"] == ["peanuts"]
+    team = (await client.get(f"/v1/admin/orders/{order_id}", headers=auth("support"))).json()
+    assert team["order"]["allergy_notes"] == ["peanuts"]
+
+
 async def test_only_while_the_shop_works_on_it(flow, client):
     order_id = (await flow.paid_order())["id"]
     r = await sold_out(client, order_id)

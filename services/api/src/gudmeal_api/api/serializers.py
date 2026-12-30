@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from ..domain.allergens import told_in
 from ..domain.changes import choices
 from ..domain.logistics import WAYBILL_STEPS, stage_label, stage_step
 from ..domain.models import DeliveryAssignment, Order, OrderChange, OrderEvent, PricedLine, Quote
@@ -97,7 +98,6 @@ INTERNAL = (
 CALLED_OFF = (OrderStatus.CANCELLED, OrderStatus.REFUND_PENDING, OrderStatus.REFUNDED)
 #: A delay that is worth showing next to the time that was promised.
 LATE = timedelta(minutes=5)
-ALLERGIES = "Allergies:"  # how the apps and Yummy start the note of a line when the customer has any
 
 
 def _without(*fields: str) -> dict[str, Any]:
@@ -225,13 +225,8 @@ def shop_view(order: Order) -> dict[str, Any]:
 
 
 def allergy_notes(order: Order) -> list[str]:
-    """What the kitchen must not miss. The apps write a customer's allergies in front of each line's own note."""
-    found = []
-    for line in order.lines:
-        for part in (line.notes or "").split(" · "):
-            if part.strip().startswith(ALLERGIES):
-                found.append(part.strip().removeprefix(ALLERGIES).strip())
-    return [note for note in dict.fromkeys(found) if note]
+    """What the kitchen must not miss."""
+    return list(dict.fromkeys(what for line in order.lines for what in told_in(line.notes)))
 
 
 def staff_view(order: Order) -> dict[str, Any]:

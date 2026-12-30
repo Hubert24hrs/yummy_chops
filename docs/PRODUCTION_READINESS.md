@@ -10,7 +10,9 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ Alembic migration verified: upgrade → `alembic check` (no drift) → downgrade → upgrade
 - ✅ Transactional outbox, idempotent event handlers, sweeper job for lost events
 - ✅ Firestore adapter (contract tests pass against the Firestore emulator in CI)
-- 🟡 Pub/Sub event bus, Cloud Tasks timers (code paths exist; need a GCP project)
+- ✅ Pub/Sub event bus and Cloud Tasks timers, in use on the online test server
+- ✅ An order, a payment or a refund that stands still opens an alert in the Command Centre, which comes back until the
+  matter is settled ([ADR-0040](adr/0040-reliable-orders.md))
 - ⬜ Load testing (target: 50 orders/min, p95 < 500 ms on quote/checkout)
 
 ## Payments
@@ -23,7 +25,10 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ A live key (`sk_live_`) is refused anywhere but production, and a test key in production (`config.py`,
   `tests/unit/test_unsafe_settings.py`); the local launcher refuses live keys
 - 👤 Confirm merchant settlement terms, refund API access and fund-holding compliance with Paystack / counsel
-- ⬜ Provider fee reconciliation from settlement reports
+- ✅ Every night our books are compared with Paystack's lists of payments, refunds and fees
+  ([ADR-0041](adr/0041-refund-rules-and-daily-check.md)). Days with payments through Flutterwave are marked "not compared"
+- ⬜ What Paystack transfers to the company's bank account, and VAT paid to the tax office, are not on the books yet:
+  agree with the accountant how to keep them
 
 ## Security
 - ✅ Firebase ID token verification (revocation check), RBAC with 10 roles, restaurant/rider data isolation
@@ -86,8 +91,9 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   on 25 Nov 2026)
 - ✅ The first day rehearsed from an empty database: a real shop from application to first delivered order
   (`tests/integration/test_empty_start.py`; [DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production")
-- ⬜ Monitoring dashboards & alerts (5xx rate, webhook failures, stuck orders, outbox backlog, AI cost/day), and an alert
-  that wakes someone for the log line `rider emergency` (level CRITICAL)
+- ⬜ Monitoring that wakes somebody: 5xx rate, outbox backlog, AI cost per day, and the log line `rider emergency` (level
+  CRITICAL). The Command Centre rings for orders, payments and refunds that stand still, but only where it is open. How
+  to make the alert for events that were given up is in [DEPLOYMENT.md](DEPLOYMENT.md), section 4c
 - ⬜ Backup restore drill; incident runbooks; on-call rota
 - 👤 NDPA: privacy notice (including what Meta processes for WhatsApp chats), DPIA, DPO, data-processing agreements, cookie policy; legal review of terms
 

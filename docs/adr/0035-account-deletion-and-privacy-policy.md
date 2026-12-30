@@ -57,7 +57,8 @@ the ledger is append-only, and an order's status only changes through `OrderServ
    lift it (ADR-0042, point 8).
 3. **Chats with Yummy** live in the agents service, so the apps first call its new `DELETE /v1/threads` (every
    conversation of the caller, one by one as for deleting one), then `DELETE /v1/me`. A failure there does not
-   block the account deletion.
+   block the account deletion: the API asks Yummy by itself as well, as an event (`account.deleted`) that comes again
+   until it worked (30 December 2026).
 4. **Website:** Account → "Delete my account" (signed-in, not guests) with a confirm step that says what goes and
    what stays; on success it signs the person out. Public pages: **`/delete-account`** (the URL for Google Play: the
    three ways — app, website, email — what is erased, what is kept and for how long) and **`/privacy`** (what the

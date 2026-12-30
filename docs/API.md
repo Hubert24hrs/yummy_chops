@@ -215,7 +215,7 @@ Waybill fields in other responses:
 | `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
 | `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`); 409 `restaurant_unavailable` when the store does not deliver, or has no pickup |
 | `POST /v1/group-orders/join` `{"code"}` | customer (rate-limited) | Join with the 6-character code |
-| `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices), shares, my share, what is still unpaid, pay-by time; once it is an order, `order.progress` (`step`, `total_steps`, `label`) and `order.estimated_delivery_at` |
+| `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices; `allergies`: what in one of my own items I told my account that I am allergic to), shares, my share, what is still unpaid, pay-by time; once it is an order, `order.progress` (`step`, `total_steps`, `label`) and `order.estimated_delivery_at` |
 | `PUT /v1/group-orders/{id}/lines` · `…/ready` · `…/settings` | members (settings: host) | Replace my items · I'm done · who pays |
 | `POST /v1/group-orders/{id}/lock` · `…/unlock` · `…/cancel` · `DELETE …/members/{uid}` | host (leave: the member) | Manage the cart; cancelling after ordering refunds every paid share |
 | `POST /v1/group-orders/{id}/checkout` (Idempotency-Key) | host | One quote and one order for everyone (host's address, voucher, Plus); shares from `split_bill`. The cart is locked meanwhile (`409` to whoever changes theirs), and open again when the order can't be made |
@@ -300,7 +300,7 @@ Related fields in other responses:
 | `PATCH …/items/{id}/availability` · `PATCH …/option-groups/{group}/choices/{choice}` `{"available", "until"?}` | shop, also kitchen staff | Sold out: `changed` (until somebody changes it) or `today` (back by itself at 5 in the morning) |
 | `PUT …/items/{id}/stock` `{"left"}` | shop, also kitchen staff | How many there are: orders take from it, 0 is sold out, `null` means the shop does not count them. More than there is gets 409 with `details.left` |
 | `GET /v1/admin/restaurants/{id}/record?days=` | `restaurants:manage` | The score with its parts, and every order that counted with the reason. `GET /v1/admin/restaurants` carries last night's figures as `reliability` (also how many `complaints`) |
-| `PUT /v1/admin/orders/{id}/score-exclusion` `{"excluded", "reason"}` | `restaurants:manage` | Leaves an order out of the shop's figures |
+| `PUT /v1/admin/orders/{id}/score-exclusion` `{"excluded", "reason"}` | `restaurants:manage` | Leaves an order, and the complaints about it, out of the shop's figures |
 | `POST /v1/me/devices` `{"installation_id", "app": "shop", "platform": "web"}` | somebody of a shop | This browser gets the shop's notices |
 
 **Riders**

@@ -26,6 +26,7 @@ class FakeAgents:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.results: list[dict[str, Any] | AgentsError] = []
+        self.forgotten = 0
 
     def _next(self, thread: str | None) -> dict[str, Any]:
         result = self.results.pop(0) if self.results else {"reply": "Hello from Yummy"}
@@ -49,6 +50,9 @@ class FakeAgents:
             ("approve", token, {"thread_id": thread_id, "approved": approved, "tool_call_id": tool_call_id})
         )
         return self._next(thread_id)
+
+    async def forget(self, token: str) -> None:
+        self.forgotten += 1
 
 
 def enable(container, agents: FakeAgents | None = None) -> FakeAgents:
