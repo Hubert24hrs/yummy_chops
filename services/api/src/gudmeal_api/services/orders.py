@@ -460,9 +460,9 @@ class OrderService:
         phone = (
             contact_phone or (address.contact_phone if address else None) or principal.phone or ""
         ).strip()
-        if (
-            not phone
-        ):  # a page without a field for it: a group that collects its order, in the apps before this one
+        if not phone and quote.fulfillment == Fulfillment.PICKUP:
+            # The apps before this one ask no number of a group that collects its order. (For a delivery they have to give one:
+            # the rider can't call whoever lives at another address.)
             saved = await self.repos.list_addresses(principal.uid)
             phone = next((a.contact_phone for a in saved if a.contact_phone), "")
         await self.blocks.ensure_may_order(
@@ -2429,6 +2429,8 @@ def _paid_in_vain(order: Order, payment: dict[str, Any]) -> bool:
     keeps the first payment it hears of: which one, nobody knows now."""
     if order.status == S.CANCELLED:
         return True
+    if order.payment.provider == "group":
+        return False  # each friend paid a share; one that nobody needs went back at once (GroupOrderService)
     return order.status not in NOT_PAID and order.payment.reference not in (None, payment["reference"])
 
 

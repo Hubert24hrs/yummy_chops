@@ -379,9 +379,8 @@ class RewardsService:
             await self.earn(uid, order.id, amount, key=key)
         if cfg.referrals_enabled:
             await self._reward_referrer(order, cfg)
-        if (
-            order.refund_total_kobo
-        ):  # the bank took it before the order arrived, or while our team looked into it
+        if order.refund_total_kobo:
+            # The bank took it before the order arrived, or while our team looked into it.
             await self.on_order_refunded(payload)
 
     async def on_order_refunded(self, payload: dict[str, Any]) -> None:
@@ -392,7 +391,7 @@ class RewardsService:
             return
         earnings = await self._earnings(order)
         back = {order.customer_id: order.refund_total_kobo}
-        if len(earnings) > 1:
+        if [uid for uid, _, _ in earnings] != [order.customer_id]:
             back = (await self.payments.gone_back(order)).to
         for uid, key, spent in earnings:
             refunded = min(back.get(uid, 0), spent)

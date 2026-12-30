@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import select, update
-from test_group_orders import card, pay, place, three_friends
+from test_group_orders import JOLLOF, add, card, create, join, pay, place, three_friends
 from test_money_fixes import (
     FakePaystack,
     paid_by_paystack,
@@ -201,6 +201,22 @@ async def test_only_the_friend_whose_bank_took_the_money_loses_points(flow, clie
     chikas = next(s["amount_kobo"] for s in placed["shares"] if s["name"] == "Chika")
     await bank_takes(client, refs["customer3"], chikas)
     assert await points_of(client, *friends) == {**before, "customer3": 0}
+
+
+async def test_the_points_of_a_friend_who_was_the_only_one_to_pay(flow, client, container):
+    """The host only made the group. What goes back to the one who paid is not found under the host's name."""
+    g = await create(client)
+    await join(client, g["code"], "customer2")
+    await add(client, g["id"], "customer2", {**JOLLOF, "quantity": 2})
+    placed = await place(client, g["id"])
+    paid = await pay(client, g["id"], "customer2")
+    await card(client, paid)
+    await flow.deliver(placed["order"]["id"])
+    assert (await points_of(client, "customer2"))["customer2"] > 0
+    use_paystack(container, FakePaystack())
+    [share] = placed["shares"]
+    await bank_takes(client, paid.json()["payment"]["reference"], share["amount_kobo"])
+    assert await points_of(client, "customer", "customer2") == {"customer": 0, "customer2": 0}
 
 
 async def test_a_bank_that_was_faster_than_the_rider(flow, client, container):

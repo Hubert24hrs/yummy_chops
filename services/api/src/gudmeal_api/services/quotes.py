@@ -315,9 +315,9 @@ class QuoteService:
 
     async def create_quote(self, principal: Principal, req: QuoteRequest) -> Quote:
         now = datetime.now(UTC)
-        at_the_door = req.delivery_address.contact_phone if req.delivery_address else None
+        # Only their own number: with one that they type, anybody could ask here who has ordered before. The order looks at it.
         restaurant, result, priced, distance, eta, target, route = await self.price_request(
-            req, customer_id=principal.uid, numbers=[at_the_door, principal.phone], now=now
+            req, customer_id=principal.uid, numbers=[principal.phone], now=now
         )
         cfg = await self.repos.get_pricing_config()
         profile = await self.repos.customers.get(principal.uid)

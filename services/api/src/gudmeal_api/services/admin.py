@@ -353,6 +353,12 @@ class AdminService:
         )
         orders = [o for o in orders if not o.is_leg]
         summary = AnalyticsService.summarise(orders, days, now)
+        async with (
+            self.db.session() as s
+        ):  # what is left of it: a refund that the shop bears takes our commission back too
+            summary["commission_kobo"] = await self.ledger.earned_on(
+                s, "revenue:commission", [o.id for o in orders]
+            )
         summary["acceptance_rate"] = acceptance_rate(orders)
         by_restaurant: Counter[str] = Counter()
         for o in orders:

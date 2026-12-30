@@ -3219,9 +3219,8 @@ class PaymentService:
     async def orders_paid_late(self, since: datetime) -> list[str]:
         """Orders that somebody wanted to pay before this time and whose money came in after it (used by the sweep). Nearly all
         of them were called off long before."""
-        page = aliased(
-            PaymentRecord
-        )  # of a cart with several orders: each gets its own payment when the page is paid
+        # Of a cart with several orders: each gets its own payment when the page is paid.
+        page = aliased(PaymentRecord)
         async with self.db.session() as s:
             rows = await s.execute(
                 select(PaymentRecord.order_id)

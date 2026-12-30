@@ -255,8 +255,11 @@ def why_not(r) -> str:
 async def test_an_invitation_is_for_somebody_who_never_ordered_with_this_number(flow, client):
     await flow.paid_order()  # Ada orders, signs out, and is a new guest: the second account
     gift = await invited_by_chika(client, "customer2")
+    # The price doesn't say so: with a gift and a number, anybody could ask there who orders here.
+    quote = await quote_with(client, gift, "customer2")
+    assert quote.status_code == 201, quote.text
     assert "somebody has ordered with this phone number" in why_not(
-        await quote_with(client, gift, "customer2")
+        await place(client, quote.json()["id"], "customer2", None)
     )
 
     quote = await quote_with(client, gift, "customer2", NEW)
@@ -338,7 +341,8 @@ async def test_a_number_that_was_typed_with_spaces_is_the_same_number(flow, clie
     r = await place(client, quote.json()["id"], "customer3", typed)
     assert (await flow.doc(r.json()["id"])).customer_phone == typed.replace(" ", "")
     gift = await invited_by_chika(client, "customer")
-    assert "new customers" in why_not(await quote_with(client, gift, "customer", "+2348031234567"))
+    quote = await quote_with(client, gift, "customer", "+2348031234567")
+    assert "new customers" in why_not(await place(client, quote.json()["id"], "customer", None))
 
 
 async def test_a_group_that_collects_its_order_with_an_app_that_asks_for_no_number(client, container):
@@ -362,6 +366,16 @@ async def test_a_group_that_collects_its_order_with_an_app_that_asks_for_no_numb
     assert (await container.repos.orders.get(r.json()["order"]["id"])).customer_phone == NEW
 
 
+async def test_a_delivery_needs_a_number_of_its_own(client):
+    """One from another saved address would do for a group that collects its order. Here the rider would call their mother."""
+    mum = {**ADDRESS, "label": "Mum", "contact_phone": NEW}
+    assert (await client.post("/v1/me/addresses", json=mum, headers=auth("customer2"))).is_success
+    office = {k: v for k, v in ADDRESS.items() if k != "contact_phone"} | {"line1": "1 Admiralty Way"}
+    quote = await quote_with(client, None, "customer2", delivery_address=office)
+    r = await place(client, quote.json()["id"], "customer2", None)
+    assert r.status_code == 422 and r.json()["error"]["details"]["field"] == "contact_phone", r.text
+
+
 @pytest.mark.parametrize("times", [1, 2])
 async def test_a_promo_code_counts_for_the_person_and_not_for_the_account(flow, client, times):
     voucher = {"code": "HELLO", "kind": "fixed", "value": 50_000, "per_customer_limit": times}
@@ -370,7 +384,11 @@ async def test_a_promo_code_counts_for_the_person_and_not_for_the_account(flow, 
     held = [await flow.paid_order(voucher="HELLO")]
     if times == 2:
         held.append(await flow.paid_order("customer2", voucher="HELLO"))  # the same number, one is still left
-    assert "used with this phone number" in why_not(await quote_with(client, "HELLO", "customer2"))
-    assert (await quote_with(client, "HELLO", "customer2", NEW)).status_code == 201
-    await client.post(f"/v1/orders/{held[0]['id']}/cancel", json={}, headers=auth("customer"))
-    assert (await quote_with(client, "HELLO", "customer2")).status_code == 201  # given back with the order
+    quote_id = (await quote_with(client, "HELLO", "customer2")).json()["id"]
+    assert "used with this phone number" in why_not(await place(client, quote_id, "customer2", None))
+    quote = await quote_with(client, "HELLO", "customer2", NEW)
+    another = await place(client, quote.json()["id"], "customer2", None)
+    assert another.status_code == 201, another.text
+    for order, who in ((another.json(), "customer2"), (held[0], "customer")):  # each gives its voucher back
+        await client.post(f"/v1/orders/{order['id']}/cancel", json={}, headers=auth(who))
+    assert (await place(client, quote_id, "customer2", None)).status_code == 201

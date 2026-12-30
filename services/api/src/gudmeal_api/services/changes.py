@@ -192,9 +192,8 @@ class OrderChanges:
         order = await self.orders.get(order_id)
         actor, actor_id = self.orders.shop_actor(principal, order)
         change = _known(order, change_id)
-        if (
-            change.answered_by == "shop"
-        ):  # pressed twice, or the first time ended before the menu had it again
+        if change.answered_by == "shop":
+            # Pressed twice, or the first time ended before the menu had it again.
             if change.taken_off:
                 await self.orders.back_on_the_menu(change.item_id, change.had_left)
             return order

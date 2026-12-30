@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from test_refund_journeys import books
+import pytest
+from test_refund_journeys import ask, books, decide
 
 from conftest import ADDRESS, LEKKI, PRINCIPALS, auth
 from gudmeal_api.domain.hours import LAGOS
@@ -120,6 +121,26 @@ async def test_the_sales_fit_the_earnings_also_while_a_customer_complains(flow, 
     seen = await analytics(client)
     assert seen["orders_completed"] == seen["orders"]["completed"] == 2
     assert seen["gross_sales_kobo"] - seen["commission_kobo"] == seen["net_earnings_kobo"] > 0
+
+
+@pytest.mark.parametrize("whose_cost", ["restaurant", "platform"])
+async def test_our_commission_is_what_the_books_still_have_of_it(flow, client, whose_cost):
+    """Our commission goes back with a refund that the shop bears, and stays with one that we bear."""
+    order = await flow.paid_order()
+    await flow.deliver(order["id"], "customer")
+    booked = (await books(client))["revenue:commission"]
+    whole = order["breakdown"]["total_kobo"]
+    r = await ask(
+        client, order["id"], reason_code="wrong_item", refund_amount_kobo=whole, liability=whose_cost
+    )
+    assert r.status_code == 200, r.text
+    [refund] = (await client.get("/v1/admin/refunds", headers=auth("finance"))).json()
+    if refund["status"] == "requested":
+        assert (await decide(client, refund["id"])).status_code == 200
+    seen = (await client.get("/v1/admin/analytics?days=7", headers=auth("admin"))).json()
+    assert seen["commission_kobo"] == (0 if whose_cost == "restaurant" else booked)
+    assert seen["commission_kobo"] == (await books(client)).get("revenue:commission", 0)
+    assert seen["gross_sales_kobo"] == order["breakdown"]["subtotal_kobo"]
 
 
 async def test_a_refund_that_the_shop_pays_makes_an_order_wrong(flow, client, container):

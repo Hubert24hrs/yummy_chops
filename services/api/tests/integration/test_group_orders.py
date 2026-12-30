@@ -5,8 +5,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from sqlalchemy import select
+
 from conftest import ADDRESS, auth, idem
 from gudmeal_api.domain.models import CustomerProfile
+from gudmeal_api.ledger.tables import PaymentRecord
 
 JOLLOF = {
     "item_id": "jj-party-jollof",
@@ -387,6 +391,28 @@ async def test_a_share_event_that_comes_twice_refunds_nobody(client, container):
     payments = await container.payments.group_share_payments(order_id)
     assert len(payments) == 3 and all(p["refunded_kobo"] == 0 for p in payments)
     assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_delivered_group_order_keeps_its_money(flow, client, container, known):
+    """The sweep looks for money that came in late: paid in the last three days for a page that was opened before. Each share
+    has a reference of its own, which is not the order's, and is no second payment for it."""
+    g = await three_friends(client)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer", "customer2", "customer3"):
+        await card(client, await pay(client, g["id"], who))
+    assert (await flow.deliver(order_id))["status"] == "completed"
+    await flow.later(order_id, days=3)
+    if not known:  # one from the version before, which did not write it down
+        await container.repos.orders.update(order_id, {"paid_by_shares": False})
+    line = datetime.now(UTC) - timedelta(days=3)
+    async with container.db.transaction() as s:
+        for row in await s.scalars(select(PaymentRecord).where(PaymentRecord.order_id == order_id)):
+            row.created_at = line - timedelta(minutes=3)
+            row.paid_at = row.updated_at = line + timedelta(minutes=3)
+    swept = await flow.sweep()
+    assert swept["late_payments_refunded"] == 0 and container.sandbox.refunds == []
+    assert (await flow.doc(order_id)).status == "completed"
 
 
 async def test_everybody_hears_once_that_all_have_paid(client, container, monkeypatch):
