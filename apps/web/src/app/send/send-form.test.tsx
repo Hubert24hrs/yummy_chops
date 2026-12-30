@@ -1,6 +1,6 @@
 import { ApiError } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -111,6 +111,21 @@ describe("sending a package", () => {
     seePrice(); // the booking is made from the priced request, so it is asked for again
     await waitFor(() => expect(api.parcels.quote).toHaveBeenCalledTimes(2));
     expect(api.parcels.quote.mock.calls[1]![0].dropoff.instructions).toBe("Call at the gate");
+  });
+
+  it("a price that comes after something was changed is not shown: the package would be booked as it was then", async () => {
+    let answer: (price: typeof quote) => void = () => undefined;
+    api.parcels.quote.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+    show();
+    fillIn();
+    seePrice();
+    await waitFor(() => expect(api.parcels.quote).toHaveBeenCalledTimes(1));
+    type("Recipient phone", "08039999999");
+    await act(async () => answer(quote));
+    expect(screen.queryByRole("button", { name: /Book & pay/ })).toBeNull();
+    seePrice();
+    expect(await screen.findByRole("button", { name: /Book & pay/ })).toBeTruthy();
+    expect(api.parcels.quote.mock.calls[1]![0].dropoff.phone).toContain("9999999");
   });
 
   it("a pickup for later is sent as that time in Nigeria, whatever the device is set to", async () => {

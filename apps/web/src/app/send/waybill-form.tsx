@@ -14,7 +14,7 @@ import { Button, Field, Input, Select, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Home, Package, Truck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookingProblem } from "@/components/pay-problem";
 import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
@@ -90,7 +90,12 @@ export function WaybillForm() {
   const pickup = firstMile === "pickup" && canPickup;
   const door = lastMile === "door" && canDoor;
   const interstateOpen = useInterstateOpen();
-  const changed = () => setQuote(null);
+  /** How often something changed that the price depends on: a price that was asked for before that is not shown. */
+  const changes = useRef(0);
+  const changed = () => {
+    changes.current += 1;
+    setQuote(null);
+  };
   const find = (name: string, city: string) => areaList.find((a) => a.name === name && a.city === city);
 
   function party(p: Person, city: string, withAddress: boolean): WaybillParty {
@@ -118,15 +123,17 @@ export function WaybillForm() {
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
+    const asked = changes.current;
     try {
-      setQuote(await api.waybills.quote({
+      const price = await api.waybills.quote({
         origin_city: origin, destination_city: destination,
         first_mile: pickup ? "pickup" : "dropoff", last_mile: door ? "door" : "collect",
         origin_hub_id: !pickup && originHub ? originHub : null,
         destination_hub_id: !door && destHub ? destHub : null,
         sender: party(sender, origin, pickup), recipient: party(recipient, destination, door),
         size, weight_kg: Number(weight), category, description: what.trim(),
-      }));
+      });
+      if (asked === changes.current) setQuote(price); // else it would be booked as it was then
     } catch (e) {
       setError(e instanceof ApiError ? e : "Couldn’t get a price. Please try again.");
     } finally {

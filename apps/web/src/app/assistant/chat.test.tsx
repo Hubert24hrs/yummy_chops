@@ -1,3 +1,4 @@
+import { ApiError } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -216,6 +217,42 @@ describe("an approval that did not get through", () => {
     expect(await screen.findByText("Order placed.")).toBeTruthy();
     expect(agents.approve).toHaveBeenCalledTimes(2);
     expect(agents.approve.mock.calls[1]).toEqual(["t1", true, "c1"]);
+  });
+
+  const question = {
+    thread_id: "t1", status: "approval_required", reply: null, cards: [],
+    approval: { tool: "place_order", tool_call_id: "c1", preview: { title: "Place this order?", message: "₦4,500" } },
+  };
+  const chat = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><LocationProvider><Chat /></LocationProvider></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+
+  it("is asked for again when somebody writes on instead: there is one card, the newest", async () => {
+    agents.chat.mockResolvedValueOnce(question);
+    agents.chat.mockResolvedValueOnce({ ...question, reply: "Please answer this first:" });
+    chat();
+    await screen.findByRole("button", { name: "Approve" });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "And a drink" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Please answer this first:")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Report this answer" })).toBeNull(); // these words are ours
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Order placed.")).toBeTruthy();
+    expect(agents.approve.mock.calls).toEqual([["t1", true, "c1"]]);
+  });
+
+  it("does not come back when Yummy has the answer already, and only its own answer got lost", async () => {
+    const known = "Yummy has your answer to this already. Look under Orders, or ask what came of it.";
+    agents.chat.mockResolvedValueOnce(question);
+    agents.approve.mockRejectedValueOnce(new ApiError(409, "conflict", known));
+    chat();
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(known);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Message").disabled).toBe(false);
   });
 });
 

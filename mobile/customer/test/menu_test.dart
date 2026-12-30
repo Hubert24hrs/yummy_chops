@@ -233,6 +233,31 @@ void main() {
       expect(addButton(tester).onPressed, isNull);
     });
 
+    testWidgets('an option that comes off the menu while the window is open is not chosen any more', (tester) async {
+      Map<String, dynamic> now(Map<String, dynamic> groups) => menu([
+        dish('a', 'Party Jollof', {
+          'option_group_ids': ['protein'],
+        }),
+      ], groups: groups);
+      final api = _Api(now(proteins(needed: false)));
+      final app = appWith(api);
+      await pumpPage(tester, jollof, app, size: tall);
+      await open(tester, 'Party Jollof');
+      await tester.tap(find.widgetWithText(FilterChip, 'Turkey +₦2,500'));
+      await tester.pump();
+      expect(find.text('Add to cart · ₦8,000'), findsOneWidget);
+
+      final chickenOnly = proteins(needed: false);
+      ((chickenOnly['protein'] as Map)['choices'] as List).removeLast();
+      api.now = now(chickenOnly);
+      await comeBack(tester);
+      expect(find.textContaining('Turkey'), findsNothing);
+      await tester.tap(find.text('Add to cart · ₦5,500'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(app.read(cartProvider).shops.single.items.single.selections, isEmpty);
+    });
+
     testWidgets('a link to a dish opens its window, unless it is sold out or the shop takes no orders', (tester) async {
       const linked = RestaurantScreen(id: 'r-jollof', initialItemId: 'a');
       for (final (now, opens) in [

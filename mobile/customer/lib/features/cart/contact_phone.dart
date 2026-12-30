@@ -8,6 +8,9 @@ import '../profile/account_section.dart' show homeAddress;
 /// Shown at checkout while a delivery order has no phone number: the rider must be able to call the customer.
 const missingPhoneMessage = 'Add a phone number so the rider can call you';
 
+/// What the number of somebody who collects their order is for.
+const collectorsPhoneNote = 'The shop calls it about the order. Most vouchers need it as well.';
+
 /// Shown when the number typed is not a Nigerian phone number.
 const invalidPhoneMessage = 'Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000';
 

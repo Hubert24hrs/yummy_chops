@@ -98,7 +98,13 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     return open.isEmpty || open.any((o) => o.id == _chosenOrigin) ? _chosenOrigin : open.first.id;
   }
 
-  void _changed() => setState(() => _quote = null);
+  /// How often something changed that the price depends on. A price that was asked for before that is not shown.
+  int _changes = 0;
+
+  void _changed() => setState(() {
+        _changes++;
+        _quote = null;
+      });
 
   WaybillParty _party(_Person p, {required bool withAddress}) => WaybillParty(
         name: p.name.text.trim(),
@@ -129,6 +135,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
       _problem = null;
     });
     if (missing != null) return;
+    final asked = _changes;
     try {
       final q = await ref.read(apiProvider).waybillQuote(
             originCity: _origin,
@@ -144,7 +151,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             category: _category,
             description: _what.text.trim(),
           );
-      if (!mounted) return;
+      if (!mounted || asked != _changes) return; // they ask again: it would be booked as it was then
       setState(() {
         _quote = q;
         // A new price is a new booking: it never goes out with the keys of the last one.
@@ -152,7 +159,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         _checkoutKey.renew();
       });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _problem = e);
+      if (mounted && asked == _changes) setState(() => _problem = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -232,10 +239,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Area'),
               items: [for (final a in areas.where((a) => a.city == city)) DropdownMenuItem(value: a, child: WholeText(a.name))],
-              onChanged: (a) => setState(() {
+              onChanged: (a) {
                 p.area = a;
-                _quote = null;
-              }),
+                _changed();
+              },
             ),
             const SizedBox(height: 8),
             TextField(
@@ -269,12 +276,12 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             for (final o in origins.isEmpty ? const [WaybillOrigin(id: 'lagos', name: 'Lagos'), WaybillOrigin(id: 'enugu', name: 'Enugu')] : origins)
               DropdownMenuItem(value: o.id, child: Text(o.name)),
           ],
-          onChanged: (v) => setState(() {
+          onChanged: (v) {
             _chosenOrigin = v ?? 'lagos';
             _destination = null;
             _originHub = null;
-            _quote = null;
-          }),
+            _changed();
+          },
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -292,11 +299,11 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
                 ),
               ),
           ],
-          onChanged: (v) => setState(() {
+          onChanged: (v) {
             _destination = v;
             _destHub = null;
-            _quote = null;
-          }),
+            _changed();
+          },
         ),
         if (routes == null && read.hasError) ...[
           ProblemText('${read.error}'),
@@ -306,10 +313,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         section('How does it start?'),
         RadioGroup<String>(
           groupValue: pickup ? 'pickup' : 'dropoff',
-          onChanged: (v) => setState(() {
+          onChanged: (v) {
             _firstMile = v ?? 'pickup';
-            _quote = null;
-          }),
+            _changed();
+          },
           child: Column(children: [
             RadioListTile(
               value: 'pickup',
@@ -336,19 +343,19 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               const DropdownMenuItem(value: null, child: WholeText('Nearest hub')),
               for (final h in routes?.dropoffHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: WholeText(h.name)),
             ],
-            onChanged: (v) => setState(() {
+            onChanged: (v) {
               _originHub = v;
-              _quote = null;
-            }),
+              _changed();
+            },
           ),
         person(_sender, 'Sender', _origin, pickup),
         section('How does it end?'),
         RadioGroup<String>(
           groupValue: door ? 'door' : 'collect',
-          onChanged: (v) => setState(() {
+          onChanged: (v) {
             _lastMile = v ?? 'door';
-            _quote = null;
-          }),
+            _changed();
+          },
           child: Column(children: [
             RadioListTile(
               value: 'door',
@@ -375,10 +382,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               const DropdownMenuItem(value: null, child: WholeText('Nearest collection point')),
               for (final h in dest?.collectionHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: WholeText(h.name)),
             ],
-            onChanged: (v) => setState(() {
+            onChanged: (v) {
               _destHub = v;
-              _quote = null;
-            }),
+              _changed();
+            },
           ),
         person(_recipient, 'Recipient', _destination ?? '', door),
         section('The package'),
@@ -387,10 +394,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             ChoiceChip(
               label: Text('$label · $hint'),
               selected: _size == id,
-              onSelected: (_) => setState(() {
+              onSelected: (_) {
                 _size = id;
-                _quote = null;
-              }),
+                _changed();
+              },
             ),
         ]),
         const SizedBox(height: 8),
@@ -407,10 +414,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             ChoiceChip(
               label: Text(e.value),
               selected: _category == e.key,
-              onSelected: (_) => setState(() {
+              onSelected: (_) {
                 _category = e.key;
-                _quote = null;
-              }),
+                _changed();
+              },
             ),
         ]),
         TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(label: WholeText('What is it? (optional)')), onChanged: (_) => _changed()),

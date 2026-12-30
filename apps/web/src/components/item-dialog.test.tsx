@@ -105,6 +105,34 @@ describe("choosing options", () => {
   });
 });
 
+describe("a choice that the shop takes off its menu while the dialog is open", () => {
+  it("is not chosen any more: it can't be ordered, and nobody could take it off", () => {
+    const onAdd = vi.fn();
+    const without = { ...extra(), choices: extra().choices.slice(0, 1) };
+    const view = render(page(item, { onAdd }));
+    fireEvent.click(screen.getByLabelText(/Regular/));
+    fireEvent.click(screen.getByLabelText(/Coleslaw/));
+    expect(add().textContent).toContain("3,300");
+    view.rerender(page(item, { onAdd, groups: { extra: without, size: size() } }));
+    expect(add().textContent).toContain("3,000");
+    fireEvent.click(add());
+    expect(onAdd).toHaveBeenLastCalledWith(expect.objectContaining({ selections: [{ group_id: "size", choice_ids: ["reg"] }] }));
+    fireEvent.click(screen.getByLabelText(/Plantain/)); // there is room for another one again
+    fireEvent.click(add());
+    expect(onAdd.mock.lastCall![0].selections).toContainEqual({ group_id: "extra", choice_ids: ["plantain"] });
+  });
+
+  it("has to be made again when one is needed", () => {
+    const view = render(page(item));
+    fireEvent.click(screen.getByLabelText(/Large/));
+    expect(add().disabled).toBe(false);
+    view.rerender(page(item, { groups: { extra: extra(), size: { ...size(), choices: size().choices.slice(0, 1) } } }));
+    expect(add().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/Regular/));
+    expect(add().disabled).toBe(false);
+  });
+});
+
 describe("how many are left", () => {
   it("says it, and no more than that can be added", () => {
     render(page({ ...plain, stock_left: 3 }));

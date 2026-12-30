@@ -72,7 +72,11 @@ export function GroupView({ id }: { id: string }) {
   const [send] = useState(() => ({
     checkout: idempotentCalls("group"), share: idempotentCalls("share"), rest: idempotentCalls("rest"), order: idempotentCalls("checkout"),
   }));
-  const set = (next: GroupOrder) => qc.setQueryData(["group", id], next);
+  // A read that was on its way already does not know of the change yet, and the next one would go out without it.
+  const set = async (next: GroupOrder) => {
+    await qc.cancelQueries({ queryKey: ["group", id] });
+    qc.setQueryData(["group", id], next);
+  };
 
   const lines = useAction({ mutationFn: (next: CartLine[]) => api.groups.setLines(id, next), onSuccess: set });
   const ready = useAction({ mutationFn: (v: boolean) => api.groups.setReady(id, v), onSuccess: set });
@@ -84,7 +88,7 @@ export function GroupView({ id }: { id: string }) {
       return send.checkout(body, (key) => api.groups.checkout(id, key, body));
     },
     onSuccess: (next) => {
-      set(next);
+      void set(next);
       void qc.invalidateQueries({ queryKey: ["profile"] }); // the choice is remembered there
       if (contact) rememberPhone(contact, user?.uid);
     },

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,6 +77,9 @@ class FakeApi extends GudMealApi {
 
   final waybillRequests = <(String, String, String, String, WaybillParty)>[];
 
+  /// When the price of a waybill comes. Null: at once.
+  Future<void>? priceComes;
+
   /// The cities packages can be sent from (`/v1/waybills/origins`).
   List<WaybillOrigin> sendingCities = const [
     WaybillOrigin(id: 'lagos', name: 'Lagos', homePickup: true, dropoffHubs: [WaybillHub(id: 'lagos-lekki', name: 'Yummy Chops Hub, Lekki', city: 'lagos')]),
@@ -124,6 +129,7 @@ class FakeApi extends GudMealApi {
     String description = '',
   }) async {
     waybillRequests.add((originCity, destinationCity, firstMile, lastMile, recipient));
+    await priceComes;
     return WaybillQuote(
       id: 'wq1',
       details: WaybillDetails(
@@ -406,14 +412,8 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Iya Basira, New')), findsOneWidget);
   });
 
-  testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates, then the payment page', (tester) async {
-    final opened = _openedPages(tester);
-    final api = FakeApi();
-    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
-    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
-    await tester.pumpAndSettle();
-    expect(find.text('Choose where the package is going'), findsOneWidget);
-
+  /// From a hub in Lagos to one in Abuja, where Musa collects it.
+  Future<void> fillWaybill(WidgetTester tester) async {
     await tester.tap(find.byKey(const ValueKey('wb-to-lagos')));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Abuja: from').last);
@@ -426,8 +426,36 @@ void main() {
     await tester.scrollUntilVisible(find.widgetWithText(TextField, 'Recipient phone'), 200, scrollable: list);
     await tester.enterText(find.widgetWithText(TextField, 'Recipient name'), 'Musa Bello');
     await tester.enterText(find.widgetWithText(TextField, 'Recipient phone'), '+2348077777777');
+  }
+
+  testWidgets('interstate waybill: a price that comes after they have changed something is not shown', (tester) async {
+    final price = Completer<void>();
+    final api = FakeApi()..priceComes = price.future;
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    await fillWaybill(tester);
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'Recipient name'), 'Musa Bello Junior');
+    price.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('See price'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('waybill-primary')));
     await tester.pumpAndSettle();
+    expect(find.text('Book & pay ₦5,590'), findsOneWidget);
+    expect(api.waybillRequests.map((r) => r.$5.name), ['Musa Bello', 'Musa Bello Junior']);
+  });
+
+  testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates, then the payment page', (tester) async {
+    final opened = _openedPages(tester);
+    final api = FakeApi();
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose where the package is going'), findsOneWidget);
+    await fillWaybill(tester);
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.pumpAndSettle();
+    final list = find.byType(Scrollable).first;
 
     final (origin, destination, first, last, recipient) = api.waybillRequests.single;
     expect((origin, destination, first, last), ('lagos', 'abuja', 'dropoff', 'collect'));

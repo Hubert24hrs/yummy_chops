@@ -157,8 +157,16 @@ class AgentService:
         else:
             thread_id = await self.store.create_thread(caller.uid, channel, guard.text[:80])
         async with self._thread_lock(thread_id):
-            if existing and await self._pending(thread_id):
-                raise NoPendingApprovalError("Please approve or decline the pending action first")
+            if existing and (pending := await self._pending(thread_id)):
+                if channel == "whatsapp":  # the API knows what it asked there, and asks again
+                    raise NoPendingApprovalError("Please approve or decline the pending action first")
+                # The question comes again: when its answer got lost, there is nothing on the page to press.
+                return ChatResult(
+                    thread_id=thread_id,
+                    status="approval_required",
+                    reply="Please answer this first:",
+                    approval=pending,
+                )
             if guard.blocked:
                 return await self._blocked(caller, thread_id, guard)
             payload: dict[str, Any] = {
@@ -193,9 +201,13 @@ class AgentService:
         async with self._thread_lock(thread_id):
             pending = await self._pending(thread_id)
             if pending is None:
-                raise NoPendingApprovalError("There is no action waiting for approval")
+                raise NoPendingApprovalError(
+                    "Yummy has your answer to this already. Look under Orders, or ask what came of it."
+                )
             if pending.get("tool_call_id") != tool_call_id:
-                raise NoPendingApprovalError("This approval is out of date; please review the latest request")
+                raise NoPendingApprovalError(
+                    "This question is out of date. Write to Yummy to see the latest one."
+                )
             return await self._run(
                 caller, thread_id, Command(resume={"approved": approved, "tool_call_id": tool_call_id})
             )

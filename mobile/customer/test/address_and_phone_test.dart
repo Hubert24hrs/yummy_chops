@@ -340,6 +340,19 @@ void main() {
       expect(find.text('SUPPORT'), findsOneWidget);
     });
 
+    testWidgets('a price that comes after they have changed something is not shown: it was for something else', (tester) async {
+      final api = await priced(tester);
+      await tester.tap(button);
+      await tester.pump(); // it is on its way
+      await tester.enterText(find.widgetWithText(TextField, 'Recipient name'), 'Ngozi Okafor');
+      await tester.pumpAndSettle();
+      expect(find.text('See price'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Book & pay ₦2,257.50'), findsOneWidget);
+      expect(api.priced.map((p) => p.$2.name), ['Ngozi', 'Ngozi Okafor']);
+    });
+
     testWidgets('booked, and paying can’t start now: its own page goes on with it, so nothing is booked twice', (tester) async {
       final api = await priced(tester);
       await tester.tap(button);

@@ -27,6 +27,8 @@ export function validateSelections(item: MenuItem, groups: Record<string, Option
   return null;
 }
 
+const stillThere = (g: OptionGroup, ids: string[] = []) => ids.filter((id) => g.choices.some((c) => c.id === id));
+
 export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose, onAdd, goToCart = true, notesFor = "the kitchen", notesHint = "e.g. less pepper, no onions", allergies }: {
   item: MenuItem; groups: Record<string, OptionGroup>; restaurantId: string; restaurantName: string; onClose: () => void;
   /** Who reads the note ("the kitchen", "your shopper") and an example of one. */
@@ -40,11 +42,13 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
 }) {
   const { add, cart } = useCart();
   const router = useRouter();
-  const [chosen, setChosen] = useState<Record<string, string[]>>({});
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [wanted, setWanted] = useState(1);
   const [notes, setNotes] = useState("");
 
   const itemGroups = item.option_group_ids.map((id) => groups[id]).filter((g): g is OptionGroup => Boolean(g));
+  // The menu is read again while this is open. What the shop took off it is not chosen any more: nobody could take it off here.
+  const chosen = useMemo(() => Object.fromEntries(Object.values(groups).map((g) => [g.id, stillThere(g, picked[g.id])])), [groups, picked]);
   const extras = useMemo(() => itemGroups.reduce((sum, g) =>
     sum + (chosen[g.id] ?? []).reduce((s, cid) => s + (g.choices.find((c) => c.id === cid)?.price_delta_kobo ?? 0), 0), 0), [chosen, itemGroups]);
   const unit = item.price_kobo + extras;
@@ -58,8 +62,8 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
     : validateSelections(item, groups, chosen);
 
   function toggle(g: OptionGroup, choiceId: string) {
-    setChosen((prev) => {
-      const current = prev[g.id] ?? [];
+    setPicked((prev) => {
+      const current = stillThere(g, prev[g.id]);
       if (g.max_select === 1 && !(g.min_select === 0 && current.includes(choiceId))) return { ...prev, [g.id]: [choiceId] };
       if (current.includes(choiceId)) return { ...prev, [g.id]: current.filter((c) => c !== choiceId) };
       if (current.length >= g.max_select) return prev;

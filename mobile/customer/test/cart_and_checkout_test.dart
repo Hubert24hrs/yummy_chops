@@ -107,6 +107,12 @@ class _Api extends GudMealApi {
   /// The next order is made, but the answer gets lost.
   bool loseNextOrder = false;
 
+  /// When the payment page, and the street where the phone is, are known. Null: at once.
+  Future<void>? pageComes, streetComes;
+
+  /// The number that each order was placed with.
+  final numbers = <String?>[];
+
   /// What the prices were asked for, what was ordered, paid for and called off, one after another.
   final asked =
       <({String shop, List<CartLine> lines, DeliveryAddress? address, String? ifSoldOut, String? voucher, String way})>[];
@@ -190,6 +196,7 @@ class _Api extends GudMealApi {
     if (refuseNext.remove(asked[int.parse(quoteId.substring(1)) - 1].shop) case final no?) throw no;
     done.add('order $quoteId');
     ordered.add(quoteId);
+    numbers.add(contactPhone);
     if (loseNextOrder) {
       loseNextOrder = false;
       throw _offline;
@@ -199,6 +206,7 @@ class _Api extends GudMealApi {
 
   @override
   Future<MultiCheckoutResult> checkoutMany(List<String> orderIds, String idempotencyKey) async {
+    await pageComes;
     if (noPayment != null) throw noPayment!;
     done.add('pay ${orderIds.join(' ')}');
     paid.add(orderIds);
@@ -245,18 +253,22 @@ class _Api extends GudMealApi {
   }
 
   @override
-  Future<PlaceLookup> reverseGeocode(GeoPoint point) async => PlaceLookup(
-    place: PlaceResult(
-      formattedAddress: '3 Commercial Avenue, Yaba, Lagos',
-      location: point,
-      area: 'Yaba',
+  Future<PlaceLookup> reverseGeocode(GeoPoint point) async {
+    await streetComes;
+    return PlaceLookup(
+      place: PlaceResult(
+        formattedAddress: '3 Commercial Avenue, Yaba, Lagos',
+        location: point,
+        area: 'Yaba',
+        city: 'lagos',
+        precision: 'rooftop',
+        source: 'google',
+      ),
+      serviceable: true,
       city: 'lagos',
-      precision: 'rooftop',
-      source: 'google',
-    ),
-    serviceable: true,
-    city: 'lagos',
-  );
+    );
+  }
+
   @override
   Future<List<DeliveryAddress>> addresses() async => saved;
   @override
@@ -300,7 +312,8 @@ Future<void> _changePhone(WidgetTester tester) async {
 }
 
 /// Opens a page of the app over another one, tall enough to see all of it unless [phone] says how big the phone is.
-/// [letters]: how large its owner has set them. [here]: where the phone is, when it knows that.
+/// [letters]: how large its owner has set them. [here]: where the phone is, when it knows that. [number]: the one of the last
+/// order.
 Future<ProviderContainer> _open(
   WidgetTester tester,
   _Api api, {
@@ -309,6 +322,7 @@ Future<ProviderContainer> _open(
   double letters = 1,
   Brightness brightness = Brightness.light,
   GeoPoint? here,
+  String? number = '08031234567',
   void Function(ProviderContainer app) cart = _fill,
 }) async {
   tester.view
@@ -342,7 +356,7 @@ Future<ProviderContainer> _open(
       overrides: [
         authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1', name: 'Ada'))),
         apiProvider.overrideWithValue(api),
-        contactPhoneStoreProvider.overrideWithValue(MemoryContactPhoneStore('08031234567')),
+        contactPhoneStoreProvider.overrideWithValue(MemoryContactPhoneStore(number)),
         paymentPageProvider.overrideWithValue(FakePaymentPage()),
         customerLocationProvider.overrideWithValue(FakeLocation(yaba)),
         knownPositionProvider.overrideWith((ref) async => here),
@@ -720,6 +734,28 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('where the phone is comes late: the address that they have chosen meanwhile stays', (tester) async {
+      final street = Completer<void>();
+      final api = _Api()..streetComes = street.future;
+      await _open(tester, api, at: '/checkout');
+      await tester.tap(find.text('Use my current location'));
+      await tester.pump(); // its button turns until then
+      Future<void> tap(Finder it) async {
+        await tester.tap(it);
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+      }
+
+      await tap(find.byTooltip('Change address'));
+      await tap(find.text('Work'));
+      street.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('12 Herbert Macaulay Way, Yaba'), findsOneWidget);
+      expect(api.asked.last.address!.line1, '12 Herbert Macaulay Way');
+      await _close(tester);
+    });
+
     testWidgets('an address from before all this is shown as it is', (tester) async {
       final api = _Api()..saved = const [_work];
       await _open(tester, api, at: '/checkout');
@@ -909,6 +945,32 @@ void main() {
       expect(find.text('PAGE /support'), findsOneWidget);
       await _close(tester);
     });
+  });
+
+  testWidgets('nothing of an order can be changed while its payment page opens', (tester) async {
+    final page = Completer<void>();
+    final api = _Api()
+      ..saved = const []
+      ..vouchers = const [RewardVoucher(code: 'YCF-7Q2M', valueKobo: 100000)]
+      ..pageComes = page.future;
+    await _open(tester, api, at: '/checkout');
+    await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Test Close');
+    await tester.pump(CheckoutScreen.quoteDelay);
+    await _tap(tester, find.byKey(const ValueKey('checkout-promo')));
+    List<bool> open() => [
+      for (final label in ['Street address', 'Promo or voucher code'])
+        tester.widget<TextField>(find.widgetWithText(TextField, label)).enabled!,
+      tester.widget<ActionChip>(find.byType(ActionChip)).onPressed != null,
+    ];
+    expect(open(), [true, true, true]);
+    await _tap(tester, _pay);
+    expect(find.text('Please wait…'), findsOneWidget);
+    expect(open(), [false, false, false]);
+    page.complete();
+    await tester.pumpAndSettle();
+    expect(api.paid, hasLength(1));
+    expect(api.calledOff, isEmpty);
+    await _close(tester);
   });
 
   group('ordered, and paying did not get through', () {
@@ -1140,6 +1202,29 @@ void main() {
       expect(find.text('Delivery address'), findsNothing);
       expect(api.asked.single.way, 'pickup');
       expect(_canPay(tester), isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('who collects it can give the shop a number, which most vouchers need', (tester) async {
+      final refused = ApiException(422, 'voucher_invalid', 'Add your phone number to use this voucher');
+      final api = _Api();
+      await _open(tester, api, at: '/checkout', number: null);
+      expect(find.byKey(const ValueKey('checkout-phone-error')), findsOneWidget, reason: 'a rider has to call them');
+      await _tap(tester, find.text('Pickup'));
+      expect(find.byKey(const ValueKey('checkout-phone-error')), findsNothing);
+      await _applyCode(tester, 'hello');
+      api.noOrder = refused;
+      await _tap(tester, _pay);
+      expect(find.text(refused.message), findsOneWidget);
+
+      api.noOrder = null;
+      await _tap(tester, find.byKey(const ValueKey('checkout-phone')));
+      expect(find.text(collectorsPhoneNote), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0806 000 0000');
+      await _tap(tester, find.text('Save'));
+      await _tap(tester, _pay);
+      expect(api.numbers, ['+2348060000000']);
+      expect(api.asked.last.voucher, 'HELLO');
       await _close(tester);
     });
 

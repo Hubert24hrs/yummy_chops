@@ -111,7 +111,13 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
     super.dispose();
   }
 
-  void _changed() => setState(() => _quote = null);
+  /// How often something changed that the price depends on. A price that was asked for before that is not shown.
+  int _changes = 0;
+
+  void _changed() => setState(() {
+        _changes++;
+        _quote = null;
+      });
 
   String? _validate() {
     for (final (label, s) in [('pickup', _pickup), ('drop-off', _dropoff)]) {
@@ -160,6 +166,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       _problem = null;
     });
     if (missing != null) return;
+    final asked = _changes;
     try {
       final q = await ref.read(apiProvider).parcelQuote(
             pickup: _stop(_pickup),
@@ -169,7 +176,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
             description: _what.text.trim(),
             scheduledFor: _when,
           );
-      if (!mounted) return;
+      if (!mounted || asked != _changes) return; // they ask again: it would be booked as it was then
       setState(() {
         _quote = q;
         // A new price is a new booking: it never goes out with the keys of the last one.
@@ -183,7 +190,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         }
       });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _problem = e);
+      if (mounted && asked == _changes) setState(() => _problem = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -218,10 +225,8 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
     if (day == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 10, minute: 0), helpText: 'Pickup time (7am – 9pm)');
     if (time == null || !mounted) return;
-    setState(() {
-      _when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
-      _quote = null;
-    });
+    _when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+    _changed();
   }
 
   @override
@@ -260,19 +265,23 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                 title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(hint),
                 trailing: _size == id ? Icon(Icons.check_circle_rounded, color: brandRed) : null,
-                onTap: () => setState(() {
+                onTap: () {
                   _size = id;
-                  _quote = null;
-                }),
+                  _changed();
+                },
               ),
             ),
           ),
         Wrap(spacing: 8, runSpacing: 4, children: [
           for (final e in _categories.entries)
-            ChoiceChip(label: Text(e.value), selected: _category == e.key, onSelected: (_) => setState(() {
-                  _category = e.key;
-                  _quote = null;
-                })),
+            ChoiceChip(
+              label: Text(e.value),
+              selected: _category == e.key,
+              onSelected: (_) {
+                _category = e.key;
+                _changed();
+              },
+            ),
         ]),
         const SizedBox(height: 8),
         TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(label: WholeText('Short description (optional)')), onChanged: (_) => _changed()),
@@ -283,10 +292,14 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
             ButtonSegment(value: true, label: Text('Schedule'), icon: Icon(Icons.event_rounded)),
           ],
           selected: {_when != null},
-          onSelectionChanged: (s) => s.first ? _schedule() : setState(() {
-            _when = null;
-            _quote = null;
-          }),
+          onSelectionChanged: (s) {
+            if (s.first) {
+              _schedule();
+            } else {
+              _when = null;
+              _changed();
+            }
+          },
         ),
         if (_when != null)
           Padding(
@@ -377,11 +390,11 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         items: [
           for (final a in areas) DropdownMenuItem(value: a, child: WholeText('${a.name}, ${a.cityName}')),
         ],
-        onChanged: (a) => setState(() {
+        onChanged: (a) {
           s.area = a;
           s.pin = null; // the exact place was somewhere else
-          _quote = null;
-        }),
+          _changed();
+        },
       ),
       const SizedBox(height: 8),
       TextField(

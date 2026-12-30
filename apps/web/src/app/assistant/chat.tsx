@@ -59,9 +59,11 @@ function ChatInner() {
 
   function apply(res: ChatResponse) {
     setThreadId(res.thread_id);
-    setTurns((t) => [...t, {
+    // A question that was not answered yet can come again (its first answer got lost, say): only the newest card asks it.
+    const asked = res.approval?.tool_call_id;
+    setTurns((t) => [...t.map((turn) => (asked && turn.approval?.tool_call_id === asked ? { ...turn, approval: null } : turn)), {
       role: "assistant",
-      text: res.status === "approval_required" ? APPROVE : (res.reply ?? ""),
+      text: res.reply || (res.status === "approval_required" ? APPROVE : ""),
       written: res.status === "approval_required" ? undefined : res.reply?.trim() || undefined,
       cards: res.cards, approval: res.approval,
     }]);
@@ -95,6 +97,7 @@ function ChatInner() {
       apply(await agents.approve(threadId, approved, approval.tool_call_id));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not send your decision. Please try again.");
+      if (e instanceof ApiError && e.status === 409) return; // decided already: only the answer to it got lost
       // It did not get through: the card comes back, so the customer can decide again.
       setTurns((t) => t.map((turn) => (turn.approval === null && turn.decided === approval ? { ...turn, approval, decided: undefined, text: APPROVE } : turn)));
     } finally {

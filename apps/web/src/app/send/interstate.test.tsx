@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@gudmeal/api-client";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -158,6 +158,22 @@ describe("interstate waybills while no route can be booked (every hub and carrie
     fireEvent.click(screen.getByRole("button", { name: "Book & pay ₦5,590" }));
     await waitFor(() => expect(goTo).toHaveBeenCalledWith("https://checkout.test/o7"));
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("a price that comes after something was changed is not shown: the parcel would be booked as it was then", async () => {
+    await filledIn();
+    let answer: () => void = () => undefined;
+    const price = await api.waybills.quote();
+    api.waybills.quote.mockClear();
+    api.waybills.quote.mockImplementationOnce(() => new Promise((done) => { answer = () => done(price); }));
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    await waitFor(() => expect(api.waybills.quote).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText("Recipient name"), { target: { value: "Chika" } });
+    await act(async () => answer());
+    expect(screen.queryByRole("button", { name: /Book & pay/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See price" }));
+    expect(await screen.findByRole("button", { name: /Book & pay/ })).toBeTruthy();
+    expect(api.waybills.quote.mock.calls[1]![0].recipient.name).toBe("Chika");
   });
 
   it("when paying can't start, the waybill's own page offers it: a change in the form would be a second booking", async () => {

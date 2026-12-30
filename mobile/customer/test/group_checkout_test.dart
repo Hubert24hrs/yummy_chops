@@ -128,6 +128,9 @@ class _Api extends GudMealApi {
   String? lastTime = 'ask';
   int profileReads = 0;
 
+  /// When the group can be read again. Null: at once.
+  Future<void>? readComes;
+
   /// The menu can't be read. What is on it besides the usual.
   bool noMenu = false;
   List<MenuItem> alsoSells = const [];
@@ -165,7 +168,11 @@ class _Api extends GudMealApi {
   }
 
   @override
-  Future<GroupOrder> group(String id) async => _now();
+  Future<GroupOrder> group(String id) async {
+    await readComes;
+    return _now();
+  }
+
   @override
   Future<GroupOrder> checkoutGroup(
     String id,
@@ -232,6 +239,27 @@ class _Api extends GudMealApi {
           ],
           optionGroups: const {},
         );
+}
+
+/// Keeps the items of Ada as she sends them. Like the server it gives all of them new numbers each time.
+class _Keeps extends _Api {
+  _Keeps(super.now);
+  int _made = 0;
+
+  @override
+  Future<GroupOrder> setGroupLines(String id, List<CartLine> lines) {
+    const names = {'moi-moi': 'Moi Moi', 'jollof': 'Party Jollof Rice', 'water': 'Table Water'};
+    then = _group(
+      more: {
+        'lines': [
+          for (final l in lines)
+            {..._line('n${++_made}', 'u1', names[l.itemId]!, notes: l.notes), 'item_id': l.itemId},
+          _line('l2', 'u2', 'Chapman'),
+        ],
+      },
+    );
+    return super.setGroupLines(id, lines);
+  }
 }
 
 /// Opens [page], tall enough to see all of it unless [phone] says how big the phone is.
@@ -575,6 +603,34 @@ void main() {
       await tester.enterText(allergies, '');
       await _tap(tester, find.text('Add to cart · ₦5,500'));
       expect(api.chosen.last.last.notes, isNull);
+      await _close(tester);
+    });
+
+    testWidgets('one after the other, before the group could be read again: nothing is lost and nothing comes back', (
+      tester,
+    ) async {
+      final api = _Keeps(_group())
+        ..alsoSells = const [MenuItem(id: 'water', restaurantId: 'r-jollof', name: 'Table Water', priceKobo: 30000)];
+      await _open(tester, api);
+      final slow = Completer<void>();
+      api.readComes = slow.future;
+      Iterable<String> sent() => api.chosen.last.map((l) => l.itemId);
+      for (final dish in ['Party Jollof Rice', 'Table Water']) {
+        await _tap(tester, find.text('Add items'));
+        await _tap(tester, find.text(dish).last);
+        await _tap(tester, find.textContaining('Add to cart'));
+      }
+      expect(sent(), ['moi-moi', 'jollof', 'water']);
+      expect(find.byTooltip('Remove Table Water'), findsOneWidget, reason: 'the answer is shown at once');
+
+      await _tap(tester, find.byTooltip('Remove Party Jollof Rice'));
+      expect(sent(), ['moi-moi', 'water']);
+      await _tap(tester, find.byTooltip('Remove Moi Moi'));
+      expect(sent(), ['water']);
+      expect(find.byTooltip('Remove Party Jollof Rice'), findsNothing);
+      slow.complete();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Remove Table Water'), findsOneWidget);
       await _close(tester);
     });
 

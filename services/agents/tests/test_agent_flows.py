@@ -284,20 +284,31 @@ async def test_restaurant_agent_accepts_order_after_approval(stack):
     assert accepted["status"] == "restaurant_accepted" and accepted["prep_minutes"] == 20
 
 
-async def test_cannot_send_new_message_while_approval_pending(stack):
+async def test_a_question_that_waits_is_asked_again_before_anything_else(stack):
+    """When the answer with the question got lost, there was nothing on the page to press: the chat only said no."""
     client, api, models = stack["client"], stack["api"], stack["models"]
     await add_address(api)
     script_vision(models)
     body = (await client.post("/v1/chat", json={"message": VISION}, headers=bearer("customer"))).json()
-    r = await client.post(
-        "/v1/chat",
-        json={"message": "also add dessert", "thread_id": body["thread_id"]},
-        headers=bearer("customer"),
-    )
+    assert body["status"] == "approval_required"
+    more = {"message": "also add dessert", "thread_id": body["thread_id"]}
+    again = await client.post("/v1/chat", json=more, headers=bearer("customer"))
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "approval_required" and again.json()["approval"] == body["approval"]
+    assert again.json()["reply"] == "Please answer this first:"
+    # On WhatsApp the API knows what it asked, and asks it again itself (services/whatsapp.py there).
+    r = await client.post("/v1/chat", json={**more, "channel": "whatsapp"}, headers=bearer("customer"))
     assert r.status_code == 409
-    r = await client.post(
-        f"/v1/chat/{body['thread_id']}/approval",
-        json={"approved": True, "tool_call_id": "stale"},
-        headers=bearer("customer"),
-    )
-    assert r.status_code == 409
+
+    async def decide(call: str):
+        url = f"/v1/chat/{body['thread_id']}/approval"
+        return await client.post(
+            url, json={"approved": False, "tool_call_id": call}, headers=bearer("customer")
+        )
+
+    old = await decide("stale")
+    assert old.status_code == 409 and "out of date" in old.text
+    call = body["approval"]["tool_call_id"]
+    assert (await decide(call)).status_code == 200
+    twice = await decide(call)
+    assert twice.status_code == 409 and "has your answer to this already" in twice.text

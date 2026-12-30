@@ -137,6 +137,24 @@ async def test_who_collects_an_order_is_called_at_the_number_on_file_and_can_use
     assert order.customer_phone == "+2348031234567" and order.breakdown.voucher_code == "WELCOME500"
 
 
+async def test_who_collects_an_order_is_called_at_their_own_number(stack):
+    name, args = draft(await a_dish(stack))
+
+    async def called_at(who: str, address: dict | None, **more: str) -> str | None:
+        call = name, {**args, "fulfillment": "pickup", **more}
+        [answer] = await use(stack, call, who=who, address=address)
+        return (await stack["container"].repos.orders.get(answer["data"]["order_id"])).customer_phone
+
+    # The number that came with the message is enough, also for a voucher: nothing has to be saved.
+    assert await called_at("customer3", LEKKI_ADDRESS) is None
+    at_mums = {**LEKKI_ADDRESS, "label": "Mum", "contact_phone": "+2348031234567"}
+    assert await called_at("customer3", at_mums, voucher_code="WELCOME500") == "+2348031234567"
+    # Who signed in with a number is called there, and not where the riders ring for an address of theirs.
+    await stack["api"].post("/v1/me/addresses", json=at_mums, headers=bearer("customer"))
+    for address in (None, at_mums):
+        assert await called_at("customer", address) == "+2348030000001"
+
+
 # --- E2: allergies and diets ----------------------------------------------------------------------------------------
 async def test_what_a_dish_contains_is_told_and_an_allergy_is_never_ordered_past_the_customer(stack):
     api = stack["api"]

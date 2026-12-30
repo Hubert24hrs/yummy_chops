@@ -92,6 +92,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   bool _needsStreet = true;
   bool _locating = false;
 
+  /// How often they have chosen an address themselves.
+  int _addressesChosen = 0;
+
   /// Why "Use my current location" did not work (shown by the address).
   String? _addressError;
 
@@ -196,10 +199,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// Delivery needs a number the rider can call; pickup does not.
   bool get _phoneOk => _fulfillment != 'delivery' || _contactPhone != null;
 
-  /// Why "Pay to order" waits for the phone number, or null.
+  /// What is wrong with the phone number, or null. A delivery waits for it. An order that they collect goes without one.
   String? get _phoneProblem {
-    if (_phoneOk) return null;
-    return (_phone ?? '').trim().isEmpty ? missingPhoneMessage : invalidPhoneMessage;
+    if (_contactPhone != null) return null;
+    if ((_phone ?? '').trim().isNotEmpty) return invalidPhoneMessage;
+    return _phoneOk ? null : missingPhoneMessage;
   }
 
   @override
@@ -231,6 +235,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// One tap: the phone's GPS position becomes the delivery address (the server finds the street, or the
   /// nearest neighbourhood when it has no street for that spot).
   Future<void> _useMyLocation() async {
+    final before = _addressesChosen;
     setState(() {
       _locating = true;
       _addressError = null;
@@ -240,6 +245,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final lookup = await ref.read(apiProvider).reverseGeocode(here);
       if (!mounted) return;
       _here = here;
+      if (_addressesChosen != before) return; // it took long, and they have chosen another address meanwhile
       if (!lookup.serviceable) {
         setState(() => _addressError = 'Yummy Chops does not deliver to where you are yet. Search for the address to deliver to.');
         return;
@@ -292,6 +298,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Future<void> _pickAddress() async {
     final picked = await pickDeliveryAddress(context);
     if (picked == null || !mounted) return;
+    _addressesChosen++;
     _picked = picked;
     _addressError = null;
     _line1.text = picked.address.line1;
@@ -676,6 +683,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 },
         ),
         if (delivery) ..._deliveryAddress(context),
+        ..._phoneRow(context),
         _timeOptions(context),
         if (_ifSoldOut ?? _soldOutNow case final choice?) ...[
           const SectionHeading(soldOutTitle, padding: EdgeInsets.fromLTRB(20, 28, 20, 4)),
@@ -734,7 +742,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600),
               ),
             ),
-          if (_phoneProblem != null && quotes != null)
+          if (!_phoneOk && quotes != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: TextButton.icon(
@@ -820,6 +828,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
           child: TextField(
             controller: _line1,
+            enabled: !_busy, // what is being ordered has this street
             decoration: const InputDecoration(labelText: 'Street address', hintText: 'House number and street'),
             onChanged: (_) => _changed(),
           ),
@@ -858,6 +867,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 _changed(now: true);
               },
       ),
+    ];
+  }
+
+  /// Also for whoever collects their order: the shop calls it, and the server wants one for most vouchers.
+  List<Widget> _phoneRow(BuildContext context) {
+    final theme = Theme.of(context);
+    return [
       ActionRow(
         key: const ValueKey('checkout-phone'),
         icon: Icons.phone_iphone_rounded,
@@ -878,7 +894,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final text = await showTextFieldSheet(
       context,
       title: 'Phone number',
-      body: 'The rider calls this number if they cannot find you.',
+      body: _fulfillment == 'delivery' ? 'The rider calls this number if they cannot find you.' : collectorsPhoneNote,
       label: 'Phone number',
       initial: _phone,
       maxLength: 20,
@@ -1013,6 +1029,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               Expanded(
                 child: TextField(
                   controller: _voucher,
+                  enabled: !_busy, // a change calls off what was ordered, and just now the payment page opens for it
                   textCapitalization: TextCapitalization.characters,
                   decoration: const InputDecoration(label: WholeText('Promo or voucher code')),
                   onSubmitted: _applyVoucher,
@@ -1030,7 +1047,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Wrap(spacing: 8, children: [
-                  for (final v in vouchers) ActionChip(label: Text('${formatNaira(v.valueKobo)} off · ${v.code}'), onPressed: () => _applyVoucher(v.code)),
+                  for (final v in vouchers)
+                    ActionChip(
+                      label: Text('${formatNaira(v.valueKobo)} off · ${v.code}'),
+                      onPressed: _busy ? null : () => _applyVoucher(v.code),
+                    ),
                 ]),
               ),
           ]),

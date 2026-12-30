@@ -94,10 +94,14 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   void _apply(ChatResponse res) {
     setState(() {
       _threadId = res.threadId;
+      // A question that was not answered yet can come again (its first answer got lost, say): only the newest card asks it.
+      for (final turn in _turns) {
+        if (turn.approval != null && turn.approval!.toolCallId == res.approval?.toolCallId) turn.approval = null;
+      }
       _turns.add(_Turn(false, res.status == 'approval_required' ? (res.reply ?? 'Please review and approve:') : (res.reply ?? ''),
           cards: res.cards,
           approval: res.approval,
-          written: (res.reply ?? '').trim().isNotEmpty,
+          written: res.approval == null && (res.reply ?? '').trim().isNotEmpty,
           question: _turns.where((t) => t.fromUser).lastOrNull?.text));
     });
     _toBottom();
@@ -137,7 +141,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        turn.approval = approval; // it did not get through: the customer can decide again
+        // It did not get through: they can decide again. Unless Yummy has their answer already, and only hers got lost.
+        if (e.status != 409) turn.approval = approval;
         _turns.add(_Turn(false, e.message));
       });
     } finally {

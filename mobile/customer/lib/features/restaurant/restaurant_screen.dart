@@ -245,6 +245,17 @@ class _ItemSheetState extends ConsumerState<ItemSheet> with OneAtATime {
     super.dispose();
   }
 
+  /// The menu is read again while they choose. What the shop took off it is not chosen any more: here nobody could take it off,
+  /// and nothing could be added with it.
+  @override
+  void didUpdateWidget(ItemSheet before) {
+    super.didUpdateWidget(before);
+    for (final MapEntry(key: group, value: chosen) in _chosen.entries.toList()) {
+      final there = {for (final choice in widget.groups[group]?.choices ?? const <OptionChoice>[]) choice.id};
+      _chosen[group] = [...chosen.where(there.contains)];
+    }
+  }
+
   void _toggle(OptionGroup g, String id) => setState(() {
         final current = [...(_chosen[g.id] ?? const <String>[])];
         if (g.maxSelect == 1) {

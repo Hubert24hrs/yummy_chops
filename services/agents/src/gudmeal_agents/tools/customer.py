@@ -115,10 +115,10 @@ async def order_address(ctx: ToolContext) -> dict[str, Any]:
 async def order_from_quote(ctx: ToolContext, quote: dict[str, Any], purpose: str) -> ToolOutput:
     """The draft for a quote, as every draft is shown: exact prices, and a warning about the customer's allergies."""
     body = {"quote_id": quote["id"], "channel": chat_channel(ctx)}
-    if quote.get("fulfillment") == "pickup":
-        # A delivery has its number with the address. Here the shop calls it, and most vouchers need one as well.
-        saved = await saved_addresses(ctx)
-        body["contact_phone"] = next((a["contact_phone"] for a in saved if a["contact_phone"]), None)
+    if quote.get("fulfillment") == "pickup" and not (await ctx.api.get("/v1/me")).get("phone"):
+        # A delivery has its number with the address. This order has none, and most vouchers need one. The API knows the
+        # account's own and those of the saved addresses, but not the one that came with the message.
+        body["contact_phone"] = (ctx.artifacts.get("delivery_address") or {}).get("contact_phone")
     try:
         order = await ctx.api.post("/v1/orders", body, idempotency_key=ctx.idempotency_key(purpose))
     except ApiError as exc:

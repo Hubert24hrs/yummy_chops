@@ -361,12 +361,51 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   @override
   void paymentChecked() => ref.invalidate(groupProvider(widget.id));
 
-  List<CartLine> _myLines(GroupOrder g, {String? except}) {
+  static List<CartLine> _myLines(GroupOrder g) {
     final me = g.members.where((m) => m.me).firstOrNull;
     return [
       for (final l in g.lines)
-        if (l.memberUid == me?.uid && l.id != except) CartLine(itemId: l.itemId, quantity: l.quantity, selections: l.selections, notes: l.notes),
+        if (l.memberUid == me?.uid) _asOrdered(l),
     ];
+  }
+
+  static CartLine _asOrdered(GroupLineView l) =>
+      CartLine(itemId: l.itemId, quantity: l.quantity, selections: l.selections, notes: l.notes);
+
+  /// The group as the server answered the last change of their items, and when.
+  (GroupOrder, DateTime)? _answered;
+
+  /// The change that was started last. The next one waits for it.
+  Future<void> _lastChange = Future.value();
+
+  /// [read] is the group as it was read last. What the server answered since then is newer.
+  GroupOrder _newest(GroupOrder read) => switch (_answered) {
+        (final answer, final at) when !(readAt(read)?.isAfter(at) ?? false) => answer,
+        _ => read,
+      };
+
+  /// The server takes all items of a person at once, instead of those they had. So each change is made to the newest ones, and
+  /// not to those that were on the page when the button was pressed: a dish that was added just before would be lost.
+  Future<void> _changeLines(GroupOrder shown, List<CartLine> Function(List<CartLine> mine) change) {
+    // Read now: they can leave this page before it is this one's turn, and it goes out all the same.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final group = groupProvider(widget.id);
+    final sent = _lastChange.then((_) async {
+      final now = _newest(container.read(group).value ?? shown);
+      final answer = await container.read(apiProvider).setGroupLines(widget.id, change(_myLines(now)));
+      _answered = (answer, DateTime.now());
+      if (mounted) setState(() {});
+      container.invalidate(group);
+    });
+    _lastChange = sent.then((_) {}, onError: (_) {});
+    return sent;
+  }
+
+  /// For one window of a dish. When no answer came, nobody knows whether the dish was added: sent again with what they had
+  /// before it, it is not there twice.
+  Future<void> Function(CartLine line) _adding(GroupOrder g) {
+    List<CartLine>? before;
+    return (line) => _changeLines(g, (mine) => [...before ??= mine, line]);
   }
 
   Future<void> _act(Future<void> Function(GudMealApi api) run) async {
@@ -407,12 +446,6 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
     });
   }
 
-  /// Sends all of the customer's own items with [line], so trying again after a lost answer doesn't add it twice.
-  Future<void> _add(GroupOrder g, CartLine line) async {
-    await ref.read(apiProvider).setGroupLines(g.id, [..._myLines(g), line]);
-    if (mounted) ref.invalidate(groupProvider(widget.id));
-  }
-
   Future<void> _pay({required bool rest}) => _act((api) async {
         final res = await (rest ? _restKey : _shareKey).send(widget.id, (key) => api.payGroupShare(widget.id, key, coverRest: rest));
         if (!mounted) return;
@@ -443,6 +476,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                     subtitle: Text([formatNaira(item.priceKobo), if (!item.isAvailable) 'Sold out'].join(' · ')),
                     trailing: const Icon(Icons.add_circle_rounded),
                     onTap: () async {
+                      final add = _adding(g);
                       final added = await showModalBottomSheet<bool>(
                         context: context,
                         isScrollControlled: true,
@@ -453,7 +487,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                           restaurantId: d.restaurant.id,
                           restaurantName: d.restaurant.name,
                           vertical: d.restaurant.vertical,
-                          onAdd: (line) => _add(g, line),
+                          onAdd: add,
                           allergies: _allergies ?? allergiesSaid(_myLines(g)),
                           onAllergies: (text) => _allergies = text,
                         ),
@@ -489,7 +523,8 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 ),
               )
             : ErrorRetry(error: e, onRetry: _reload),
-        data: (g) {
+        data: (read) {
+          final g = _newest(read);
           final me = g.members.where((m) => m.me).firstOrNull;
           final beforeOrder = g.status == 'open' || g.status == 'locked';
           final order = _orderOf(g);
@@ -500,7 +535,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
             if (group.hasError)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
-                child: StaleNote(error: group.error!, readAt: readAt(g), onRetry: _reload),
+                child: StaleNote(error: group.error!, readAt: readAt(read), onRetry: _reload),
               ),
             Text(g.restaurant.name, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
             Text('${g.isHost ? 'You\'re the host' : 'Hosted by ${g.hostName}'} · '
@@ -570,7 +605,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                     if (m.me && g.status == 'open')
                       IconButton(
                         tooltip: 'Remove ${l.name}',
-                        onPressed: _busy ? null : () => _act((api) => api.setGroupLines(g.id, _myLines(g, except: l.id))),
+                        onPressed: _busy ? null : () => _act((_) => _changeLines(g, (mine) => [...mine]..remove(_asOrdered(l)))),
                         icon: const Icon(Icons.delete_outline),
                       ),
                   ]),
@@ -610,7 +645,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                   onChanged: (_) => setState(() => _phoneProblem = null),
                   decoration: InputDecoration(
                     label: const WholeText('Your phone number'),
-                    helperText: 'The shop calls it about the order. Most vouchers need it as well.',
+                    helperText: collectorsPhoneNote,
                     helperMaxLines: 3,
                     errorText: _phoneProblem,
                     errorMaxLines: 3,

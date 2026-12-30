@@ -17,7 +17,7 @@ import { Button, Field, Input, Select } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, MapPin, Package, Timer } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
 import { BookingProblem } from "@/components/pay-problem";
@@ -66,7 +66,12 @@ export function SendForm() {
     setPickup((p) => ({ ...p, name: p.name || user?.displayName || "", phone: p.phone || user?.phoneNumber || "" }));
   }, [user]);
 
-  const changed = () => setQuote(null);
+  /** How often something changed that the price depends on: a price that was asked for before that is not shown. */
+  const changes = useRef(0);
+  const changed = () => {
+    changes.current += 1;
+    setQuote(null);
+  };
   const find = (name: string) => list.find((a) => a.name === name);
   const nearest = (point: GeoPoint) =>
     list.reduce<PlaceArea | null>((best, a) => (!best || kmBetween(point, a) < kmBetween(point, best) ? a : best), null);
@@ -100,11 +105,13 @@ export function SendForm() {
     if (problem) return setError(problem);
     setBusy(true);
     setError(null);
+    const asked = changes.current;
     try {
-      setQuote(await api.parcels.quote({
+      const price = await api.parcels.quote({
         pickup: stop(pickup), dropoff: stop(dropoff), size, category, description: what.trim(),
         scheduled_for: when ? new Date(fromLagosField(when)).toISOString() : null,
-      }));
+      });
+      if (asked === changes.current) setQuote(price); // else it would be booked as it was then
     } catch (e) {
       setError(e instanceof ApiError ? e : "Couldn’t get a price. Please try again.");
     } finally {

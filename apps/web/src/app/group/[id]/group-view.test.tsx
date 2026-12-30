@@ -54,7 +54,7 @@ function show(over: Partial<GroupOrder> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={qc}><GroupView id="g1" /></QueryClientProvider>);
   /** The next look at the group, as the page does by itself every few seconds. */
-  return { lookAgain: () => act(() => qc.refetchQueries({ queryKey: ["group", "g1"] })) };
+  return { qc, lookAgain: () => act(() => qc.refetchQueries({ queryKey: ["group", "g1"] })) };
 }
 
 beforeEach(() => {
@@ -212,6 +212,24 @@ describe("before the group's order is placed", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: /Chapman/ }, patient)).toBeTruthy();
     expect(screen.queryByText(offline.message)).toBeNull();
+  });
+});
+
+describe("a change while the page reads the group", () => {
+  it("is not taken back by an answer that does not know of it yet", async () => {
+    const mine = { ...ordered.members[0]!, ready: false };
+    const { qc } = show({ status: "open", order: null, shares: [], my_share: null, can_pay: false, can_cover_rest: false, members: [mine, ordered.members[1]!] });
+    const ready = await screen.findByRole<HTMLInputElement>("switch", { name: "I'm done choosing" }, patient);
+    let answer: (old: GroupOrder) => void = () => undefined;
+    api.groups.get.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+    const old = group;
+    void qc.refetchQueries({ queryKey: ["group", "g1"] });
+    await waitFor(() => expect(api.groups.get).toHaveBeenCalledTimes(2));
+    group = { ...old, members: [{ ...mine, ready: true }, ordered.members[1]!] };
+    fireEvent.click(ready);
+    await waitFor(() => expect(ready.checked).toBe(true));
+    await act(async () => { answer(old); await new Promise((later) => setTimeout(later, 20)); });
+    expect(ready.checked).toBe(true);
   });
 });
 

@@ -18,12 +18,16 @@ class _Agents extends GudMealAgentsApi {
   final FutureOr<ChatResponse> Function() answer;
   final decisions = <bool>[];
 
+  /// What the server says to their decision instead.
+  ApiException? noDecision;
+
   @override
   Future<ChatResponse> chat(String message, {String? threadId, DeliveryAddress? address}) async => answer();
 
   @override
   Future<ChatResponse> decide(String threadId, {required bool approved, required String toolCallId}) async {
     decisions.add(approved);
+    if (noDecision != null) throw noDecision!;
     return const ChatResponse(threadId: 't1', status: 'completed', reply: 'Done.');
   }
 }
@@ -31,9 +35,10 @@ class _Agents extends GudMealAgentsApi {
 ChatResponse _card(Map<String, dynamic> card) =>
     ChatResponse(threadId: 't1', status: 'completed', reply: 'Here you go', cards: [card]);
 
-ChatResponse _question(Map<String, dynamic> preview) => ChatResponse(
+ChatResponse _question(Map<String, dynamic> preview, {String? reply}) => ChatResponse(
   threadId: 't1',
   status: 'approval_required',
+  reply: reply,
   approval: ChatApproval(tool: 'confirm_order', toolCallId: 'c1', preview: preview),
 );
 
@@ -223,6 +228,34 @@ void main() {
         expect(_amount(tester, 'Delivery'), '₦800');
       },
     );
+
+    testWidgets('comes again when its answer got lost: once, and not as something that Yummy wrote', (tester) async {
+      String? first;
+      const again = 'Please answer this first:';
+      final agents = await _open(
+        tester,
+        () => _question(place(const {}), reply: first),
+        size: const Size(400, 2400),
+      );
+      await _say(tester, 'order it');
+      await settle(tester);
+      first = again;
+      await _say(tester, 'did you order it?');
+      await settle(tester);
+      expect(find.textContaining(again, findRichText: true), findsOneWidget);
+      expect(find.byType(ReportAnswer), findsNothing);
+      final approve = find.widgetWithText(FilledButton, 'Approve');
+      expect(approve, findsOneWidget, reason: 'the first card does not ask any more');
+
+      // The server had their answer already. The card does not come back: it could only be refused again.
+      const have = 'Yummy has your answer to this already. Look under Orders, or ask what came of it.';
+      agents.noDecision = ApiException(409, 'conflict', have);
+      await tester.tap(approve);
+      await settle(tester);
+      expect(find.textContaining(have, findRichText: true), findsOneWidget);
+      expect(approve, findsNothing);
+      expect(agents.decisions, [true]);
+    });
 
     testWidgets('a package has its fees, too', (tester) async {
       await _open(
