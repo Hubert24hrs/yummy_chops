@@ -310,7 +310,7 @@ function BankCard({ business }: { business: Business }) {
           <Field label="Bank" htmlFor="bank">
             <Select id="bank" value={bank} onChange={(e) => setBank(e.target.value)} disabled={banks.isLoading}>
               <option value="">{banks.isLoading ? "Loading banks…" : "Choose your bank"}</option>
-              {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.name}</option>)}
+              {banks.data?.map((b) => <option key={b.code} value={b.code}>{b.also?.length ? `${b.name} (${b.also[0]})` : b.name}</option>)}
             </Select>
           </Field>
           <Field label="Account number" htmlFor="account" hint="The 10-digit account number. We keep only its last 4 digits.">

@@ -376,6 +376,8 @@ export interface PaymentView {
   received_kobo?: Kobo | null;
   /** For our team: which orders it paid for, by the code that everybody uses. A mixed cart has several, Plus has none. */
   orders?: { id: string; code: string }[];
+  /** For our team: this is one order's share of that payment (its reference), for a cart with more than one shop. */
+  part_of?: string | null;
 }
 
 /** A rider's withdrawal, as finance sees it. The bank fields are null on requests made before riders gave an account. */
