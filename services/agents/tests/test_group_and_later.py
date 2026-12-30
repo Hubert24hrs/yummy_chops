@@ -314,7 +314,9 @@ def test_the_model_never_promises_another_time():
 
 async def test_a_package_is_booked_for_later(stack):
     await saved(stack)
-    at = datetime.now(LAGOS) + timedelta(hours=3)
+    at = datetime.now(LAGOS).replace(second=0, microsecond=0) + timedelta(hours=3)
+    while not 7 <= at.hour < 21:  # packages are picked up from 7am to 9pm, and tests run at night too
+        at += timedelta(hours=1)
     package = {
         "dropoff_address": "4 Herbert Macaulay Way, Yaba",
         "recipient_name": "Ngozi",
@@ -322,7 +324,7 @@ async def test_a_package_is_booked_for_later(stack):
         "pickup_time": f"{at:%H:%M}",
     }
     [quote] = await use(stack, ("get_parcel_quote", package))
-    when = lagos_time(at.replace(second=0, microsecond=0).isoformat())
+    when = lagos_time(at.isoformat())
     assert quote["data"]["pickup"] == f"Scheduled for {when}"
     body, seen = await ask(stack, "book_parcel", {"quote_id": quote["data"]["quote_id"]})
     # Nobody comes for it right after the payment.
