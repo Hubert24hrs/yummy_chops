@@ -189,6 +189,14 @@ export function toCartLines(items: CartItem[]): CartLine[] {
   return items.map((i) => ({ item_id: i.item_id, quantity: i.quantity, selections: i.selections, notes: i.notes || null }));
 }
 
+/** A line's note holds at most 200 characters (API); the allergy note leaves room for "Allergies: ". */
+export const ALLERGIES_MAX = 180;
+
+/** What was said about allergies with one of these lines, as `withAllergies` wrote it. */
+export function allergiesSaid(lines: CartLine[]): string {
+  return lines.map((l) => /^Allergies: (.+?)(?: · |$)/.exec(l.notes ?? "")?.[1]).find(Boolean) ?? "";
+}
+
 /**
  * The allergy note rides on one line of each shop, so every shop sees it with the order: the first one that has room for it
  * and for the customer's own note about that line. When none has, it goes on the first and comes first there: a note holds

@@ -17,7 +17,7 @@ import { AddressesProblem, AddressText, DoorFields } from "@/components/address-
 import { Breakdown } from "@/components/breakdown";
 import { cartSummary } from "@/components/cart-parts";
 import { IfUnavailableChoice } from "@/components/if-unavailable";
-import { PayProblem } from "@/components/pay-problem";
+import { isAboutVoucher, PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { RequireAuth } from "@/components/require-auth";
 import { Sheet } from "@/components/sheet";
@@ -25,7 +25,7 @@ import { doorFields, NO_DOOR } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
-import { linesMeant, toCartLines, useCart, withAllergies, type CartShop } from "@/lib/cart";
+import { ALLERGIES_MAX, linesMeant, toCartLines, useCart, withAllergies, type CartShop } from "@/lib/cart";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 import { useAction } from "@/lib/order-actions";
@@ -35,8 +35,6 @@ import { needsNewPrice, NOT_PAID, useUnpaidOrders, type UnpaidOrder } from "@/li
 
 /** The most orders (shops) one payment can cover (`POST /v1/checkouts`). */
 const MAX_SHOPS_PER_PAYMENT = 10;
-/** A line's note holds at most 200 characters (API); the allergy note leaves room for "Allergies: ". */
-const ALLERGIES_MAX = 180;
 /** An address this far from where the customer is now gets a second look before paying. */
 const FAR_KM = 1;
 const MIN_SCHEDULE_MS = 30 * 60_000;
@@ -172,7 +170,7 @@ function Checkout() {
     if (phoneTyped || phone.trim()) return;
     const chosen = addresses.data?.find((a) => a.id === addressId);
     const home = addresses.data?.find((a) => (a.label ?? "").trim().toLowerCase() === "home");
-    const found = chosen?.contact_phone || rememberedPhone() || home?.contact_phone || user?.phoneNumber;
+    const found = chosen?.contact_phone || rememberedPhone(user?.uid) || home?.contact_phone || user?.phoneNumber;
     if (found) setPhone(found);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the addresses or the choice change
   }, [addresses.data, addressId, user, phoneTyped]);
@@ -317,7 +315,7 @@ function Checkout() {
    * order (a friend's, for a gift), and an order sent elsewhere leaves Home alone. Never holds up the order.
    */
   function keepPhone(number: string) {
-    rememberPhone(number);
+    rememberPhone(number, user?.uid);
     if (fulfillment !== "delivery" || !savedAddress || normaliseNigerianPhone(savedAddress.contact_phone)) return;
     const { id, ...rest } = savedAddress;
     void api.me.updateAddress(id, { ...rest, contact_phone: number })
@@ -344,7 +342,8 @@ function Checkout() {
   }
 
   const firstError = quotes[0]?.error;
-  const voucherError = firstError instanceof ApiError && firstError.code === "voucher_invalid" ? firstError.message : null;
+  const voucherError = isAboutVoucher(firstError) ? firstError.message : null;
+  const withoutVoucher = () => { setVoucher(""); setAppliedVoucher(null); placeOrder.reset(); };
   const promoShown = promoOpen || Boolean(voucherError); // there is no price then: the reason is never folded away
   const several = shops.length > 1;
   const summary = cartSummary(shops);
@@ -506,10 +505,10 @@ function Checkout() {
               {voucherError && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm text-danger" role="alert">{voucherError}</p>
-                  <Button variant="outline" className="min-h-11" onClick={() => { setVoucher(""); setAppliedVoucher(null); }}>Continue without it</Button>
+                  <Button variant="outline" className="min-h-11" onClick={withoutVoucher}>Continue without it</Button>
                 </div>
               )}
-              {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && <p className="text-sm text-success">Voucher {appliedVoucher} applied.</p>}
+              {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && !isAboutVoucher(placeOrder.error) && <p className="text-sm text-success">Voucher {appliedVoucher} applied.</p>}
               {several && <p className="text-xs text-muted">Voucher applies to one shop&apos;s order ({shops[0]!.restaurant_name}).</p>}
             </div>
           )}
@@ -571,7 +570,9 @@ function Checkout() {
               One payment can cover up to {MAX_SHOPS_PER_PAYMENT} shops. Remove the items of {shops.length - MAX_SHOPS_PER_PAYMENT} {shops.length - MAX_SHOPS_PER_PAYMENT === 1 ? "shop" : "shops"} to continue.
             </p>
           )}
-          {placeOrder.error && <PayProblem error={placeOrder.error} toCart={(problem) => toCart(problem, shops)} />}
+          {placeOrder.error && (
+            <PayProblem error={placeOrder.error} toCart={(problem) => toCart(problem, shops)} withoutVoucher={withoutVoucher} />
+          )}
           {calledOff && <p role="status" className="text-sm font-semibold">We cancelled the order that was not paid. Nothing was charged.</p>}
           {missingPhone && allQuotes && (
             <button type="button" onClick={() => setSheet("phone")} className="flex min-h-11 w-full items-center gap-2 text-left text-sm font-semibold text-danger">

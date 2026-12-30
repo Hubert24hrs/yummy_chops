@@ -78,7 +78,7 @@ function ChatInner() {
       const saved = (addresses.data ?? (await addresses.refetch()).data)?.[0];
       const city = CITY_NAMES[area.city];
       const address = saved ?? { label: area.name, line1: `${area.name}, ${city}`, area: area.name, city, state: city, location: area.location };
-      const contact_phone = normaliseNigerianPhone(saved?.contact_phone) ?? normaliseNigerianPhone(rememberedPhone() ?? user?.phoneNumber);
+      const contact_phone = normaliseNigerianPhone(saved?.contact_phone) ?? normaliseNigerianPhone(rememberedPhone(user?.uid) ?? user?.phoneNumber);
       apply(await agents.chat({ message, thread_id: threadId, channel: "web", delivery_address: { ...address, contact_phone } }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Yummy is unavailable right now.");

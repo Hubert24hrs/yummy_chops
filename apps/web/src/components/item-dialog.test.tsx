@@ -17,9 +17,10 @@ const item = {
 /** The same dish without anything to choose, so that only the number counts. */
 const plain = { ...item, option_group_ids: [] };
 
-const page = (dish: MenuItem, more: { onAdd?: () => void; groups?: object } = {}) => (
+const page = (dish: MenuItem, more: { onAdd?: () => void; groups?: object; allergies?: { value: string; onChange: (text: string) => void } } = {}) => (
   <CartProvider>
-    <ItemDialog item={dish} restaurantId="r1" restaurantName="Mama Put" onClose={() => undefined} onAdd={more.onAdd} groups={(more.groups ?? groups) as typeof groups} />
+    <ItemDialog item={dish} restaurantId="r1" restaurantName="Mama Put" onClose={() => undefined} onAdd={more.onAdd} allergies={more.allergies}
+      groups={(more.groups ?? groups) as typeof groups} />
   </CartProvider>
 );
 const add = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Add (to cart )?·/ });
@@ -33,6 +34,30 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
 afterEach(() => { cleanup(); window.localStorage.clear(); });
+
+describe("in a group order", () => {
+  it("asks what the person is allergic to, and the shop gets it in the words it is warned by", () => {
+    const onAdd = vi.fn();
+    const onChange = vi.fn();
+    const allergies = { value: "", onChange };
+    const view = render(page(plain, { onAdd, allergies }));
+    fireEvent.change(screen.getByLabelText("Any allergies? (optional)"), { target: { value: "peanuts" } });
+    expect(onChange).toHaveBeenCalledWith("peanuts"); // the page keeps it for their next dish
+    view.rerender(page(plain, { onAdd, allergies: { value: " peanuts ", onChange } }));
+    fireEvent.change(screen.getByLabelText(/Notes for the kitchen/), { target: { value: "less pepper" } });
+    fireEvent.click(add());
+    expect(onAdd).toHaveBeenLastCalledWith({ item_id: "i1", quantity: 1, selections: [], notes: "Allergies: peanuts · less pepper" });
+
+    view.rerender(page(plain, { onAdd, allergies }));
+    fireEvent.click(add());
+    expect(onAdd).toHaveBeenLastCalledWith(expect.objectContaining({ notes: "less pepper" }));
+  });
+
+  it("anywhere else checkout asks it", () => {
+    render(page(plain));
+    expect(screen.queryByLabelText(/allergies/i)).toBeNull();
+  });
+});
 
 describe("choosing options", () => {
   it("an optional extra can be taken off again; a required choice can only be changed", () => {

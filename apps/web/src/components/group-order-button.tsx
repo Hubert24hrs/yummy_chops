@@ -44,7 +44,7 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
   useEffect(() => {
     if (!open || phoneTyped) return;
     const chosen = addresses.data?.find((a) => a.id === addressId);
-    const known = chosen?.contact_phone || rememberedPhone() || user?.phoneNumber;
+    const known = chosen?.contact_phone || rememberedPhone(user?.uid) || user?.phoneNumber;
     if (known) setPhone(known);
   }, [open, phoneTyped, addresses.data, addressId, user]);
   const contact = normaliseNigerianPhone(phone);
@@ -69,7 +69,7 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
   const create = useAction<GroupOrder, GroupCreateRequest>({
     mutationFn: (group) => api.groups.create(group),
     onSuccess: (g, { delivery_address: to }) => {
-      if (to?.contact_phone) rememberPhone(to.contact_phone);
+      if (to?.contact_phone) rememberPhone(to.contact_phone, user?.uid);
       router.push(`/group/${g.id}`);
     },
   });

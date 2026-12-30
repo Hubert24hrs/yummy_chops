@@ -44,7 +44,7 @@ function WhereToDeliver() {
   const [landmark, setLandmark] = useState("");
   const { user } = useAuth();
   /** The number the rider calls: kept with the address, so checkout and Yummy need not ask again. */
-  const [phone, setPhone] = useState(() => rememberedPhone() ?? user?.phoneNumber ?? "");
+  const [phone, setPhone] = useState(() => rememberedPhone(user?.uid) ?? user?.phoneNumber ?? "");
   const [error, setError] = useState<string | null>(null);
 
   function onPicked(found: PlaceLookup, exact?: GeoPoint) {
@@ -85,7 +85,7 @@ function WhereToDeliver() {
       setError(INVALID_PHONE);
       return;
     }
-    if (contact) rememberPhone(contact);
+    if (contact) rememberPhone(contact, user?.uid);
     const city = picked.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
     save.mutate({
       label: "Home", line1: line1.trim(), ...doorFields(door), area: picked.place.area ?? nearestArea(pin)?.name ?? null, city, state: city,

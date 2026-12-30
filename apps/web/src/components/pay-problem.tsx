@@ -13,13 +13,20 @@ export const isSoldOut = (error: Error): error is ApiError =>
   error instanceof ApiError && (error.code === "no_longer_available" || error.code === "item_unavailable"
     || (error.code === "validation_failed" && Boolean(error.details.choice_id ?? error.details.group_id)));
 
+/** Some vouchers are refused with the price, and some only when the order is made: with the phone number on it, or used up. */
+export const isAboutVoucher = (error: Error | null | undefined): error is ApiError =>
+  error instanceof ApiError && error.code === "voucher_invalid";
+
 /**
  * Why an order can't be priced, placed or paid, in the server's words, with the way on. `toCart`: back to the cart it came
- * from; `onRetry`: when asking again may help.
+ * from; `onRetry`: when asking again may help; `withoutVoucher`: takes off the voucher that was refused.
  */
-export function PayProblem({ error, toCart, onRetry }: { error: Error; toCart?: (problem: ApiError) => void; onRetry?: () => void }) {
+export function PayProblem({ error, toCart, onRetry, withoutVoucher }: {
+  error: Error; toCart?: (problem: ApiError) => void; onRetry?: () => void; withoutVoucher?: () => void;
+}) {
   const blocked = error instanceof ApiError && error.code === "account_blocked";
-  if (!blocked && !isSoldOut(error)) return <ErrorState message={error.message} onRetry={onRetry} />;
+  const voucher = Boolean(withoutVoucher) && isAboutVoucher(error);
+  if (!blocked && !voucher && !isSoldOut(error)) return <ErrorState message={error.message} onRetry={onRetry} />;
   return (
     <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-4 text-sm">
       <p className="font-semibold">{error.message}</p>
@@ -28,6 +35,7 @@ export function PayProblem({ error, toCart, onRetry }: { error: Error; toCart?: 
           Write to Support
         </Link>
       )}
+      {voucher && <Button variant="outline" className={`min-h-11 ${LONG_LABEL}`} onClick={withoutVoucher}>Continue without it</Button>}
       {!blocked && toCart && isSoldOut(error) && <Button className={`min-h-11 ${LONG_LABEL}`} onClick={() => toCart(error)}>Back to the cart</Button>}
     </div>
   );

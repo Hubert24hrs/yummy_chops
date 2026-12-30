@@ -2,10 +2,10 @@
 
 import type { CartLine, MenuItem, OptionGroup, OptionSelection } from "@gudmeal/api-client";
 import { formatNaira } from "@gudmeal/api-client";
-import { Button, Dialog, Textarea, cn } from "@gudmeal/ui";
+import { Button, Dialog, Field, Input, Textarea, cn } from "@gudmeal/ui";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { cartKey, roomFor, useCart } from "@/lib/cart";
+import { ALLERGIES_MAX, cartKey, roomFor, useCart, withAllergies } from "@/lib/cart";
 import { Stepper } from "./stepper";
 
 /** The most of one thing that is added at once. */
@@ -27,7 +27,7 @@ export function validateSelections(item: MenuItem, groups: Record<string, Option
   return null;
 }
 
-export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose, onAdd, goToCart = true, notesFor = "the kitchen", notesHint = "e.g. less pepper, no onions" }: {
+export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose, onAdd, goToCart = true, notesFor = "the kitchen", notesHint = "e.g. less pepper, no onions", allergies }: {
   item: MenuItem; groups: Record<string, OptionGroup>; restaurantId: string; restaurantName: string; onClose: () => void;
   /** Who reads the note ("the kitchen", "your shopper") and an example of one. */
   notesFor?: string; notesHint?: string;
@@ -35,6 +35,8 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
   onAdd?: (line: CartLine) => void;
   /** After "Add to cart" the customer lands on the cart page (false: stay where they are, e.g. on the cart itself). */
   goToCart?: boolean;
+  /** Group orders: what this person is allergic to. Checkout asks it, but only the host of a group gets there. */
+  allergies?: { value: string; onChange: (text: string) => void };
 }) {
   const { add, cart } = useCart();
   const router = useRouter();
@@ -71,7 +73,7 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
       .map((g) => ({ group_id: g.id, choice_ids: chosen[g.id]! }));
     const labels = itemGroups.flatMap((g) => (chosen[g.id] ?? []).map((cid) => `${g.name}: ${g.choices.find((c) => c.id === cid)?.name}`));
     if (onAdd) {
-      onAdd({ item_id: item.id, quantity, selections, notes: notes.trim() || null });
+      onAdd(withAllergies([{ item_id: item.id, quantity, selections, notes: notes.trim() || null }], allergies?.value ?? "")[0]!);
       onClose();
       return;
     }
@@ -127,6 +129,12 @@ export function ItemDialog({ item, groups, restaurantId, restaurantName, onClose
             })}
           </fieldset>
         ))}
+        {allergies && (
+          <Field label="Any allergies? (optional)" htmlFor="item-allergies" hint="The shop gets a warning with it. Your group sees it too.">
+            <Input id="item-allergies" value={allergies.value} maxLength={ALLERGIES_MAX} onChange={(e) => allergies.onChange(e.target.value)}
+              placeholder="e.g. peanuts, shellfish" />
+          </Field>
+        )}
         <label className="block space-y-1.5 text-sm font-semibold">
           Notes for {notesFor} (optional)
           <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} placeholder={notesHint} />

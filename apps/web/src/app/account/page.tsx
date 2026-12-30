@@ -215,14 +215,15 @@ function currentPosition(): Promise<GeoPoint> {
 function RiderNumber({ address }: { address: SavedAddress }) {
   const api = useApi();
   const qc = useQueryClient();
-  const [phone, setPhone] = useState(() => rememberedPhone() ?? "");
+  const { user } = useAuth();
+  const [phone, setPhone] = useState(() => rememberedPhone(user?.uid) ?? "");
   const contact = normaliseNigerianPhone(phone);
   const save = useAction({
     mutationFn: async () => {
       if (!contact) throw new Error(INVALID_PHONE);
       const { id, ...rest } = address;
       await api.me.updateAddress(id, { ...rest, contact_phone: contact });
-      rememberPhone(contact);
+      rememberPhone(contact, user?.uid);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["addresses"] }),
   });
@@ -244,6 +245,7 @@ function RiderNumber({ address }: { address: SavedAddress }) {
 function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
   const api = useApi();
   const qc = useQueryClient();
+  const { user } = useAuth();
   const { setArea } = useLocation();
   const home = addresses?.find(isHome);
   const [changing, setChanging] = useState(false);
@@ -256,7 +258,7 @@ function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
       const city = found.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
       return api.me.addAddress({
         label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point)?.name ?? null,
-        city, state: city, location: point, place_id: found.place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone()),
+        city, state: city, location: point, place_id: found.place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone(user?.uid)),
       });
     },
     onSuccess: async (saved) => {

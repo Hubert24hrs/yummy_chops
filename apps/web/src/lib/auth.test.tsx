@@ -241,21 +241,31 @@ describe("a sign-in that has ended", () => {
     fb.signOut.mockImplementation(async () => be(null));
     show();
     be(fakeUser("guest-1", true));
-    rememberPhone("+2348030000001");
+    rememberPhone("+2348030000001", "guest-1");
     be(fakeUser("guest-1", true)); // the same guest, at the next visit
-    expect(rememberedPhone()).toBe("+2348030000001");
-    be(fakeUser("ada"));
-    expect(rememberedPhone()).toBe("+2348030000001");
+    expect(rememberedPhone("guest-1")).toBe("+2348030000001");
+    be(fakeUser("guest-1")); // who saves the account
+    expect(rememberedPhone("guest-1")).toBe("+2348030000001");
     await act(() => auth.signOut()); // "Delete my account" ends with it, too
-    expect(rememberedPhone()).toBeNull();
+    expect(rememberedPhone("guest-1")).toBeNull();
 
     be(fakeUser("ada"));
-    rememberPhone("+2348030000001");
+    rememberPhone("+2348030000001", "ada");
     be(null); // ended somewhere else
     expect(auth.sessionEnded).toBe(true);
-    expect(rememberedPhone()).toBe("+2348030000001"); // they may sign in again
+    expect(rememberedPhone("ada")).toBe("+2348030000001"); // they may sign in again
+    be(fakeUser("bob")); // or somebody else does: the rider must not call Ada about Bob's order
+    expect(rememberedPhone("bob")).toBeNull();
+    be(null);
     await act(() => auth.continueAsGuest());
-    expect(rememberedPhone()).toBeNull();
+    expect(rememberedPhone("ada")).toBeNull();
+  });
+
+  it("a number that was kept before it had an owner is still filled in", () => {
+    window.localStorage.setItem("gudmeal.contact-phone.v1", "+2348030000002");
+    expect(rememberedPhone("ada")).toBe("+2348030000002");
+    rememberPhone("+2348030000003", undefined);
+    expect(rememberedPhone("bob")).toBe("+2348030000003");
   });
 
   it("is not a lost connection: nobody is signed out", async () => {

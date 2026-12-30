@@ -121,6 +121,22 @@ async def test_the_number_on_a_saved_address_goes_with_the_order(stack):
     assert again["data"]["order_id"] == order_id
 
 
+async def test_who_collects_an_order_is_called_at_the_number_on_file_and_can_use_a_voucher(stack):
+    """Only a delivery had a number, with its address, so a code for new customers was refused without a way on."""
+    item = await a_dish(stack)
+    name, args = draft(item)
+    collected = name, {**args, "fulfillment": "pickup", "voucher_code": "WELCOME500"}
+    [answer] = await use(stack, collected, who="customer3")
+    assert answer["error"]["code"] == "voucher_invalid" and "phone number" in answer["error"]["message"]
+
+    for label, phone in (("Work", None), ("Home", "+2348031234567")):
+        at = {**LEKKI_ADDRESS, "label": label, "contact_phone": phone}
+        await stack["api"].post("/v1/me/addresses", json=at, headers=bearer("customer3"))
+    [made] = await use(stack, collected, who="customer3")
+    order = await stack["container"].repos.orders.get(made["data"]["order_id"])
+    assert order.customer_phone == "+2348031234567" and order.breakdown.voucher_code == "WELCOME500"
+
+
 # --- E2: allergies and diets ----------------------------------------------------------------------------------------
 async def test_what_a_dish_contains_is_told_and_an_allergy_is_never_ordered_past_the_customer(stack):
     api = stack["api"]

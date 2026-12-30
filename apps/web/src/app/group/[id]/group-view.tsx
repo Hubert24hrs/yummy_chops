@@ -17,6 +17,9 @@ import { PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { RefundCards } from "@/components/refund-cards";
 import { useApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { allergiesSaid } from "@/lib/cart";
+import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { useAction } from "@/lib/order-actions";
 import { arrival, isInProgress, type Timed } from "@/lib/orders";
 
@@ -38,6 +41,7 @@ export function GroupView({ id }: { id: string }) {
   const api = useApi();
   const qc = useQueryClient();
   const router = useRouter();
+  const { user } = useAuth();
   const group = useQuery({
     queryKey: ["group", id], queryFn: () => api.groups.get(id), networkMode: "always", refetchOnReconnect: true,
     refetchInterval: ({ state }) => (state.data && isOver(state.data) ? false : 5000),
@@ -56,7 +60,13 @@ export function GroupView({ id }: { id: string }) {
   const [ifSoldOut, setIfSoldOut] = useState<IfUnavailable | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const chosen = menu.data?.sections.flatMap((s) => s.items).find((i) => i.id === selected); // as the menu has it now
+  /** What this person typed here about their allergies; until then what they said with an item of theirs. */
+  const [allergies, setAllergies] = useState<string | null>(null);
   const [voucher, setVoucher] = useState("");
+  /** For a group that collects its order: a delivery has its number with the address. As typed; until then the one we know. */
+  const [phone, setPhone] = useState<string | null>(null);
+  const number = phone ?? rememberedPhone(user?.uid) ?? user?.phoneNumber ?? "";
+  const contact = g?.fulfillment === "pickup" ? normaliseNigerianPhone(number) : null;
   // One sender for each kind of payment. A request keeps its key only until the API answers it: another voucher, or
   // trying again after a refusal, is a new request (see `idempotentCalls`).
   const [send] = useState(() => ({
@@ -70,12 +80,13 @@ export function GroupView({ id }: { id: string }) {
   const split = useAction({ mutationFn: (mode: SplitMode) => api.groups.setSplitMode(id, mode), onSuccess: set });
   const place = useAction({
     mutationFn: () => {
-      const body = { voucher_code: voucher.trim() || undefined, if_unavailable: ifSoldOut ?? undefined };
+      const body = { voucher_code: voucher.trim() || undefined, if_unavailable: ifSoldOut ?? undefined, contact_phone: contact ?? undefined };
       return send.checkout(body, (key) => api.groups.checkout(id, key, body));
     },
     onSuccess: (next) => {
       set(next);
       void qc.invalidateQueries({ queryKey: ["profile"] }); // the choice is remembered there
+      if (contact) rememberPhone(contact, user?.uid);
     },
   });
   const pay = useAction({
@@ -182,7 +193,8 @@ export function GroupView({ id }: { id: string }) {
       )}
       {chosen && menu.data && (
         <ItemDialog key={chosen.id} item={chosen} groups={menu.data.option_groups} restaurantId={g.restaurant.id} restaurantName={g.restaurant.name}
-          notesHint="Allergic to something? Say it here" onClose={() => setSelected(null)} onAdd={(line) => lines.mutate([...myCartLines(g), line])} />
+          allergies={{ value: allergies ?? allergiesSaid(myCartLines(g)), onChange: setAllergies }}
+          onClose={() => setSelected(null)} onAdd={(line) => lines.mutate([...myCartLines(g), line])} />
       )}
 
       <Card className="space-y-4 p-5">
@@ -208,6 +220,13 @@ export function GroupView({ id }: { id: string }) {
           {lastTime && (
             <IfUnavailableChoice heading="h3" className="font-semibold" note="This counts for everyone in the group." value={ifSoldOut ?? lastTime}
               disabled={place.isPending} onChange={setIfSoldOut} />
+          )}
+          {g.fulfillment === "pickup" && (
+            <Field label="Your phone number" htmlFor="group-phone" hint="The shop calls it about the order. Most vouchers need it as well."
+              error={number.trim() && !contact ? phoneProblem(number) ?? undefined : undefined}>
+              <Input id="group-phone" value={number} onChange={(e) => setPhone(e.target.value)} placeholder="0803 000 0000" inputMode="tel"
+                autoComplete="tel" maxLength={20} />
+            </Field>
           )}
           <Field label="Voucher (optional)" htmlFor="group-voucher">
             <Input id="group-voucher" value={voucher} onChange={(e) => setVoucher(e.target.value)} className="uppercase" autoComplete="off" />

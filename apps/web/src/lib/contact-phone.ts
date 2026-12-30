@@ -8,6 +8,8 @@ export const MISSING_PHONE = "Add a phone number so the rider can call you";
 export const INVALID_PHONE = "Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000";
 
 const STORAGE_KEY = "gudmeal.contact-phone.v1";
+/** Whose number it is, as in the app. One that was kept without it (before this was added) is anyone's. */
+const OWNER_KEY = "gudmeal.contact-phone-of.v1";
 
 /**
  * Accepts 0803 000 0000, 803 000 0000 or +234 803 000 0000 and returns E.164 (+234…), or null. Also 234 803 000 0000
@@ -27,27 +29,34 @@ export function phoneProblem(input: string): string | null {
   return normaliseNigerianPhone(input) ? null : INVALID_PHONE;
 }
 
-/** The number used at the last checkout in this browser. */
-export function rememberedPhone(): string | null {
+/**
+ * The number that `uid` used at the last checkout in this browser. Null when that was somebody else's: a rider must not
+ * call the last customer about the next one's order.
+ */
+export function rememberedPhone(uid: string | undefined): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    const owner = window.localStorage.getItem(OWNER_KEY);
+    return owner === null || owner === uid ? window.localStorage.getItem(STORAGE_KEY) : null;
   } catch {
     return null;
   }
 }
 
-export function rememberPhone(phone: string): void {
+export function rememberPhone(phone: string, uid: string | undefined): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, phone);
+    if (uid) window.localStorage.setItem(OWNER_KEY, uid);
+    else window.localStorage.removeItem(OWNER_KEY);
   } catch {
     // private window or blocked storage: the saved address still has it
   }
 }
 
-/** With the account that leaves this browser: a rider must not call the last customer about the next one's order. */
+/** With the account that leaves this browser. */
 export function forgetPhone(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(OWNER_KEY);
   } catch {
     // blocked storage: none was kept
   }

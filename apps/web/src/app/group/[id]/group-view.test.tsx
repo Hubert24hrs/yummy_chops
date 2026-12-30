@@ -38,7 +38,12 @@ const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops.
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
-vi.mock("@/components/item-dialog", () => ({ ItemDialog: ({ notesHint }: { notesHint?: string }) => <p>{notesHint}</p> }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "cust-1", phoneNumber: null } }) }));
+vi.mock("@/components/item-dialog", () => ({
+  ItemDialog: ({ allergies, onClose }: { allergies: { value: string; onChange: (text: string) => void }; onClose: () => void }) => (
+    <><input aria-label="Allergies" value={allergies.value} onChange={(e) => allergies.onChange(e.target.value)} /><button onClick={onClose}>Close</button></>
+  ),
+}));
 
 const { GroupView } = await import("./group-view");
 /** For the first page of all, and for what comes only after two answers, on a computer with a lot to do. */
@@ -58,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -141,6 +147,45 @@ describe("before the group's order is placed", () => {
     await waitFor(() => expect(api.groups.checkout).toHaveBeenCalledTimes(2), patient);
     expect(api.groups.checkout).toHaveBeenLastCalledWith("g1", expect.stringMatching(/^group-/), { voucher_code: undefined, if_unavailable: "remove" });
     expect(api.groups.checkout.mock.calls[1]![1]).not.toBe(api.groups.checkout.mock.calls[0]![1]); // another request
+  });
+
+  it("a group that collects its order gives the shop a number, which most vouchers need as well", async () => {
+    show({ ...choosing, fulfillment: "pickup" });
+    const number = await screen.findByLabelText<HTMLInputElement>("Your phone number", undefined, patient);
+    fireEvent.change(number, { target: { value: "0803 000" } });
+    expect(screen.getByRole("alert").textContent).toContain("Enter a Nigerian phone number");
+    fireEvent.change(number, { target: { value: "0803 000 0009" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Voucher (optional)"), { target: { value: "hello" } });
+    fireEvent.click(place());
+    await waitFor(() => expect(api.groups.checkout).toHaveBeenCalledTimes(1), patient);
+    expect(api.groups.checkout.mock.calls[0]![2]).toEqual({ voucher_code: "hello", contact_phone: "+2348030000009" });
+    cleanup();
+    show({ ...choosing, fulfillment: "pickup" }); // the next time it is filled in
+    expect((await screen.findByLabelText<HTMLInputElement>("Your phone number", undefined, patient)).value).toBe("+2348030000009");
+    cleanup();
+    show(choosing); // a delivery has its number with the address
+    await screen.findByRole("button", { name: "Place group order" }, patient);
+    expect(screen.queryByLabelText("Your phone number")).toBeNull();
+  });
+
+  it("what somebody is allergic to is filled in for their next dish", async () => {
+    api.catalog.restaurant.mockResolvedValue({
+      option_groups: {}, sections: [{ category: { id: "c", name: "Mains" }, items: [{ id: "chapman", name: "Chapman", price_kobo: 250_000, is_available: true }] }],
+    });
+    const mine = choosing.lines![0]!;
+    show({ ...choosing, lines: [
+      { ...mine, id: "l0", member_uid: "cust-2", member: "Bayo", notes: "Allergies: fish" }, { ...mine, notes: "Allergies: peanuts · less pepper" },
+    ] });
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /Add Chapman/ }, patient));
+      return screen.getByLabelText<HTMLInputElement>("Allergies");
+    };
+    const field = await open();
+    expect(field.value).toBe("peanuts"); // theirs, not their friend's
+    fireEvent.change(field, { target: { value: "peanuts, egg" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect((await open()).value).toBe("peanuts, egg");
   });
 
   it("friends are not asked, and nobody is when the server does not know it", async () => {

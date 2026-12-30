@@ -389,6 +389,29 @@ describe("checkout", () => {
     expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull();
   });
 
+  it("a voucher that is refused only when the order is made has the same way on, beside the Pay button", async () => {
+    api.me.addresses.mockResolvedValue([home]);
+    api.orders.quote.mockImplementation(async (req) => {
+      const quote = quoteFor(req);
+      return req.voucher_code ? { ...quote, breakdown: { ...quote.breakdown, voucher_code: req.voucher_code } } : quote;
+    });
+    api.orders.create.mockRejectedValueOnce(new ApiError(422, "voucher_invalid", "This voucher was used with this phone number already. Take it off to go on."));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /Got a promo code/ }, ready));
+    fireEvent.change(screen.getByLabelText("Voucher code"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Voucher HELLO applied.", undefined, ready);
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    fireEvent.click(payButton());
+    expect(await screen.findByText(/used with this phone number already/, undefined, ready)).toBeTruthy();
+    expect(screen.queryByText("Voucher HELLO applied.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
+    await waitFor(() => expect(api.orders.quote.mock.calls.at(-1)![0].voucher_code).toBeNull(), ready);
+    await waitFor(() => expect(payButton().disabled).toBe(false), ready);
+    expect(screen.queryByText(/used with this phone number already/)).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>("Voucher code").value).toBe("");
+  });
+
   describe("if something is sold out", () => {
     const withChoice = async (req: QuoteRequest) => ({ ...quoteFor(req), if_unavailable: req.if_unavailable ?? ("remove" as const) });
     const choice = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
