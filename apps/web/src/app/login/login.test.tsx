@@ -11,6 +11,8 @@ const auth = {
 const replace = vi.fn();
 vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<typeof import("@/lib/auth")>()), useAuth: () => auth }));
 vi.mock("@/lib/api", () => ({ useApi: () => ({ me: { addresses: async () => [{ id: "a1" }] } }) }));
+const startNear = vi.fn();
+vi.mock("@/lib/location", () => ({ useLocation: () => ({ startNear }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/login" }));
 
 const { default: LoginPage } = await import("./page");

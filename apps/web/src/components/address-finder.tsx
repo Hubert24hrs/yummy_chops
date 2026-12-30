@@ -13,12 +13,12 @@ export function AddressFinder({ onPicked, id, label = "Find the exact address" }
   onPicked: (found: PlaceLookup) => void; id?: string; label?: string;
 }) {
   const api = useApi();
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   return (
     <AddressSearch
       id={id}
       label={label}
-      search={(q, session) => api.places.suggestions(q, session, area.location, area.city).then((r) => r.suggestions)}
+      search={(q, session) => api.places.suggestions(q, session, near, area.city).then((r) => r.suggestions)}
       details={(placeId, session) => api.places.details(placeId, session)}
       reverse={(point) => api.places.reverse(point)}
       onPicked={onPicked}

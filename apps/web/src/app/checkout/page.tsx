@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AddressesProblem, AddressText, DoorFields } from "@/components/address-fields";
+import { AreaOptions } from "@/components/area-options";
 import { Breakdown } from "@/components/breakdown";
 import { cartSummary } from "@/components/cart-parts";
 import { IfUnavailableChoice } from "@/components/if-unavailable";
@@ -26,7 +27,7 @@ import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
 import { ALLERGIES_MAX, linesMeant, toCartLines, useCart, withAllergies, type CartShop } from "@/lib/cart";
-import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
+import { addressToStartWith, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
 import { useAction } from "@/lib/order-actions";
 import { fromLagosField, lagosField } from "@/lib/schedule";
@@ -91,7 +92,8 @@ function Checkout() {
   const api = useApi();
   const router = useRouter();
   const { shops, clear, ready, remove, tell } = useCart();
-  const { area } = useLocation();
+  const place = useLocation();
+  const { area, areas } = place;
   const [wanted, setWanted] = useState<Fulfillment>("delivery");
   // What the shops offer is with their menus, which the cart has read a moment ago.
   const menus = useQueries({
@@ -161,7 +163,7 @@ function Checkout() {
   }
   useEffect(() => {
     // A new address that was typed or picked meanwhile stays: an order must not go somewhere else by itself.
-    if (addresses.data?.length && addressId === "new" && !line1.trim() && !picked) chooseAddress(addresses.data[0]!.id);
+    if (addresses.data?.length && addressId === "new" && !line1.trim() && !picked) chooseAddress(addressToStartWith(addresses.data, place)!.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once the saved addresses arrive
   }, [addresses.data]);
   // Until the customer types a number: the chosen address's, the one used last time in this browser, the Home
@@ -190,10 +192,10 @@ function Checkout() {
         place_id: picked.place.place_id, ...rest,
       };
     }
-    const a = AREAS.find((x) => x.name === areaName) ?? area;
+    const a = areas.find((x) => x.name === areaName) ?? area;
     const city = CITY_NAMES[a.city];
     return { line1: street, area: a.name, city, state: city, location: pin ?? a.location, ...rest };
-  }, [fulfillment, addresses.data, addressId, street, way, areaName, area, notes, picked, pin, contact]);
+  }, [fulfillment, addresses.data, addressId, street, way, areaName, area, areas, notes, picked, pin, contact]);
   const savedAddress = addresses.data?.find((a) => a.id === addressId);
   const far = Boolean(fulfillment === "delivery" && address && here && kmBetween(here, address.location) > FAR_KM);
 
@@ -201,7 +203,7 @@ function Checkout() {
     setPicked(found);
     setPin(null);
     if (found.place.precision === "rooftop" || found.place.precision === "street") setLine1(found.place.formatted_address);
-    if (found.place.area && AREAS.some((a) => a.name === found.place.area)) setAreaChoice(found.place.area);
+    if (areas.some((a) => a.name === found.place.area)) setAreaChoice(found.place.area);
   }
 
   // Scheduled orders: 30 minutes to 7 days ahead (the API checks too, and that the shops are open then).
@@ -641,7 +643,7 @@ function Checkout() {
           {addressId === "new" && (
             <div className="space-y-4">
               <AddressSearch
-                search={(q, session) => api.places.suggestions(q, session, area.location, area.city).then((r) => r.suggestions)}
+                search={(q, session) => api.places.suggestions(q, session, place.near, area.city).then((r) => r.suggestions)}
                 details={(placeId, session) => api.places.details(placeId, session)}
                 reverse={(point) => api.places.reverse(point)}
                 onPicked={onPicked}
@@ -666,11 +668,7 @@ function Checkout() {
               {!picked && (
                 <Field label="Area" htmlFor="area">
                   <Select id="area" value={areaName} onChange={(e) => { setAreaChoice(e.target.value); setPin(null); }}>
-                    {(["lagos", "enugu"] as const).map((city) => (
-                      <optgroup key={city} label={CITY_NAMES[city]}>
-                        {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name}>{a.name}</option>)}
-                      </optgroup>
-                    ))}
+                    <AreaOptions />
                   </Select>
                 </Field>
               )}

@@ -45,15 +45,15 @@ function FeedPlaceholder() {
  * If the feed can't load, the stores list below the carousel still works.
  */
 export function DishFeed() {
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   const { user } = useAuth();
   const api = useApi();
   const [sectionId, setSectionId] = useState<DiscoverSectionId | null>(null);
   const feed = useQuery({
-    queryKey: ["discover-dishes", area.name, user?.uid],
+    queryKey: ["discover-dishes", area.name, near, user?.uid],
     queryFn: async () => {
-      const near = { city: area.city, ...area.location, limit: 8 };
-      const [forEveryone, forYou] = await Promise.all([publicApi.catalog.discover(near), user ? api.me.forYou(near).catch(() => null) : null]);
+      const here = { city: area.city, ...near, limit: 8 };
+      const [forEveryone, forYou] = await Promise.all([publicApi.catalog.discover(here), user ? api.me.forYou(here).catch(() => null) : null]);
       return { sections: forYou ? [forYou, ...forEveryone.sections] : forEveryone.sections };
     },
     // Keep the current dishes on screen while another area loads, or while a guest is being signed in, so the carousel can

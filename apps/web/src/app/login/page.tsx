@@ -10,6 +10,7 @@ import { PhoneSignIn } from "@/components/phone-sign-in";
 import { ProviderButtons } from "@/components/save-account";
 import { useApi } from "@/lib/api";
 import { authErrorMessage, useAuth } from "@/lib/auth";
+import { useLocation } from "@/lib/location";
 import { safeNext } from "@/lib/next-path";
 
 const schema = z.object({
@@ -27,6 +28,7 @@ function Login() {
   const { signIn, signUp, sendPasswordReset } = useAuth();
   const api = useApi();
   const router = useRouter();
+  const { startNear } = useLocation();
   const next = useSearchParams().get("next") ?? "/";
   const [way, setWay] = useState<"email" | "phone">("email");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -38,10 +40,12 @@ function Login() {
   const done = async () => {
     const target = safeNext(next);
     try {
-      if ((await api.me.addresses()).length === 0) {
+      const saved = await api.me.addresses();
+      if (saved.length === 0) {
         router.replace(`/where-to-deliver?next=${encodeURIComponent(target)}`);
         return;
       }
+      startNear(saved);
     } catch {
       /* go on without asking */
     }

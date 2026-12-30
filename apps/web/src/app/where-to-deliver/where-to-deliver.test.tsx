@@ -34,6 +34,7 @@ vi.mock("next/navigation", () => ({
 const { default: WhereToDeliverPage } = await import("./page");
 const { default: LoginPage } = await import("../login/page");
 const { LocationProvider } = await import("@/lib/location");
+const areaKept = () => (JSON.parse(window.localStorage.getItem("gudmeal.area.v2") ?? "null") as { name: string } | null)?.name;
 
 function show(page: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -75,7 +76,7 @@ describe("Where should we deliver? (after signing in)", () => {
       location: { lat: 6.4478, lng: 3.4723 }, place_id: "ChIJ-admiralty", instructions: "Blue gate",
       contact_phone: "+2348031234567", estate: "Test Estate", building: "Block C, flat 4", gate: null,
     }));
-    expect(window.localStorage.getItem("gudmeal.area.v1")).toBe("Lekki Phase 1"); // Home shows that area now
+    expect(areaKept()).toBe("Lekki Phase 1"); // Home shows that area now
   });
 
   it("“Not now” goes on without saving anything", () => {

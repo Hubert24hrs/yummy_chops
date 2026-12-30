@@ -38,10 +38,10 @@ function DemandRow({ card }: { card: RestaurantCard }) {
 
 /** The shops that people order from most, in every service. Those that take orders now come first. */
 function MostInDemand() {
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   const shops = useQuery({
-    queryKey: ["demand", "all", area.name],
-    queryFn: () => publicApi.catalog.restaurants({ ...area.location, city: area.city, sort: "rating", vertical: "all", limit: 100 }),
+    queryKey: ["demand", "all", area.name, near],
+    queryFn: () => publicApi.catalog.restaurants({ ...near, city: area.city, sort: "rating", vertical: "all", limit: 100 }),
   });
   const known = (s: RestaurantCard) => s.rating * Math.min(s.rating_count, 2000);
   const demand = [...(shops.data ?? [])].sort((a, b) => Number(takesOrders(b)) - Number(takesOrders(a)) || known(b) - known(a)).slice(0, 12);
@@ -61,9 +61,9 @@ function MostInDemand() {
 
 /** What a search finds in every service, near the chosen address. */
 function Found({ words }: { words: string }) {
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   const results = useQuery({
-    queryKey: ["search", "all", words, area.name], queryFn: () => publicApi.catalog.search(words, area.location, undefined, area.city),
+    queryKey: ["search", "all", words, area.name, near], queryFn: () => publicApi.catalog.search(words, near, undefined, area.city),
   });
   if (results.isPending) return <Skeleton className="mt-6 h-40" />;
   if (!results.data) return <div className="mt-6"><ErrorState message={results.error.message} onRetry={() => results.refetch()} /></div>;

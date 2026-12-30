@@ -52,9 +52,11 @@ export function SavedAddresses({ addresses }: { addresses: UseQueryResult<SavedA
 function RemoveSheet({ address, onClose }: { address: SavedAddress; onClose: () => void }) {
   const api = useApi();
   const qc = useQueryClient();
+  const { area, setArea, usedId } = useLocation();
   const remove = useAction({
     mutationFn: () => api.me.deleteAddress(address.id),
     onSuccess: () => {
+      if (usedId === address.id) setArea(area.name); // the shops stay those of its area
       qc.setQueryData<SavedAddress[]>(["addresses"], (list) => list?.filter((a) => a.id !== address.id));
       onClose();
     },
@@ -80,7 +82,7 @@ function RemoveSheet({ address, onClose }: { address: SavedAddress; onClose: () 
 export function AddressSheet({ address, onClose }: { address: SavedAddress; onClose: () => void }) {
   const api = useApi();
   const qc = useQueryClient();
-  const { setArea } = useLocation();
+  const { areas, usedId, deliverTo } = useLocation();
   const { id, ...saved } = address;
   const [name, setName] = useState(saved.label ?? "");
   const [street, setStreet] = useState(saved.line1);
@@ -100,17 +102,17 @@ export function AddressSheet({ address, onClose }: { address: SavedAddress; onCl
   /** The whole address: it replaces the one that is saved. */
   const changed: DeliveryAddress = {
     ...saved,
-    ...(found && { area: found.place.area ?? nearestArea(found.place.location)?.name ?? null, city, state: city, place_id: found.place.place_id }),
+    ...(found && { area: found.place.area ?? nearestArea(found.place.location, areas)?.name ?? null, city, state: city, place_id: found.place.place_id }),
     label: name.trim() || null, line1: street.trim(), location, ...doorFields(door), instructions: instructions.trim() || null, contact_phone: contact,
   };
-  /** Home is somewhere else now: the shops we show are the ones near it. */
-  const near = isHome(changed) && (found || pin) ? nearestArea(location)?.name : undefined;
+  /** Home, or the address in use, is somewhere else now: the shops we show are the ones near it. */
+  const moves = (isHome(changed) || usedId === id) && Boolean(found || pin);
 
-  const save = useAction<SavedAddress, { address: DeliveryAddress; near?: string }>({
+  const save = useAction<SavedAddress, { address: DeliveryAddress; moves: boolean }>({
     mutationFn: (sent) => api.me.updateAddress(id, sent.address),
     onSuccess: (next, sent) => {
       qc.setQueryData<SavedAddress[]>(["addresses"], (list) => list?.map((a) => (a.id === id ? next : a)));
-      if (sent.near) setArea(sent.near);
+      if (sent.moves) deliverTo(next);
       onClose();
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ["addresses"] }),
@@ -120,7 +122,7 @@ export function AddressSheet({ address, onClose }: { address: SavedAddress; onCl
     <Sheet open onClose={onClose} title="Change this address" footer={
       <>
         {save.error && <p role="alert" className="text-sm font-semibold text-danger">{save.error.message}</p>}
-        <Button block size="lg" loading={save.isPending} disabled={noStreet || badPhone || found?.serviceable === false} onClick={() => save.mutate({ address: changed, near })}>
+        <Button block size="lg" loading={save.isPending} disabled={noStreet || badPhone || found?.serviceable === false} onClick={() => save.mutate({ address: changed, moves })}>
           Save address
         </Button>
       </>

@@ -13,7 +13,7 @@ import { addressLine } from "@/lib/address";
 import { useAgentsApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, rememberedPhone } from "@/lib/contact-phone";
-import { CITY_NAMES, useLocation } from "@/lib/location";
+import { addressToStartWith, CITY_NAMES, useLocation } from "@/lib/location";
 import { SERVICES, serviceCopy } from "@/lib/services";
 
 /**
@@ -37,7 +37,8 @@ type SpeechRecognitionLike = { lang: string; interimResults: boolean; start: () 
 function ChatInner() {
   const agents = useAgentsApi();
   const api = useApi();
-  const { area } = useLocation();
+  const here = useLocation();
+  const { area } = here;
   const { user } = useAuth();
   const params = useSearchParams();
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -77,7 +78,7 @@ function ChatInner() {
     setBusy(true);
     try {
       // With every message, not only the first: the customer may save an address (or its number) during the chat.
-      const saved = (addresses.data ?? (await addresses.refetch()).data)?.[0];
+      const saved = addressToStartWith(addresses.data ?? (await addresses.refetch()).data, here);
       const city = CITY_NAMES[area.city];
       const address = saved ?? { label: area.name, line1: `${area.name}, ${city}`, area: area.name, city, state: city, location: area.location };
       const contact_phone = normaliseNigerianPhone(saved?.contact_phone) ?? normaliseNigerianPhone(rememberedPhone(user?.uid) ?? user?.phoneNumber);
@@ -118,13 +119,14 @@ function ChatInner() {
     rec.start();
   }
 
+  const to = addressToStartWith(addresses.data, here);
   return (
     <div className="container-page flex max-w-3xl flex-col py-6" style={{ minHeight: "calc(100dvh - 4rem)" }}>
       <div className="mb-4 flex items-center gap-3">
         <GudyArt blink className="size-11 shrink-0" />
         <div>
           <h1 className="text-2xl font-extrabold">Yummy</h1>
-          <p className="text-xs text-muted">AI assistant · replies in your language · delivering to {addresses.data?.[0] ? addressLine(addresses.data[0]) : area.name} · you approve every order before paying</p>
+          <p className="text-xs text-muted">AI assistant · replies in your language · delivering to {to ? addressLine(to) : area.name} · you approve every order before paying</p>
         </div>
       </div>
 

@@ -104,10 +104,10 @@ export function useSearchBox(): { text: string; words: string; type: (text: stri
 
 /** The shops of a service near the chosen address. */
 export function useShops(vertical: MerchantVertical, ask: ShopQuery = {}) {
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   return useQuery({
-    queryKey: ["merchants", vertical, area.name, ask],
-    queryFn: () => publicApi.catalog.restaurants({ ...area.location, city: area.city, vertical, limit: 100, ...ask }),
+    queryKey: ["merchants", vertical, area.name, near, ask],
+    queryFn: () => publicApi.catalog.restaurants({ ...near, city: area.city, vertical, limit: 100, ...ask }),
     refetchOnWindowFocus: true, // a shop may have opened, or made a pause, in the meantime
   });
 }

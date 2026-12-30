@@ -38,15 +38,15 @@ const Loading = () => <div className={GRID}>{[0, 1, 2].map((i) => <Skeleton key=
 const Cards = ({ shops }: { shops: RestaurantCard[] }) => <ul className={GRID}>{shops.map((s) => <li key={s.id}><MerchantCard card={s} /></li>)}</ul>;
 
 function Shops({ liked }: { liked: string[] }) {
-  const { area } = useLocation();
+  const { area, near: here } = useLocation();
   // One that has lost its heart just now stays until the page is left: a wrong press can be put right.
   const [atFirst] = useState(liked);
   const ids = [...new Set([...liked, ...atFirst])].sort();
   const list = useQuery({
-    queryKey: ["favourites", area.name, ids],
+    queryKey: ["favourites", area.name, here, ids],
     queryFn: async () => {
       const ask = (some: string[], near = {}) => publicApi.catalog.restaurants({ vertical: "all", ids: some.join(","), limit: 100, ...near });
-      const near = await ask(ids, area.location);
+      const near = await ask(ids, here);
       // With an address the server leaves out what is too far away, but a shop in another city is still a favourite.
       const others = ids.filter((id) => !near.some((s) => s.id === id));
       return { near, far: others.length > 0 ? await ask(others) : [] };

@@ -12,16 +12,16 @@ import { BrandTile } from "./storefront";
 /** "These are for you": shops of every kind near the chosen address. Only the browser knows that one, so the page comes with the
  * best of Lagos (`first`): they stay until the answer is there, and never show to somebody in another city. */
 export function ForYou({ first }: { first: RestaurantCard[] }) {
-  const { area } = useLocation();
-  const near = useQueries({
+  const { area, near } = useLocation();
+  const kinds = useQueries({
     queries: KINDS.map(([vertical, limit]) => ({
-      queryKey: ["for-you", vertical, area.name],
-      queryFn: () => publicApi.catalog.restaurants({ ...area.location, city: area.city, vertical, limit }),
+      queryKey: ["for-you", vertical, area.name, near],
+      queryFn: () => publicApi.catalog.restaurants({ ...near, city: area.city, vertical, limit }),
     })),
   });
-  const food = near[0]!;
-  const asking = near.some((kind) => kind.isPending);
-  const shops = !asking && food.data ? forYou(near.map((kind) => kind.data)) : area.city === "lagos" && first.length ? first : null;
+  const food = kinds[0]!;
+  const asking = kinds.some((kind) => kind.isPending);
+  const shops = !asking && food.data ? forYou(kinds.map((kind) => kind.data)) : area.city === "lagos" && first.length ? first : null;
   if (!shops && asking) {
     return <div className="flex gap-3 overflow-hidden pb-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="size-[104px] shrink-0 rounded-2xl" />)}</div>;
   }

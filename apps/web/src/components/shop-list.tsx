@@ -94,9 +94,9 @@ export function ShopList({ vertical, title, words, onClearWords, card: Card = Me
 }
 
 function ShopMap({ shops, tapped, onTap }: { shops: RestaurantCard[]; tapped?: RestaurantCard; onTap: (id: string) => void }) {
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   const pins: MapPin[] = [
-    { point: area.location, kind: "you", label: area.name },
+    { point: near, kind: "you", label: area.name },
     ...shops.flatMap(({ id, name, location }) => (location ? [{ point: location, kind: "place" as const, id, label: name }] : [])),
   ];
   return (

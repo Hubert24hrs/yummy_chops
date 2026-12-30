@@ -10,11 +10,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AddressesProblem, DoorFields } from "@/components/address-fields";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
+import { AreaOptions } from "@/components/area-options";
 import { addressLine, doorFields, NO_DOOR } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
-import { AREAS, CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
+import { addressToStartWith, CITY_NAMES, nearestArea, useLocation } from "@/lib/location";
 import { useAction } from "@/lib/order-actions";
 import { possibleWay } from "@/lib/shop-state";
 
@@ -23,12 +24,13 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
   const api = useApi();
   const { user } = useAuth();
   const router = useRouter();
-  const { area } = useLocation();
+  const here = useLocation();
+  const { area, areas } = here;
   const [open, setOpen] = useState(false);
   const [wanted, setWanted] = useState<Fulfillment>("delivery");
   const { way: fulfillment, missing: notOffered } = possibleWay(wanted, [shop]);
   const [split, setSplit] = useState<SplitMode>("each");
-  /** The saved address that the customer chose, or "new". Null until then: it is the first saved one. */
+  /** The saved address that the customer chose, or "new". Null until then. */
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [line1, setLine1] = useState("");
   const [door, setDoor] = useState(NO_DOOR);
@@ -39,7 +41,7 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
   const [phone, setPhone] = useState("");
   const [phoneTyped, setPhoneTyped] = useState(false);
   const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses(), enabled: open && Boolean(user), networkMode: "always" });
-  const addressId = chosenId ?? addresses.data?.[0]?.id ?? "new";
+  const addressId = chosenId ?? addressToStartWith(addresses.data, here)?.id ?? "new";
   // Until the customer types a number: the chosen address's, the last one used in this browser, or the account's.
   useEffect(() => {
     if (!open || phoneTyped) return;
@@ -58,13 +60,13 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
     if (picked) {
       const city = picked.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
       return {
-        ...way, area: picked.place.area ?? nearestArea(picked.place.location)?.name ?? areaName, city, state: city,
+        ...way, area: picked.place.area ?? nearestArea(picked.place.location, areas)?.name ?? areaName, city, state: city,
         location: picked.place.location, place_id: picked.place.place_id,
       };
     }
-    const a = AREAS.find((x) => x.name === areaName) ?? area;
+    const a = areas.find((x) => x.name === areaName) ?? area;
     return { ...way, area: a.name, city: CITY_NAMES[a.city], state: CITY_NAMES[a.city], location: a.location };
-  }, [fulfillment, addresses.data, addressId, line1, door, areaName, area, picked, contact]);
+  }, [fulfillment, addresses.data, addressId, line1, door, areaName, area, areas, picked, contact]);
 
   const create = useAction<GroupOrder, GroupCreateRequest>({
     mutationFn: (group) => api.groups.create(group),
@@ -112,7 +114,7 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
                     setChosenId("new");
                     setPicked(found);
                     if (isPrecise(found)) setLine1(found.place.formatted_address);
-                    const near = found.place.area ?? nearestArea(found.place.location)?.name;
+                    const near = found.place.area ?? nearestArea(found.place.location, areas)?.name;
                     if (near) setAreaName(near);
                   }} />
                 )}
@@ -127,11 +129,7 @@ export function GroupOrderButton({ shop, canOrder }: { shop: Pick<RestaurantCard
                     </Field>
                     <Field label="Area" htmlFor="group-area">
                       <Select id="group-area" value={areaName} onChange={(e) => { setAreaName(e.target.value); setPicked(null); }}>
-                        {(["lagos", "enugu"] as const).map((city) => (
-                          <optgroup key={city} label={CITY_NAMES[city]}>
-                            {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name}>{a.name}</option>)}
-                          </optgroup>
-                        ))}
+                        <AreaOptions />
                       </Select>
                     </Field>
                     <DoorFields id="group" value={door} onChange={setDoor} />

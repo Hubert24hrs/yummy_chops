@@ -34,7 +34,7 @@ function WhereToDeliver() {
   const api = useApi();
   const router = useRouter();
   const next = safeNext(useSearchParams().get("next"));
-  const { area, setArea } = useLocation();
+  const { area, areas, near, deliverTo } = useLocation();
   const queryClient = useQueryClient();
   const [picked, setPicked] = useState<PlaceLookup | null>(null);
   const [pin, setPin] = useState<GeoPoint | null>(null);
@@ -65,10 +65,9 @@ function WhereToDeliver() {
 
   const save = useAction<SavedAddress, DeliveryAddress>({
     mutationFn: (address) => api.me.addAddress(address),
-    onSuccess: async (_saved, address) => {
+    onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ["addresses"] });
-      const near = nearestArea(address.location);
-      if (near) setArea(near.name);
+      deliverTo(saved);
       router.replace(next);
     },
     onError: (e) => setError(e.message),
@@ -88,7 +87,7 @@ function WhereToDeliver() {
     if (contact) rememberPhone(contact, user?.uid);
     const city = picked.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
     save.mutate({
-      label: "Home", line1: line1.trim(), ...doorFields(door), area: picked.place.area ?? nearestArea(pin)?.name ?? null, city, state: city,
+      label: "Home", line1: line1.trim(), ...doorFields(door), area: picked.place.area ?? nearestArea(pin, areas)?.name ?? null, city, state: city,
       location: pin, place_id: picked.place.place_id, instructions: landmark.trim() || null, contact_phone: contact,
     });
   }
@@ -126,11 +125,11 @@ function WhereToDeliver() {
         ) : onMap ? (
           <div className="space-y-3">
             <p className="text-sm">Drag the pin to where the rider should stop, then use that spot.</p>
-            <MapView height={340} pins={[{ point: pin ?? area.location, kind: "home", label: "Deliver here" }]}
+            <MapView height={340} pins={[{ point: pin ?? near, kind: "home", label: "Deliver here" }]}
               googleKey={GOOGLE_MAPS_BROWSER_KEY} onPinMoved={setPin} />
             {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button className="min-h-11" onClick={() => spot.mutate(pin ?? area.location)} loading={spot.isPending}>Use this spot</Button>
+              <Button className="min-h-11" onClick={() => spot.mutate(pin ?? near)} loading={spot.isPending}>Use this spot</Button>
               <Button variant="outline" className="min-h-11" onClick={() => setOnMap(false)}>Back</Button>
             </div>
           </div>
@@ -138,13 +137,13 @@ function WhereToDeliver() {
           <div className="space-y-4">
             <AddressSearch
               label="Use my current location, or type your address"
-              search={(q, session) => api.places.suggestions(q, session, area.location, area.city).then((r) => r.suggestions)}
+              search={(q, session) => api.places.suggestions(q, session, near, area.city).then((r) => r.suggestions)}
               details={(placeId, session) => api.places.details(placeId, session)}
               reverse={(point) => api.places.reverse(point)}
               onPicked={(found) => onPicked(found)}
             />
             {GOOGLE_MAPS_BROWSER_KEY && (
-              <Button variant="outline" block className="min-h-11" onClick={() => { setPin(area.location); setOnMap(true); }}>
+              <Button variant="outline" block className="min-h-11" onClick={() => { setPin(near); setOnMap(true); }}>
                 <MapIcon className="size-4" aria-hidden="true" /> Choose on the map
               </Button>
             )}

@@ -6,9 +6,10 @@ import { cn } from "@gudmeal/ui";
 import { ChevronDown, Info, MapPin, ThumbsUp, Bike } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
+import { CITY_NAMES, useLocation } from "@/lib/location";
 import { ratingPercent } from "@/lib/ratings";
 import { whyNoOrders } from "@/lib/shop-state";
+import { AreaOptions } from "./area-options";
 import { FavouriteHeart } from "./favourite-heart";
 import { BeautyArt, FoodArt, GroceryArt, MarketArt, PharmacyArt } from "./illustrations";
 
@@ -32,11 +33,7 @@ export function AddressPill({ onDark = false }: { onDark?: boolean }) {
         className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
         aria-label={`Delivery area: ${area.name}, ${CITY_NAMES[area.city]}`}
       >
-        {(["lagos", "enugu"] as const).map((city) => (
-          <optgroup key={city} label={CITY_NAMES[city]}>
-            {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
-          </optgroup>
-        ))}
+        <AreaOptions />
       </select>
     </label>
   );

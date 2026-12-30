@@ -10,7 +10,7 @@ const api = { me: { forYou: (q: unknown) => forYou(q) } };
 vi.mock("@/lib/api", () => ({ publicApi: { catalog: { discover: (q: unknown) => discover(q) } }, useApi: () => api }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => signedIn }));
 vi.mock("@/lib/location", () => ({
-  useLocation: () => ({ area: { name: "Victoria Island", city: "lagos", location: { lat: 6.4281, lng: 3.4219 } } }),
+  useLocation: () => ({ area: { name: "Victoria Island", city: "lagos" }, near: { lat: 6.4281, lng: 3.4219 } }),
 }));
 
 const { DishFeed, askHref, orderHref } = await import("./dish-feed");

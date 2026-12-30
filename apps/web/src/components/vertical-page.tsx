@@ -19,7 +19,7 @@ import { AddressPill, BrandTile, CategoryBubble, EmptyBlock, SectionTitle, Selec
 /** A service page: Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries or Buy Foodstuff. */
 export function VerticalPage({ vertical }: { vertical: MerchantVertical }) {
   const router = useRouter();
-  const { area } = useLocation();
+  const { area, near } = useLocation();
   const { ask, category, cuisine, filtered, onMap, set } = useShopFilters();
   const search = useSearchBox();
   const service = serviceCopy(vertical);
@@ -30,8 +30,8 @@ export function VerticalPage({ vertical }: { vertical: MerchantVertical }) {
   const cats = useQuery({ queryKey: ["categories", vertical, area.city], queryFn: () => publicApi.catalog.categories(vertical, area.city) });
   const all = useShops(vertical);
   const hits = useQuery({
-    queryKey: ["search", vertical, search.words, area.name],
-    queryFn: () => publicApi.catalog.search(search.words, area.location, vertical, area.city),
+    queryKey: ["search", vertical, search.words, area.name, near],
+    queryFn: () => publicApi.catalog.search(search.words, near, vertical, area.city),
     enabled: Boolean(search.words),
   });
   // The search itself knows no filters: only what is sold by a shop that fits them is shown.

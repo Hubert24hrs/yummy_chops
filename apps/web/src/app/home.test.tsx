@@ -38,7 +38,8 @@ vi.mock("@/lib/server-api", () => ({
 type Query = { vertical: string; city: string; lat: number; limit: number };
 /** What the browser hears about the chosen address. By itself it is still waiting. */
 const near = vi.fn((_q: Query): Promise<RestaurantCard[]> => new Promise(() => undefined));
-vi.mock("@/lib/api", () => ({ useApi: () => ({}), publicApi: { catalog: { restaurants: near } } }));
+vi.mock("@/lib/api", () => ({ useApi: () => ({}), publicApi: { catalog: { restaurants: near, areas: async () => [] } } }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
 
 const { default: HomePage } = await import("./page");
 const { LocationProvider } = await import("@/lib/location");

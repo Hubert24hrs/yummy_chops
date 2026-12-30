@@ -46,6 +46,7 @@ vi.mock("@/components/whatsapp-connect", () => ({ WhatsAppConnect: () => null })
 
 const { default: AccountPage } = await import("./page");
 const { LocationProvider } = await import("@/lib/location");
+const areaKept = () => (JSON.parse(window.localStorage.getItem("gudmeal.area.v2") ?? "null") as { name: string } | null)?.name;
 
 function show() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -127,7 +128,7 @@ describe("saved addresses", () => {
     const { id: _, ...rest } = work;
     expect(api.me.updateAddress.mock.calls).toEqual([["a2", { ...rest, label: "Office", building: "Third floor", gate: null }]]);
     expect(screen.getByRole("button", { name: "Change Office" })).toBeTruthy();
-    expect(window.localStorage.getItem("gudmeal.area.v1")).toBeNull(); // the shops on the home page stay those they chose
+    expect(areaKept()).toBeUndefined(); // the shops on the home page stay those they chose
   });
 
   it("one can move to another place: the street, the area and the pin come from there", async () => {
@@ -225,7 +226,7 @@ describe("saved addresses", () => {
     await screen.findByText(/Yummy Chops delivers here/, undefined, patient);
     expect(screen.queryByText(/still right/)).toBeNull(); // there was no house or gate to look at again
     fireEvent.click(sheet().getByRole("button", { name: "Save address" }));
-    await waitFor(() => expect(window.localStorage.getItem("gudmeal.area.v1")).toBe("Ikoyi"));
+    await waitFor(() => expect(areaKept()).toBe("Ikoyi"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -243,7 +244,7 @@ describe("saved addresses", () => {
     fireEvent.mouseDown(await screen.findByRole("option", { name: /14 Test Drive/ }, patient));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), patient);
     expect(api.me.updateAddress.mock.calls[0]![1]).toMatchObject({ line1: "14 Test Drive, Ikoyi, Lagos", area: "Ikoyi" });
-    expect(window.localStorage.getItem("gudmeal.area.v1")).toBe("Ikoyi");
+    expect(areaKept()).toBe("Ikoyi");
   });
 });
 

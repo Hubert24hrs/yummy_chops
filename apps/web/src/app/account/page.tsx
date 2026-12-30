@@ -246,7 +246,7 @@ function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
   const api = useApi();
   const qc = useQueryClient();
   const { user } = useAuth();
-  const { setArea } = useLocation();
+  const { areas, deliverTo } = useLocation();
   const home = addresses?.find(isHome);
   const [changing, setChanging] = useState(false);
 
@@ -257,13 +257,12 @@ function HomeAddress({ addresses }: { addresses: SavedAddress[] | undefined }) {
       if (!found.serviceable) throw new Error(`Yummy Chops doesn't deliver to ${found.place.formatted_address} yet.`);
       const city = found.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
       return api.me.addAddress({
-        label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point)?.name ?? null,
+        label: "Home", line1: found.place.formatted_address, area: found.place.area ?? nearestArea(point, areas)?.name ?? null,
         city, state: city, location: point, place_id: found.place.place_id, contact_phone: normaliseNigerianPhone(rememberedPhone(user?.uid)),
       });
     },
     onSuccess: async (saved) => {
-      const near = nearestArea(saved.location);
-      if (near) setArea(near.name);
+      deliverTo(saved);
       await qc.invalidateQueries({ queryKey: ["addresses"] });
     },
   });

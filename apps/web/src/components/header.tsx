@@ -4,7 +4,8 @@ import { Logo, Select, cn } from "@gudmeal/ui";
 import { MapPin, ShoppingBag, User } from "lucide-react";
 import Link from "next/link";
 import { useCart } from "@/lib/cart";
-import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
+import { useLocation } from "@/lib/location";
+import { AreaOptions } from "./area-options";
 import { GudyArt } from "./illustrations";
 import { NoticeBell } from "./notice-bell";
 import { WhenOpen } from "./when-open";
@@ -34,11 +35,7 @@ export function Header() {
           <MapPin className="size-4 text-primary" aria-hidden="true" />
           <span className="sr-only">Delivery area</span>
           <Select value={area.name} onChange={(e) => setArea(e.target.value)} className="h-9 w-auto border-0 bg-transparent pr-8 font-semibold focus:ring-0">
-            {(["lagos", "enugu"] as const).map((city) => (
-              <optgroup key={city} label={CITY_NAMES[city]}>
-                {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
-              </optgroup>
-            ))}
+            <AreaOptions />
           </Select>
         </label>
         <nav className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Main">
