@@ -447,7 +447,9 @@ gcloud run services update gudmeal-api --image europe-west1-docker.pkg.dev/yummy
 come first, as above: that is the job `gudmeal-migrate` with the new image). To look at a version before people get it, add
 `--no-traffic --tag next`, compare the answers at the `next---…` address, then `gcloud run services update-traffic <service>
 --to-latest` and `--remove-tags next`. The API needs
-`--timeout 300` once (since 2026-12-26: the nightly check asks the payment provider for a whole day). Roll back
+`--timeout 300` once (since 2026-12-26: the nightly check asks the payment provider for a whole day), and
+`--update-env-vars PUBLIC_PARTNER_URL=https://partner.yummy247.com` once with the reliable-orders version: without it a business
+that was approved is told to sign in at `http://localhost:3001`. Roll back
 with `gcloud run services update-traffic <service> --to-revisions <previous revision>=100` (section 7 says what else
 belongs to it).
 
