@@ -278,11 +278,11 @@ async def test_an_order_without_a_code_is_not_confirmed_without_one(flow, client
         json={
             "to": "delivered",
             "reason": "The customer called",
-            "confirmation": {"how": "code", "code": ""},
+            "confirmation": {"kind": "code", "code": ""},
         },
         headers=auth("ops"),
     )
-    assert r.status_code in (409, 422), r.text
+    assert r.status_code in (409, 422) and "code" in r.json()["error"]["message"], r.text
     assert (await flow.doc(order_id)).delivered_at is None
 
 

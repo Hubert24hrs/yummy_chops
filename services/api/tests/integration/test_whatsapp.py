@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from conftest import ADDRESS, auth
@@ -153,6 +154,26 @@ async def test_webhook_verification_signatures_and_deduplication(client, contain
 
     media = await say(client, container, ADA_PHONE, kind="image")
     assert "I can read text messages and shared locations for now" in texts(media)[0]
+
+
+async def test_a_message_that_could_not_be_queued_is_answered_when_it_comes_again(
+    client, container, monkeypatch
+):
+    enable(container)
+    body = webhook(ADA_PHONE, text="hello")
+    real = container.tasks.enqueue
+
+    async def down(*_args, **_kwargs):
+        raise ConnectionError("503 unavailable")
+
+    monkeypatch.setattr(container.tasks, "enqueue", down)
+    with pytest.raises(ConnectionError):  # Meta gets no 200, so it sends the message again
+        await post(client, body)
+    monkeypatch.setattr(container.tasks, "enqueue", real)
+    assert (await post(client, body)).json() == {"queued": 1}
+    assert (await post(client, body)).json() == {"queued": 0}  # and only once
+    await container.tasks.run_all(TASKS)
+    assert len(container.whatsapp.sender.outbox[ADA_PHONE]) == 1
 
 
 async def test_linking_by_code_and_disconnecting(client, container):

@@ -247,14 +247,16 @@ class WhatsAppService:
         queued = 0
         now = utcnow()
         for message in parse_webhook(body):
+            known = f"whatsapp_messages/{message.message_id}"
             try:
-                await self.repos.store.create(
-                    f"whatsapp_messages/{message.message_id}",
-                    {"received_at": now, "expire_at": now + DEDUPE_TTL},
-                )
+                await self.repos.store.create(known, {"received_at": now, "expire_at": now + DEDUPE_TTL})
             except Conflict:
                 continue  # Meta re-delivered a message we already have
-            await self.tasks.enqueue(TASK_WHATSAPP_MESSAGE, message.task_payload())
+            try:
+                await self.tasks.enqueue(TASK_WHATSAPP_MESSAGE, message.task_payload())
+            except Exception:
+                await self.repos.store.delete(known)  # it comes again, and then somebody has to answer it
+                raise
             queued += 1
         return queued
 

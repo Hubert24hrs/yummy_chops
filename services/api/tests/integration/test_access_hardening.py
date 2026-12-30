@@ -12,6 +12,7 @@ from gudmeal_api.api.deps import client_ip
 from gudmeal_api.api.serializers import order_view
 from gudmeal_api.config import Settings
 from gudmeal_api.errors import RateLimited
+from gudmeal_api.main import create_app
 from gudmeal_api.security.compare import same_secret
 from gudmeal_api.security.rate_limit import RateLimiter
 from gudmeal_api.security.rbac import Principal
@@ -129,6 +130,29 @@ async def test_huge_bodies_are_refused_before_they_are_read(client: httpx.AsyncC
     )
     assert r.status_code == 413
     assert r.json()["error"]["code"] == "too_large"
+
+
+async def test_our_websites_can_read_what_went_wrong(container, monkeypatch, caplog) -> None:
+    """A browser shows an answer only when it says which website may read it; without that they'd blame the connection."""
+    ours = container.settings.cors_origins[0]
+    app = create_app(container.settings, container=container)
+
+    async def breaks(**_filters):
+        raise RuntimeError("nobody expected this")
+
+    monkeypatch.setattr(container.catalog, "list_restaurants", breaks)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        for site, may in ((ours, ours), ("https://somebody.example", None)):
+            failed = await http.get("/v1/restaurants", headers={"Origin": site, "X-Request-ID": "case-4711"})
+            assert failed.status_code == 500 and failed.headers.get("access-control-allow-origin") == may
+            assert failed.json()["error"]["request_id"] == "case-4711"
+            huge = {"Origin": site, "content-length": str(64 * 1024 * 1024)}
+            refused = await http.post("/v1/orders", content=b"{}", headers=huge)
+            assert refused.status_code == 413
+            assert refused.headers.get("access-control-allow-origin") == may
+    [first, _] = [r for r in caplog.records if r.message == "unhandled error"]
+    assert first.extra_fields["request_id"] == "case-4711"  # what they tell our team is in the log
 
 
 def test_the_callers_address_is_the_one_our_proxy_saw() -> None:

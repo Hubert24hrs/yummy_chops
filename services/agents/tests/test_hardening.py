@@ -281,6 +281,26 @@ async def test_app_check_follows_the_setting(monkeypatch):
         assert preflight.status_code == 200  # browsers may send the App Check header
 
 
+async def test_our_website_can_read_that_something_went_wrong(monkeypatch):
+    async with make_stack(OfflineModels()) as stack:
+        service = stack["app"].state.service
+        ours = service.settings.cors_origins[0]
+
+        async def breaks(*_args, **_kwargs):
+            raise RuntimeError("nobody expected this")
+
+        monkeypatch.setattr(service, "chat", breaks)
+        transport = httpx.ASGITransport(app=stack["app"], raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://agents") as http:
+            for site, may in ((ours, ours), ("https://somebody.example", None)):
+                told = {**bearer("customer"), "Origin": site}
+                r = await http.post("/v1/chat", json={"message": "Hi"}, headers=told)
+                assert (
+                    r.status_code == 500 and r.json()["detail"] == "Something went wrong. Please try again."
+                )
+                assert r.headers.get("access-control-allow-origin") == may
+
+
 # ------------------------------------------------------------------------------------------- 8: configuration
 SERVER = {
     "gemini_model": "gemini-2.5-flash",

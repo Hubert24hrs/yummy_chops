@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, get_settings
@@ -212,6 +213,19 @@ def create_app(
         allow_credentials=False,
     )
     app.state.wire = _wire
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        """This answer is sent from outside the layer above, so it says by itself which website may read it: else a browser hides
+        it, and the chat blames the customer's connection."""
+        logger.exception("unhandled error on %s", request.url.path)
+        site = request.headers.get("origin", "")
+        ours = (
+            {"Access-Control-Allow-Origin": site, "Vary": "Origin"} if site in settings.cors_origins else {}
+        )
+        return JSONResponse(
+            {"detail": "Something went wrong. Please try again."}, status_code=500, headers=ours
+        )
 
     def service(request: Request) -> AgentService:
         return request.app.state.service  # type: ignore[no-any-return]
