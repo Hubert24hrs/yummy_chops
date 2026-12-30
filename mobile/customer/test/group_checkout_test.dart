@@ -162,6 +162,7 @@ class _Api extends GudMealApi {
     required String fulfillment,
     DeliveryAddress? address,
     String splitMode = 'each',
+    String? name,
   }) {
     started.add((fulfillment, address?.line1));
     return _do(_now);
@@ -393,7 +394,7 @@ void main() {
     );
     await _open(tester, api);
     expect(find.text('Contains or may contain: egg, crayfish'), findsOneWidget);
-    expect(find.text('Your profile says you are allergic to this. Ask the shop, or take it out.'), findsOneWidget);
+    expect(find.text('Your profile says you are allergic to this. Take it out unless you are sure you can have it.'), findsOneWidget);
     await _close(tester);
   });
 

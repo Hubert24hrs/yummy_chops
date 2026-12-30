@@ -20,7 +20,7 @@ class SaveAccountCard extends ConsumerStatefulWidget {
   const SaveAccountCard({
     super.key,
     this.title = 'Save your account',
-    this.why = 'Save your account to keep your orders, addresses and points on any phone.',
+    this.why = 'You keep your orders, addresses and points, and you have them on any phone.',
     this.next = '/profile',
   });
 
@@ -104,6 +104,11 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
             ],
             if (_busy) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
             ProblemText(_error),
+            const Divider(height: 32),
+            Text(
+              'Sign in to an account you already have. Orders you placed as a guest stay with the guest.',
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
             Align(
               child: TextButton(
                 key: const ValueKey('other-sign-in'),

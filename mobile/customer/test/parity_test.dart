@@ -33,7 +33,7 @@ class _Api extends GudMealApi {
   ApiException? refusal;
 
   /// Where the package is that can be tracked.
-  String stand = 'On the road to Enugu';
+  String stand = 'On the road to Enugu', lastScan = 'in_transit';
   bool serviceable = true;
   String precision = 'rooftop';
 
@@ -77,7 +77,7 @@ class _Api extends GudMealApi {
       etaText: 'Thu 19 Nov',
       milestones: [
         WaybillScan(stage: 'received', label: 'Received at the Lagos hub', at: DateTime.utc(2026, 11, 17, 9), place: 'Ikeja hub'),
-        WaybillScan(stage: 'in_transit', label: 'Left Lagos', at: DateTime.utc(2026, 11, 17, 14)),
+        WaybillScan(stage: lastScan, label: 'Left Lagos', at: DateTime.utc(2026, 11, 17, 14)),
       ],
     );
   }
@@ -501,13 +501,16 @@ void main() {
     expect(find.text('Lagos → Enugu'), findsNothing);
   });
 
-  testWidgets('a package that was called off is not expected any more', (tester) async {
-    await _pump(tester, const TrackScreen(), api: _Api()..stand = 'Cancelled');
-    await tester.enterText(find.byType(TextField), 'YCW2ABC3DEF');
-    await tester.tap(find.text('Track'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cancelled'), findsOneWidget);
-    expect(find.textContaining('Expected'), findsNothing);
+  testWidgets('a package that was called off, or lies ready at the hub, is not expected any more', (tester) async {
+    for (final (stand, lastScan) in [('Cancelled', 'in_transit'), ('Ready to collect', 'ready_for_collection')]) {
+      await _pump(tester, const TrackScreen(), api: _Api()..stand = stand..lastScan = lastScan);
+      await tester.enterText(find.byType(TextField), 'YCW2ABC3DEF');
+      await tester.tap(find.text('Track'));
+      await tester.pumpAndSettle();
+      expect(find.text(stand), findsOneWidget);
+      expect(find.textContaining('Expected'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('Discover lists every kind of shop in demand and names the service', (tester) async {

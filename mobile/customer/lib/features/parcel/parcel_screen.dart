@@ -8,6 +8,7 @@ import '../../ui/components.dart';
 import '../../ui/illustrations.dart';
 import '../../ui/payment_picker.dart';
 import '../../widgets.dart' show WholeText;
+import '../cart/contact_phone.dart' show invalidPhoneMessage, riderContactPhone;
 import '../location/address_fields.dart';
 import '../location/address_picker.dart';
 import '../orders/order_parts.dart' show ProblemText;
@@ -27,7 +28,6 @@ const _categories = {
   'household': 'Household',
   'other': 'Other',
 };
-final _phone = RegExp(r'^\+?[0-9 ]{7,20}$');
 
 /// Package Delivery: price a bike delivery within Lagos or Enugu, now or scheduled, then book and pay.
 class ParcelScreen extends ConsumerStatefulWidget {
@@ -42,6 +42,9 @@ class _StopFields {
   final name = TextEditingController();
   final phone = TextEditingController();
   final notes = TextEditingController();
+
+  /// The rider could not call the number that is typed: its field says so until it is changed.
+  bool wrongPhone = false;
   Area? area;
 
   /// The exact place, once the customer has found it. Without one, the price and the rider's map start from the
@@ -61,7 +64,10 @@ class _StopFields {
         .replaceFirst(RegExp(r'^[ ·]+'), '');
     _itsNotes = _upTo(300, [if (a.gate != null) 'Gate: ${a.gate}', ?a.instructions].join(' · '));
     notes.text = _upTo(300, [_itsNotes, typed].where((text) => text.isNotEmpty).join(' · '));
-    if (phone.text.trim().isEmpty || phone.text == _itsPhone) phone.text = _itsPhone = a.contactPhone ?? '';
+    if (phone.text.trim().isEmpty || phone.text == _itsPhone) {
+      phone.text = _itsPhone = a.contactPhone ?? '';
+      wrongPhone = false;
+    }
   }
 
   /// The server takes no longer text.
@@ -120,11 +126,17 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       });
 
   String? _validate() {
+    for (final s in [_pickup, _dropoff]) {
+      s.wrongPhone = s.phone.text.trim().isNotEmpty && riderContactPhone(s.phone.text) == null;
+    }
     for (final (label, s) in [('pickup', _pickup), ('drop-off', _dropoff)]) {
       if (s.area == null) return 'Choose the $label area';
       if (s.line.text.trim().length < 3) return 'Enter the $label street address';
       if (s.name.text.trim().length < 2) return 'Enter the ${label == 'pickup' ? 'sender' : 'recipient'}’s name';
-      if (!_phone.hasMatch(s.phone.text.trim())) return 'Enter a valid ${label == 'pickup' ? 'sender' : 'recipient'} phone number';
+      if (riderContactPhone(s.phone.text) == null) {
+        s.wrongPhone = true;
+        return 'Check the ${label == 'pickup' ? 'sender' : 'recipient'}’s phone number';
+      }
     }
     if (_pickup.area!.city != _dropoff.area!.city) {
       return ref.read(interstateOpenProvider).value == true
@@ -136,7 +148,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
 
   ParcelStop _stop(_StopFields s) => ParcelStop(
         name: s.name.text.trim(),
-        phone: s.phone.text.trim(),
+        phone: riderContactPhone(s.phone.text) ?? s.phone.text.trim(),
         line1: s.line.text.trim(),
         area: s.area!.name,
         city: s.area!.cityName,
@@ -404,15 +416,22 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         onChanged: (_) => _changed(),
       ),
       const SizedBox(height: 8),
-      Row(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: TextField(controller: s.name, decoration: InputDecoration(label: WholeText('$who name')), onChanged: (_) => _changed())),
         const SizedBox(width: 8),
         Expanded(
           child: TextField(
             controller: s.phone,
             keyboardType: TextInputType.phone,
-            decoration: InputDecoration(label: WholeText('$who phone')),
-            onChanged: (_) => _changed(),
+            decoration: InputDecoration(
+              label: WholeText('$who phone'),
+              errorText: s.wrongPhone ? invalidPhoneMessage : null,
+              errorMaxLines: 12, // it is a narrow field
+            ),
+            onChanged: (_) {
+              s.wrongPhone = false;
+              _changed();
+            },
           ),
         ),
       ]),

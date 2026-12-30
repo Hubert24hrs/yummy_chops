@@ -98,10 +98,11 @@ String? initialContactPhone({DeliveryAddress? address, String? remembered, List<
   return null;
 }
 
-/// Where a delivery goes when the customer has not said: their first saved address (checkout starts there too), else
-/// the delivery area chosen on Home. With the number the rider calls, when one is known.
+/// Where a delivery goes when the customer has not said: the saved address that checkout starts with, too, else the delivery
+/// area chosen on Home. With the number the rider calls, when one is known.
 Future<DeliveryAddress> usualAddress(WidgetRef ref) async {
   final area = ref.read(areaProvider);
+  final here = whereThingsGo(ref);
   final account = ref.read(authRepositoryProvider).currentUser;
   final remembered = ref.read(contactPhoneStoreProvider).phoneFor(account?.uid);
   var saved = const <DeliveryAddress>[];
@@ -110,16 +111,15 @@ Future<DeliveryAddress> usualAddress(WidgetRef ref) async {
   } catch (_) {
     // The address book can't be read right now: the delivery area still works.
   }
-  final address = saved.isNotEmpty
-      ? saved.first
-      : DeliveryAddress(
-          label: area.name,
-          line1: '${area.name}, ${area.cityName}',
-          area: area.name,
-          city: area.cityName,
-          state: area.cityName,
-          location: area.location,
-        );
+  final address = addressToStartWith(saved, here) ??
+      DeliveryAddress(
+        label: area.name,
+        line1: '${area.name}, ${area.cityName}',
+        area: area.name,
+        city: area.cityName,
+        state: area.cityName,
+        location: area.location,
+      );
   final phone = riderContactPhone(
     initialContactPhone(address: saved.isEmpty ? null : address, remembered: remembered, saved: saved, account: account?.phone),
   );

@@ -11,6 +11,8 @@ import '../../ui/payment_picker.dart' show PayProblem;
 import '../../widgets.dart';
 import '../cart/cart_controller.dart';
 import '../cart/widgets/cart_widgets.dart' show SoftBanner, warningColor;
+import '../cart/widgets/order_summary.dart' show FeeRows;
+import '../cart/widgets/sold_out_choice.dart' show soldOutLabel, soldOutTitle;
 import '../location/address_fields.dart' show addressLine;
 import '../notices/notices.dart' show OrderNewsCard, newsWasRead;
 import 'order_changes.dart';
@@ -75,7 +77,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
   PaymentWatcher? _watcher;
 
   /// The customer left the payment page before it was paid.
-  String? _payNote;
+  bool _leftThePage = false;
+
+  /// Money came for this order that does not match it: our team looks at it, and nobody pays a second time.
+  bool _notMatching = false;
 
   /// The payment went through. The order itself says so a moment later: until then nobody pays for it again. When it was
   /// called off meanwhile, the money goes back.
@@ -110,7 +115,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
       final checkout = await _payKey.send(o.id, (key) => api.checkout(o.id, key));
       if (!mounted) return;
       _payReference = checkout.reference;
-      _payNote = null;
+      _leftThePage = false;
       // Watched from now on (a page that fails to open is still watched: a payment may already be under way).
       _watchPayment(checkout.reference);
       try {
@@ -190,20 +195,21 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
   void _watchPayment(String reference) {
     _watcher?.stop();
     final api = ref.read(apiProvider);
+    var status = '';
     late final PaymentWatcher watcher;
     watcher = PaymentWatcher(
-      verify: () => api.verifyPayment(reference),
+      verify: () async => status = await api.verifyPayment(reference),
       // A replaced watcher may still get an answer for its own (older) payment: that must not close the page of the
       // payment now open, nor say it failed.
       onSettled: (result) {
-        if (identical(_watcher, watcher)) _paymentSettled(result);
+        if (identical(_watcher, watcher)) _paymentSettled(result, notMatching: status == 'flagged');
       },
       timing: ref.read(paymentWatchTimingProvider),
     );
     _watcher = watcher..start();
   }
 
-  void _paymentSettled(PaymentCheck result) {
+  void _paymentSettled(PaymentCheck result, {required bool notMatching}) {
     if (!mounted) return;
     // The page is closed for the customer: paid, or nothing more to do on it.
     unawaited(ref.read(paymentPageProvider).close().catchError((Object _) {}));
@@ -214,14 +220,18 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
         SnackBar(content: Text(_together ? 'Payment received. Your orders are on their way to the shops.' : 'Payment received')),
       );
       setState(() {
-        _payNote = _payError = null;
+        _payError = null;
+        _leftThePage = false;
         _paid = true;
       });
       if (_together) GoRouter.maybeOf(context)?.go('/orders');
     } else {
       setState(() {
-        _payNote = null;
-        _payError = 'The payment did not go through. Please try again.';
+        _leftThePage = false;
+        _notMatching = notMatching;
+        _payError = notMatching
+            ? 'We received a payment that does not match this order, so our team is looking at it. Please do not pay again.'
+            : 'The payment did not go through. You have not been charged. Please try again.';
       });
     }
   }
@@ -277,9 +287,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
       if (!mounted) return;
       ref.invalidate(orderProvider(widget.id));
       // Left before paying. A bank transfer can still arrive, so the screen keeps asking for a while.
-      if (result == PaymentCheck.notFinished) {
-        setState(() => _payNote = 'The payment is not finished yet. If you paid, this page updates by itself.');
-      }
+      if (result == PaymentCheck.notFinished) setState(() => _leftThePage = true);
     });
   }
 
@@ -375,12 +383,19 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 OrderCard(children: [
                   Text('Payment received. Your ${orderThing(o)} goes ahead in a moment.', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ])
-              else if (can.pay)
+              else if (can.pay && !_notMatching)
                 OrderCard(children: [
                   Text('Finish paying ${formatNaira(o.breakdown?.totalKobo)}', style: const TextStyle(fontWeight: FontWeight.w800)),
                   Text('Your ${orderThing(o)} goes ahead as soon as it is paid.'),
-                  if (_payNote != null)
-                    Padding(padding: const EdgeInsets.only(top: 6), child: Text(_payNote!, style: const TextStyle(fontWeight: FontWeight.w600))),
+                  if (_leftThePage)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'You left the payment page before paying. If you did send the money, your ${orderThing(o)} updates by itself '
+                        'when it arrives.',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   const SizedBox(height: 10),
                   FilledButton(
                     onPressed: _paying ? null : () => _pay(o),
@@ -442,6 +457,8 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('${ln.quantity} × ${ln.name}'),
                         if (ln.selectionLabels.isNotEmpty) Text(ln.selectionLabels.join(' · '), style: theme.textTheme.bodySmall),
+                        if (ln.notes case final note? when note.isNotEmpty) // what the kitchen was told
+                          Text('“$note”', style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
                       ]),
                     ),
                     const SizedBox(width: 8),
@@ -449,11 +466,26 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   ]),
                 ),
               DecidedChanges(order: o),
+              if (o.ifUnavailable case final choice? when !isPackage(o) && step >= 0 && step < 5)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('$soldOutTitle: ${soldOutLabel(choice)}', style: theme.textTheme.bodySmall),
+                ),
               if (o.lines.isNotEmpty) const Divider(),
-              Row(children: [
-                const Expanded(child: Text('Total', style: TextStyle(fontWeight: FontWeight.w800))),
-                Text(formatNaira(o.breakdown?.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)),
-              ]),
+              // What was sold out since is out of it already, as it is out of the things above. (The price of a package is made of
+              // other parts.)
+              if (o.breakdown case final breakdown? when !isPackage(o)) ...[
+                FeeRows(breakdown: breakdown, delivery: o.fulfillment == 'delivery'),
+                const SizedBox(height: 4),
+              ],
+              DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  const Text('Total'),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(formatNaira(o.breakdown?.totalKobo), textAlign: TextAlign.end)),
+                ]),
+              ),
               if (o.refundTotalKobo > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -778,7 +810,8 @@ final waybillTrackingProvider = FutureProvider.family<WaybillTracking, String>(
   (ref, code) => ref.watch(apiProvider).trackWaybill(code),
 );
 
-/// Waybill tracking number, expected dates and scan history (labels come from the public tracking endpoint).
+/// Waybill tracking number, the hub it is brought to or collected at, expected dates and scan history (labels come from the
+/// public tracking endpoint).
 class _WaybillHistory extends ConsumerWidget {
   const _WaybillHistory({required this.details, required this.calledOff});
   final WaybillDetails details;
@@ -789,6 +822,8 @@ class _WaybillHistory extends ConsumerWidget {
     final theme = Theme.of(context);
     final scans = waybillTrackingProvider(details.trackingCode!);
     final tracking = ref.watch(scans);
+    // It lies at the hub, or it was handed over: there is nothing to expect any more.
+    final arrived = const ['ready_for_collection', 'delivered'].contains(details.stage) || (tracking.value?.delivered ?? false);
     return Card(
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
@@ -805,8 +840,10 @@ class _WaybillHistory extends ConsumerWidget {
               ]),
             ),
           ]),
+          if (details.stage == 'awaiting_dropoff' && details.originHubName.isNotEmpty && !calledOff)
+            _Hub('Bring it to', hubLine(details.originHubName, details.originHubAddress, details.originHubHours)),
           if (tracking.value case final t?) ...[
-            if (!t.delivered && !calledOff) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected ${t.etaText}')),
+            if (!arrived && !calledOff) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected ${t.etaText}')),
             const SizedBox(height: 8),
             for (final m in t.milestones.reversed)
               Padding(
@@ -825,13 +862,35 @@ class _WaybillHistory extends ConsumerWidget {
             const SizedBox(height: 8),
             TryAgainButton(() => ref.refresh(scans.future).then((_) {}, onError: (_) {})),
           ],
-          if (details.lastMile == 'collect')
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('Collection: ${details.destinationHubName}, ${details.destinationHubAddress}', style: theme.textTheme.bodySmall),
+          if (details.lastMile == 'collect' && !calledOff && details.stage != 'delivered' && !(tracking.value?.delivered ?? false))
+            _Hub(
+              'Collection point',
+              hubLine(details.destinationHubName, details.destinationHubAddress, details.destinationHubHours),
+              more: '. Bring the collection code.',
             ),
         ]),
       ),
     );
   }
+}
+
+/// Where a waybill is brought to, or collected.
+class _Hub extends StatelessWidget {
+  const _Hub(this.what, this.where, {this.more = ''});
+  final String what, where, more;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.warehouse_rounded, size: 20, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(TextSpan(
+              text: '$what: ',
+              children: [TextSpan(text: where, style: const TextStyle(fontWeight: FontWeight.w700)), TextSpan(text: more)],
+            )),
+          ),
+        ]),
+      );
 }

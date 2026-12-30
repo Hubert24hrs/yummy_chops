@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../shops.dart';
+import '../../ui/components.dart' show ratingPercent;
 import '../../ui/plates.dart';
 
 // ================================================================================================
@@ -556,7 +557,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
       ?dish.whyNoOrders,
       if (!dish.isAvailable) 'Sold out',
       if (dish.etaMinutes != null && dish.whyNoOrders == null) '${dish.etaMinutes} min',
-      if (dish.deliveryFeeKobo != null) '${formatNaira(dish.deliveryFeeKobo!)} delivery',
+      if (dish.deliveryFeeKobo case final fee?) fee == 0 ? 'Free delivery' : '${formatNaira(fee)} delivery',
     ].join(' · ');
     final liked = _liked.contains(dish);
     final disliked = _disliked.contains(dish);
@@ -678,7 +679,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
 
 String _compact(int n) => n >= 1000 ? '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k' : '$n';
 
-/// The coloured rating badge with the big number overlapping it.
+/// The coloured rating badge with the big number overlapping it: as the lists of shops say it.
 class _RatingBadge extends StatelessWidget {
   const _RatingBadge({required this.rating, required this.accent});
   final double rating;
@@ -692,23 +693,23 @@ class _RatingBadge extends StatelessWidget {
     final theme = Theme.of(context);
     final ink = theme.colorScheme.onSurface;
     final style = TextStyle(fontSize: 36, fontWeight: FontWeight.w800, letterSpacing: -1.5, height: 1, color: ink);
-    final number = rating > 0 ? rating.toStringAsFixed(1) : 'New'; // 0: nobody has rated the kitchen yet
+    final number = ratingPercent(rating);
     return Semantics(
-      label: rating > 0 ? 'Kitchen rated $number out of 5' : 'New kitchen, no ratings yet',
+      label: rating > 0 ? 'Kitchen rated $number' : 'New kitchen, no ratings yet',
       excludeSemantics: true,
       child: SizedBox(
         height: 62,
-        width: 120,
+        width: 130,
         child: Stack(clipBehavior: Clip.none, children: [
           Positioned.fromRect(
             rect: _badge,
             child: Container(
               decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(10)),
               alignment: const Alignment(0, .78),
-              child: const Icon(Icons.star_rounded, size: 14, color: Color(0xCC1F1F1F)),
+              child: const Icon(Icons.thumb_up_alt_outlined, size: 13, color: Color(0xCC1F1F1F)),
             ),
           ),
-          // Large enough for everybody: larger, it would cover the star.
+          // Large enough for everybody: larger, it would cover the hand.
           Positioned(left: 16, top: 2, child: Text(number, style: style, textScaler: TextScaler.noScaling)),
           // Dark theme: light ink vanishes on the pastel badge, so redraw the number in dark ink where it
           // overlaps the badge (light over the card, dark over the badge).

@@ -8,8 +8,11 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/cart/cart_controller.dart';
 import 'package:gud_meal_customer/features/cart/cart_screen.dart';
+import 'package:gud_meal_customer/features/cart/checkout_draft.dart';
 import 'package:gud_meal_customer/features/cart/checkout_screen.dart';
 import 'package:gud_meal_customer/features/cart/contact_phone.dart';
+import 'package:gud_meal_customer/features/cart/widgets/cart_widgets.dart' show SoftPillButton, StickyBottomBar;
+import 'package:gud_meal_customer/features/cart/widgets/voucher_line.dart';
 import 'package:gud_meal_customer/features/location/address_picker.dart';
 import 'package:gud_meal_customer/features/orders/payment_watch.dart';
 import 'package:gud_meal_customer/features/restaurant/restaurant_screen.dart';
@@ -89,6 +92,19 @@ class _Api extends GudMealApi {
   String? lastTime = 'ask';
   int smallOrderFeeKobo = 0;
 
+  /// Below which sum orders pay it. Null: an older server, which does not say.
+  int? smallOrderBelow;
+
+  /// Where the shops are. Empty: they have not said.
+  String shopAddress = '';
+  bool plusMember = true;
+
+  /// A friend's invitation code, and what it brings: a voucher (null: none), or why it does not count.
+  String? invitation;
+  RewardVoucher? gift;
+  ApiException? notInvited;
+  final invitedBy = <String>[];
+
   /// Why it says no.
   ApiException? noMenu, noPrice, noOrder, noPayment, noCancel;
 
@@ -139,6 +155,7 @@ class _Api extends GudMealApi {
         supportsDelivery: !noDelivery.contains(id),
         supportsPickup: !noPickup.contains(id),
       ),
+      address: shopAddress,
       sections: [
         MenuSection(
           category: const MenuCategory(id: 'mains', name: 'Mains'),
@@ -169,6 +186,9 @@ class _Api extends GudMealApi {
     ));
     done.add('price $restaurantId');
     if (noPrice != null) throw noPrice!;
+    if (voucher != null && voucher == invitation) {
+      throw ApiException(422, 'voucher_invalid', "This is a friend's invitation code, not a promo code", {'invitation': voucher});
+    }
     return Quote.fromJson({
       'id': 'q${asked.length}',
       'restaurant_id': restaurantId,
@@ -278,7 +298,15 @@ class _Api extends GudMealApi {
   @override
   Future<List<RewardVoucher>> myVouchers() async => vouchers;
   @override
-  Future<PlusOverview> plus() async => const PlusOverview(plan: PlusPlan(priceKobo: 150000), member: true);
+  Future<PlusOverview> plus() async => PlusOverview(plan: const PlusPlan(priceKobo: 150000), member: plusMember);
+  @override
+  Future<int?> smallOrderBelowKobo() async => smallOrderBelow;
+  @override
+  Future<RewardVoucher?> applyReferral(String code) async {
+    invitedBy.add(code);
+    if (notInvited case final no?) throw no;
+    return gift;
+  }
 }
 
 /// Rice with turkey, and two Moi Moi.
@@ -616,7 +644,7 @@ void main() {
       await _open(tester, api, at: '/checkout');
       api.noPrice = _offline;
       await _tap(tester, find.text('Take it off and refund me'));
-      expect(find.text(_noConnection), findsOneWidget);
+      expect(find.text(_noConnection), findsNWidgets(2), reason: 'where the price was, and above the grey button');
       expect(chosen(tester), 'remove');
       expect(choice(tester, 'ask').enabled, isTrue);
       expect(_canPay(tester), isFalse);
@@ -652,6 +680,11 @@ void main() {
       expect(find.text('₦300'), findsOneWidget);
       expect(find.text('₦375'), findsOneWidget, reason: 'the service fee is only the service fee');
       expect(find.text('Pay to order · ₦9,063.13'), findsOneWidget, reason: "the server's total");
+      await _close(tester);
+
+      api.smallOrderBelow = 300000;
+      await _open(tester, api, at: '/checkout');
+      expect(find.text('Small order fee (orders under ₦3,000)'), findsOneWidget, reason: 'they can add something instead');
       await _close(tester);
     });
   });
@@ -909,7 +942,7 @@ void main() {
     testWidgets('sold out before there is a price', (tester) async {
       final api = _Api()..noPrice = ApiException(409, 'item_unavailable', 'Moi Moi is sold out', {'item_id': 'moi'});
       await _open(tester, api, at: '/checkout');
-      expect(find.text('Moi Moi is sold out'), findsOneWidget);
+      expect(find.text('Moi Moi is sold out'), findsNWidgets(2), reason: 'where the price was, and above the grey button');
       expect(_canPay(tester), isFalse);
       await _tap(tester, find.text('Back to the cart'));
       expect(find.text('Moi Moi is sold out'), findsOneWidget);
@@ -960,7 +993,7 @@ void main() {
     List<bool> open() => [
       for (final label in ['Street address', 'Promo or voucher code'])
         tester.widget<TextField>(find.widgetWithText(TextField, label)).enabled!,
-      tester.widget<ActionChip>(find.byType(ActionChip)).onPressed != null,
+      tester.widget<SoftPillButton>(find.widgetWithText(SoftPillButton, 'Use it')).onPressed != null,
     ];
     expect(open(), [true, true, true]);
     await _tap(tester, _pay);
@@ -1038,7 +1071,7 @@ void main() {
       await _changePhone(tester);
       expect(api.done, isEmpty);
       expect(_canPay(tester), isFalse);
-      expect(find.text(_noConnection), findsOneWidget);
+      expect(find.text(_noConnection), findsNWidgets(2));
 
       api.noCancel = null;
       await _tap(tester, find.text('Try again'));
@@ -1244,6 +1277,30 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('who collects it sees where, before they pay', (tester) async {
+      final api = _Api()
+        ..shopAddress = '14 Test Street, Lekki Phase 1'
+        ..plusMember = false;
+      await _open(tester, api, cart: _twoShops);
+      await _tap(tester, find.text('Go to checkout'));
+      const plus = 'Free delivery with Yummy Chops Plus';
+      expect(find.text('Collect it at'), findsNothing);
+      expect(find.text(plus), findsOneWidget);
+      await _tap(tester, find.text('Pickup'));
+      expect(find.text('Collect it at'), findsOneWidget);
+      expect(find.text('Jollof Junction'), findsNWidgets(2), reason: 'the place, and the price');
+      expect(find.text(api.shopAddress), findsNWidgets(2), reason: 'each shop has its own');
+      expect(find.text(plus), findsNothing, reason: 'nothing is delivered');
+      await _close(tester);
+
+      // One that has not said where it is: at least the area.
+      await _open(tester, _Api());
+      await _tap(tester, find.text('Go to checkout'));
+      await _tap(tester, find.text('Pickup'));
+      expect(find.text('Lekki Phase 1'), findsOneWidget);
+      await _close(tester);
+    });
+
     testWidgets('how long it takes is the number of the server, without a made-up end', (tester) async {
       await _open(tester, _Api(), at: '/checkout');
       expect(find.text('About 40 min'), findsOneWidget);
@@ -1260,7 +1317,7 @@ void main() {
       await _open(tester, api, at: '/checkout');
       api.noPrice = refused;
       await _applyCode(tester, 'old50');
-      expect(find.text(refused.message), findsOneWidget);
+      expect(find.text(refused.message), findsNWidgets(2), reason: 'where the price was, and above the grey button');
       expect(find.textContaining('applied'), findsNothing);
       expect(find.text('Try again'), findsNothing, reason: 'asking again gives the same answer');
 
@@ -1295,12 +1352,374 @@ void main() {
     testWidgets('a voucher that comes while the app is away can be picked, too', (tester) async {
       final api = _Api();
       await _open(tester, api, at: '/checkout');
-      await _tap(tester, find.byKey(const ValueKey('checkout-promo')));
-      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byType(VoucherLine), findsNothing);
       api.vouchers = const [RewardVoucher(code: 'YCF-7Q2M', valueKobo: 100000)]; // a friend had their first order
       await comeBack(tester);
-      await _tap(tester, find.text('₦1,000 off · YCF-7Q2M'));
+      await _tap(tester, find.text('Use it'));
       expect(api.asked.last.voucher, 'YCF-7Q2M');
+      await _close(tester);
+    });
+  });
+
+  group('their own vouchers', () {
+    testWidgets('are in sight: one press takes one, or says how much is missing', (tester) async {
+      final api = _Api()
+        ..vouchers = const [
+          RewardVoucher(code: 'YCF-BIG', valueKobo: 200000, minSubtotalKobo: 900000),
+          RewardVoucher(code: 'YCF-7Q2M', valueKobo: 100000, minSubtotalKobo: 300000),
+          RewardVoucher(code: 'YCF-SMALL', valueKobo: 50000),
+        ];
+      await _open(tester, api, at: '/checkout');
+      expect(find.byType(VoucherLine), findsNWidgets(CheckoutScreen.ownVouchers));
+      expect(find.text('₦1,000 off · orders from ₦3,000'), findsOneWidget);
+      expect(find.text('₦500 off'), findsOneWidget);
+      expect(find.text('Use it'), findsNWidgets(2), reason: 'those that count come first');
+      await _tap(tester, find.byKey(const ValueKey('checkout-promo')));
+      expect(find.text('₦2,000 off · YCF-BIG'), findsOneWidget, reason: 'the others are behind the field');
+
+      await _tap(tester, find.text('Use it').first);
+      expect(api.asked.last.voucher, 'YCF-7Q2M');
+      expect(find.text('₦1,000 off this order'), findsOneWidget);
+      await _tap(tester, find.text('Take it off'));
+      expect(api.asked.last.voucher, isNull);
+      expect(find.text('₦1,000 off · orders from ₦3,000'), findsOneWidget);
+      await _close(tester);
+
+      api.vouchers = [api.vouchers.first];
+      await _open(tester, api, at: '/checkout');
+      expect(find.text('Add ₦1,500 more to use your ₦2,000 off.'), findsOneWidget);
+      expect(find.text('Use it'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('with several shops it says whose order it goes with', (tester) async {
+      final api = _Api()..vouchers = const [RewardVoucher(code: 'YCF-7Q2M', valueKobo: 100000, minSubtotalKobo: 900000)];
+      await _open(tester, api, at: '/checkout', cart: _twoShops);
+      expect(find.text('Add ₦1,500 more from Suya Lane to use your ₦1,000 off.'), findsOneWidget);
+      await _close(tester);
+    });
+  });
+
+  group("a friend's invitation typed as a promo code", () {
+    testWidgets('is sent on, once, and what it brings is applied', (tester) async {
+      final api = _Api()
+        ..invitation = 'ADA7Q2M'
+        ..gift = const RewardVoucher(code: 'YCF-NEW1', valueKobo: 100000, minSubtotalKobo: 300000);
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'ada7q2m');
+      expect(api.invitedBy, ['ADA7Q2M']);
+      expect(api.asked.last.voucher, 'YCF-NEW1');
+      expect(find.text("₦1,000 off from your friend's invitation"), findsOneWidget);
+      expect(find.text('YCF-NEW1 applied'), findsOneWidget);
+      expect(_canPay(tester), isTrue);
+
+      await _changePhone(tester);
+      expect((api.asked.last.voucher, api.invitedBy.length), ('YCF-NEW1', 1));
+      await _close(tester);
+    });
+
+    testWidgets('brings a voucher for a larger order: it says how much is missing', (tester) async {
+      final api = _Api()
+        ..invitation = 'ADA7Q2M'
+        ..gift = const RewardVoucher(code: 'YCF-NEW1', valueKobo: 100000, minSubtotalKobo: 1050000);
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'ada7q2m');
+      expect(find.text("₦1,000 off from your friend's invitation. Add ₦3,000 more to use it."), findsOneWidget);
+      expect(api.asked.last.voucher, isNull);
+      expect(_canPay(tester), isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('brings nothing: it says so, and the order goes on', (tester) async {
+      final api = _Api()..invitation = 'ADA7Q2M';
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'ada7q2m');
+      expect(find.text("Your friend's invitation is noted. There is no discount for it now."), findsOneWidget);
+      expect(api.asked.last.voucher, isNull);
+      expect(_canPay(tester), isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('does not count: the words of the server, and the way on without it', (tester) async {
+      final no = ApiException(409, 'referral_used', 'Invitation codes are for your first order');
+      final api = _Api()
+        ..invitation = 'ADA7Q2M'
+        ..notInvited = no;
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'ada7q2m');
+      expect(find.text(no.message), findsNWidgets(2));
+      expect(_canPay(tester), isFalse);
+      await _tap(tester, find.text('Continue without it'));
+      expect(find.text(no.message), findsNothing);
+      expect((api.asked.last.voucher, api.invitedBy.length), (null, 1));
+      expect(_canPay(tester), isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('gets no answer: "Try again" sends it again', (tester) async {
+      final api = _Api()
+        ..invitation = 'ADA7Q2M'
+        ..gift = const RewardVoucher(code: 'YCF-NEW1', valueKobo: 100000)
+        ..notInvited = _offline;
+      await _open(tester, api, at: '/checkout');
+      await _applyCode(tester, 'ada7q2m');
+      expect(find.text(_noConnection), findsNWidgets(2));
+      api.notInvited = null;
+      await _tap(tester, find.text('Try again'));
+      expect(api.invitedBy, hasLength(2));
+      expect(api.asked.last.voucher, 'YCF-NEW1');
+      await _close(tester);
+    });
+  });
+
+  group('what they typed at checkout', () {
+    const street = '5 Test Close';
+    final streetField = find.widgetWithText(TextField, 'Street address');
+    String? typed(WidgetTester tester) => streetField.evaluate().isEmpty ? null : tester.widget<TextField>(streetField).controller!.text;
+
+    /// Everything that can be typed, without a saved address.
+    Future<void> type(WidgetTester tester) async {
+      await tester.enterText(streetField, street);
+      await tester.pump(CheckoutScreen.quoteDelay);
+      await _tap(tester, find.text('Estate, house and gate'));
+      await tester.enterText(find.widgetWithText(TextField, 'House, block, floor or flat (optional)'), 'Block D');
+      await _tap(tester, find.text('Save'));
+      await _tap(tester, find.text('Instructions for the rider'));
+      await tester.enterText(find.widgetWithText(TextField, 'Gate code or landmark'), 'Code 1234');
+      await _tap(tester, find.text('Save'));
+      await _changePhone(tester);
+    }
+
+    testWidgets('is there again after the cart, and no saved address takes its place', (tester) async {
+      final api = _Api()..saved = const [];
+      final app = await _open(tester, api, at: '/checkout');
+      await type(tester);
+      await _tap(tester, find.text('Any allergies?'));
+      await tester.enterText(find.widgetWithText(TextField, 'Allergies or food needs'), 'Peanuts');
+      await _tap(tester, find.text('Save'));
+
+      await _tap(tester, find.byTooltip('Back'));
+      expect(find.byType(CheckoutScreen), findsNothing);
+      api.saved = const [_home]; // by now there is one, from another phone
+      app.invalidate(addressesProvider);
+      await _tap(tester, find.text('Go to checkout'));
+      expect(typed(tester), street);
+      expect(find.text('Peanuts'), findsOneWidget);
+      final sent = api.asked.last.address!;
+      expect((sent.line1, sent.building, sent.instructions, sent.contactPhone), (street, 'Block D', 'Code 1234', '+2348060000000'));
+      expect(find.text('Home'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a place they chose instead of the saved one, and how they get it, are there again, too', (tester) async {
+      final api = _Api();
+      await _open(tester, api, at: '/checkout');
+      expect(find.text('Home'), findsOneWidget);
+      await _tap(tester, find.text('Use my current location'));
+      await _tap(tester, find.text('Pickup'));
+      await _tap(tester, find.byTooltip('Back'));
+      await _tap(tester, find.text('Go to checkout'));
+      expect(api.asked.last.way, 'pickup');
+      await _tap(tester, find.text('Delivery'));
+      expect(api.asked.last.address!.line1, '3 Commercial Avenue, Yaba, Lagos');
+      expect(find.text('Home'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a saved address that they chose and that is gone by now is not used', (tester) async {
+      final api = _Api();
+      final app = await _open(tester, api, at: '/checkout');
+      await _tap(tester, find.byTooltip('Change address'));
+      await _tap(tester, find.text('Work'));
+      await _tap(tester, find.byTooltip('Back'));
+      api.saved = const [_home];
+      app.invalidate(addressesProvider);
+      await _tap(tester, find.text('Go to checkout'));
+      expect(api.asked.last.address!.line1, _home.line1);
+      expect(find.text('Work'), findsNothing);
+      await _close(tester);
+    });
+
+    for (final paid in [false, true]) {
+      testWidgets('the payment page closed, and the order is ${paid ? 'paid: the next one starts anew' : 'not paid: it stays'}', (
+        tester,
+      ) async {
+        final api = _Api()..saved = const [];
+        final app = await _open(tester, api, at: '/checkout');
+        await type(tester);
+        await _tap(tester, _pay);
+        final order = 'o-${api.ordered.single}';
+        expect(find.text('PAGE /orders/$order'), findsOneWidget);
+        if (paid) api.became[order] = 'paid';
+        _fill(app);
+        final router = GoRouter.of(tester.element(find.text('PAGE /orders/$order')));
+        unawaited(router.push('/cart'));
+        await tester.pumpAndSettle();
+        await _tap(tester, find.text('Go to checkout'));
+        expect(typed(tester), paid ? '' : street);
+        expect(find.text('They help the rider find your door'), paid ? findsOneWidget : findsNothing);
+        await _close(tester);
+      });
+    }
+
+    test('is nobody else’s', () async {
+      final auth = FakeAuthRepository(const GmUser(uid: 'u1', name: 'Ada'));
+      final app = ProviderContainer(overrides: [authRepositoryProvider.overrideWithValue(auth)]);
+      addTearDown(app.dispose);
+      app.listen(checkoutDraftProvider, (_, _) {});
+      await pumpEventQueue();
+      const typed = (wanted: 'delivery', scheduledFor: null, allergies: null, ifSoldOut: null, phone: '08031234567', address: null);
+      app.read(checkoutDraftProvider.notifier)
+        ..keep(typed)
+        ..ordered('o1');
+      expect((app.read(checkoutDraftProvider), app.read(checkoutDraftProvider.notifier).order), (typed, 'o1'));
+      await auth.signInWithEmail('obi@example.com', 'a-password');
+      await pumpEventQueue();
+      expect((app.read(checkoutDraftProvider), app.read(checkoutDraftProvider.notifier).order), (null, null));
+    });
+  });
+
+  group('the saved address that an order starts with', () {
+    Area area(String name) => lagosAreas.firstWhere((area) => area.name == name);
+    const elsewhere = 'This address is not in Surulere, the area you chose. Price and time are for this address.';
+    Future<void> gateCode(WidgetTester tester) async {
+      await _tap(tester, find.text('Instructions for the rider'));
+      await tester.enterText(find.widgetWithText(TextField, 'Gate code or landmark'), 'Code 1234');
+      await _tap(tester, find.text('Save'));
+    }
+
+    testWidgets('is the one in the area they chose, before the first one', (tester) async {
+      final api = _Api();
+      await _open(
+        tester,
+        api,
+        at: '/checkout',
+        cart: (app) {
+          _fill(app);
+          app.read(areaProvider.notifier).select(area('Yaba'));
+        },
+      );
+      expect(api.asked.last.address!.line1, _work.line1);
+      expect(find.textContaining('the area you chose'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('is the first one when none is in that area, and it says so until they choose one', (tester) async {
+      final api = _Api();
+      final app = await _open(
+        tester,
+        api,
+        at: '/checkout',
+        cart: (app) {
+          _fill(app);
+          app.read(areaProvider.notifier).select(area('Surulere'));
+        },
+      );
+      expect(api.asked.last.address!.line1, _home.line1);
+      expect(find.text(elsewhere), findsOneWidget);
+      expect(_canPay(tester), isTrue, reason: 'it is only said');
+
+      await gateCode(tester);
+      expect(find.text(elsewhere), findsOneWidget, reason: 'nobody chose it by saying how to get in there');
+      await _tap(tester, find.byTooltip('Back'));
+      await _tap(tester, find.text('Go to checkout'));
+      expect((api.asked.last.address!.line1, api.asked.last.address!.instructions), (_home.line1, 'Code 1234'));
+      expect(find.text(elsewhere), findsOneWidget);
+
+      await _tap(tester, find.byTooltip('Change address'));
+      await _tap(tester, find.text('Work'));
+      expect(api.asked.last.address!.line1, _work.line1);
+      expect(find.text(elsewhere), findsNothing, reason: 'they chose it just now');
+
+      // Then they look at the shops of another area: what they chose stays, and it is said.
+      await _tap(tester, find.byTooltip('Back'));
+      app.read(areaProvider.notifier).select(area('Ikoyi'));
+      await _tap(tester, find.text('Go to checkout'));
+      expect(api.asked.last.address!.line1, _work.line1);
+      expect(find.textContaining('This address is not in Ikoyi, the area you chose.'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('is the one in use, also when another one is in the same area', (tester) async {
+      final mum = _work.copyWith(id: 'a3', label: 'Mum', line1: '1 Test Street');
+      final api = _Api()..saved = [_home, _work, mum];
+      await _open(
+        tester,
+        api,
+        at: '/checkout',
+        cart: (app) {
+          _fill(app);
+          app.read(usedAddressProvider.notifier).use(mum);
+        },
+      );
+      expect(api.asked.last.address!.line1, mum.line1);
+      await _close(tester);
+    });
+
+    testWidgets('is the one they put in use since, also when they typed a gate code for the one of before', (tester) async {
+      final api = _Api();
+      final app = await _open(tester, api, at: '/checkout');
+      await gateCode(tester);
+      expect(api.asked.last.address!.line1, _home.line1);
+      await _tap(tester, find.byTooltip('Back'));
+      app.read(usedAddressProvider.notifier).use(_work);
+      await _tap(tester, find.text('Go to checkout'));
+      expect((api.asked.last.address!.line1, api.asked.last.address!.instructions), (_work.line1, null), reason: 'it is the code of another gate');
+      expect(find.text('Code 1234'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('is the one they said "Deliver here" for, also when they had chosen another place here before', (tester) async {
+      final api = _Api();
+      final app = await _open(tester, api, at: '/checkout');
+      await _tap(tester, find.text('Use my current location'));
+      await _tap(tester, find.text('Any allergies?'));
+      await tester.enterText(find.widgetWithText(TextField, 'Allergies or food needs'), 'Peanuts');
+      await _tap(tester, find.text('Save'));
+      expect(api.asked.last.address!.line1, '3 Commercial Avenue, Yaba, Lagos');
+      await _tap(tester, find.byTooltip('Back'));
+      app.read(usedAddressProvider.notifier).use(_work); // as the button does (test/addresses_test.dart)
+      app.read(checkoutDraftProvider.notifier).forgetAddress();
+      await _tap(tester, find.text('Go to checkout'));
+      expect(api.asked.last.address!.line1, _work.line1);
+      expect(find.text('Peanuts'), findsOneWidget, reason: 'what else they typed stays');
+      await _close(tester);
+    });
+  });
+
+  group('why it can’t be paid stands above the button', () {
+    Finder inTheBar(String words) => find.descendant(of: find.byType(StickyBottomBar), matching: find.text(words));
+
+    testWidgets('no address, then half of one, then no number', (tester) async {
+      final api = _Api()..saved = const [];
+      await _open(tester, api, at: '/checkout', number: null);
+      await _tap(tester, inTheBar('Choose a delivery address to go on.'));
+      final search = find.widgetWithText(TextField, 'Search street, estate or landmark');
+      expect(search, findsOneWidget, reason: 'a touch leads there');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
+
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5');
+      await tester.pumpAndSettle();
+      expect(inTheBar('Add your street and house number so the rider can find you.'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Street address'), '5 Test Close');
+      await tester.pump(CheckoutScreen.quoteDelay);
+      await tester.pumpAndSettle();
+      await _tap(tester, inTheBar(missingPhoneMessage));
+      await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0806 000 0000');
+      await _tap(tester, find.text('Save'));
+      expect(inTheBar(missingPhoneMessage), findsNothing);
+      expect(_canPay(tester), isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('the words of the server, with the shop when there are several', (tester) async {
+      final closed = ApiException(409, 'restaurant_closed', 'This shop is closed at that time');
+      final api = _Api()..noPrice = closed;
+      await _open(tester, api, at: '/checkout', cart: _twoShops);
+      expect(inTheBar('Suya Lane: ${closed.message}'), findsOneWidget);
+      expect(_canPay(tester), isFalse);
       await _close(tester);
     });
   });
@@ -1339,10 +1758,15 @@ void main() {
   });
 
   group('on a small phone', () {
-    /// Everything at once: notes, marks, a message, and why it can't be paid.
+    /// Everything at once: notes, marks, a message, vouchers, an address in another area, and why it can't be paid.
     _Api api() => _Api()
       ..dishes = [_jollof, _moiMoi.copyWith(isAvailable: false), _platter]
+      ..vouchers = const [
+        RewardVoucher(code: 'YCF-7Q2M', valueKobo: 100000, minSubtotalKobo: 300000),
+        RewardVoucher(code: 'YCF-BIG', valueKobo: 200000, minSubtotalKobo: 900000),
+      ]
       ..smallOrderFeeKobo = 30000
+      ..smallOrderBelow = 300000
       ..noPayment = ApiException(
         409,
         'no_longer_available',
@@ -1355,6 +1779,7 @@ void main() {
       _fill(app);
       final it = app.read(cartProvider.notifier);
       it.setNote(app.read(cartProvider).items.first.key, 'Less pepper, please, and pack the turkey on its own');
+      app.read(areaProvider.notifier).select(lagosAreas.firstWhere((area) => area.name == 'Surulere'));
     }
 
     // An overflow anywhere on the page fails the test by itself.
@@ -1455,7 +1880,12 @@ void main() {
 
         const phone = Size(360, 5000);
         await _open(tester, api(), at: '/checkout', phone: phone, brightness: brightness, cart: cart);
+        expect(find.textContaining('the area you chose'), findsOneWidget);
         await check('checkout');
+        await _tap(tester, find.text('Use it'));
+        await _tap(tester, find.text('Pickup'));
+        await check('checkout of what they collect');
+        await _tap(tester, find.text('Delivery'));
         await _tap(tester, find.text('Estate, house and gate'));
         await check('the way to the door');
         await _tap(tester, find.text('Save'));

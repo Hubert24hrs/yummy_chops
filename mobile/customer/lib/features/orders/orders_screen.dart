@@ -98,7 +98,7 @@ class _InProgress extends ConsumerWidget {
             child: ListTile(
               leading: const CircleAvatar(child: Icon(Icons.shopping_cart_rounded)),
               title: Text(cart.shops.length > 1 ? 'Your cart · ${cart.shops.length} shops' : cart.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text('${cart.count} item(s) · ${formatNaira(cart.subtotalKobo)}'),
+              subtitle: Text('${cart.count} ${cart.count == 1 ? 'item' : 'items'} · ${formatNaira(cart.subtotalKobo)}'),
               trailing: FilledButton(onPressed: () => context.push('/cart'), child: const Text('View cart')),
             ),
           ),
@@ -180,7 +180,7 @@ class _SpendCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('You’ve spent', style: TextStyle(fontWeight: FontWeight.w600)),
           Text(formatNaira(s.totalSpentKobo), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-          Text('${s.ordersCount} paid order(s) · ${formatNaira(s.thisMonthSpentKobo)} this month'),
+          Text('${s.ordersCount} paid ${s.ordersCount == 1 ? 'order' : 'orders'} · ${formatNaira(s.thisMonthSpentKobo)} this month'),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 6, children: [
             for (final e in s.byVertical.entries)
@@ -238,6 +238,7 @@ class _OrderRow extends StatelessWidget {
                     if (isWaitingForChoice(o)) const Padding(padding: EdgeInsets.only(bottom: 6), child: PleaseChooseMark()),
                     StatusChip(o.status, label: o.progress?.label),
                     const SizedBox(height: 6),
+                    ChosenTime(o),
                     ArrivalTime(o),
                     if (calledOff.isNotEmpty) Text(calledOff),
                     Text(

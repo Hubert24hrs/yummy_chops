@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
-import '../../widgets.dart' show ErrorRetry, WholeText;
+import '../../widgets.dart' show ErrorRetry, WholeText, areYouSure;
 import '../orders/order_parts.dart' show ProblemText;
 
 /// Yummy points, voucher redemption, personal vouchers and the referral code.
@@ -50,6 +51,20 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Asked first: one touch would take the points, and a voucher does not become points again.
+  Future<void> _turnIn(RewardsRedeem rules, int steps) async {
+    final (points, days) = (steps * rules.stepPoints, rules.validDays);
+    final from = rules.minSubtotalKobo > 0 ? ' from ${formatNaira(rules.minSubtotalKobo)}' : '';
+    final sure = await areYouSure(
+      context,
+      'Turn $points points into ${formatNaira(steps * rules.stepValueKobo)} off?',
+      body: "A voucher for one order$from, valid ${days == 1 ? '1 day' : '$days days'}. It can't be turned back into points.",
+      yes: 'Yes, get the voucher',
+      loses: false,
+    );
+    if (sure) await _run(() => _redeem(points));
   }
 
   Future<String> _redeem(int points) async {
@@ -109,7 +124,7 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                   ActionChip(
                     key: ValueKey('redeem-${i * r.redeem.stepPoints}'),
                     label: Text('${i * r.redeem.stepPoints} points → ${formatNaira(i * r.redeem.stepValueKobo)}'),
-                    onPressed: _busy ? null : () => _run(() => _redeem(i * r.redeem.stepPoints)),
+                    onPressed: _busy ? null : () => _turnIn(r.redeem, i),
                   ),
               ]),
             ],
@@ -177,8 +192,9 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: Text(switch (e.kind) { 'earned' => 'Order completed', 'redeemed' => 'Voucher ${e.voucherCode ?? ''}', _ => 'Refund' }),
+                  title: Text(_what(e)),
                   subtitle: Text(formatLagosDateTime(e.at)),
+                  onTap: e.orderId == null ? null : () => context.push('/orders/${e.orderId}'),
                   trailing: Text('${e.points > 0 ? '+' : ''}${e.points}', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
             ],
@@ -187,6 +203,12 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
       ),
     );
   }
+}
+
+/// "Order completed · #AB12CD from Mama Put". An older server does not say which order it was, and a package has no shop.
+String _what(PointsEntry e) {
+  final order = [if (e.orderCode != null) ' · #${e.orderCode}', if (e.shop != null) ' from ${e.shop}'].join();
+  return switch (e.kind) { 'earned' => 'Order completed$order', 'redeemed' => 'Voucher ${e.voucherCode ?? ''}', _ => 'Refund$order' };
 }
 
 /// "1 point per ₦100 on completed orders (2× with Yummy Chops Plus, that's you)", with the numbers of the settings.

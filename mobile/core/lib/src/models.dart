@@ -650,6 +650,9 @@ abstract class WaybillHub with _$WaybillHub {
     required String city,
     @Default('') String address,
     @Default('') String hours,
+
+    /// Null from a server that does not say it.
+    GeoPoint? location,
     @Default(true) bool isSample,
   }) = _WaybillHub;
   factory WaybillHub.fromJson(Map<String, dynamic> json) => _$WaybillHubFromJson(json);
@@ -1221,7 +1224,13 @@ abstract class ChatResponse with _$ChatResponse {
 // ------------------------------------------------------------------------------------- multi-service
 @freezed
 abstract class PromoBadge with _$PromoBadge {
-  const factory PromoBadge({required String code, required String label}) = _PromoBadge;
+  const factory PromoBadge({
+    required String code,
+    required String label,
+
+    /// What the things of an order have to cost for it, before delivery and fees (0: any amount).
+    @Default(0) int minSubtotalKobo,
+  }) = _PromoBadge;
   factory PromoBadge.fromJson(Map<String, dynamic> json) => _$PromoBadgeFromJson(json);
 }
 

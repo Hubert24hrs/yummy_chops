@@ -1118,6 +1118,9 @@ _WaybillHub _$WaybillHubFromJson(Map<String, dynamic> json) => _WaybillHub(
   city: json['city'] as String,
   address: json['address'] as String? ?? '',
   hours: json['hours'] as String? ?? '',
+  location: json['location'] == null
+      ? null
+      : GeoPoint.fromJson(json['location'] as Map<String, dynamic>),
   isSample: json['is_sample'] as bool? ?? true,
 );
 
@@ -1128,6 +1131,7 @@ Map<String, dynamic> _$WaybillHubToJson(_WaybillHub instance) =>
       'city': instance.city,
       'address': instance.address,
       'hours': instance.hours,
+      'location': ?instance.location?.toJson(),
       'is_sample': instance.isSample,
     };
 
@@ -2067,11 +2071,18 @@ Map<String, dynamic> _$ChatResponseToJson(_ChatResponse instance) =>
       'approval': ?instance.approval?.toJson(),
     };
 
-_PromoBadge _$PromoBadgeFromJson(Map<String, dynamic> json) =>
-    _PromoBadge(code: json['code'] as String, label: json['label'] as String);
+_PromoBadge _$PromoBadgeFromJson(Map<String, dynamic> json) => _PromoBadge(
+  code: json['code'] as String,
+  label: json['label'] as String,
+  minSubtotalKobo: (json['min_subtotal_kobo'] as num?)?.toInt() ?? 0,
+);
 
 Map<String, dynamic> _$PromoBadgeToJson(_PromoBadge instance) =>
-    <String, dynamic>{'code': instance.code, 'label': instance.label};
+    <String, dynamic>{
+      'code': instance.code,
+      'label': instance.label,
+      'min_subtotal_kobo': instance.minSubtotalKobo,
+    };
 
 _ServiceInfo _$ServiceInfoFromJson(Map<String, dynamic> json) => _ServiceInfo(
   id: json['id'] as String,

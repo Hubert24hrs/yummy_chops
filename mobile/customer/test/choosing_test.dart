@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_customer/favourites.dart' show FavouriteHeart;
 import 'package:gud_meal_customer/features/discover/discover_screen.dart';
 import 'package:gud_meal_customer/features/home/home_screen.dart';
 import 'package:gud_meal_customer/features/location/nearby_map_screen.dart';
@@ -352,7 +353,7 @@ void main() {
     for (final (name, why) in [('Suya Lane', 'Closed · opens'), ('Moi Moi House', 'Not taking orders right now')]) {
       final tile = find.ancestor(of: find.text(name), matching: find.byType(BrandTile)).first;
       expect(find.descendant(of: tile, matching: find.textContaining(why)), findsOneWidget);
-      expect(find.descendant(of: tile, matching: find.text('₦800')), findsNothing);
+      expect(find.descendant(of: tile, matching: find.textContaining('₦800')), findsNothing);
       final picture = tester.widget<Opacity>(find.descendant(of: tile, matching: find.byType(Opacity)).first);
       expect(picture.opacity, .55);
     }
@@ -363,7 +364,7 @@ void main() {
     await pumpPage(tester, const HomeScreen(), appWith(api), size: const Size(400, 1400));
     expect(find.text('Suya Lane'), findsNothing);
     final tile = find.ancestor(of: find.text('Jollof Junction'), matching: find.byType(BrandTile)).first;
-    expect(find.descendant(of: tile, matching: find.text('₦800')), findsOneWidget);
+    expect(find.descendant(of: tile, matching: find.text('₦800 delivery')), findsOneWidget);
     expect(find.descendant(of: tile, matching: find.textContaining('orders')), findsNothing);
   });
 
@@ -576,6 +577,31 @@ void main() {
           );
         }
       }
+    });
+
+    testWidgets('an offer is whole and has its code, beside the heart and above why nobody can order', (tester) async {
+      await pumpPage(
+        tester,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: MerchantCard(merchant: long.first, onTap: () {}),
+          ),
+        ),
+        appWith(ShopsApi()),
+        size: const Size(360, 740),
+        letters: 2,
+      );
+      final label = find.text(long.first.promotions.single.label);
+      expect(tester.renderObject<RenderParagraph>(find.descendant(of: label, matching: find.byType(RichText))).didExceedMaxLines, isFalse);
+      final (tag, heart, why) = (
+        tester.getRect(find.byType(PromoTag)),
+        tester.getRect(find.byType(FavouriteHeart)),
+        tester.getRect(find.textContaining('Not taking orders')),
+      );
+      expect(find.descendant(of: find.byType(PromoTag), matching: find.text('Code: A')), findsOneWidget);
+      expect(tag.overlaps(heart), isFalse);
+      expect(tag.overlaps(why), isFalse);
+      expect(why.bottom, lessThan(tester.getTopLeft(find.text(long.first.name)).dy), reason: 'on the picture');
     });
 
     testWidgets('no line of what shops are compared by starts with the dot', (tester) async {

@@ -1,12 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show VerticalDragGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
-import '../../widgets.dart' show WholeText;
+import '../../widgets.dart' show WholeText, areYouSure;
 import '../cart/cart_controller.dart';
 import '../cart/contact_phone.dart';
 import '../location/address_fields.dart';
@@ -59,22 +60,134 @@ mixin OneAtATime<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 }
 
 /// A sheet of the order page: it scrolls, so it also fits with large letters and with the keyboard open. True when what
-/// it is for was done.
+/// it is for was done. One with a form ([FormInSheet]) asks before it throws away what was typed.
 Future<bool> openSheet(BuildContext context, Widget sheet) async =>
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
+      showDragHandle: false, // it has its own: see [_Sheet]
       useSafeArea: true,
-      // The keyboard takes its room from the sheet, so everything in it can be scrolled to above the keyboard.
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: SafeArea(
-          child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: sheet),
-        ),
-      ),
+      builder: (_) => _Sheet(sheet),
     ) ??
     false;
+
+/// For what is typed or chosen in a sheet of [openSheet]: once it is [filledIn], a touch beside the sheet, a swipe down and
+/// the back button of the phone ask before they close it.
+mixin FormInSheet<T extends StatefulWidget> on State<T> {
+  _SheetState? _sheet;
+
+  /// Something would be lost now.
+  bool get filledIn;
+
+  /// It is being sent. Then nobody is asked: the sheet closes by itself, or says what is wrong.
+  bool get busy;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheet = context.findAncestorStateOfType<_SheetState>()?.._form = this;
+  }
+
+  @override
+  void dispose() {
+    if (_sheet?._form == this) _sheet?._form = null;
+    super.dispose();
+  }
+}
+
+class _Sheet extends StatefulWidget {
+  const _Sheet(this.child);
+  final Widget child;
+
+  @override
+  State<_Sheet> createState() => _SheetState();
+}
+
+class _SheetState extends State<_Sheet> {
+  FormInSheet? _form;
+
+  /// How far a finger has pulled a sheet with a filled-in form down.
+  double _pulled = 0;
+  bool _asking = false;
+
+  Future<void> _leave() async {
+    final form = _form;
+    if (form != null && form.filledIn) {
+      if (form.busy || _asking) return;
+      _asking = true;
+      final sure = await areYouSure(context, 'Leave without saving?', yes: 'Leave', no: 'Stay here');
+      _asking = false;
+      if (!sure) return;
+    }
+    if (mounted) closeSheet(context, false);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (closed, _) {
+      if (!closed) _leave();
+    },
+    // Flutter's own swipe closes a sheet without asking anybody. With something to lose, this one is there first.
+    child: RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      gestures: {
+        _PullDown: GestureRecognizerFactoryWithHandlers<_PullDown>(
+          () => _PullDown(() => _form?.filledIn ?? false),
+          (pull) => pull
+            ..onStart = ((_) => _pulled = 0)
+            ..onUpdate = ((drag) => _pulled += drag.primaryDelta ?? 0)
+            ..onEnd = (_) {
+              if (_pulled > 40) _leave();
+            },
+        ),
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+            container: true,
+            button: true,
+            onTap: _leave,
+            child: SizedBox.square(
+              dimension: kMinInteractiveDimension,
+              child: Center(
+                child: Container(
+                  width: 32,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Flexible(
+            // The keyboard takes its room from the sheet, so everything in it can be scrolled to above the keyboard.
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+              child: SafeArea(
+                child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: widget.child),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Only while [_when] says so.
+class _PullDown extends VerticalDragGestureRecognizer {
+  _PullDown(this._when);
+  final bool Function() _when;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) => _when() && super.isPointerAllowed(event);
+}
 
 /// Why orders are cancelled, in words that our team reads as they are.
 const _whyCancel = [
@@ -131,6 +244,7 @@ class _CancelSheetState extends State<_CancelSheet> {
     final theme = Theme.of(context);
     final o = widget.order;
     final thing = orderThing(o);
+    final money = moneyBack(o);
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -141,7 +255,10 @@ class _CancelSheetState extends State<_CancelSheet> {
             children: [
               Text('Cancel this $thing?', style: theme.textTheme.titleLarge),
               const SizedBox(height: 8),
-              Text('${isPackage(o) ? 'Booking' : 'Order'} #${o.shortCode} will be cancelled. This cannot be undone.'),
+              Text(
+                '${isPackage(o) ? 'Booking' : 'Order'} #${o.shortCode} will be cancelled'
+                '${money == null ? '' : ', and $money'}. This cannot be undone.',
+              ),
               if (widget.why) ...[
                 const SizedBox(height: 14),
                 const Text("Why? You don't have to say.", style: TextStyle(fontWeight: FontWeight.w700)),
@@ -247,7 +364,7 @@ class _InstructionsSheet extends ConsumerStatefulWidget {
   ConsumerState<_InstructionsSheet> createState() => _InstructionsSheetState();
 }
 
-class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with OneAtATime {
+class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with OneAtATime, FormInSheet {
   late final _before = widget.order.deliveryAddress!;
   late final _door = DoorText(_before.door);
   late final _instructions = TextEditingController(text: _before.instructions);
@@ -260,6 +377,18 @@ class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with One
     _instructions.dispose();
     _phone.dispose();
     super.dispose();
+  }
+
+  @override
+  bool get filledIn {
+    final now = _door.door;
+    return [
+      _new(_before.estate, now.estate),
+      _new(_before.building, now.building),
+      _new(_before.gate, now.gate),
+      _new(_before.instructions, _instructions.text),
+      _new(_before.contactPhone, _phone.text),
+    ].nonNulls.isNotEmpty;
   }
 
   /// What is typed now, when it is something else than before ('' takes it away).
@@ -407,9 +536,12 @@ class _NotReceivedSheet extends ConsumerStatefulWidget {
   ConsumerState<_NotReceivedSheet> createState() => _NotReceivedSheetState();
 }
 
-class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAtATime {
+class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAtATime, FormInSheet {
   final _reason = TextEditingController();
   bool _empty = false;
+
+  @override
+  bool get filledIn => _reason.text.trim().isNotEmpty;
 
   /// The answer to a try got lost, this one or one before it.
   bool _maybeSent = false;

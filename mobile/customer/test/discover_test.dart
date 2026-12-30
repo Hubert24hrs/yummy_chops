@@ -142,7 +142,7 @@ void main() {
     expect(find.text('JOLLOF RICE'), findsOneWidget);
     expect(find.text('Jollof Junction'), findsOneWidget);
     expect(find.text('Lekki Phase 1 · 24 min · ₦600 delivery'), findsOneWidget);
-    expect(find.text('4.7'), findsOneWidget);
+    expect(find.text('94%'), findsOneWidget, reason: 'as the lists of shops say it');
     expect(find.text('980 orders'), findsOneWidget);
 
     await tester.tap(find.text('Order food · ₦5,500'));
@@ -199,7 +199,7 @@ void main() {
       home: const Scaffold(body: SingleChildScrollView(child: DishOrbitCarousel(dishes: [jollofRice, beefSuya], autoPlay: null))),
     ));
     await tester.pumpAndSettle();
-    final numbers = tester.widgetList<Text>(find.text('4.7')).toList();
+    final numbers = tester.widgetList<Text>(find.text('94%')).toList();
     expect(numbers, hasLength(2), reason: 'light ink over the card, dark ink clipped to the badge');
     expect(numbers.map((t) => t.style!.color).toSet(), hasLength(2));
   });

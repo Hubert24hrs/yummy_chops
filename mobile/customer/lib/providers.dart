@@ -172,6 +172,9 @@ class AreaController extends Notifier<Area> {
   @override
   Area build() => ref.watch(areaStoreProvider).read() ?? lagosAreas.first;
 
+  /// The area they chose, by its name or with an address. Null: none yet, and the state is only where the app starts.
+  Area? get chosen => ref.read(areaStoreProvider).read();
+
   void select(Area area) {
     state = area;
     unawaited(ref.read(areaStoreProvider).save(area).catchError((Object _) {}));
@@ -244,6 +247,28 @@ final placeProvider = Provider<Place>((ref) {
   final area = ref.watch(areaProvider);
   return (near: ref.watch(usedAddressProvider)?.location ?? area.location, city: area.city);
 });
+
+/// What they said about where things go: the address in use (its id), the area they chose (null: none yet), and every area we
+/// deliver in.
+typedef Here = ({String? used, Area? area, List<Area> areas});
+Here whereThingsGo(WidgetRef ref) => (
+      used: ref.read(usedAddressProvider)?.id,
+      area: ref.read(areaProvider.notifier).chosen,
+      areas: ref.read(areasProvider).value ?? builtInAreas,
+    );
+
+/// Whether [address] lies in the area they chose, for which the shops, times and delivery prices show. Without one it does.
+bool isInArea(DeliveryAddress address, Here here) {
+  final area = here.area;
+  return area == null || address.area == area.name || nearestArea(address.location, [...here.areas, area]) == area;
+}
+
+/// The saved address an order starts with, as on the website: the one in use, else one in the area they chose, else the
+/// first. The last can be in another part of town: the page has to say so ([isInArea]).
+DeliveryAddress? addressToStartWith(List<DeliveryAddress> saved, Here here) =>
+    saved.where((a) => a.id != null && a.id == here.used).firstOrNull ??
+    saved.where((a) => isInArea(a, here)).firstOrNull ??
+    saved.firstOrNull;
 
 // ------------------------------------------------------------------------------------------ catalogue
 /// Reads a provider again when the app comes back to the front, as soon as something shows it. What was there stays
@@ -604,6 +629,9 @@ final requestsWithNewsProvider = Provider<Set<String>>(
 
 /// How the fees work, with the rates of now (null: the server did not say).
 final feesTextProvider = FutureProvider<String?>((ref) => ref.watch(apiProvider).feesText());
+
+/// Orders below this sum pay the small order fee, in kobo (null: the server did not say). For `FeeRows`.
+final smallOrderBelowProvider = FutureProvider<int?>(retry: failAtOnce, (ref) => ref.watch(apiProvider).smallOrderBelowKobo());
 
 // ------------------------------------------------------------------------------------------ growth (phase 4)
 final plusProvider = FutureProvider<PlusOverview>(retry: failAtOnce, (ref) async {

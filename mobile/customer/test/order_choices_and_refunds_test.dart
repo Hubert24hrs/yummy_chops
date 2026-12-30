@@ -247,7 +247,7 @@ class _Api extends GudMealApi {
     'banks',
     () => const [
       BankOption(code: '044', name: 'Access Bank'),
-      BankOption(code: '058', name: 'Guaranty Trust Bank'),
+      BankOption(code: '058', name: 'Guaranty Trust Bank', also: ['GTB', 'GTBank']),
       BankOption(code: '50211', name: 'Kuda Bank'),
     ],
   );
@@ -657,7 +657,11 @@ void main() {
       expect(find.text('Access Bank'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Search for your bank'), 'zenth');
       await tester.pump();
-      expect(find.text('No bank with this name. Please check the spelling.'), findsOneWidget);
+      expect(find.text('No bank with this name. Try its full name.'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Search for your bank'), 'gtb');
+      await tester.pump();
+      expect(find.text('Guaranty Trust Bank'), findsOneWidget, reason: 'nobody calls it by its full name');
+      expect(find.text('Access Bank'), findsNothing);
       await tester.enterText(find.widgetWithText(TextField, 'Search for your bank'), ' bank KUDA');
       await tester.pump();
       expect(find.text('Access Bank'), findsNothing);

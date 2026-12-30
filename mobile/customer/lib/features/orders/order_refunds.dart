@@ -208,7 +208,7 @@ class _BankSheet extends ConsumerStatefulWidget {
   ConsumerState<_BankSheet> createState() => _BankSheetState();
 }
 
-class _BankSheetState extends ConsumerState<_BankSheet> with OneAtATime {
+class _BankSheetState extends ConsumerState<_BankSheet> with OneAtATime, FormInSheet {
   final _number = TextEditingController();
   BankOption? _bank;
   String? _noBank, _wrongNumber;
@@ -218,6 +218,9 @@ class _BankSheetState extends ConsumerState<_BankSheet> with OneAtATime {
 
   /// The answer to a yes got lost, this one or one before it.
   bool _maybeSent = false;
+
+  @override
+  bool get filledIn => _bank != null || _number.text.isNotEmpty;
 
   @override
   void dispose() {
@@ -427,13 +430,13 @@ class _BankListState extends ConsumerState<_BankList> {
                     data: (banks) {
                       final found = [
                         for (final bank in banks)
-                          if (words.every(bank.name.toLowerCase().contains)) bank,
+                          if (words.every([bank.name, ...bank.also].join(' ').toLowerCase().contains)) bank,
                       ];
                       if (found.isEmpty) {
                         return const Padding(
                           padding: EdgeInsets.all(24),
                           child: Text(
-                            'No bank with this name. Please check the spelling.',
+                            'No bank with this name. Try its full name.',
                             textAlign: TextAlign.center,
                           ),
                         );

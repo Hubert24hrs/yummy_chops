@@ -427,6 +427,46 @@ void main() {
     }
   });
 
+  testWidgets('a shop says what a delivery costs, and its offers with their codes', (tester) async {
+    const terms = {
+      'delivery_fee_kobo': 170000,
+      'eta_minutes': 27,
+      'promotions': [
+        {'code': 'JOLLOF20', 'label': '20% off at Jollof Junction (up to ₦2,000)', 'min_subtotal_kobo': 300000},
+        {'code': 'FREEDEL', 'label': 'FREEDEL'},
+      ],
+    };
+    // The page with a menu, and the one with aisles.
+    for (final (vertical, letters) in [('food', 1.0), ('grocery', 1.0), ('food', 2.0), ('grocery', 2.0)]) {
+      final api = _Api(menu([dish('jollof', 'Party Jollof Rice')], shop: {...terms, 'vertical': vertical}));
+      await pumpPage(tester, jollof, appWith(api), size: const Size(360, 2400), letters: letters);
+      expect(find.text('₦1,700 delivery · 27 min to Lekki Phase 1'), findsOneWidget);
+      expect(
+        find.text('20% off at Jollof Junction (up to ₦2,000). Type JOLLOF20 at checkout. It works on orders of ₦3,000 or more, before delivery and fees.'),
+        findsOneWidget,
+      );
+      expect(find.text('Type FREEDEL at checkout.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Copy the code JOLLOF20'));
+      await settle(tester);
+      expect(find.text('Copied'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    // Where it does not deliver, and from a server that does not say it.
+    for (final (shop, words) in [
+      ({'delivers_to_location': false, 'delivery_fee_kobo': 170000}, 'Pickup only for Lekki Phase 1'),
+      ({'delivery_fee_kobo': 0}, 'Free delivery to Lekki Phase 1'),
+      (<String, Object>{}, null),
+    ]) {
+      await pumpPage(tester, jollof, appWith(_Api(menu([dish('jollof', 'Party Jollof Rice')], shop: shop))), size: tall);
+      expect(find.textContaining('Lekki Phase 1'), words == null ? findsOneWidget : findsNWidgets(2), reason: 'its own address');
+      if (words != null) expect(find.text(words), findsOneWidget);
+      expect(find.textContaining('at checkout'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('an aisle shows what is left, and follows the menu', (tester) async {
     final api = _Api(
       menu(

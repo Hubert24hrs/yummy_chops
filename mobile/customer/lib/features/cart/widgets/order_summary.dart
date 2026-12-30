@@ -8,7 +8,17 @@ import 'cart_widgets.dart';
 /// The grey "Summary" at the end of checkout: what each shop's order costs (from the server's quotes), the total
 /// to pay, and what the customer saves. While a price is being asked for it shows placeholders.
 class OrderSummaryPanel extends StatelessWidget {
-  const OrderSummaryPanel({super.key, required this.quotes, this.loading = false, this.message, this.problem, this.toCart, this.withoutVoucher, this.again});
+  const OrderSummaryPanel({
+    super.key,
+    required this.quotes,
+    this.loading = false,
+    this.message,
+    this.problem,
+    this.toCart,
+    this.withoutVoucher,
+    this.again,
+    this.smallOrderBelowKobo,
+  });
 
   /// Shop name and its quote, in the cart's shop order. Null when there is no price yet.
   final List<(String, Quote)>? quotes;
@@ -26,6 +36,9 @@ class OrderSummaryPanel extends StatelessWidget {
 
   /// Asks once more, when no answer came: nothing else on the page would do it.
   final Future<void> Function()? again;
+
+  /// For [FeeRows].
+  final int? smallOrderBelowKobo;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +76,7 @@ class OrderSummaryPanel extends StatelessWidget {
                   Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800))),
                 ]),
               ),
-            FeeRows(breakdown: q.breakdown, delivery: q.fulfillment == 'delivery'),
+            FeeRows(breakdown: q.breakdown, delivery: q.fulfillment == 'delivery', smallOrderBelowKobo: smallOrderBelowKobo),
             if (many) ...[
               _row('Shop total', Text(formatNaira(q.breakdown.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)), bold: true),
               Text('${q.fulfillment == 'pickup' ? 'Ready' : 'Arrives'} around ${formatLagosWhen(q.estimatedDeliveryAt)}', style: theme.textTheme.bodySmall),
@@ -94,7 +107,10 @@ class OrderSummaryPanel extends StatelessWidget {
               child: Text.rich(TextSpan(children: [
                 TextSpan(text: 'Check your allergies\n', style: TextStyle(color: scheme.error, fontWeight: FontWeight.w900)),
                 for (final w in warnings) TextSpan(text: '${w.item} may contain ${_and(w.allergies)}.\n'),
-                const TextSpan(text: 'Your profile says you are allergic to this. Ask the shop, or take it out of your cart.'),
+                const TextSpan(
+                  text: 'Your profile says you are allergic to this. Take it out of your cart unless you are sure you can have it. '
+                      'The shop reads what you write under “Any allergies?”.',
+                ),
               ])),
             ),
           ],
@@ -119,11 +135,14 @@ class OrderSummaryPanel extends StatelessWidget {
 
 /// What makes up a price: the things, the delivery, every fee, VAT and a discount, each in a row of its own.
 class FeeRows extends StatelessWidget {
-  const FeeRows({super.key, required this.breakdown, required this.delivery});
+  const FeeRows({super.key, required this.breakdown, required this.delivery, this.smallOrderBelowKobo});
   final PriceBreakdown breakdown;
 
   /// It is brought to them, not collected.
   final bool delivery;
+
+  /// Which orders pay the small order fee (`smallOrderBelowProvider`). Null: not known, and the row is without it.
+  final int? smallOrderBelowKobo;
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +150,7 @@ class FeeRows extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     // Plus made delivery free: say so instead of showing ₦0.
     final freeDelivery = delivery && b.deliveryFeeKobo == 0 && b.plusSavingsKobo > 0;
+    final below = smallOrderBelowKobo;
     return Column(children: [
       _row('Products', Text(formatNaira(b.subtotalKobo))),
       if (delivery)
@@ -145,7 +165,8 @@ class FeeRows extends StatelessWidget {
               : Text(formatNaira(b.deliveryFeeKobo)),
         ),
       _row('Service fee', Text(formatNaira(b.serviceFeeKobo))),
-      if (b.smallOrderFeeKobo > 0) _row('Small order fee', Text(formatNaira(b.smallOrderFeeKobo))),
+      if (b.smallOrderFeeKobo > 0)
+        _row(below == null ? 'Small order fee' : 'Small order fee (orders under ${formatNaira(below)})', Text(formatNaira(b.smallOrderFeeKobo))),
       _row('VAT on fees', Text(formatNaira(b.vatKobo))),
       if (b.discountKobo > 0)
         _row(b.voucherCode == null ? 'Discount' : 'Discount (${b.voucherCode})',

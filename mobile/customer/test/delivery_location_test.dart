@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_customer/features/cart/checkout_draft.dart';
 import 'package:gud_meal_customer/features/location/address_picker.dart';
 import 'package:gud_meal_customer/features/location/delivery_location.dart';
 import 'package:gud_meal_customer/providers.dart';
@@ -42,6 +43,15 @@ void main() {
     final api = _Api();
     final location = FakeLocation(yaba);
     final c = _container(api, FakeAuthRepository(const GmUser(uid: 'u1')), location: location);
+    // At checkout they had typed another one, and went away from there.
+    c.read(checkoutDraftProvider.notifier).keep((
+      wanted: 'delivery',
+      scheduledFor: null,
+      allergies: 'Peanuts',
+      ifSoldOut: null,
+      phone: null,
+      address: (picked: null, line1: '5 Test Close', needsStreet: false, door: null, instructions: null, byHand: true, choseIn: null),
+    ));
     bool? done;
     await tester.pumpWidget(_app(
       c,
@@ -80,6 +90,8 @@ void main() {
     expect(saved.location, yaba); // the device's own fix
     expect(saved.line1, '12 Herbert Macaulay Way');
     expect(c.read(areaProvider).name, 'Yaba'); // Home now shows shops for that area
+    final typed = c.read(checkoutDraftProvider)!;
+    expect((typed.address, typed.allergies), (null, 'Peanuts'), reason: 'the next order goes to the new address');
   });
 
   testWidgets('"Not now" skips it, and "Type my address" opens the search', (tester) async {

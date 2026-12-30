@@ -21,6 +21,61 @@ import '../orders/order_refunds.dart' show RefundCards;
 import '../orders/payment_watch.dart' show PaymentCheck;
 import '../restaurant/restaurant_screen.dart' show ItemSheet;
 
+// ------------------------------------------------------------------------------------------ who is who
+/// An account without a name: a guest's, or one made with a phone number. Everybody else in the group would read "Guest".
+final _namelessProvider = Provider.autoDispose<bool>((ref) => ref.watch(authStateProvider).value?.name?.trim().isEmpty ?? true);
+
+/// Where somebody starts a group or joins one: whoever has no name in their account gives one for this group.
+mixin _AsksForName<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+  final _name = TextEditingController();
+  final _nameField = FocusNode();
+  bool _noName = false;
+
+  /// What was typed, for the server. Null: the account's own name counts, and nobody was asked.
+  String? get _typedName => ref.read(_namelessProvider) ? _name.text.trim() : null;
+
+  /// Nobody goes on without a name: the field says so, and they are taken to it.
+  bool _nameIsMissing() {
+    if (_typedName?.isNotEmpty ?? true) return false;
+    setState(() => _noName = true);
+    _nameField.requestFocus();
+    if (_nameField.context case final field?) unawaited(Scrollable.ensureVisible(field, alignment: .5));
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _nameField.dispose();
+    super.dispose();
+  }
+
+  Widget _yourName() => ref.watch(_namelessProvider)
+      ? Padding(
+          padding: const EdgeInsets.only(bottom: 20), // the next field's name stands on its edge
+          child: TextField(
+            key: const ValueKey('group-name'),
+            controller: _name,
+            focusNode: _nameField,
+            textCapitalization: TextCapitalization.words,
+            autofillHints: const [AutofillHints.name],
+            maxLength: 40,
+            decoration: InputDecoration(
+              labelText: 'Your name',
+              helperText: 'So the others know which dishes are yours.',
+              helperMaxLines: 3,
+              errorText: _noName ? 'Enter your name' : null,
+              errorMaxLines: 3,
+              counterText: '',
+            ),
+            onChanged: (_) {
+              if (_noName) setState(() => _noName = false);
+            },
+          ),
+        )
+      : const SizedBox.shrink();
+}
+
 // ------------------------------------------------------------------------------------------ start a group
 /// "Order with friends" from a store: delivery (where to, and the number the rider calls) or pickup, who pays, then
 /// the group screen with its code.
@@ -32,7 +87,7 @@ class StartGroupSheet extends ConsumerStatefulWidget {
   ConsumerState<StartGroupSheet> createState() => _StartGroupSheetState();
 }
 
-class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
+class _StartGroupSheetState extends ConsumerState<StartGroupSheet> with _AsksForName {
   final _line1 = TextEditingController();
   final _phone = TextEditingController();
 
@@ -89,7 +144,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
   }
 
   Future<void> _start() async {
-    if (_busy) return; // pressed twice before the button is drawn as busy
+    if (_busy || _nameIsMissing()) return; // busy: pressed twice before the button is drawn as busy
     final area = ref.read(areaProvider);
     final line1 = _line1.text.trim();
     final phone = riderContactPhone(_phone.text);
@@ -119,6 +174,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
             fulfillment: _fulfillment,
             address: address,
             splitMode: _split,
+            name: _typedName,
           );
       if (!mounted) return;
       if (address != null && phone != null) unawaited(rememberContactPhone(ref, phone, deliveredTo: _picked));
@@ -144,6 +200,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
             Text('Order with friends', style: Theme.of(context).textTheme.headlineSmall),
             const Text('Friends join with a code and add their own items. You place one order when everyone is ready.'),
             const SizedBox(height: 12),
+            _yourName(),
             SegmentedButton<String>(
               segments: [
                 for (final (way, name) in const [('delivery', 'Delivery'), ('pickup', 'Pickup')])
@@ -159,7 +216,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
               TextField(
                 controller: _line1,
                 decoration: InputDecoration(
-                  labelText: 'Street address',
+                  label: const WholeText('Street address'),
                   helperText: 'In ${_picked?.area ?? area.name}, ${_picked?.city ?? area.cityName}',
                   suffixIcon: IconButton(
                     key: const ValueKey('group-find-address'),
@@ -187,7 +244,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
               TextField(
                 controller: _phone,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Phone number', helperText: 'The rider calls this number'),
+                decoration: const InputDecoration(label: WholeText('Phone number'), helperText: 'The rider calls this number'),
               ),
             ],
             const SizedBox(height: 12),
@@ -218,7 +275,7 @@ class GroupHubScreen extends ConsumerStatefulWidget {
   ConsumerState<GroupHubScreen> createState() => _GroupHubScreenState();
 }
 
-class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
+class _GroupHubScreenState extends ConsumerState<GroupHubScreen> with _AsksForName {
   late final _code = TextEditingController(text: widget.initialCode ?? '');
   String? _error;
   bool _busy = false;
@@ -230,13 +287,13 @@ class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
   }
 
   Future<void> _join() async {
-    if (_busy) return; // pressed twice before the button is drawn as busy
+    if (_busy || _nameIsMissing()) return; // busy: pressed twice before the button is drawn as busy
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final g = await ref.read(apiProvider).joinGroup(_code.text.trim());
+      final g = await ref.read(apiProvider).joinGroup(_code.text.trim(), name: _typedName);
       if (mounted) unawaited(_open(g.id));
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -263,8 +320,15 @@ class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Order together from one restaurant or shop. Everyone picks their own things, and pays their own share or lets the host pay.'),
         const SizedBox(height: 16),
+        _yourName(),
         Row(children: [
-          Expanded(child: TextField(controller: _code, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Group code'))),
+          Expanded(
+            child: TextField(
+              controller: _code,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(label: WholeText('Group code')),
+            ),
+          ),
           const SizedBox(width: 8),
           FilledButton(onPressed: _busy ? null : _join, child: const Text('Join')),
         ]),
@@ -443,6 +507,25 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
       if (!mounted) return;
       ref.invalidate(profileChoicesProvider); // the server remembers the choice for the next time
       if (phone != null) unawaited(rememberContactPhone(ref, phone));
+    });
+  }
+
+  Future<void> _cancel(GroupOrder g) async {
+    if (await areYouSure(context, 'Cancel it for everybody?', body: 'What they chose is lost.', yes: 'Yes, cancel it', no: 'Keep it')) {
+      await _act((api) => api.cancelGroup(g.id));
+    }
+  }
+
+  Future<void> _leave(GroupOrder g, String me) async {
+    if (!await areYouSure(context, 'Leave this group order?', body: 'What you chose is taken out of it.', yes: 'Yes, leave', no: 'Stay')) {
+      return;
+    }
+    if (!mounted) return;
+    final app = ProviderScope.containerOf(context, listen: false); // the page can be closed by the time of the answer
+    await _act((api) async {
+      await api.leaveGroup(g.id, me);
+      app.invalidate(myGroupsProvider);
+      if (mounted) context.go('/group');
     });
   }
 
@@ -653,7 +736,11 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 ),
                 const SizedBox(height: 12),
               ],
-              TextField(controller: _voucher, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Voucher (optional)')),
+              TextField(
+                controller: _voucher,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(label: WholeText('Voucher (optional)')),
+              ),
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 OutlinedButton(
@@ -665,20 +752,20 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                   onPressed: _busy || g.lines.isEmpty ? null : () => _place(g),
                   child: const Text('Place group order'),
                 ),
-                TextButton(onPressed: _busy ? null : () => _act((api) => api.cancelGroup(g.id)), child: const Text('Cancel')),
               ]),
+              // On a line of its own: nobody presses it instead of the one that places the order.
+              Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: TextButton(
+                  key: const ValueKey('cancel-group-order'),
+                  style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                  onPressed: _busy ? null : () => _cancel(g),
+                  child: const Text('Cancel group order'),
+                ),
+              ),
             ],
             if (!g.isHost && beforeOrder && me != null)
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _act((api) async {
-                          await api.leaveGroup(g.id, me.uid);
-                          ref.invalidate(myGroupsProvider);
-                          if (context.mounted) context.go('/group');
-                        }),
-                child: const Text('Leave this group order'),
-              ),
+              TextButton(onPressed: _busy ? null : () => _leave(g, me.uid), child: const Text('Leave this group order')),
             if (g.status == 'ordered') ...[
               const Divider(height: 32),
               GroupBillCard(group: g),
@@ -720,7 +807,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
       if (line.problem case final problem?) Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       if (line.allergies.isNotEmpty) ...[
         Text('Contains or may contain: ${line.allergies.join(', ')}', style: alarm),
-        const Text('Your profile says you are allergic to this. Ask the shop, or take it out.'),
+        const Text('Your profile says you are allergic to this. Take it out unless you are sure you can have it.'),
       ],
       if (line.options.isNotEmpty) Text(line.options.join(' · ')),
       if (line.notes case final note? when note.isNotEmpty) Text('“$note”', style: const TextStyle(fontStyle: FontStyle.italic)),

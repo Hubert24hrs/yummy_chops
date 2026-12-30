@@ -8,6 +8,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/cart/cart_controller.dart';
 import 'package:gud_meal_customer/features/cart/contact_phone.dart' show invalidPhoneMessage;
 import 'package:gud_meal_customer/features/group/group_screens.dart';
+import 'package:gud_meal_customer/features/orders/order_parts.dart' show reachedStep;
 import 'package:gud_meal_customer/features/orders/order_screen.dart';
 import 'package:gud_meal_customer/features/orders/orders_screen.dart';
 import 'package:gud_meal_customer/features/orders/payment_watch.dart';
@@ -546,6 +547,37 @@ Future<void> _tapTwice(WidgetTester tester, Finder button) async {
 Future<void> _close(WidgetTester tester) => tester.pumpWidget(const SizedBox());
 
 void main() {
+  test('the bar marks the last thing that has happened, as the words above it say', () {
+    double at(String status, int step, [Map<String, dynamic> more = const {}]) =>
+        reachedStep(Order.fromJson(_order(status, step, '', more: more)));
+    expect(at('pending_payment', 0), isNegative, reason: 'nobody has paid');
+    expect(at('paid', 1), 0);
+    expect(at('restaurant_accepted', 2), 1);
+    expect(at('preparing', 2), 2);
+    expect(at('rider_assigned', 2), 2, reason: 'a rider is on the way, and it still cooks');
+    expect(at('ready_for_pickup', 3), 2.5, reason: 'it is packed, and no rider has it');
+    expect(at('rider_assigned', 3), 2.5);
+    expect(at('in_transit', 3), 3);
+    expect(at('completed', 5), 5);
+
+    const toCollect = {'fulfillment': 'pickup'};
+    expect(at('preparing', 2, toCollect), 2);
+    expect(at('ready_for_pickup', 3, toCollect), 3);
+
+    const package = {'vertical': 'parcel'};
+    expect(at('paid', 1, package), 0, reason: 'booked, and a rider is looked for');
+    expect(at('rider_assigned', 2, package), 2);
+    expect(at('rider_assigned', 2, {...package, 'arrived_at_shop_at': _at('13:10')}), 2.5);
+    expect(at('in_transit', 3, package), 3);
+
+    // It counts by itself, and says 0 for "Booked" and for "not paid yet".
+    const waybill = {'vertical': 'waybill'};
+    expect(at('pending_payment', 0, waybill), isNegative);
+    expect(at('paid', 0, waybill), 0);
+    expect(at('in_transit', 2, waybill), 2);
+    expect(at('delivered', 4, waybill), 5);
+  });
+
   group('the state of an order', () {
     testWidgets('says when it arrives, and what was promised before once it is late', (tester) async {
       final api = _Api(_late);
@@ -676,7 +708,7 @@ void main() {
       expect(find.text('Expected by 10 Jan'), findsOneWidget);
       expect(find.text('Left the Lagos hub · ${_shown('13:05')} · Lagos'), findsOneWidget);
       expect(find.text('Collection code: 7315'), findsOneWidget);
-      expect(find.text('Collection: Enugu hub, 4 Test Road'), findsOneWidget);
+      expect(find.text('Collection point: Enugu hub, 4 Test Road. Bring the collection code.'), findsOneWidget);
       expect(find.textContaining('5 Test Road'), findsNothing, reason: 'nobody can collect it where it was handed in');
       expect(find.text('What happened'), findsNothing);
       expect(find.textContaining('Arrives'), findsNothing, reason: 'it takes days: the card has the dates');
@@ -719,6 +751,118 @@ void main() {
       await _wait(tester, _nextRead);
       expect(find.textContaining('Left the Lagos hub'), findsOneWidget);
       expect(find.textContaining('Expected'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a waybill says where its hubs are and when somebody is there, and what is there is not expected', (
+      tester,
+    ) async {
+      Map<String, dynamic> at(String stage, String status, int step, [Map<String, dynamic> more = const {}]) => {
+        ..._waybill,
+        'status': status,
+        'progress': {'step': step, 'total_steps': 5, 'label': 'Something'},
+        'waybill': {..._waybill['waybill'] as Map<String, dynamic>, 'stage': stage, ...more},
+      };
+      final api = _Api(
+        at('awaiting_dropoff', 'paid', 0, {
+          'origin_hub_name': 'Ikeja hub',
+          'origin_hub_address': '5 Test Road',
+          'origin_hub_hours': 'Mon–Sat, 8am–7pm',
+          'destination_hub_hours': 'Mon–Fri, 9am–5pm',
+        }),
+      );
+      await _open(tester, api);
+      expect(find.text('Bring it to: Ikeja hub, 5 Test Road (Mon–Sat, 8am–7pm)'), findsOneWidget);
+      expect(
+        find.text('Collection point: Enugu hub, 4 Test Road (Mon–Fri, 9am–5pm). Bring the collection code.'),
+        findsOneWidget,
+      );
+      expect(find.text('Expected by 10 Jan'), findsOneWidget);
+
+      api.now = at('awaiting_dropoff', 'paid', 0, {'origin_hub_name': 'Ikeja hub'}); // from an older server
+      await _wait(tester, _nextRead);
+      expect(find.text('Bring it to: Ikeja hub'), findsOneWidget);
+
+      api.now = at('ready_for_collection', 'in_transit', 3);
+      await _wait(tester, _nextRead);
+      expect(find.textContaining('Bring it to'), findsNothing);
+      expect(find.textContaining('Expected'), findsNothing);
+      expect(find.textContaining('Collection point: Enugu hub'), findsOneWidget);
+      api.now = at('delivered', 'delivered', 4);
+      await _wait(tester, _nextRead);
+      expect(find.textContaining('Expected'), findsNothing);
+      expect(find.textContaining('Collection point'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('an order for later says for when before it is paid, too', (tester) async {
+      final api = _Api({..._unpaid, 'scheduled_for': _at('12:00')});
+      await _open(tester, api);
+      expect(find.text('For ${_shown('12:00')}'), findsOneWidget);
+      api.now = _order('paid', 1, 'Scheduled', more: {'scheduled_for': _at('12:00')});
+      await _wait(tester, _nextRead);
+      expect(find.text('Scheduled for ${_shown('12:00')}'), findsOneWidget);
+      expect(find.text('For ${_shown('12:00')}'), findsNothing, reason: 'once is enough');
+      await _close(tester);
+
+      await _open(tester, _Api({..._unpaid, 'scheduled_for': _at('12:00')}), page: const OrdersScreen());
+      expect(find.text('For ${_shown('12:00')}'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('it says what the kitchen was told, what happens when something is sold out, and what the total is made of', (
+      tester,
+    ) async {
+      const things = {
+        'lines': [
+          {
+            'item_id': 'jollof',
+            'name': 'Jollof Rice',
+            'quantity': 1,
+            'notes': 'Allergies: groundnuts. No pepper',
+            'line_total_kobo': 150000,
+          },
+        ],
+        'if_unavailable': 'remove',
+        'breakdown': {
+          'subtotal_kobo': 150000,
+          'delivery_fee_kobo': 80000,
+          'service_fee_kobo': 12000,
+          'small_order_fee_kobo': 30000,
+          'vat_kobo': 9150,
+          'discount_kobo': 20000,
+          'voucher_code': 'JOLLOF20',
+          'total_kobo': 261150,
+        },
+      };
+      const soldOut = 'If something is sold out: Take it off and refund me';
+      final api = _Api({..._preparing, ...things});
+      await _open(tester, api);
+      expect(find.text('“Allergies: groundnuts. No pepper”'), findsOneWidget);
+      expect(find.text(soldOut), findsOneWidget);
+      for (final MapEntry(key: row, value: amount) in const {
+        'Products': '₦1,500',
+        'Delivery': '₦800',
+        'Service fee': '₦120',
+        'Small order fee': '₦300',
+        'VAT on fees': '₦91.50',
+        'Discount (JOLLOF20)': '-₦200',
+        'Total': '₦2,611.50',
+      }.entries) {
+        final line = find.ancestor(of: find.text(row), matching: find.byType(Row)).first;
+        expect(find.descendant(of: line, matching: find.text(amount)), findsOneWidget, reason: row);
+      }
+
+      api.now = {..._completed, ...things};
+      await _wait(tester, _nextRead);
+      expect(find.text('Products'), findsOneWidget);
+      expect(find.text(soldOut), findsNothing, reason: 'it is over');
+      await _close(tester);
+
+      // A package has no products, and nothing that can be sold out.
+      await _open(tester, _Api({..._package, 'status': 'in_transit', 'if_unavailable': 'ask'}));
+      expect(find.text('Products'), findsNothing);
+      expect(find.textContaining('sold out'), findsNothing);
       await _close(tester);
     });
 
@@ -864,12 +1008,33 @@ void main() {
       await _open(tester, api);
       await _tapTwice(tester, find.text('Cancel and refund'));
       expect(find.text('Cancel this order?'), findsOneWidget, reason: 'one question, however often it is pressed');
+      expect(
+        find.text('Order #AP3YAH will be cancelled, and ₦2,300 is paid back to you. This cannot be undone.'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('confirm-cancel-order')));
       await _wait(tester);
       expect(api.sent, ['cancel']);
       expect(find.text('You cancelled this order.'), findsOneWidget);
       expect(find.text('Refunded ₦2,300'), findsOneWidget);
       expect(find.text(_stillLooking), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a group order: the money goes back to everybody who paid', (tester) async {
+      await _open(
+        tester,
+        _Api({
+          ..._noRider,
+          'payment': {'provider': 'group', 'status': 'paid'},
+        }),
+      );
+      await tester.tap(find.text('Cancel and refund'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Order #AP3YAH will be cancelled, and everyone gets back what they paid. This cannot be undone.'),
+        findsOneWidget,
+      );
       await _close(tester);
     });
 
@@ -1063,7 +1228,52 @@ void main() {
       await _close(tester);
     });
 
-    testWidgets('a form that is closed while the server is busy takes nothing else with it', (tester) async {
+    testWidgets('a touch beside the form, a swipe and the Back button ask before what was typed is lost', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final api = _Api(_late);
+      await _open(tester, api);
+      final form = find.text('Instructions for the rider'), question = find.text('Leave without saving?');
+      Future<void> open() async {
+        await tester.tap(find.text('Change'));
+        await tester.pumpAndSettle();
+        expect(form, findsOneWidget);
+      }
+
+      for (final MapEntry(key: way, value: close) in <String, Future<void> Function()>{
+        'a touch beside it': () => tester.tapAt(const Offset(20, 20)),
+        'a swipe down': () => tester.fling(form, const Offset(0, 300), 1500),
+        'the Back button': () => tester.binding.handlePopRoute(),
+        'the handle, with a screen reader': () async => tester.semantics.tap(find.semantics.byLabel('Dismiss')),
+      }.entries) {
+        await open();
+        await close();
+        await tester.pumpAndSettle();
+        expect(question, findsNothing, reason: '$way: there is nothing to lose');
+        expect(form, findsNothing, reason: way);
+
+        await open();
+        await tester.enterText(find.widgetWithText(TextField, 'Black gate'), 'Blue gate');
+        await close();
+        await tester.pumpAndSettle();
+        expect(question, findsOneWidget, reason: way);
+        await tester.tap(find.text('Stay here'));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(TextField, 'Blue gate'), findsOneWidget, reason: way);
+        await close();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Leave'));
+        await tester.pumpAndSettle();
+        expect(form, findsNothing, reason: way);
+        expect(find.byType(OrderScreen), findsOneWidget, reason: way);
+      }
+      expect(api.sent, isEmpty);
+      await _close(tester);
+      semantics.dispose();
+    });
+
+    testWidgets('the Back button while the server is busy: the form goes by itself, and takes nothing else with it', (
+      tester,
+    ) async {
       final api = _Api(_late);
       await _open(tester, api);
       await tester.tap(find.text('Change'));
@@ -1072,6 +1282,8 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pump(const Duration(milliseconds: 10));
       await tester.binding.handlePopRoute(); // the phone's Back button
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(find.text('Leave without saving?'), findsNothing);
       await _wait(tester);
       expect(api.sent, hasLength(1));
       expect(find.byType(OrderScreen), findsOneWidget);
@@ -1657,7 +1869,7 @@ void main() {
       'with a long name and a large sum': {
         ..._late,
         'restaurant_name': 'Mama Nkechi Kitchen and Grill',
-        'breakdown': {'subtotal_kobo': 12345678, 'delivery_fee_kobo': 80000, 'total_kobo': 12425678},
+        'breakdown': {'subtotal_kobo': 12345600, 'delivery_fee_kobo': 80000, 'vat_kobo': 78, 'total_kobo': 12425678},
       },
       'to collect': _order(
         'ready_for_pickup',
@@ -1777,7 +1989,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       final api = _Api(_late);
       await _open(tester, api, phone: const Size(360, 4000));
-      expect(find.bySemanticsLabel('Step 3 of 5'), findsOneWidget);
+      expect(find.bySemanticsLabel('Step 3 of 5: Preparing'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('Delivery code: 4 8 2 1')), findsOneWidget);
       expect(find.bySemanticsLabel('Change the delivery instructions'), findsOneWidget);
       expect(
@@ -1799,14 +2011,14 @@ void main() {
       await _open(tester, api, page: page);
       expect(find.text('Preparing your food'), findsOneWidget);
       expect(find.text('Arrives about ${_shown('13:46')}'), findsOneWidget);
-      expect(find.bySemanticsLabel('Step 3 of 5'), findsOneWidget);
+      expect(find.bySemanticsLabel('Step 3 of 5: Preparing'), findsOneWidget);
       expect(find.text('Track the order'), findsNothing, reason: 'only the host can open the order');
 
       api.group1 = _group('in_transit', 3, 'On the way to you', arrives: '13:37');
       await _wait(tester, _nextRead);
       expect(find.text('On the way to you'), findsOneWidget);
       expect(find.text('Arrives about ${_shown('13:37')}'), findsOneWidget);
-      expect(find.bySemanticsLabel('Step 4 of 5'), findsOneWidget);
+      expect(find.bySemanticsLabel('Step 4 of 5: On the way'), findsOneWidget);
 
       api.group1 = _group('completed', 5, 'Completed');
       await _wait(tester, _nextRead);

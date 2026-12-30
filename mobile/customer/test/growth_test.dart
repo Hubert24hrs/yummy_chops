@@ -185,13 +185,19 @@ class GrowthApi extends GudMealApi {
   }
 
   @override
-  Future<GroupOrder> createGroup({required String restaurantId, required String fulfillment, DeliveryAddress? address, String splitMode = 'each'}) async {
+  Future<GroupOrder> createGroup({
+    required String restaurantId,
+    required String fulfillment,
+    DeliveryAddress? address,
+    String splitMode = 'each',
+    String? name,
+  }) async {
     created.add((fulfillment, splitMode, address?.line1));
     return _answer(() => groupState);
   }
 
   @override
-  Future<GroupOrder> joinGroup(String code) {
+  Future<GroupOrder> joinGroup(String code, {String? name}) {
     joined.add(code);
     return _answer(() => groupState);
   }
@@ -421,10 +427,46 @@ void main() {
     expect(find.byKey(const ValueKey('redeem-500')), findsOneWidget);
     expect(find.text('₦500 off · YCP-3K7P9Q'), findsOneWidget);
     expect(find.text('ADAO7K2P'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('redeem-1000')));
-    await tester.pumpAndSettle();
+    for (final answer in ['Go back', 'Yes, get the voucher']) {
+      expect(api.redeemed, isEmpty, reason: 'one touch does not take the points');
+      await tester.tap(find.byKey(const ValueKey('redeem-1000')));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn 1000 points into ₦1,000 off?'), findsOneWidget);
+      expect(find.text("A voucher for one order from ₦2,000, valid 90 days. It can't be turned back into points."), findsOneWidget);
+      await tester.tap(find.text(answer));
+      await tester.pumpAndSettle();
+    }
     expect(api.redeemed, [1000]);
     expect(find.text('Your ₦1,000 voucher YCP-7Q2K9X is ready. Pick it at checkout.'), findsOneWidget);
+  });
+
+  testWidgets('Rewards: the history says which order it was, and a touch opens it', (tester) async {
+    final at = DateTime.utc(2026, 12, 20, 12);
+    final api = GrowthApi();
+    api.overview = api.overview.copyWith(
+      redeem: api.overview.redeem.copyWith(minSubtotalKobo: 0, validDays: 1),
+      history: [
+        PointsEntry(id: 'e1', kind: 'earned', points: 55, orderId: 'o1', orderCode: 'AB12CD', shop: 'Mama Put', at: at),
+        PointsEntry(id: 'e2', kind: 'earned', points: 20, orderId: 'o2', orderCode: 'EF34GH', at: at), // a package
+        PointsEntry(id: 'e3', kind: 'reversed', points: -10, orderId: 'o3', at: at), // a server that does not say it yet
+        PointsEntry(id: 'e4', kind: 'redeemed', points: -500, voucherCode: 'YCP-3K7P9Q', at: at),
+      ],
+    );
+    await pump(tester, const RewardsScreen(), api);
+    await tester.tap(find.byKey(const ValueKey('redeem-500')));
+    await tester.pumpAndSettle();
+    expect(find.text("A voucher for one order, valid 1 day. It can't be turned back into points."), findsOneWidget);
+    await tester.tap(find.text('Go back'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('Voucher YCP-3K7P9Q'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Order completed · #EF34GH'), findsOneWidget);
+    expect(find.text('Refund'), findsOneWidget);
+    await tester.tap(find.text('Voucher YCP-3K7P9Q')); // no order
+    await tester.tap(find.text('Order completed · #AB12CD from Mama Put'));
+    await tester.pumpAndSettle();
+    expect(find.text('ORDER o1'), findsOneWidget);
   });
 
   testWidgets('Rewards: what an invitation brings is said by the server, with its limit', (tester) async {

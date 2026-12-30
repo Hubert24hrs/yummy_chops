@@ -219,7 +219,7 @@ class _DemandRow extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(why, style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700)),
                     ),
-                  if (r.promotions.isNotEmpty) ...[const SizedBox(height: 6), PromoTag(r.promotions.first.label)],
+                  if (r.promotions.isNotEmpty) ...[const SizedBox(height: 6), PromoTag(r.promotions.first)],
                   if (r.vertical != 'food')
                     Padding(
                       padding: const EdgeInsets.only(top: 4),

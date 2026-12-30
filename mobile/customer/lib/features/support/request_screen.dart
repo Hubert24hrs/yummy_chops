@@ -9,7 +9,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../../providers.dart';
 import '../../widgets.dart';
 import '../notices/notices.dart' show newsWasRead;
-import '../orders/order_forms.dart' show OneAtATime, StarPicker, openSheet;
+import '../orders/order_forms.dart' show FormInSheet, OneAtATime, StarPicker, openSheet;
 import '../orders/order_parts.dart' show OrderCard, ProblemText;
 import '../orders/order_refunds.dart' show RefundHead;
 import 'request_photos.dart';
@@ -400,9 +400,12 @@ class _WordsSheet extends ConsumerStatefulWidget {
   ConsumerState<_WordsSheet> createState() => _WordsSheetState();
 }
 
-class _WordsSheetState extends ConsumerState<_WordsSheet> with OneAtATime {
+class _WordsSheetState extends ConsumerState<_WordsSheet> with OneAtATime, FormInSheet {
   late final _words = TextEditingController(text: widget.start);
   bool _empty = false;
+
+  @override
+  bool get filledIn => _words.text.trim() != widget.start;
 
   @override
   void dispose() {

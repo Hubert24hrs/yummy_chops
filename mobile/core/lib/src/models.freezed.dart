@@ -12151,7 +12151,8 @@ $PriceBreakdownCopyWith<$Res> get breakdown {
 /// @nodoc
 mixin _$WaybillHub {
 
- String get id; String get name; String get city; String get address; String get hours; bool get isSample;
+ String get id; String get name; String get city; String get address; String get hours;/// Null from a server that does not say it.
+ GeoPoint? get location; bool get isSample;
 /// Create a copy of WaybillHub
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -12165,20 +12166,20 @@ $WaybillHubCopyWith<WaybillHub> get copyWith => _$WaybillHubCopyWithImpl<Waybill
 @override
 bool operator ==(Object other) {
   final _this = this as WaybillHub;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillHub&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.city, _this.city) || other.city == _this.city)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.hours, _this.hours) || other.hours == _this.hours)&&(identical(other.isSample, _this.isSample) || other.isSample == _this.isSample));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillHub&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.city, _this.city) || other.city == _this.city)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.hours, _this.hours) || other.hours == _this.hours)&&(identical(other.location, _this.location) || other.location == _this.location)&&(identical(other.isSample, _this.isSample) || other.isSample == _this.isSample));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as WaybillHub;
-  return Object.hash(runtimeType,_this.id,_this.name,_this.city,_this.address,_this.hours,_this.isSample);
+  return Object.hash(runtimeType,_this.id,_this.name,_this.city,_this.address,_this.hours,_this.location,_this.isSample);
 }
 
 @override
 String toString() {
   final _this = this as WaybillHub;
-  return 'WaybillHub(id: ${_this.id}, name: ${_this.name}, city: ${_this.city}, address: ${_this.address}, hours: ${_this.hours}, isSample: ${_this.isSample})';
+  return 'WaybillHub(id: ${_this.id}, name: ${_this.name}, city: ${_this.city}, address: ${_this.address}, hours: ${_this.hours}, location: ${_this.location}, isSample: ${_this.isSample})';
 }
 
 
@@ -12189,11 +12190,11 @@ abstract mixin class $WaybillHubCopyWith<$Res>  {
   factory $WaybillHubCopyWith(WaybillHub value, $Res Function(WaybillHub) _then) = _$WaybillHubCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, String city, String address, String hours, bool isSample
+ String id, String name, String city, String address, String hours, GeoPoint? location, bool isSample
 });
 
 
-
+$GeoPointCopyWith<$Res>? get location;
 
 }
 /// @nodoc
@@ -12206,18 +12207,31 @@ class _$WaybillHubCopyWithImpl<$Res>
 
 /// Create a copy of WaybillHub
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? city = null,Object? address = null,Object? hours = null,Object? isSample = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? city = null,Object? address = null,Object? hours = null,Object? location = freezed,Object? isSample = null,}) {
   return _then(WaybillHub(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,city: null == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
 as String,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
 as String,hours: null == hours ? _self.hours : hours // ignore: cast_nullable_to_non_nullable
-as String,isSample: null == isSample ? _self.isSample : isSample // ignore: cast_nullable_to_non_nullable
+as String,location: freezed == location ? _self.location : location // ignore: cast_nullable_to_non_nullable
+as GeoPoint?,isSample: null == isSample ? _self.isSample : isSample // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
+/// Create a copy of WaybillHub
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$GeoPointCopyWith<$Res>? get location {
+    if (_self.location == null) {
+    return null;
+  }
 
+  return $GeoPointCopyWith<$Res>(_self.location!, (value) {
+    return _then(_self.copyWith(location: value));
+  });
+}
 }
 
 
@@ -12299,10 +12313,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String city,  String address,  String hours,  bool isSample)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  String city,  String address,  String hours,  GeoPoint? location,  bool isSample)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WaybillHub() when $default != null:
-return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.isSample);case _:
+return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.location,_that.isSample);case _:
   return orElse();
 
 }
@@ -12320,10 +12334,10 @@ return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.i
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String city,  String address,  String hours,  bool isSample)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  String city,  String address,  String hours,  GeoPoint? location,  bool isSample)  $default,) {final _that = this;
 switch (_that) {
 case _WaybillHub():
-return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.isSample);case _:
+return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.location,_that.isSample);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -12340,10 +12354,10 @@ return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.i
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String city,  String address,  String hours,  bool isSample)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  String city,  String address,  String hours,  GeoPoint? location,  bool isSample)?  $default,) {final _that = this;
 switch (_that) {
 case _WaybillHub() when $default != null:
-return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.isSample);case _:
+return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.location,_that.isSample);case _:
   return null;
 
 }
@@ -12355,7 +12369,7 @@ return $default(_that.id,_that.name,_that.city,_that.address,_that.hours,_that.i
 @JsonSerializable()
 
 class _WaybillHub implements WaybillHub {
-  const _WaybillHub({required this.id, required this.name, required this.city, this.address = '', this.hours = '', this.isSample = true});
+  const _WaybillHub({required this.id, required this.name, required this.city, this.address = '', this.hours = '', this.location, this.isSample = true});
   factory _WaybillHub.fromJson(Map<String, dynamic> json) => _$WaybillHubFromJson(json);
 
 @override final  String id;
@@ -12363,6 +12377,8 @@ class _WaybillHub implements WaybillHub {
 @override final  String city;
 @override@JsonKey() final  String address;
 @override@JsonKey() final  String hours;
+/// Null from a server that does not say it.
+@override final  GeoPoint? location;
 @override@JsonKey() final  bool isSample;
 
 /// Create a copy of WaybillHub
@@ -12378,18 +12394,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillHub&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.city, city) || other.city == city)&&(identical(other.address, address) || other.address == address)&&(identical(other.hours, hours) || other.hours == hours)&&(identical(other.isSample, isSample) || other.isSample == isSample));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillHub&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&(identical(other.city, city) || other.city == city)&&(identical(other.address, address) || other.address == address)&&(identical(other.hours, hours) || other.hours == hours)&&(identical(other.location, location) || other.location == location)&&(identical(other.isSample, isSample) || other.isSample == isSample));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,name,city,address,hours,isSample);
+    return Object.hash(runtimeType,id,name,city,address,hours,location,isSample);
 }
 
 @override
 String toString() {
-    return 'WaybillHub(id: $id, name: $name, city: $city, address: $address, hours: $hours, isSample: $isSample)';
+    return 'WaybillHub(id: $id, name: $name, city: $city, address: $address, hours: $hours, location: $location, isSample: $isSample)';
 }
 
 
@@ -12400,11 +12416,11 @@ abstract mixin class _$WaybillHubCopyWith<$Res> implements $WaybillHubCopyWith<$
   factory _$WaybillHubCopyWith(_WaybillHub value, $Res Function(_WaybillHub) _then) = __$WaybillHubCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, String city, String address, String hours, bool isSample
+ String id, String name, String city, String address, String hours, GeoPoint? location, bool isSample
 });
 
 
-
+@override $GeoPointCopyWith<$Res>? get location;
 
 }
 /// @nodoc
@@ -12417,19 +12433,32 @@ class __$WaybillHubCopyWithImpl<$Res>
 
 /// Create a copy of WaybillHub
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? city = null,Object? address = null,Object? hours = null,Object? isSample = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? city = null,Object? address = null,Object? hours = null,Object? location = freezed,Object? isSample = null,}) {
   return _then(_WaybillHub(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,city: null == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
 as String,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
 as String,hours: null == hours ? _self.hours : hours // ignore: cast_nullable_to_non_nullable
-as String,isSample: null == isSample ? _self.isSample : isSample // ignore: cast_nullable_to_non_nullable
+as String,location: freezed == location ? _self.location : location // ignore: cast_nullable_to_non_nullable
+as GeoPoint?,isSample: null == isSample ? _self.isSample : isSample // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
 
+/// Create a copy of WaybillHub
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$GeoPointCopyWith<$Res>? get location {
+    if (_self.location == null) {
+    return null;
+  }
 
+  return $GeoPointCopyWith<$Res>(_self.location!, (value) {
+    return _then(_self.copyWith(location: value));
+  });
+}
 }
 
 
@@ -23678,7 +23707,8 @@ $ChatApprovalCopyWith<$Res>? get approval {
 /// @nodoc
 mixin _$PromoBadge {
 
- String get code; String get label;
+ String get code; String get label;/// What the things of an order have to cost for it, before delivery and fees (0: any amount).
+ int get minSubtotalKobo;
 /// Create a copy of PromoBadge
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -23692,20 +23722,20 @@ $PromoBadgeCopyWith<PromoBadge> get copyWith => _$PromoBadgeCopyWithImpl<PromoBa
 @override
 bool operator ==(Object other) {
   final _this = this as PromoBadge;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PromoBadge&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.label, _this.label) || other.label == _this.label));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PromoBadge&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.label, _this.label) || other.label == _this.label)&&(identical(other.minSubtotalKobo, _this.minSubtotalKobo) || other.minSubtotalKobo == _this.minSubtotalKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as PromoBadge;
-  return Object.hash(runtimeType,_this.code,_this.label);
+  return Object.hash(runtimeType,_this.code,_this.label,_this.minSubtotalKobo);
 }
 
 @override
 String toString() {
   final _this = this as PromoBadge;
-  return 'PromoBadge(code: ${_this.code}, label: ${_this.label})';
+  return 'PromoBadge(code: ${_this.code}, label: ${_this.label}, minSubtotalKobo: ${_this.minSubtotalKobo})';
 }
 
 
@@ -23716,7 +23746,7 @@ abstract mixin class $PromoBadgeCopyWith<$Res>  {
   factory $PromoBadgeCopyWith(PromoBadge value, $Res Function(PromoBadge) _then) = _$PromoBadgeCopyWithImpl;
 @useResult
 $Res call({
- String code, String label
+ String code, String label, int minSubtotalKobo
 });
 
 
@@ -23733,11 +23763,12 @@ class _$PromoBadgeCopyWithImpl<$Res>
 
 /// Create a copy of PromoBadge
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? code = null,Object? label = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? code = null,Object? label = null,Object? minSubtotalKobo = null,}) {
   return _then(PromoBadge(
 code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
-as String,
+as String,minSubtotalKobo: null == minSubtotalKobo ? _self.minSubtotalKobo : minSubtotalKobo // ignore: cast_nullable_to_non_nullable
+as int,
   ));
 }
 
@@ -23822,10 +23853,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String code,  String label)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String code,  String label,  int minSubtotalKobo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PromoBadge() when $default != null:
-return $default(_that.code,_that.label);case _:
+return $default(_that.code,_that.label,_that.minSubtotalKobo);case _:
   return orElse();
 
 }
@@ -23843,10 +23874,10 @@ return $default(_that.code,_that.label);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String code,  String label)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String code,  String label,  int minSubtotalKobo)  $default,) {final _that = this;
 switch (_that) {
 case _PromoBadge():
-return $default(_that.code,_that.label);case _:
+return $default(_that.code,_that.label,_that.minSubtotalKobo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -23863,10 +23894,10 @@ return $default(_that.code,_that.label);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String code,  String label)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String code,  String label,  int minSubtotalKobo)?  $default,) {final _that = this;
 switch (_that) {
 case _PromoBadge() when $default != null:
-return $default(_that.code,_that.label);case _:
+return $default(_that.code,_that.label,_that.minSubtotalKobo);case _:
   return null;
 
 }
@@ -23878,11 +23909,13 @@ return $default(_that.code,_that.label);case _:
 @JsonSerializable()
 
 class _PromoBadge implements PromoBadge {
-  const _PromoBadge({required this.code, required this.label});
+  const _PromoBadge({required this.code, required this.label, this.minSubtotalKobo = 0});
   factory _PromoBadge.fromJson(Map<String, dynamic> json) => _$PromoBadgeFromJson(json);
 
 @override final  String code;
 @override final  String label;
+/// What the things of an order have to cost for it, before delivery and fees (0: any amount).
+@override@JsonKey() final  int minSubtotalKobo;
 
 /// Create a copy of PromoBadge
 /// with the given fields replaced by the non-null parameter values.
@@ -23897,18 +23930,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PromoBadge&&(identical(other.code, code) || other.code == code)&&(identical(other.label, label) || other.label == label));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PromoBadge&&(identical(other.code, code) || other.code == code)&&(identical(other.label, label) || other.label == label)&&(identical(other.minSubtotalKobo, minSubtotalKobo) || other.minSubtotalKobo == minSubtotalKobo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,code,label);
+    return Object.hash(runtimeType,code,label,minSubtotalKobo);
 }
 
 @override
 String toString() {
-    return 'PromoBadge(code: $code, label: $label)';
+    return 'PromoBadge(code: $code, label: $label, minSubtotalKobo: $minSubtotalKobo)';
 }
 
 
@@ -23919,7 +23952,7 @@ abstract mixin class _$PromoBadgeCopyWith<$Res> implements $PromoBadgeCopyWith<$
   factory _$PromoBadgeCopyWith(_PromoBadge value, $Res Function(_PromoBadge) _then) = __$PromoBadgeCopyWithImpl;
 @override @useResult
 $Res call({
- String code, String label
+ String code, String label, int minSubtotalKobo
 });
 
 
@@ -23936,11 +23969,12 @@ class __$PromoBadgeCopyWithImpl<$Res>
 
 /// Create a copy of PromoBadge
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? code = null,Object? label = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? code = null,Object? label = null,Object? minSubtotalKobo = null,}) {
   return _then(_PromoBadge(
 code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,label: null == label ? _self.label : label // ignore: cast_nullable_to_non_nullable
-as String,
+as String,minSubtotalKobo: null == minSubtotalKobo ? _self.minSubtotalKobo : minSubtotalKobo // ignore: cast_nullable_to_non_nullable
+as int,
   ));
 }
 

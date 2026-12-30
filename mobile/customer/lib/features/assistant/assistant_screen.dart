@@ -33,6 +33,8 @@ const _suggestions = [
   'Talk to a person',
 ];
 
+const _noAnswer = 'I have no answer to that. Please ask me in other words.';
+
 /// Route for a screen Yummy points to (from an `open_screen` card).
 String? routeForScreen(String screen, Map<String, dynamic> params) => switch (screen) {
       'home' => '/',
@@ -92,13 +94,15 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       });
 
   void _apply(ChatResponse res) {
+    // What was shown already does not come again, and once in a while Yummy says nothing with it: no empty bubble then.
+    final nothing = (res.reply ?? '').trim().isEmpty && res.cards.isEmpty && res.approval == null;
     setState(() {
       _threadId = res.threadId;
       // A question that was not answered yet can come again (its first answer got lost, say): only the newest card asks it.
       for (final turn in _turns) {
         if (turn.approval != null && turn.approval!.toolCallId == res.approval?.toolCallId) turn.approval = null;
       }
-      _turns.add(_Turn(false, res.status == 'approval_required' ? (res.reply ?? 'Please review and approve:') : (res.reply ?? ''),
+      _turns.add(_Turn(false, res.status == 'approval_required' ? (res.reply ?? 'Please review and approve:') : (nothing ? _noAnswer : res.reply ?? ''),
           cards: res.cards,
           approval: res.approval,
           written: res.approval == null && (res.reply ?? '').trim().isNotEmpty,
@@ -581,7 +585,7 @@ class _CardView extends StatelessWidget {
             style: const TextStyle(color: Colors.white),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${card['total_spent']}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-              Text('${card['paid_orders']} paid order(s) · ${card['spent_this_month']} this month'),
+              Text('${card['paid_orders']} paid ${card['paid_orders'] == 1 ? 'order' : 'orders'} · ${card['spent_this_month']} this month'),
               for (final e in byService.entries) Text('${e.key}: ${(e.value as Map)['spent']} (${(e.value as Map)['orders']})'),
             ]),
           ),

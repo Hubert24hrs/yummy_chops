@@ -14,11 +14,13 @@ import '../location/address_fields.dart';
 import '../location/address_picker.dart';
 import '../orders/payment_watch.dart';
 import 'cart_controller.dart';
+import 'checkout_draft.dart';
 import 'contact_phone.dart';
 import 'widgets/cart_widgets.dart';
 import 'widgets/checkout_sheets.dart';
 import 'widgets/order_summary.dart';
 import 'widgets/sold_out_choice.dart';
+import 'widgets/voucher_line.dart';
 
 /// What was ordered when paying did not get through is off, because they chose something else since.
 const calledOffNotice = 'We cancelled the order that was not paid. Nothing was charged.';
@@ -48,6 +50,9 @@ class CheckoutScreen extends ConsumerStatefulWidget {
   /// The most orders (one for each shop) that one payment can cover.
   static const maxShops = 10;
 
+  /// The most of their own vouchers that show without opening "Got a promo code?".
+  static const ownVouchers = 2;
+
   @override
   ConsumerState<CheckoutScreen> createState() => _CheckoutScreenState();
 }
@@ -60,14 +65,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   String _wanted = 'delivery';
 
   /// What each shop (by its id) says about itself on its menu, which the cart has read. One that is missing may do both.
-  final _shopCards = <String, RestaurantCard>{};
+  final _menus = <String, RestaurantDetail>{};
 
   /// Applied voucher code ('' = none): typing in the field changes nothing until "Apply".
   String _appliedVoucher = '';
 
+  /// What a friend's invitation that was typed as a promo code brings. It is sent once, until they press "Apply" again.
+  Future<RewardVoucher?>? _invitation;
+  RewardVoucher? _gift;
+
+  /// The invitation came through and brings nothing.
+  bool _onlyNoted = false;
+
   /// The number the rider calls, as typed. Required for delivery (the rider must be able to reach the customer);
-  /// filled in from the address, the number used last time, the Home address or the account.
-  String? _phone;
+  /// filled in from the address, the number used last time, the Home address or the account. [_ownPhone]: typed here.
+  String? _phone, _ownPhone;
   String? _allergies;
 
   /// For the rider; sent as the address's instructions. Null: as they are on the address. '': none.
@@ -92,8 +104,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   bool _needsStreet = true;
   bool _locating = false;
 
+  /// They typed or chose this address themselves: no saved one takes its place, now or when they come back.
+  bool _ownAddress = false;
+
+  /// The area they had chosen when they did (null: none yet): a street without a place is in it.
+  Area? _choseIn;
+
   /// How often they have chosen an address themselves.
   int _addressesChosen = 0;
+
+  /// The saved addresses were asked for. Until then nobody knows whether an address is missing.
+  bool _bookRead = false;
 
   /// Why "Use my current location" did not work (shown by the address).
   String? _addressError;
@@ -109,6 +130,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   (ApiException, CartShop)? _quoteProblem;
   ApiException? _payProblem;
   bool _busy = false;
+
+  /// What they typed here before went with an order: whether that is paid by now is being asked.
+  bool _opening = false;
   Timer? _debounce;
 
   /// Only the latest request for a price is shown: an older answer arriving late is ignored.
@@ -136,37 +160,79 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    final user = ref.read(authRepositoryProvider).currentUser;
-    _phone = initialContactPhone(remembered: ref.read(contactPhoneStoreProvider).phoneFor(user?.uid), account: user?.phone);
-    _readWays();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _readMenus();
+    final before = ref.read(checkoutDraftProvider);
+    final order = ref.read(checkoutDraftProvider.notifier).order;
+    _opening = order != null;
+    if (order == null) _fillIn(before);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (order != null) await _afterOrder(order);
       if (!mounted) return;
-      _getQuote();
-      _fromAddressBook();
+      unawaited(_getQuote());
+      await _fromAddressBook();
+      if (mounted) setState(() => _bookRead = true);
     });
   }
 
-  /// How the shops hand over. A menu that is still on its way may change it, and the price with it.
-  void _readWays() {
+  /// As they left it, or as it is before anybody has typed something.
+  void _fillIn(CheckoutDraft? draft) {
+    final user = ref.read(authRepositoryProvider).currentUser;
+    _ownPhone = draft?.phone;
+    _phone = _ownPhone ?? initialContactPhone(remembered: ref.read(contactPhoneStoreProvider).phoneFor(user?.uid), account: user?.phone);
+    if (draft == null) return;
+    _wanted = draft.wanted;
+    _scheduledFor = draft.scheduledFor;
+    _allergies = draft.allergies;
+    _ifSoldOut = draft.ifSoldOut;
+    if (draft.address case final own?) {
+      _picked = own.picked;
+      _line1.text = own.line1;
+      _needsStreet = own.needsStreet;
+      _door = own.door;
+      _instructions = own.instructions;
+      _choseIn = own.choseIn;
+      _ownAddress = own.byHand;
+      _phone ??= own.picked?.address.contactPhone;
+    }
+  }
+
+  /// What was typed here before went with [order]. Once that is paid, the next one starts anew.
+  Future<void> _afterOrder(String order) async {
+    var became = _Became.unpaid;
+    try {
+      became = await _look(ref.read(apiProvider), order).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Nobody knows: then nothing of it is thrown away.
+    }
+    if (!mounted) return;
+    if (became == _Became.paid) ref.read(checkoutDraftProvider.notifier).forget();
+    setState(() {
+      _opening = false;
+      _fillIn(ref.read(checkoutDraftProvider));
+    });
+  }
+
+  /// What the shops say about themselves. A menu that is still on its way may change how they hand over, and the price with it.
+  void _readMenus() {
     for (final shop in ref.read(cartProvider).shops) {
       final menu = restaurantDetailProvider(shop.restaurantId);
       if (!ref.read(menu.exists)) continue;
       if (ref.read(menu).value case final there?) {
-        _shopCards[shop.restaurantId] = there.restaurant;
+        _menus[shop.restaurantId] = there;
         continue;
       }
       ref.read(menu.future).then((there) {
         if (!mounted || _busy) return;
         final before = _fulfillment;
-        setState(() => _shopCards[shop.restaurantId] = there.restaurant);
+        setState(() => _menus[shop.restaurantId] = there);
         if (_fulfillment != before) _changed(now: true);
       }, onError: (_) {});
     }
   }
 
-  /// The saved addresses fill in what is still empty, as on the website: delivery starts at the first saved address
-  /// (not the neighbourhood centre) unless the customer has typed a street or picked an address meanwhile; and with no
-  /// number on this phone or the account, that address's number or the Home address's is used.
+  /// The saved addresses fill in what is still empty, as on the website: delivery starts at one of them
+  /// ([addressToStartWith], not the neighbourhood centre) unless the customer has typed a street or picked an address
+  /// meanwhile; and with no number on this phone or the account, that address's number or the Home address's is used.
   Future<void> _fromAddressBook() async {
     List<DeliveryAddress> saved;
     try {
@@ -174,12 +240,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     } catch (_) {
       return;
     }
-    if (!mounted || saved.isEmpty || _busy) return; // nothing changes while it is being ordered
+    if (!mounted || _busy) return; // nothing changes while it is being ordered
     var changed = false;
-    if (_picked == null && _line1.text.trim().isEmpty) {
-      final first = saved.first;
-      _picked = PickedAddress(address: first, serviceable: true); // as when it is chosen in the address picker
-      _line1.text = first.line1;
+    final start = addressToStartWith(saved, whereThingsGo(ref));
+    // The saved one of before can have been changed since, or be gone. If they did not choose it themselves, and an order starts
+    // with another one by now, that one counts: the gate code they typed is for no other gate.
+    if (_picked?.address case final before? when before.id != null) {
+      final now = saved.where((a) => a.id == before.id && (_ownAddress || a.id == start?.id)).firstOrNull;
+      if (now == null) {
+        _picked = null;
+        _line1.clear();
+        _needsStreet = true;
+        _ownAddress = false;
+        _choseIn = null;
+        _door = null;
+        _instructions = null;
+        changed = true;
+      } else if (now != before) {
+        _picked = PickedAddress(address: now, serviceable: true);
+        _line1.text = now.line1;
+        changed = true;
+      }
+    }
+    if (start != null && _picked == null && _line1.text.trim().isEmpty) {
+      _picked = PickedAddress(address: start, serviceable: true); // as when it is chosen in the address picker
+      _line1.text = start.line1;
       _needsStreet = false;
       changed = true;
     }
@@ -232,6 +317,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  /// They changed it themselves: it is kept for when they come back from the cart, a shop or the payment page.
+  void _changedByHand({bool now = true}) {
+    ref.read(checkoutDraftProvider.notifier).keep((
+      wanted: _wanted,
+      scheduledFor: _scheduledFor,
+      allergies: _allergies,
+      ifSoldOut: _ifSoldOut,
+      phone: _ownPhone,
+      address: _ownAddress || _door != null || _instructions != null
+          ? (
+              picked: _picked,
+              line1: _line1.text,
+              needsStreet: _needsStreet,
+              door: _door,
+              instructions: _instructions,
+              byHand: _ownAddress,
+              choseIn: _choseIn,
+            )
+          : null,
+    ));
+    _changed(now: now);
+  }
+
+  /// They typed or chose the address themselves. [another]: not the one of before.
+  void _addressByHand({bool another = false, bool now = true}) {
+    if (another || !_ownAddress) _choseIn = ref.read(areaProvider.notifier).chosen;
+    _ownAddress = _picked != null || _line1.text.trim().isNotEmpty;
+    _changedByHand(now: now);
+  }
+
   /// One tap: the phone's GPS position becomes the delivery address (the server finds the street, or the
   /// nearest neighbourhood when it has no street for that spot).
   Future<void> _useMyLocation() async {
@@ -263,7 +378,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       );
       _line1.text = lookup.place.isPrecise ? lookup.place.formattedAddress : '';
       _needsStreet = !lookup.place.isPrecise;
-      _changed(now: true);
+      _addressByHand(another: true);
     } on LocationUnavailable catch (e) {
       if (mounted) setState(() => _addressError = e.message);
     } on ApiException catch (e) {
@@ -275,7 +390,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   /// The ways that every shop in the cart has.
   ({String way, Map<String, String> missing}) get _ways =>
-      possibleWay(_wanted, [for (final shop in ref.read(cartProvider).shops) _shopCards[shop.restaurantId]]);
+      possibleWay(_wanted, [for (final shop in ref.read(cartProvider).shops) _menus[shop.restaurantId]?.restaurant]);
 
   /// 'delivery' or 'pickup': as they want it, or the only way that every shop has.
   String get _fulfillment => _ways.way;
@@ -284,7 +399,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (_fulfillment == 'pickup') return null;
     final line1 = _line1.text.trim();
     if (line1.length < 3) return null;
-    final area = ref.read(areaProvider);
+    final Area area = _choseIn ?? ref.read(areaProvider);
     final address = _picked?.address ??
         DeliveryAddress(line1: line1, area: area.name, city: area.cityName, state: area.cityName, location: area.location);
     final instructions = _instructions ?? address.instructions;
@@ -307,7 +422,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _instructions = null;
     _door = null;
     if (_phone == null && picked.address.contactPhone != null) _phone = picked.address.contactPhone;
-    _changed(now: true);
+    _addressByHand(another: true);
   }
 
   /// A shop's lines, with the allergy note on one of them so the shop sees it.
@@ -359,6 +474,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           quotes.add((shop, q));
         } on ApiException catch (e) {
           if (!mounted || round != _quoteRound) return;
+          if (i == 0 && e.code == 'voucher_invalid') {
+            if (e.details['invitation'] case final String code) return await _invited(code, shop, round);
+          }
           setState(() => _quoteProblem = (_named(e, shop, shops.length), shop));
           return;
         }
@@ -372,6 +490,34 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted && round == _quoteRound) setState(() => _quoting = false);
     }
   }
+
+  /// New customers type a friend's invitation code where the promo codes go. It is no voucher, but it brings one: it is sent on
+  /// for them, because they pressed "Apply" for it.
+  Future<void> _invited(String code, CartShop shop, int round) async {
+    // Read now: this page can be gone by the time the answer comes, and the voucher is theirs all the same, also when the
+    // answer gets lost.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final sent = _invitation ??= container.read(apiProvider).applyReferral(code).whenComplete(() {
+      container
+        ..invalidate(myVouchersProvider)
+        ..invalidate(rewardsProvider);
+    });
+    try {
+      final gift = await sent;
+      if (!mounted || round != _quoteRound) return;
+      _gift = gift;
+      _onlyNoted = gift == null;
+      _useCode(gift != null && gift.minSubtotalKobo <= _goodsKobo ? gift.code : '');
+    } on ApiException catch (e) {
+      if (!e.isFinalAnswer && identical(sent, _invitation)) _invitation = null; // "Try again" sends it again
+      if (!mounted || round != _quoteRound) return;
+      // As with every other code that is refused, they can go on without it.
+      setState(() => _quoteProblem = (e.isAccountBlocked ? e : ApiException(e.status, 'voucher_invalid', e.message), shop));
+    }
+  }
+
+  /// What a voucher counts for: the things of the first shop, before delivery and fees.
+  int get _goodsKobo => _quotes?.first.$2.breakdown.subtotalKobo ?? ref.read(cartProvider).shops.firstOrNull?.subtotalKobo ?? 0;
 
   /// What the server says, with the shop it is about: when there are several, its own words often don't say which.
   static ApiException _named(ApiException e, CartShop shop, int shops) =>
@@ -440,6 +586,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final checkout = await _checkoutKey.send(ids.join(','), (key) => api.checkoutMany(ids, key));
       _placed.clear(); // from here on they are on Orders
       container.read(cartProvider.notifier).clear();
+      container.read(checkoutDraftProvider.notifier).ordered(ids.first);
       // The new orders are on Orders straight away (an earlier, empty list is not kept).
       container.invalidate(myOrdersProvider);
       container.invalidate(orderSummaryProvider);
@@ -541,6 +688,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     for (final shop in ref.read(cartProvider).shops) {
       if (orders.containsKey(shop.restaurantId)) shop.items.map((i) => i.key).forEach(cart.remove);
     }
+    if (ref.read(cartProvider).isEmpty) ref.read(checkoutDraftProvider.notifier).forget();
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(paidAlreadyNotice)));
     context.go('/orders/${orders.values.first}');
   }
@@ -610,12 +758,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         body: ListView(padding: const EdgeInsets.all(20), children: const [BigTitle('Checkout'), SizedBox(height: 16), Text('Your cart is empty')]),
       );
     }
+    if (_opening) return Scaffold(appBar: appBar, body: const Center(child: CircularProgressIndicator()));
     final shops = cart.shops;
     final (:way, missing: notOffered) = _ways;
     final tooMany = shops.length - CheckoutScreen.maxShops;
     final quotes = _quotes;
     final delivery = way == 'delivery';
     final plus = ref.watch(plusProvider).asData?.value;
+    final smallOrder = quotes?.any((q) => q.$2.breakdown.smallOrderFeeKobo > 0) ?? false;
+    final why = _inTheWay(tooMany);
     // No leaving while the orders are being placed and paid: the answer must reach this screen (it empties the cart
     // and opens the payment page), or going back to the cart would place the same orders again.
     return PopScope(
@@ -652,7 +803,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 ? null
                 : (v) {
                     _wanted = v;
-                    _changed(now: true);
+                    _changedByHand();
                   },
           ),
         ),
@@ -679,10 +830,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   );
                   if (text == null || !mounted) return;
                   _allergies = text.isEmpty ? null : text;
-                  _changed(now: true);
+                  _changedByHand();
                 },
         ),
-        if (delivery) ..._deliveryAddress(context),
+        ...delivery ? _deliveryAddress(context) : _collectAt(context, shops),
         ..._phoneRow(context),
         _timeOptions(context),
         if (_ifSoldOut ?? _soldOutNow case final choice?) ...[
@@ -693,12 +844,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 ? null
                 : (choice) {
                     _ifSoldOut = choice;
-                    _changed(now: true); // the order takes it from the price
+                    _changedByHand(); // the order takes it from the price
                   },
           ),
         ],
         const SectionHeading('Payment'),
-        if (plus != null && !plus.member && plus.plan.enabled)
+        if (delivery && plus != null && !plus.member && plus.plan.enabled)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: SoftBanner(
@@ -728,29 +879,23 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           withoutVoucher: () => _applyVoucher(''),
           again: _getQuote,
           message: delivery && _address == null ? 'Add your delivery address to see the total.' : null,
+          smallOrderBelowKobo: smallOrder ? ref.watch(smallOrderBelowProvider).value : null,
         ),
       ]),
       bottomNavigationBar: StickyBottomBar(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           PayProblem(_payProblem, toCart: () => _showInCart(_payProblem!, shops), withoutVoucher: () => _applyVoucher('')),
-          if (tooMany > 0)
+          if (why case (:final words, :final needs, :final open))
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'One payment can cover up to ${CheckoutScreen.maxShops} shops. Remove the items of $tooMany '
-                '${tooMany == 1 ? 'shop' : 'shops'} to continue.',
-                style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600),
-              ),
-            ),
-          if (!_phoneOk && quotes != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: TextButton.icon(
-                key: const ValueKey('checkout-pay-needs-phone'),
-                onPressed: _busy ? null : _editPhone,
-                icon: const Icon(Icons.phone_iphone_rounded),
-                label: Text(_phoneProblem!, textAlign: TextAlign.center),
-              ),
+              padding: EdgeInsets.only(bottom: open == null ? 8 : 4),
+              child: open == null
+                  ? WhyNot(words, sayIt: false)
+                  : TextButton.icon(
+                      key: ValueKey('checkout-pay-needs-$needs'),
+                      onPressed: open,
+                      icon: Icon(needs == 'phone' ? Icons.phone_iphone_rounded : Icons.location_on_outlined),
+                      label: Text(words, textAlign: TextAlign.center),
+                    ),
             ),
           FilledButton(
             key: const ValueKey('checkout-pay'),
@@ -764,13 +909,68 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
+  /// What stands in the way of paying, in a sentence: the first thing that is there, with what a touch on it opens. Nothing
+  /// while the page still finds out, or when it is said there already.
+  ({String words, String? needs, VoidCallback? open})? _inTheWay(int tooMany) {
+    if (tooMany > 0) {
+      return (
+        words: 'One payment can cover up to ${CheckoutScreen.maxShops} shops. Remove the items of $tooMany '
+            '${tooMany == 1 ? 'shop' : 'shops'} to continue.',
+        needs: null,
+        open: null,
+      );
+    }
+    if (_busy || _locating) return null;
+    if (_fulfillment == 'delivery' && _address == null) {
+      if (!_bookRead) return null;
+      if (_picked != null || _line1.text.trim().isNotEmpty) {
+        return (words: 'Add your street and house number so the rider can find you.', needs: null, open: null);
+      }
+      return (words: 'Choose a delivery address to go on.', needs: 'address', open: _pickAddress);
+    }
+    if (!_phoneOk) return (words: _phoneProblem!, needs: 'phone', open: _editPhone);
+    final problem = _quoteProblem?.$1.message;
+    return problem == null || problem == _payProblem?.message ? null : (words: problem, needs: null, open: null);
+  }
+
+  /// Where they collect it, before they pay for it.
+  List<Widget> _collectAt(BuildContext context, List<CartShop> shops) {
+    final theme = Theme.of(context);
+    return [
+      const SectionHeading('Collect it at', padding: EdgeInsets.fromLTRB(20, 28, 20, 4)),
+      for (final shop in shops)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.storefront_outlined, size: 26),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(shop.restaurantName, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                if (_menus[shop.restaurantId] case final there?)
+                  Text(there.address.isEmpty ? there.restaurant.area : there.address,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ]),
+            ),
+          ]),
+        ),
+    ];
+  }
+
   List<Widget> _deliveryAddress(BuildContext context) {
     final theme = Theme.of(context);
     final picked = _picked;
-    final pin = picked?.address.location ?? ref.watch(areaProvider).location;
+    final area = ref.watch(areaProvider);
+    final streetIn = _choseIn ?? area;
+    final pin = picked?.address.location ?? streetIn.location;
     final door = _door ?? picked?.address.door ?? const (estate: null, building: null, gate: null);
     final instructions = _instructions ?? picked?.address.instructions ?? '';
     final far = _far;
+    ref.watch(areasProvider); // which area an address is in
+    final here = whereThingsGo(ref);
+    final address = _address ?? picked?.address;
+    // They look at the shops of another area since they typed or chose it, or they have no address there.
+    final elsewhere = address != null && !(_ownAddress && _choseIn == here.area) && !isInArea(address, here);
     return [
       const SectionHeading('Delivery address'),
       Padding(
@@ -790,9 +990,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   AddressText(_address ?? picked.address)
                 else ...[
                   Text('Pin your exact address', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                  Text('Delivering in ${ref.watch(areaProvider).name}. Search or use your location for a precise pin.',
+                  Text('Delivering in ${streetIn.name}. Search or use your location for a precise pin.',
                       style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ],
+                if (elsewhere)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'This address is not in ${area.name}, the area you chose. Price and time are for this address.',
+                      style: TextStyle(color: warningColor(context), fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 if (far)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -830,7 +1038,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             controller: _line1,
             enabled: !_busy, // what is being ordered has this street
             decoration: const InputDecoration(labelText: 'Street address', hintText: 'House number and street'),
-            onChanged: (_) => _changed(),
+            // Written anew, it is in the area they have chosen by now.
+            onChanged: (street) => _addressByHand(another: _picked == null && street.trim().length < 2, now: false),
           ),
         ),
       ActionRow(
@@ -844,7 +1053,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 final typed = await showDoorSheet(context, door);
                 if (typed == null || typed == door || !mounted) return;
                 _door = typed;
-                _changed(now: true); // the order takes its address from the price
+                _changedByHand(); // the order takes its address from the price
               },
       ),
       ActionRow(
@@ -864,7 +1073,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 );
                 if (text == null || text == instructions || !mounted) return;
                 _instructions = text;
-                _changed(now: true);
+                _changedByHand();
               },
       ),
     ];
@@ -904,10 +1113,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (text == null || !mounted) return;
     final phone = text.trim().isEmpty ? null : text.trim();
     if (phone == _phone) return;
-    _phone = phone;
+    _phone = _ownPhone = phone;
     // The number is on the delivery address of the quote, so the price is asked for again (and a new number is a
     // new order, with a new key).
-    _changed(now: true);
+    _changedByHand();
   }
 
   Widget _timeOptions(BuildContext context) {
@@ -974,7 +1183,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       ? null
                       : () {
                           _scheduledFor = null;
-                          _changed(now: true);
+                          _changedByHand();
                         }),
                   option(
                     'Schedule',
@@ -986,7 +1195,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                             final at = await showScheduleSheet(context, now: DateTime.now(), initial: _scheduledFor);
                             if (at == null || !mounted) return;
                             _scheduledFor = at;
-                            _changed(now: true);
+                            _changedByHand();
                           },
                     key: const ValueKey('schedule-option'),
                   ),
@@ -998,8 +1207,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     ]);
   }
 
-  /// Asks for the price with this voucher ('' = without any).
+  /// Asks for the price with this voucher ('' = without any), as they want it.
   void _applyVoucher(String code) {
+    _invitation = null;
+    _gift = null;
+    _onlyNoted = false;
+    _useCode(code);
+  }
+
+  void _useCode(String code) {
     _voucher.text = code;
     _appliedVoucher = code.trim().toUpperCase();
     FocusScope.of(context).unfocus();
@@ -1008,11 +1224,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   List<Widget> _promo(BuildContext context, List<CartShop> shops) {
     final theme = Theme.of(context);
-    final vouchers = ref.watch(myVouchersProvider).asData?.value ?? const <RewardVoucher>[];
+    final gift = _gift;
+    final goods = _goodsKobo;
+    final theirs = [...?ref.watch(myVouchersProvider).asData?.value.where((v) => v.code != gift?.code)];
+    // Those that count for this order come first.
+    final vouchers = [?gift, ...theirs.where((v) => v.minSubtotalKobo <= goods), ...theirs.where((v) => v.minSubtotalKobo > goods)];
     // What was refused with the order is not applied, whatever its price said.
-    final applied = _payProblem?.code == 'voucher_invalid' ? null : _quotes?.first.$2.breakdown.voucherCode;
+    final refused = _payProblem?.code == 'voucher_invalid';
+    final applied = refused ? null : _quotes?.first.$2.breakdown.voucherCode;
+    final wanted = refused || _quoteProblem?.$1.code == 'voucher_invalid' ? '' : _appliedVoucher;
 
     return [
+      for (final v in vouchers.take(CheckoutScreen.ownVouchers))
+        VoucherLine(
+          v,
+          key: ValueKey('voucher-${v.code}'),
+          goodsKobo: goods,
+          shop: shops.length > 1 ? shops.first.restaurantName : null,
+          gift: v.code == gift?.code,
+          applied: v.code == wanted,
+          onUse: _busy ? null : () => _applyVoucher(v.code),
+          onTakeOff: _busy ? null : () => _applyVoucher(''),
+        ),
+      if (_onlyNoted)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+          child: Semantics(
+            liveRegion: true,
+            child: const Text("Your friend's invitation is noted. There is no discount for it now.", style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ),
       ActionRow(
         key: const ValueKey('checkout-promo'),
         icon: Icons.local_offer_outlined,
@@ -1043,11 +1284,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text("A code applies to one shop's order (${shops.first.restaurantName})", style: theme.textTheme.bodySmall),
               ),
-            if (vouchers.isNotEmpty)
+            if (vouchers.length > CheckoutScreen.ownVouchers)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Wrap(spacing: 8, children: [
-                  for (final v in vouchers)
+                  for (final v in vouchers.skip(CheckoutScreen.ownVouchers))
                     ActionChip(
                       label: Text('${formatNaira(v.valueKobo)} off · ${v.code}'),
                       onPressed: _busy ? null : () => _applyVoucher(v.code),

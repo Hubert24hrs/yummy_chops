@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -26,7 +25,7 @@ String orderTitle(Order o) {
   return o.restaurantName;
 }
 
-/// The steps of its timeline, in the words of its service; `progress.step` says which one it is at.
+/// The steps of its timeline, in the words of its service; [reachedStep] says how far it is.
 List<String> orderSteps(Order o) {
   switch (o.vertical) {
     case 'waybill':
@@ -38,6 +37,33 @@ List<String> orderSteps(Order o) {
       final steps = serviceCopy(o.vertical).steps;
       return o.fulfillment == 'pickup' ? [...steps.take(3), 'Ready', 'Collected'] : steps;
   }
+}
+
+/// How far it is in [orderSteps]: the last step that has happened. The server counts otherwise (1: it is paid, 2: accepted and
+/// also being prepared), so its number would mark a step that is still to come. A half is between two steps: it is packed, and
+/// no rider has it yet. Below 0 nothing has happened, because nobody has paid; at 5 everything has. The website does the same.
+double reachedStep(Order o) {
+  final step = o.progress?.step ?? 0;
+  if (o.vertical == 'waybill') {
+    // It counts the steps that have happened itself, but says 0 for "Booked" and also before anybody has paid.
+    if (const ['draft', 'pending_payment'].contains(o.status)) return -1;
+    return step > 3 ? 5 : step.toDouble();
+  }
+  if (step <= 1) return step - 1;
+  if (step > 3) return step.toDouble();
+  if (o.status == 'picked_up' || o.status == 'in_transit') return 3;
+  if (o.vertical == 'parcel') return o.arrivedAtShopAt == null ? 2 : 2.5; // on the way to the pickup, or there
+  if (o.status == 'restaurant_accepted') return 1;
+  if (step == 2) return 2;
+  return o.fulfillment == 'pickup' ? 3 : 2.5;
+}
+
+/// What cancelling does with the money, for the question before it: whatever the customer may still cancel is paid back in
+/// full. Null when nothing is paid.
+String? moneyBack(Order o) {
+  final kobo = (o.breakdown?.totalKobo ?? 0) - o.refundTotalKobo;
+  if (o.payment.status != 'paid' || kobo <= 0) return null;
+  return o.payment.provider == 'group' ? 'everyone gets back what they paid' : '${formatNaira(kobo)} is paid back to you';
 }
 
 /// When it should be there, which the server keeps up to date, and what was promised first when it comes later. Null
@@ -56,11 +82,19 @@ List<String> orderSteps(Order o) {
   );
 }
 
-/// When a package that was booked for later is collected. Null once a rider has it, and for all else.
-String? pickupTime(Order o) {
-  final step = o.progress?.step ?? 0; // 1: booked, 2: a rider is on the way to it
-  return o.parcel == null || o.scheduledFor == null || step < 1 || step > 2 ? null : formatLocalWhen(o.scheduledFor);
+/// The time that was chosen for an order for later: when a package is collected, until a rider has it, and when anything else
+/// is wanted, as long as nobody has paid for it (after that its page and the time of arrival say it). Null for all else.
+({String words, String at})? chosenTime(Order o) {
+  if (o.scheduledFor == null) return null;
+  final step = o.progress?.step ?? 0; // 0: not paid, 1: booked, 2: a rider is on the way to it
+  final at = formatLocalWhen(o.scheduledFor);
+  if (o.parcel != null) return step < 0 || step > 2 ? null : (words: 'Pickup:', at: at);
+  return step == 0 ? (words: 'For', at: at) : null;
 }
+
+/// A hub of the waybills as people find it: its name, where it is, and when somebody is there, as far as the server says.
+String hubLine(String name, String address, String hours) =>
+    '${[name, address].where((part) => part.isNotEmpty).join(', ')}${hours.isEmpty ? '' : ' ($hours)'}';
 
 /// A rider is on this delivery: the only time the API shares where they are and their number. (A waybill takes days.)
 bool isWithRider(Order o) => const {'rider_assigned', 'picked_up', 'in_transit'}.contains(o.status) && o.waybill == null;
@@ -152,6 +186,31 @@ class StaleNote extends StatelessWidget {
   );
 }
 
+/// "For 31 Dec, 1:00 PM", or "Pickup: 9:00 AM" for a package. Nothing when no time was chosen, or when others say it.
+class ChosenTime extends StatelessWidget {
+  const ChosenTime(this.order, {super.key, this.style});
+  final Order order;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final time = chosenTime(order);
+    if (time == null) return const SizedBox.shrink();
+    return Text.rich(
+      TextSpan(
+        text: '${time.words} ',
+        children: [
+          TextSpan(
+            text: time.at,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+      style: style,
+    );
+  }
+}
+
 /// "Arrives about 2:20 PM", and what was promised before when it comes later. Nothing when there is no time to tell.
 class ArrivalTime extends StatelessWidget {
   const ArrivalTime(this.order, {super.key, this.style});
@@ -193,7 +252,6 @@ class OrderHead extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final o = order;
     final counting = isWithRider(o) && liveMinutes(o, ref.watch(trackingProvider(o.id))) != null;
-    final pickup = pickupTime(o);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -203,21 +261,10 @@ class OrderHead extends ConsumerWidget {
           child: Text(o.progress?.label ?? statusLabel(o.status), style: text.headlineSmall),
         ),
         Text('#${o.shortCode} · ${o.restaurantName}', style: text.bodySmall),
-        if (pickup != null)
+        if (chosenTime(o) != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text.rich(
-              TextSpan(
-                text: 'Pickup: ',
-                children: [
-                  TextSpan(
-                    text: pickup,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ],
-              ),
-              style: text.titleMedium,
-            ),
+            child: ChosenTime(o, style: text.titleMedium),
           ),
         if (!counting && arrival(o) != null)
           Padding(
@@ -362,21 +409,27 @@ class _DeliveryPhotoState extends ConsumerState<DeliveryPhoto> {
   }
 }
 
-/// The timeline: a bar for every step with its word under it, the step in progress marked. When the words don't fit
-/// (large letters on a narrow phone), and for a screen reader, it is "Step 3 of 5": what is happening is said above, and
-/// the word of a step in progress would sound as if it was done ("Accepted").
+/// The timeline: a bar for every step with its word under it. What is done has a check, the last thing that has happened is
+/// marked, and what is still to come is pale. When the words don't fit (large letters on a narrow phone), and for a screen
+/// reader, it is "Step 3 of 5: Preparing".
 class OrderSteps extends StatelessWidget {
   const OrderSteps({super.key, required this.order});
   final Order order;
+
+  static String _words(List<String> steps, double at) {
+    final all = steps.length, done = at.floor() + 1;
+    if (done < 1) return 'None of $all steps done yet';
+    if (done > all) return 'All $all steps done';
+    return at < done - 1 + .5 ? 'Step $done of $all: ${steps[done - 1]}' : '$done of $all steps done';
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final small = Theme.of(context).textTheme.labelSmall;
     final steps = orderSteps(order);
-    final step = order.progress?.step ?? 0;
-    final at = math.min(step, steps.length - 1);
-    final now = 'Step ${at + 1} of ${steps.length}';
+    final at = reachedStep(order);
+    final now = _words(steps, at);
     return Semantics(
       label: now,
       excludeSemantics: true,
@@ -405,16 +458,16 @@ class OrderSteps extends StatelessWidget {
                                       height: 6,
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(3),
-                                        color: i < step
+                                        color: i < at
                                             ? scheme.secondary
-                                            : i == step
+                                            : i == at
                                             ? scheme.primary
                                             : scheme.outline,
                                       ),
                                     ),
                                   ),
                                   // Done: not only by its colour.
-                                  if (i < step) Icon(Icons.check_rounded, size: 14, color: scheme.secondary),
+                                  if (i < at) Icon(Icons.check_rounded, size: 14, color: scheme.secondary),
                                 ],
                               ),
                             ),
@@ -422,7 +475,9 @@ class OrderSteps extends StatelessWidget {
                               Text(
                                 steps[i],
                                 textAlign: TextAlign.center,
-                                style: i == at ? small?.copyWith(fontWeight: FontWeight.w800) : small,
+                                style: i <= at
+                                    ? small?.copyWith(fontWeight: FontWeight.w800)
+                                    : small?.copyWith(color: scheme.onSurfaceVariant),
                               ),
                           ],
                         ),

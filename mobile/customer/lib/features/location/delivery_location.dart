@@ -6,6 +6,7 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/gm_map.dart';
 import '../../widgets.dart' show WholeText;
+import '../cart/checkout_draft.dart' show checkoutDraftProvider;
 import 'address_picker.dart';
 
 /// True from the moment someone signs in on this phone until they have been asked where to deliver: the guest the app
@@ -49,7 +50,7 @@ class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen>
     final picked = await pickDeliveryAddress(context, start: start, save: (address) async {
       final saved = await app.read(apiProvider).saveAddress(address.copyWith(label: 'Home'));
       app.invalidate(addressesProvider);
-      app.read(usedAddressProvider.notifier).use(saved);
+      if (app.read(usedAddressProvider.notifier).use(saved)) app.read(checkoutDraftProvider.notifier).forgetAddress();
     });
     if (picked != null && mounted) closeSheet(context);
   }

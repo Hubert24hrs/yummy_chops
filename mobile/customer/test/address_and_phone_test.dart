@@ -102,7 +102,13 @@ class _Api extends GudMealApi {
   Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async => throw ApiException(0, 'network_error', 'No connection');
 
   @override
-  Future<GroupOrder> createGroup({required String restaurantId, required String fulfillment, DeliveryAddress? address, String splitMode = 'each'}) async {
+  Future<GroupOrder> createGroup({
+    required String restaurantId,
+    required String fulfillment,
+    DeliveryAddress? address,
+    String splitMode = 'each',
+    String? name,
+  }) async {
     groups.add(address);
     return const GroupOrder(id: 'g1', code: 'AB3K7P', status: 'open', hostName: 'Ada', restaurant: GroupRestaurant(id: 'r-jollof', name: 'Jollof Junction'));
   }
@@ -235,6 +241,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.priced.last.$2.instructions, 'Leave it with the gateman');
     });
+  });
+
+  testWidgets('a package: a number that nobody can call is refused at its field, and is sent as the rider dials it', (tester) async {
+    final api = _Api();
+    await _pump(tester, const ParcelScreen(), api);
+    await _find(tester, find.byKey(const ValueKey('find-address-Sender')), 'Admiralty', '5 Admiralty Way');
+    await _find(tester, find.byKey(const ValueKey('find-address-Recipient')), 'Herbert', '4 Herbert Macaulay Way');
+    final button = find.byKey(const ValueKey('parcel-primary'));
+    Finder saidAt(String field) => find.descendant(of: find.widgetWithText(TextField, field), matching: find.text(invalidPhoneMessage));
+    Future<void> type(String field, String text) => tester.enterText(find.widgetWithText(TextField, field), text);
+    Future<void> price() async {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await price();
+    expect(find.text('Check the sender’s phone number'), findsOneWidget);
+    expect(saidAt('Sender phone'), findsOneWidget, reason: 'none is typed yet');
+    expect(saidAt('Recipient phone'), findsNothing, reason: 'one after the other');
+
+    await type('Sender phone', '0803 123 4567');
+    await tester.pump();
+    expect(saidAt('Sender phone'), findsNothing, reason: 'they are at it');
+    await type('Recipient name', 'Ngozi');
+    await type('Recipient phone', '12345678'); // long enough, and no phone rings
+    await price();
+    expect(find.text('Check the recipient’s phone number'), findsOneWidget);
+    expect(saidAt('Recipient phone'), findsOneWidget);
+    expect(api.priced, isEmpty);
+
+    await type('Recipient phone', '0805 555 5555');
+    await price();
+    final (pickup, dropoff) = api.priced.single;
+    expect((pickup.phone, dropoff.phone), ('+2348031234567', '+2348055555555'));
+    expect(find.text(invalidPhoneMessage), findsNothing);
   });
 
   group('the way to the door of a package', () {
@@ -515,6 +556,19 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
     }
+
+    testWidgets('delivers to the saved address in the area they chose, before the first one', (tester) async {
+      const work = DeliveryAddress(id: 'a-work', label: 'Work', line1: '4 Herbert Macaulay Way', area: 'Yaba', location: _herbert);
+      final agents = _Agents();
+      await _pump(tester, const AssistantScreen(), _Api(saved: const [_home, work]), agents: agents);
+      ProviderScope.containerOf(tester.element(find.byType(AssistantScreen)), listen: false)
+          .read(areaProvider.notifier)
+          .select(lagosAreas.firstWhere((a) => a.name == 'Yaba'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await say(tester, 'jollof for two');
+      expect(agents.sent.single.$2?.line1, work.line1);
+      expect(agents.sent.single.$2?.contactPhone, '+2348035550000', reason: 'the number of Home still reaches them');
+    });
 
     testWidgets('delivers to the first saved address, with its number', (tester) async {
       final agents = _Agents();

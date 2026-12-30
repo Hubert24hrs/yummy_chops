@@ -185,8 +185,11 @@ class QuantityStepper extends StatelessWidget {
 
 /// A grey pill button ("Add more items", "Edit address").
 class SoftPillButton extends StatelessWidget {
-  const SoftPillButton({super.key, required this.label, required this.onPressed, this.expand = false});
+  const SoftPillButton({super.key, required this.label, required this.onPressed, this.expand = false, this.spoken});
   final String label;
+
+  /// For a screen reader, when the page has several with the same [label].
+  final String? spoken;
   final VoidCallback? onPressed;
   final bool expand;
 
@@ -201,7 +204,7 @@ class SoftPillButton extends StatelessWidget {
         minimumSize: Size(expand ? double.infinity : 64, 48),
         padding: const EdgeInsets.symmetric(horizontal: 20),
       ),
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+      child: Text(label, semanticsLabel: spoken, style: const TextStyle(fontWeight: FontWeight.w800)),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/brand.dart';
+import '../cart/widgets/cart_widgets.dart' show SoftBanner;
 import '../location/delivery_location.dart';
 import '../orders/order_parts.dart' show ProblemText;
 
@@ -159,6 +160,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ListView(padding: const EdgeInsets.all(20), children: [
               const Center(child: YummyChopsLogo()),
               const SizedBox(height: 20),
+              const _GuestOrders(),
               PhoneCodeForm(
                 send: auth.startPhoneSignIn,
                 confirm: auth.confirmPhoneCode,
@@ -170,6 +172,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           ListView(padding: const EdgeInsets.all(20), children: [
             const Center(child: YummyChopsLogo()),
             const SizedBox(height: 20),
+            const _GuestOrders(),
             if (_creating) ...[
               TextField(
                 controller: _name,
@@ -241,6 +244,34 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ]),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// For a guest whose order is still on its way, before they sign in: it does not come along to an account they already have
+/// (ADR-0032), nor does the code for the rider.
+class _GuestOrders extends ConsumerWidget {
+  const _GuestOrders();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(authStateProvider).value?.isAnonymous != true) return const SizedBox.shrink();
+    final codes = [
+      for (final o in ref.watch(myOrdersProvider).value ?? const <Order>[])
+        if (activeOrderStatuses.contains(o.status)) '#${o.shortCode}',
+    ];
+    if (codes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: SoftBanner(
+        icon: Icons.receipt_long_outlined,
+        actions: [OutlinedButton(onPressed: () => context.go('/profile'), child: const Text('Save your account'))],
+        child: Text(codes.length == 1
+            ? "You have an order as a guest: ${codes.single}. If you sign in to another account, you won't see it or its code there. "
+                'Save your account instead to keep it.'
+            : "You have orders as a guest: ${codes.join(', ')}. If you sign in to another account, you won't see them or their codes "
+                'there. Save your account instead to keep them.'),
       ),
     );
   }

@@ -94,7 +94,7 @@ class _Api extends GudMealApi {
   Future<ProfileChoices> profileChoices() async =>
       noChoices != null ? throw noChoices! : ProfileChoices.fromJson({'notices': wanted});
   @override
-  Future<ProfileChoices> saveProfileChoices({String? ifUnavailable, Map<String, bool>? notices}) async {
+  Future<ProfileChoices> saveProfileChoices({String? name, String? ifUnavailable, Map<String, bool>? notices}) async {
     saved.add(notices!);
     await Future<void>.delayed(const Duration(milliseconds: 50)); // a second press comes before it
     if (noSave != null) throw noSave!;

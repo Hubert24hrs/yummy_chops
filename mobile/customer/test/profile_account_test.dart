@@ -143,7 +143,9 @@ void main() {
     expect(find.text('Save your account'), findsOneWidget);
     expect(find.byKey(const ValueKey('link-google')), findsOneWidget);
     expect(find.byKey(const ValueKey('link-apple')), findsNothing);
-    expect(find.text('Other ways to sign in'), findsOneWidget);
+    expect(find.text('You keep your orders, addresses and points, and you have them on any phone.'), findsOneWidget);
+    expect(find.text('Other ways to sign in'), findsOneWidget); // another thing than saving this one
+    expect(find.text('Sign in to an account you already have. Orders you placed as a guest stay with the guest.'), findsOneWidget);
     expect(find.text('Sign out'), findsNothing); // a guest has nothing to sign out of
     expect(find.text('Sign in or create account'), findsNothing);
   });

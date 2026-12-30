@@ -9,6 +9,8 @@ import 'package:gud_meal_customer/features/orders/order_screen.dart';
 import 'package:gud_meal_customer/features/orders/payment_watch.dart';
 import 'package:gud_meal_customer/providers.dart';
 
+const _failed = 'The payment did not go through. You have not been charged. Please try again.';
+
 /// Paystack's webhook does not reach the server, so only `POST /v1/payments/verify` tells it the order is paid.
 class _PayingApi extends GudMealApi {
   _PayingApi(this.answers) : super(baseUrl: 'http://fake', token: () async => 't');
@@ -220,8 +222,20 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(page.closed, 1);
-    expect(find.text('The payment did not go through. Please try again.'), findsOneWidget);
+    expect(find.text(_failed), findsOneWidget);
     expect(find.text('Payment received'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a payment that does not match the order: nobody says that it cost nothing, or asks for it again', (tester) async {
+    final page = _Page();
+    await _open(tester, _PayingApi(['flagged']), page);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(page.closed, 1);
+    expect(find.textContaining('our team is looking at it. Please do not pay again.'), findsOneWidget);
+    expect(find.textContaining('not been charged'), findsNothing);
+    expect(find.text('Pay by card, transfer or USSD'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -234,7 +248,11 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(api.verified, ['YC-1'], reason: 'asked at once, without waiting for the next 2 s');
-    expect(find.textContaining('The payment is not finished yet'), findsOneWidget);
+    expect(
+      find.text('You left the payment page before paying. If you did send the money, your order updates by itself when it arrives.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('did not go through'), findsNothing, reason: 'nobody has said no to it');
     expect(page.closed, 0);
 
     await tester.pump(const Duration(seconds: 30));
@@ -258,7 +276,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(page.closed, 0, reason: 'the open page is the new payment');
-    expect(find.text('The payment did not go through. Please try again.'), findsNothing);
+    expect(find.text(_failed), findsNothing);
 
     api.second = 'succeeded';
     await tester.pump(const Duration(seconds: 2));
@@ -274,7 +292,7 @@ void main() {
     await _open(tester, api, page, paidTogether: true);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(find.text('The payment did not go through. Please try again.'), findsOneWidget);
+    expect(find.text(_failed), findsOneWidget);
 
     await tester.tap(find.text('Pay by card, transfer or USSD'));
     await tester.pump();

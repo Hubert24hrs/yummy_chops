@@ -5,6 +5,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../../providers.dart';
 import '../../ui/components.dart' show EmptyState;
 import '../../widgets.dart' show ErrorRetry;
+import '../cart/checkout_draft.dart' show checkoutDraftProvider;
 import '../orders/order_forms.dart' show OneAtATime;
 import '../orders/order_parts.dart' show ProblemText;
 import 'address_fields.dart';
@@ -117,6 +118,7 @@ class _AddressCardState extends ConsumerState<_AddressCard> with OneAtATime {
 
   void _use() {
     final near = ref.read(usedAddressProvider.notifier).use(widget.address);
+    if (near) ref.read(checkoutDraftProvider.notifier).forgetAddress();
     setState(() => problem = near ? null : 'This address is outside our delivery area for now.');
   }
 

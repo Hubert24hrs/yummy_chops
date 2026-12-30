@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_customer/features/cart/checkout_draft.dart';
 import 'package:gud_meal_customer/features/location/address_picker.dart';
 import 'package:gud_meal_customer/features/location/addresses_screen.dart';
 import 'package:gud_meal_customer/phone_store.dart';
@@ -166,10 +167,22 @@ void main() {
       await pumpPage(tester, page, app, size: tall);
       expect(find.text('Used now'), findsNothing, reason: 'nobody chose one yet');
       expect(find.text('You see the shops near Lekki Phase 1, Lagos.'), findsOneWidget);
+      // At checkout they had typed another one, and went away from there.
+      app.read(checkoutDraftProvider.notifier).keep((
+        wanted: 'pickup',
+        scheduledFor: null,
+        allergies: 'Peanuts',
+        ifSoldOut: null,
+        phone: '08060000000',
+        address: (picked: null, line1: '5 Test Close', needsStreet: false, door: null, instructions: null, byHand: true, choseIn: null),
+      ));
 
       await tester.tap(on('Work', 'Deliver here'));
       await settle(tester);
       expect(on('Work', 'Used now'), findsOneWidget);
+      final typed = app.read(checkoutDraftProvider)!;
+      expect(typed.address, isNull, reason: 'the next order goes to Work');
+      expect((typed.wanted, typed.allergies, typed.phone), ('pickup', 'Peanuts', '08060000000'));
       expect(on('Work', 'Deliver here'), findsNothing);
       expect(find.text('You see the shops near Yaba, Lagos.'), findsOneWidget);
       expect(app.read(placeProvider), (near: work.location, city: 'lagos'));
@@ -255,7 +268,7 @@ void main() {
       await settle(tester);
       expect(find.text('Saved addresses'), findsNothing);
       await findPlace(tester);
-      expect(api.calls, ['look near ${lekki.lat} in lagos'], reason: 'the search looks near the place in use');
+      expect(api.calls, ['look near null in null'], reason: 'nobody chose an area, and the phone does not say where it is');
       await tester.enterText(field('Name (optional)'), 'Mum');
       await tester.enterText(field('House, block, floor or flat (optional)'), 'Flat 9');
       await tester.enterText(field('Gate or entrance (optional)'), 'Blue gate');
@@ -311,6 +324,28 @@ void main() {
       expect(find.textContaining('Enter a Nigerian phone number'), findsOneWidget);
       expect(api.book, isEmpty);
     });
+  });
+
+  testWidgets('the search looks near the area they chose or the address in use, else near the phone', (tester) async {
+    Future<String> looked({void Function(ProviderContainer app)? before, GeoPoint? phone}) async {
+      final api = _Book([home, work]);
+      final app = appWith(api, more: [knownPositionProvider.overrideWith((ref) async => phone)]);
+      before?.call(app);
+      await pumpPage(tester, page, app, size: tall);
+      await tester.tap(find.text('Add an address'));
+      await settle(tester);
+      await findPlace(tester);
+      return api.calls.single;
+    }
+
+    final yaba = lagosAreas.firstWhere((area) => area.name == 'Yaba');
+    expect(await looked(before: (app) => app.read(areaProvider.notifier).select(yaba)), 'look near ${yaba.location.lat} in lagos');
+    expect(
+      await looked(before: (app) => app.read(usedAddressProvider.notifier).use(work), phone: osibo),
+      'look near ${work.location.lat} in lagos',
+      reason: 'they said where things go',
+    );
+    expect(await looked(phone: osibo), 'look near ${osibo.lat} in lagos');
   });
 
   testWidgets('a position that is found too late does not count: not after "back", nor when another place was chosen', (

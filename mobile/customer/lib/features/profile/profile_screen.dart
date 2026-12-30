@@ -11,7 +11,8 @@ import '../../shops.dart';
 import '../../widgets.dart' show ErrorRetry, WholeText;
 import '../notices/notice_choices.dart' show NoticesTile;
 import '../notices/notices_screen.dart' show NoticeBell;
-import '../orders/order_forms.dart' show openSheet;
+import '../orders/order_forms.dart' show FormInSheet, OneAtATime, openSheet;
+import '../orders/order_parts.dart' show ProblemText;
 import 'account_section.dart';
 import 'delete_account.dart';
 import 'whatsapp_sheet.dart';
@@ -60,7 +61,7 @@ class ProfileScreen extends ConsumerWidget {
                       child: name == null
                           ? const Icon(Icons.person_rounded, size: 36, color: Color(0xFFB3050B))
                           : Text(
-                              name[0].toUpperCase(),
+                              name.characters.first.toUpperCase(),
                               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Color(0xFFB3050B)),
                             ),
                     ),
@@ -69,14 +70,19 @@ class ProfileScreen extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            name ?? 'Welcome to Yummy Chops',
-                            style: theme.textTheme.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w900),
+                          // Beside each other, or below when the name or the letters are large.
+                          Wrap(
+                            spacing: 12,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                name ?? 'Welcome to Yummy Chops',
+                                style: theme.textTheme.titleLarge?.copyWith(color: Colors.white, fontWeight: FontWeight.w900),
+                              ),
+                              if (user != null) _ChangeName(name, color: Colors.white),
+                            ],
                           ),
-                          if (!guest) ...[
-                            const SizedBox(height: 2),
-                            Text(user.email ?? user.phone ?? '', style: const TextStyle(color: Colors.white)),
-                          ],
+                          if (!guest) Text(user.email ?? user.phone ?? '', style: const TextStyle(color: Colors.white)),
                         ],
                       ),
                     ),
@@ -264,18 +270,50 @@ class ProfileScreen extends ConsumerWidget {
 }
 
 /// Whose account it is, and how they can sign in to it.
-class _Account extends ConsumerWidget {
+class _Account extends ConsumerStatefulWidget {
   const _Account();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Account> createState() => _AccountState();
+}
+
+class _AccountState extends ConsumerState<_Account> with FormInSheet {
+  /// What is typed to add a way to sign in. Those fields belong to both apps ([WaysToSignIn]), so it looks at them. The one
+  /// for the code counts empty, too: the message with it is on its way.
+  @override
+  bool get filledIn {
+    var found = false;
+    void look(Element part) {
+      if (part.widget case TextField(:final controller?, :final autofillHints)) {
+        found |= controller.text.isNotEmpty || (autofillHints?.contains(AutofillHints.oneTimeCode) ?? false);
+      } else {
+        part.visitChildren(look);
+      }
+    }
+
+    context.visitChildElements(look);
+    return found;
+  }
+
+  @override
+  bool get busy => false;
+
+  @override
+  Widget build(BuildContext context) {
     final name = ref.watch(authStateProvider).value?.name?.trim() ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('Account', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
-        if (name.isNotEmpty) Text(name, style: Theme.of(context).textTheme.titleMedium),
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (name.isNotEmpty) Text(name, style: Theme.of(context).textTheme.titleMedium),
+            _ChangeName(name),
+          ],
+        ),
         const SizedBox(height: 12),
         const Text('How you can sign in', style: TextStyle(fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
@@ -283,6 +321,107 @@ class _Account extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// "Change" beside their name, or a way to add one.
+class _ChangeName extends StatelessWidget {
+  const _ChangeName(this.name, {this.color});
+  final String? name;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    key: const ValueKey('change-name'),
+    // Its words start where the name does when they are below it.
+    style: TextButton.styleFrom(
+      foregroundColor: color,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size.square(48),
+      alignment: AlignmentDirectional.centerStart,
+    ),
+    onPressed: () => openSheet(context, const _NameSheet()),
+    child: name?.isNotEmpty ?? false
+        ? const Text('Change', semanticsLabel: 'Change your name')
+        : const Text('Add your name'),
+  );
+}
+
+/// Two places keep a name. Our team finds people by the one in the profile, and the server looks at it; shops, riders and the
+/// friends of a group order read the one that belongs to the sign-in.
+class _NameSheet extends ConsumerStatefulWidget {
+  const _NameSheet();
+
+  @override
+  ConsumerState<_NameSheet> createState() => _NameSheetState();
+}
+
+class _NameSheetState extends ConsumerState<_NameSheet> with OneAtATime, FormInSheet {
+  late final _before = ref.read(authRepositoryProvider).currentUser?.name?.trim() ?? '';
+  late final _name = TextEditingController(text: _before);
+  bool _missing = false;
+
+  @override
+  bool get filledIn => _name.text.trim() != _before;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (name.isEmpty) return setState(() => _missing = true);
+    await once(() async {
+      final (api, auth, messenger) = (ref.read(apiProvider), ref.read(authRepositoryProvider), ScaffoldMessenger.of(context));
+      await api.saveProfileChoices(name: name);
+      try {
+        await auth.rename(name);
+      } on Exception catch (e) {
+        debugPrint('Changing the name failed: $e');
+        if (mounted) setState(() => problem = 'Shops and riders can\'t read your new name yet. Press "Save" again.');
+        return;
+      }
+      messenger.showSnackBar(const SnackBar(content: Text('Your name is saved')));
+      if (mounted) closeSheet(context);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        _before.isEmpty ? 'Add your name' : 'Change your name',
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        key: const ValueKey('name'),
+        controller: _name,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        autofillHints: const [AutofillHints.name],
+        maxLength: 60,
+        decoration: InputDecoration(
+          labelText: 'Your name',
+          helperText: 'Shops, riders and the friends in a group order see it.',
+          helperMaxLines: 4,
+          errorText: _missing ? 'Enter your name' : null,
+          errorMaxLines: 3,
+          counterText: '',
+        ),
+        onChanged: (_) {
+          if (_missing) setState(() => _missing = false);
+        },
+        onSubmitted: (_) => _save(),
+      ),
+      ProblemText(problem),
+      const SizedBox(height: 16),
+      FilledButton(key: const ValueKey('save-name'), onPressed: busy ? null : _save, child: Text(busy ? 'Saving…' : 'Save')),
+    ],
+  );
 }
 
 /// The deals of the shops near the customer, with their codes.
@@ -349,7 +488,7 @@ class _FoodPreferencesSheet extends ConsumerStatefulWidget {
   ConsumerState<_FoodPreferencesSheet> createState() => _FoodPreferencesState();
 }
 
-class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
+class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> with FormInSheet {
   final _allergens = TextEditingController();
   final _dietary = TextEditingController();
   bool _personalise = false;
@@ -360,6 +499,15 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
   bool _loaded = false;
   bool _saving = false;
   String? _message;
+
+  /// What is on the screen, and what of it the server has.
+  (String, String, bool) get _now => (_allergens.text.trim(), _dietary.text.trim(), _personalise);
+  late (String, String, bool) _saved;
+
+  @override
+  bool get filledIn => _loaded && _now != _saved;
+  @override
+  bool get busy => _saving;
 
   @override
   void initState() {
@@ -383,6 +531,7 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
         _dietary.text = p.dietary.join(', ');
         _personalise = p.personalise;
         _loaded = true;
+        _saved = _now;
         _message = null;
       });
     } on ApiException catch (e) {
@@ -399,6 +548,7 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
 
   Future<void> _save() async {
     final app = ProviderScope.containerOf(context, listen: false); // the sheet can be closed by then
+    final sent = _now;
     setState(() {
       _saving = true;
       _message = null;
@@ -406,6 +556,7 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
     try {
       await ref.read(apiProvider).saveFoodPreferences(FoodPreferences(allergens: FoodPreferences.split(_allergens.text), dietary: FoodPreferences.split(_dietary.text), personalise: _personalise));
       app.invalidate(discoverFeedProvider); // "For you" there comes from them, too
+      _saved = sent;
       if (mounted) setState(() => _message = 'Preferences saved');
     } on ApiException catch (e) {
       if (mounted) setState(() => _message = e.message);

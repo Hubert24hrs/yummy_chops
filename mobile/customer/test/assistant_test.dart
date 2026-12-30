@@ -73,6 +73,19 @@ void main() {
     expect(find.textContaining(RegExp('pharmac|medicine', caseSensitive: false), findRichText: true), findsNothing);
   });
 
+  testWidgets('an answer without cards is its words, and one without words is no empty bubble', (tester) async {
+    var words = 'It is in your cart already.';
+    await _open(tester, () => ChatResponse(threadId: 't1', status: 'completed', reply: words));
+    await _say(tester, 'Add the rice');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text(words), findsOneWidget);
+    words = '';
+    await _say(tester, 'And now?');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('I have no answer to that. Please ask me in other words.'), findsOneWidget);
+    expect(find.byType(ReportAnswer), findsOneWidget, reason: 'only what Yummy wrote can be reported');
+  });
+
   testWidgets('who leaves while Yummy is thinking is not followed by the answer', (tester) async {
     for (final answer in <void Function(Completer<ChatResponse>)>[
       (it) => it.complete(_card(const {})),

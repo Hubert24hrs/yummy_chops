@@ -202,7 +202,8 @@ void main() {
     }
     expect(find.text('Ada, these are for you'), findsOneWidget);
     expect(find.text('Jollof Junction'), findsWidgets);
-    expect(find.text('Promo'), findsOneWidget); // the deal shows as a tag on the shop's tile
+    expect(find.text('Promo'), findsOneWidget); // the deal shows as a tag on the shop's tile, with its code
+    expect(find.text('Code: JOLLOF20'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('bubble-beauty')));
     await tester.pumpAndSettle();

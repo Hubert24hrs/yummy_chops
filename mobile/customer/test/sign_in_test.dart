@@ -28,6 +28,25 @@ class _Api extends TestApi {
   /// The service whose shop has a deal.
   String deal = 'food';
 
+  /// What they have ordered: code and status.
+  List<(String, String)> orders = const [];
+  @override
+  Future<List<Order>> myOrders() => answer(
+    () => [
+      for (final (code, status) in orders)
+        Order(id: code, shortCode: code, status: status, restaurantName: 'Jollof Junction'),
+    ],
+  );
+
+  /// The names that they were given, and the server's word against one.
+  final names = <String?>[];
+  @override
+  Future<ProfileChoices> saveProfileChoices({String? ifUnavailable, Map<String, bool>? notices, String? name}) =>
+      answer(() {
+        names.add(name);
+        return choices;
+      });
+
   @override
   Future<Order> order(String id) => answer(
     () => Order.fromJson({
@@ -124,14 +143,15 @@ class _Api extends TestApi {
 Finder field(String label) => find.widgetWithText(TextField, label);
 
 /// The sign-in page, opened from another one.
-Future<void> openSignIn(
+Future<ProviderContainer> openSignIn(
   WidgetTester tester,
   FakeAuthRepository auth, {
+  TestApi? api,
   String tab = 'Phone',
   Size size = const Size(400, 900),
   double letters = 1,
 }) async {
-  final app = appWith(_Api(), auth: auth);
+  final app = appWith(api ?? _Api(), auth: auth);
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -145,6 +165,10 @@ Future<void> openSignIn(
         builder: (_, _) => const Scaffold(body: Text('BEFORE')),
       ),
       GoRoute(path: '/sign-in', builder: (_, _) => const SignInScreen()),
+      GoRoute(
+        path: '/profile',
+        builder: (_, _) => const Scaffold(body: Text('PROFILE')),
+      ),
     ],
   );
   addTearDown(router.dispose);
@@ -158,10 +182,53 @@ Future<void> openSignIn(
   await settle(tester);
   await tester.tap(find.text(tab));
   await settle(tester);
+  return app;
 }
 
 void main() {
   group('the sign-in page', () {
+    testWidgets("a guest's order on its way does not come along to another account, which is said before", (
+      tester,
+    ) async {
+      final api = _Api();
+      for (final (orders, words) in [
+        (
+          [('AB12CD', 'preparing'), ('OLD111', 'completed')],
+          "You have an order as a guest: #AB12CD. If you sign in to another account, you won't see it or its code there. "
+              'Save your account instead to keep it.',
+        ),
+        (
+          [('AB12CD', 'pending_payment'), ('EF34GH', 'in_transit')],
+          "You have orders as a guest: #AB12CD, #EF34GH. If you sign in to another account, you won't see them or their "
+              'codes there. Save your account instead to keep them.',
+        ),
+        ([('OLD111', 'completed')], null),
+      ]) {
+        api.orders = orders;
+        for (final tab in ['Phone', 'Email']) {
+          final app = await openSignIn(
+            tester,
+            FakeAuthRepository(guest),
+            api: api,
+            tab: tab,
+            size: const Size(360, 1200),
+            letters: 1.6,
+          );
+          expect(tester.takeException(), isNull);
+          if (words == null) {
+            expect(find.textContaining('as a guest'), findsNothing);
+          } else {
+            expect(find.text(words), findsOneWidget);
+            await tester.tap(find.text('Save your account'));
+            await settle(tester);
+            expect(find.text('PROFILE'), findsOneWidget);
+          }
+          await tester.pumpWidget(const SizedBox());
+          app.dispose();
+        }
+      }
+    });
+
     testWidgets('the code can be sent again after 30 seconds, and stays typed while the other tab shows', (
       tester,
     ) async {
@@ -310,6 +377,81 @@ void main() {
     });
   });
 
+  group('their name', () {
+    final change = find.byKey(const ValueKey('change-name'));
+
+    testWidgets('can be changed: for our team, and where shops, riders and friends read it', (tester) async {
+      final api = _Api();
+      final auth = FakeAuthRepository(const GmUser(uid: 'ada', name: 'Ada Obi', email: 'ada@example.com'));
+      await pumpPage(tester, const ProfileScreen(), appWith(api, auth: auth), size: const Size(400, 2600));
+      await tester.tap(find.text('Change'));
+      await settle(tester);
+      expect(tester.widget<TextField>(field('Your name')).controller!.text, 'Ada Obi');
+      await tester.enterText(field('Your name'), '  Ada   Nwosu ${'x' * 80}');
+      expect(tester.widget<TextField>(field('Your name')).controller!.text.length, 60);
+      await tester.enterText(field('Your name'), '  Ada   Nwosu ');
+
+      api.fails = ApiException(422, 'validation_error', 'Please write your name.');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(find.text('Please write your name.'), findsOneWidget);
+      expect(auth.currentUser?.name, 'Ada Obi', reason: 'the server looks at it first');
+
+      api.fails = null;
+      await pressTwice(tester, find.byKey(const ValueKey('save-name')));
+      expect(api.names, ['Ada Nwosu']);
+      expect(auth.currentUser?.name, 'Ada Nwosu');
+      expect(find.text('Ada Nwosu'), findsOneWidget, reason: 'the page shows it at once');
+      expect(find.text('Your name is saved'), findsOneWidget);
+      expect(field('Your name'), findsNothing);
+    });
+
+    testWidgets('a guest can add one, and is asked again when it did not arrive everywhere', (tester) async {
+      final api = _Api();
+      final auth = FakeAuthRepository(guest);
+      await pumpPage(tester, const ProfileScreen(), appWith(api, auth: auth), size: const Size(400, 2600));
+      await tester.tap(find.text('Add your name'));
+      await settle(tester);
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(find.text('Enter your name'), findsOneWidget);
+      expect(api.names, isEmpty);
+
+      auth.signInError = const Refused('network-request-failed'); // our team has it, the sign-in not
+      await tester.enterText(field('Your name'), '😀 Ngozi');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(find.text('Shops and riders can\'t read your new name yet. Press "Save" again.'), findsOneWidget);
+      expect(tester.widget<TextField>(field('Your name')).controller!.text, '😀 Ngozi');
+      auth.signInError = null;
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(api.names, ['😀 Ngozi', '😀 Ngozi']);
+      expect(find.text('😀 Ngozi'), findsOneWidget);
+      expect(find.text('Change'), findsOneWidget);
+      expect(find.text('Save your account'), findsOneWidget, reason: 'still a guest');
+    });
+
+    testWidgets('a new one is not lost by a touch beside the window', (tester) async {
+      final auth = FakeAuthRepository(const GmUser(uid: 'ada', name: 'Ada Obi', email: 'ada@example.com'));
+      await pumpPage(tester, const ProfileScreen(), appWith(_Api(), auth: auth));
+      await tester.tap(find.text('Account'));
+      await settle(tester);
+      await tester.tap(change.last); // beside the name in this window
+      await settle(tester);
+      await tester.enterText(field('Your name'), 'Ada Nwosu');
+      await tester.tapAt(const Offset(200, 20));
+      await settle(tester);
+      expect(find.text('Leave without saving?'), findsOneWidget);
+      await tester.tap(find.text('Stay here'));
+      await settle(tester);
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(find.text('How you can sign in'), findsOneWidget);
+      expect(find.text('Ada Nwosu'), findsNWidgets(2), reason: 'on the page and in this window');
+    });
+  });
+
   group('Profile → Account', () {
     Future<void> openAccount(WidgetTester tester, FakeAuthRepository auth) async {
       await pumpPage(tester, const ProfileScreen(), appWith(_Api(), auth: auth), size: const Size(400, 2600));
@@ -349,6 +491,37 @@ void main() {
       await settle(tester);
       expect(find.text('0803 123 4567'), findsOneWidget);
       expect(auth.currentUser?.ways, {SignInWay.email, SignInWay.google, SignInWay.phone});
+    });
+
+    testWidgets('a number that is being added is not lost by a touch beside the window', (tester) async {
+      const ada = GmUser(uid: 'ada', name: 'Ada Obi', email: 'ada@example.com', ways: {SignInWay.email});
+      final auth = FakeAuthRepository(ada);
+      await openAccount(tester, auth);
+      Future<void> press(String words) async {
+        await tester.tap(find.text(words));
+        await settle(tester);
+      }
+
+      Future<void> touchBeside() async {
+        await tester.tapAt(const Offset(200, 20));
+        await settle(tester);
+      }
+
+      await press('Add your phone number');
+      await tester.enterText(field('Phone number'), '08031234567');
+      await touchBeside();
+      expect(find.text('Leave without saving?'), findsOneWidget);
+      await press('Stay here');
+      await press('Send code');
+      await touchBeside(); // the field for the code is empty, but the message with it is on its way
+      expect(find.text('Leave without saving?'), findsOneWidget);
+      await press('Stay here');
+      await tester.enterText(field('6-digit code'), '123456');
+      await press('Verify & continue');
+      expect(auth.currentUser?.ways, {SignInWay.email, SignInWay.phone});
+      await touchBeside();
+      expect(find.text('Leave without saving?'), findsNothing, reason: 'it is added');
+      expect(find.text('How you can sign in'), findsNothing);
     });
 
     testWidgets('an address that was not confirmed: Profile says so, and the e-mail can be sent again', (tester) async {
@@ -448,6 +621,7 @@ void main() {
 
   group('the windows of Profile fit with large letters on a small phone:', () {
     for (final (tile, words) in [
+      ('Change', 'Shops, riders and the friends in a group order see it.'),
       ('Account', 'How you can sign in'),
       ('Food preferences', 'Save preferences'),
       ('Promo codes', 'Jollof Junction\nCode: JOLLOF20'),

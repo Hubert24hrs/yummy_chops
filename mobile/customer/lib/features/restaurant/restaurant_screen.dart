@@ -98,6 +98,7 @@ class _RestaurantScreenState extends ConsumerState<RestaurantScreen> {
                     const SizedBox(height: 8),
                     Text('${ratingSummary(r.rating, r.ratingCount)} · ${serviceCopy(r.vertical).readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                         style: Theme.of(context).textTheme.bodySmall),
+                    ShopTerms(r),
                     if (canOrder && d.groupOrders)
                       Padding(
                         padding: const EdgeInsets.only(top: 12),

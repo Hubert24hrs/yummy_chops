@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
@@ -8,6 +9,7 @@ import '../../providers.dart';
 import '../../shops.dart';
 import '../../ui/components.dart';
 import '../cart/cart_controller.dart';
+import '../cart/widgets/cart_widgets.dart' show SoftBanner;
 
 /// A shop that sells products by the aisle (Shop & Groceries, Pharmacy, Buy Foodstuff), laid out the way people know
 /// from supermarket and market delivery apps (ADR-0018): search, what's popular, the aisles, a few products per
@@ -82,6 +84,67 @@ class ShopNote extends StatelessWidget {
       );
 }
 
+/// What a delivery costs where they are and how long it takes, and the shop's offers, whole and with their codes.
+class ShopTerms extends ConsumerWidget {
+  const ShopTerms(this.shop, {super.key});
+  final RestaurantCard shop;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final delivery = deliveryLabel(shop);
+    final comes = shop.deliversToLocation != false;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (delivery.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(children: [
+            Icon(Icons.delivery_dining_rounded, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: delivery, style: const TextStyle(fontWeight: FontWeight.w800)),
+                if (shop.etaMinutes case final minutes? when comes && shop.whyNoOrders == null) TextSpan(text: ' · $minutes min'),
+                TextSpan(text: ' ${comes ? 'to' : 'for'} ${ref.watch(areaProvider).name}'),
+              ])),
+            ),
+          ]),
+        ),
+      for (final offer in shop.promotions) Padding(padding: const EdgeInsets.only(top: 8), child: _Offer(offer)),
+    ]);
+  }
+}
+
+class _Offer extends StatelessWidget {
+  const _Offer(this.offer);
+  final PromoBadge offer;
+
+  @override
+  Widget build(BuildContext context) {
+    final PromoBadge(:code, :label, minSubtotalKobo: least) = offer;
+    // Our team writes it with a full stop, or without one.
+    final what = label == code ? '' : '$label${RegExp(r'[.!?]$').hasMatch(label) ? '' : '.'} ';
+    return SoftBanner(
+      icon: Icons.local_offer_rounded,
+      child: Row(children: [
+        Expanded(
+          child: Text.rich(TextSpan(text: '${what}Type ', children: [
+            TextSpan(text: code, style: const TextStyle(fontWeight: FontWeight.w800)),
+            TextSpan(text: ' at checkout.${least > 0 ? ' It works on orders of ${formatNaira(least)} or more, before delivery and fees.' : ''}'),
+          ])),
+        ),
+        IconButton(
+          tooltip: 'Copy the code $code',
+          icon: const Icon(Icons.copy_rounded),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: code));
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+          },
+        ),
+      ]),
+    );
+  }
+}
+
 /// In-stock products first (as listed), then the ones that are out of stock.
 List<MenuItem> _inStockFirst(Iterable<MenuItem> items) =>
     [...items.where((i) => i.isAvailable), ...items.where((i) => !i.isAvailable)];
@@ -128,6 +191,7 @@ class _ShopViewState extends State<ShopView> {
             const SizedBox(height: 8),
             Text('${ratingSummary(r.rating, r.ratingCount)} · ${service.readyIn} ~${d.avgPrepMinutes} min · ${d.address}',
                 style: theme.textTheme.bodySmall),
+            ShopTerms(r),
             if (r.whyNoOrders case final why?) ShopNote(why),
             if (service.note != null) Padding(padding: const EdgeInsets.only(top: 12), child: ServiceNote(service.note!)),
             const SizedBox(height: 12),

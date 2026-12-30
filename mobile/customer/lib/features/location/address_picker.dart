@@ -275,6 +275,14 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
     _debounce = Timer(const Duration(milliseconds: 350), () => _search(q));
   }
 
+  /// Where they are, as far as the app knows: the search then says how far a place is, and what is near comes first. The area
+  /// that the app only starts with says nothing about it: without anything else the server looks in every city.
+  ({GeoPoint? near, String? city}) get _here {
+    if (ref.read(areaProvider.notifier).chosen != null) return ref.read(placeProvider);
+    final phone = ref.read(knownPositionProvider).value;
+    return (near: phone, city: phone == null ? null : nearestArea(phone, ref.read(areasProvider).value ?? builtInAreas)?.city);
+  }
+
   Future<void> _search(String q) async {
     final id = ++_searchId;
     setState(() {
@@ -282,8 +290,8 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
       _error = null;
     });
     try {
-      final place = ref.read(placeProvider);
-      final found = await ref.read(apiProvider).placeSuggestions(q, session: _session, near: place.near, city: place.city);
+      final (:near, :city) = _here;
+      final found = await ref.read(apiProvider).placeSuggestions(q, session: _session, near: near, city: city);
       if (mounted && id == _searchId) setState(() => _suggestions = found);
     } on ApiException catch (e) {
       if (mounted && id == _searchId) setState(() => _error = e.message);
@@ -419,6 +427,7 @@ class _AddressPickerScreenState extends ConsumerState<AddressPickerScreen> {
 
   Widget _searchView(BuildContext context) {
     final theme = Theme.of(context);
+    ref.watch(knownPositionProvider); // there when they search
     // Not for one that is going to be saved: it would be there twice.
     final saved = widget.save != null
         ? const <DeliveryAddress>[]

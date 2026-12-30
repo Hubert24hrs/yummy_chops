@@ -41,7 +41,7 @@ class _Api extends GudMealApi {
   @override
   Future<ProfileChoices> profileChoices() => _do(() => ProfileChoices(ifUnavailable: choice));
   @override
-  Future<ProfileChoices> saveProfileChoices({String? ifUnavailable, Map<String, bool>? notices}) {
+  Future<ProfileChoices> saveProfileChoices({String? name, String? ifUnavailable, Map<String, bool>? notices}) {
     sent.add(ifUnavailable ?? notices!);
     return _do(() {
       choice = ifUnavailable!;

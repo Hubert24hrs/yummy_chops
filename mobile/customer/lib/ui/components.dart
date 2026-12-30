@@ -329,11 +329,12 @@ String ratingPercent(double rating) => rating > 0 ? '${(rating * 20).round()}%' 
 String ratingSummary(double rating, int count) =>
     rating > 0 ? '${ratingPercent(rating)} positive ($count)' : 'New, no ratings yet';
 
+/// "₦1,700 delivery": beside a shop, a price alone could be the price of anything. Empty while it is not known.
 String deliveryLabel(RestaurantCard r) {
   if (r.deliversToLocation == false) return 'Pickup only';
   final fee = r.deliveryFeeKobo;
   if (fee == null) return '';
-  return fee == 0 ? 'Free delivery' : formatNaira(fee);
+  return fee == 0 ? 'Free delivery' : '${formatNaira(fee)} delivery';
 }
 
 /// What somebody compares shops by, with a dot between two of them. A line never starts with the dot.
@@ -366,12 +367,14 @@ class MerchantCard extends StatelessWidget {
   final RestaurantCard merchant;
   final VoidCallback onTap;
 
+  static const _picture = 170.0;
+
   @override
   Widget build(BuildContext context) {
     final r = merchant;
     final theme = Theme.of(context);
     final why = r.whyNoOrders;
-    final promo = r.promotions.isEmpty ? null : r.promotions.first;
+    final promo = r.promotions.firstOrNull;
     final card = Semantics(
       container: true,
       button: true,
@@ -381,8 +384,8 @@ class MerchantCard extends StatelessWidget {
         r.name,
         r.rating > 0 ? '${ratingPercent(r.rating)} positive' : 'New',
         if (r.etaMinutes != null) '${r.etaMinutes} min',
-        if (deliveryLabel(r) case final delivery when delivery.isNotEmpty) delivery.startsWith('₦') ? 'delivery $delivery' : delivery,
-        ?promo?.label,
+        if (deliveryLabel(r) case final delivery when delivery.isNotEmpty) delivery,
+        if (promo != null) ...[if (promo.label != promo.code) promo.label, 'code ${promo.code}'],
         ?why,
       ].join(', '),
       child: InkWell(
@@ -392,25 +395,34 @@ class MerchantCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(GmRadius.xl),
               child: Stack(children: [
-                Opacity(opacity: why == null ? 1 : .55, child: MerchantArt(merchant: r, height: 170)),
-                if (promo != null)
-                  Positioned(left: 12, top: 12, child: PromoTag(promo.label)),
-                if (why != null)
-                  // Beside the heart and below the offer, also with large text.
-                  Positioned(
-                    left: 60,
-                    right: 60,
-                    top: 44,
-                    bottom: 8,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18)),
-                        child: Text(why,
-                            textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
+                Positioned.fill(child: Opacity(opacity: why == null ? 1 : .55, child: MerchantArt(merchant: r, height: _picture))),
+                // The offer is beside the heart, and why nobody can order in the middle of the rest. Large letters make the picture
+                // higher.
+                Container(
+                  constraints: const BoxConstraints(minHeight: _picture),
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisAlignment: promo == null ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (promo != null)
+                        Padding(padding: const EdgeInsets.only(right: 52), child: Align(alignment: Alignment.topLeft, child: PromoTag(promo))),
+                      if (why != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(48, 8, 48, 0),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18)),
+                              child: Text(why,
+                                  textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                        ),
+                      if (promo != null) const SizedBox.shrink(),
+                    ],
                   ),
+                ),
               ]),
             ),
             const SizedBox(height: 10),
@@ -431,16 +443,23 @@ class MerchantCard extends StatelessWidget {
   }
 }
 
+/// A shop's offer on its card, with the code that it needs. One without a text of its own has only the code.
 class PromoTag extends StatelessWidget {
-  const PromoTag(this.text, {super.key});
-  final String text;
+  const PromoTag(this.offer, {super.key});
+  final PromoBadge offer;
 
   @override
   Widget build(BuildContext context) => Container(
         constraints: const BoxConstraints(maxWidth: 230),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(color: const Color(0xFFE0040B), borderRadius: BorderRadius.circular(6)),
-        child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (offer.label != offer.code) Text(offer.label),
+            Text('Code: ${offer.code}'),
+          ]),
+        ),
       );
 }
 
@@ -455,8 +474,8 @@ class BrandTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = merchant;
     final why = r.whyNoOrders;
-    final promo = r.promotions.isNotEmpty;
-    final fee = r.deliveryFeeKobo;
+    final promo = r.promotions.firstOrNull;
+    final fee = deliveryLabel(r);
     return SizedBox(
       width: size,
       child: InkWell(
@@ -475,14 +494,18 @@ class BrandTile extends StatelessWidget {
           if (why != null) ...[
             const SizedBox(height: 4),
             Text(why, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          ] else if (promo || fee != null) ...[
+          ] else if (promo != null || fee.isNotEmpty) ...[
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(color: promo ? const Color(0xFFE0040B) : const Color(0xFFF4E8E3), borderRadius: BorderRadius.circular(6)),
-              child: Text(
-                promo ? 'Promo' : (fee == 0 ? 'Free' : formatNaira(fee)),
-                style: TextStyle(color: promo ? Colors.white : const Color(0xFF3A0D05), fontWeight: FontWeight.w700, fontSize: 11),
+              decoration: BoxDecoration(
+                color: promo == null ? const Color(0xFFF4E8E3) : const Color(0xFFE0040B),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: promo == null ? const Color(0xFF3A0D05) : Colors.white, fontWeight: FontWeight.w700, fontSize: 11),
+                textAlign: TextAlign.center,
+                child: promo == null ? Text(fee) : Column(children: [const Text('Promo'), Text('Code: ${promo.code}')]),
               ),
             ),
           ],

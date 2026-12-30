@@ -126,6 +126,38 @@ mixin ReadAgainWhenShown<T extends StatefulWidget> on State<T>, WidgetsBindingOb
   }
 }
 
+/// Asks before something that can't be taken back. True only after a clear yes, with the page still there. [loses]: something
+/// is lost by it, so the yes is red.
+Future<bool> areYouSure(
+  BuildContext context,
+  String title, {
+  String? body,
+  required String yes,
+  String no = 'Go back',
+  bool loses = true,
+}) async {
+  if (ModalRoute.of(context)?.isCurrent == false) return false; // pressed twice: it asks already
+  final scheme = Theme.of(context).colorScheme;
+  final sure = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(title),
+      content: body == null ? null : Text(body),
+      actions: [
+        TextButton(onPressed: () => closeSheet(context, false), child: Text(no)),
+        FilledButton(
+          key: const ValueKey('sure'),
+          style: loses ? FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError) : null,
+          onPressed: () => closeSheet(context),
+          child: Text(yes),
+        ),
+      ],
+    ),
+  );
+  return (sure ?? false) && context.mounted;
+}
+
 /// Scrolls to [child] when it appears, and when [about] changes: what the server says has to be seen, also when it comes
 /// below the button that was pressed or where the keyboard has left little room.
 class BroughtIntoView extends StatefulWidget {

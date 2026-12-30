@@ -189,10 +189,12 @@ void main() {
     testWidgets('changing points for a voucher', (tester) async {
       final api = _Api()..refuses = refused;
       await _open(tester, const RewardsScreen(), api);
-      await tester.tap(find.byKey(const ValueKey('redeem-1000')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('redeem-500')));
-      await tester.pumpAndSettle();
+      for (final points in [1000, 500]) {
+        await tester.tap(find.byKey(ValueKey('redeem-$points')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Yes, get the voucher'));
+        await tester.pumpAndSettle();
+      }
       expect(api.asked.map((a) => a.$1), [1000, 500]);
       expect(api.asked.map((a) => a.$2).toSet(), hasLength(2));
     });

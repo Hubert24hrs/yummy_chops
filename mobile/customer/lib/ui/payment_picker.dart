@@ -157,22 +157,34 @@ class PayProblem extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // With large letters on a small phone a long message scrolls: the page above it, and the way on, stay in sight.
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
-            child: SingleChildScrollView(
-              child: Semantics(
-                liveRegion: true,
-                child: Text(problem.message, style: TextStyle(color: Theme.of(context).colorScheme.error, fontWeight: FontWeight.w600)),
-              ),
-            ),
-          ),
+          WhyNot(problem.message),
           if (wayOn case (final label, final go))
             Padding(padding: const EdgeInsets.only(top: 10), child: OutlinedButton(onPressed: busy ? null : go, child: Text(label))),
         ]),
       ),
     );
   }
+}
+
+/// Why something does not go on now. With large letters on a small phone a long message scrolls: the page above it, and the way
+/// on, stay in sight.
+class WhyNot extends StatelessWidget {
+  const WhyNot(this.words, {super.key, this.sayIt = true});
+  final String words;
+
+  /// A screen reader says it as soon as it is there: not when the page says it somewhere else, too.
+  final bool sayIt;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
+        child: SingleChildScrollView(
+          child: Semantics(
+            liveRegion: sayIt,
+            child: Text(words, style: TextStyle(color: Theme.of(context).colorScheme.error, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      );
 }
 
 /// How customers pay, in a line.

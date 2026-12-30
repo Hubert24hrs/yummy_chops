@@ -608,7 +608,8 @@ class _TrackState extends ConsumerState<TrackScreen> {
                 ]),
                 const SizedBox(height: 6),
                 Text(t.label, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                if (!t.delivered && t.step >= 0 && t.label != 'Cancelled')
+                // Not once it lies at the hub for whoever collects it: then it is there.
+                if (!t.delivered && t.step >= 0 && t.label != 'Cancelled' && t.milestones.lastOrNull?.stage != 'ready_for_collection')
                   Padding(padding: const EdgeInsets.only(top: 4), child: Text('Expected ${t.etaText}')),
                 const SizedBox(height: 8),
                 for (final m in t.milestones.reversed)
