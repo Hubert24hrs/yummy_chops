@@ -192,6 +192,8 @@ class Arrivals:
         told = max((o.told_delivery_at for o in orders if o.told_delivery_at is not None), default=None)
         if told is None or orders[0].is_leg:
             return  # nothing was promised yet; a waybill tells its customer itself
+        if any(o.arrived_at_door_at is not None for o in orders):
+            return  # the rider is outside, and waits for somebody to come to the door
         cfg = await self.limits.get()
         limit = WORTH_WRITING if tell else timedelta(minutes=cfg.delivery.tell_customer_minutes)
         if at - told < limit:

@@ -38,6 +38,13 @@ def is_late(order: Order, now: datetime) -> bool:
 COOKING = frozenset({S.RESTAURANT_ACCEPTED, S.PREPARING, S.RIDER_ASSIGNED})
 
 
+def is_overdue(order: Order, now: datetime) -> bool:
+    """The customer reads a time that is over. Not once the rider is outside, because then they read that; and a waybill,
+    which takes days, has dates of its own."""
+    at = order.estimated_delivery_at
+    return at is not None and at < now and order.arrived_at_door_at is None and not order.is_waybill
+
+
 def handed_over_from(order: Order) -> datetime | None:
     """Since when it is ready, or for a package that is booked for later (a rider is called for it earlier): when its sender
     wants it to be collected."""

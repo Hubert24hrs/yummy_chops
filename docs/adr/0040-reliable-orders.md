@@ -16,8 +16,8 @@ looking. Staff could set any allowed status by hand, also "delivered", without s
 
 **1. One expected time, kept up to date.** `services/arrivals.py` is the only code that writes
 `estimated_delivery_at`; the rules are in `domain/times.py`. It moves when the shop accepts, needs more time or is ready,
-when a rider takes or drops the order, and with every position. When a shop is past its own time it moves on by itself, so nobody reads
-a time that is over. `promised_delivery_at` is what was promised first and never changes, so "late" means later than promised. The customer hears of a new time when it is 10 minutes or more later than
+when a rider takes or drops the order, and with every position. When a shop is past its own time, or the phone of the rider is silent, it
+moves on by itself, so nobody reads a time that is over. `promised_delivery_at` is what was promised first and never changes, so "late" means later than promised. The customer hears of a new time when it is 10 minutes or more later than
 they were last told, and in every message that is sent anyway. One message per event, not two.
 
 **2. Riders are called so that they arrive as the food is ready:** 15 minutes before the time the shop gave, or at once

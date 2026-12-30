@@ -180,6 +180,33 @@ async def test_nobody_reads_a_time_that_is_over(flow):
     assert abs(doc.estimated_delivery_at - doc.ready_at) < timedelta(minutes=2)
 
 
+async def test_nobody_reads_a_time_that_is_over_on_the_way(flow, client):
+    """A phone that has no connection for some minutes is not a matter for the team yet, but its rider's time passes."""
+    order = await flow.paid_order()
+    await flow.accept(order["id"], minutes=10)
+    rider = await flow.take(order["id"])
+    await flow.ready(order["id"])
+    await flow.collect(order["id"], rider)
+    left = (await flow.doc(order["id"])).estimated_delivery_at - datetime.now(UTC)
+    await flow.later(order["id"], seconds=left.total_seconds() + 180)
+    await flow.sweep()
+    assert await flow.alerts() == {}
+    assert (await flow.doc(order["id"])).estimated_delivery_at > datetime.now(UTC)
+    # At the door it is another matter: they read that the rider is outside, however long it takes them to come.
+    arrived = f"/v1/rider/deliveries/{order['id']}/arrived"
+    r = await client.post(arrived, json={"where": "door"}, headers=auth(rider))
+    assert r.status_code == 200, r.text
+    told = flow.told("customer").count("It takes longer")
+    await flow.later(order["id"], minutes=40)
+    door = (await flow.doc(order["id"])).delivery_address.location
+    r = await client.post(
+        "/v1/rider/location", json={"lat": door.lat, "lng": door.lng, "accuracy_m": 10}, headers=auth(rider)
+    )
+    assert r.status_code == 204, r.text
+    await flow.sweep()
+    assert flow.told("customer").count("It takes longer") == told
+
+
 async def test_somebody_takes_care_of_an_alert(flow, client):
     order = await flow.paid_order()
     await flow.later(order["id"], minutes=6)

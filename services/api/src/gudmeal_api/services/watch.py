@@ -37,7 +37,7 @@ from ..domain.order_state import ActorType, OrderStatus
 from ..domain.reliability import shops_fault, was_late
 from ..domain.rider_reasons import SHOPS_FAULT, ReportKind, words_for
 from ..domain.rider_record import how_many
-from ..domain.times import is_late, leaves_for_shop
+from ..domain.times import is_late, is_overdue, leaves_for_shop
 from ..domain.watch import (
     FINISHED_WITHIN,
     GROWS,
@@ -241,7 +241,9 @@ class OrderWatch:
                 gone.add(order.rider_id)
         # Where nobody's position says so, the arrival moves on with the clock (once for a trip).
         lost = {"prep_late", "no_rider", "rider_not_at_shop", "rider_silent", "delivery_late"}
-        slow = next((o for o in trip if rules.get(o.id, set()) & lost or is_late(o, now)), None)
+        slow = next(
+            (o for o in trip if rules.get(o.id, set()) & lost or is_late(o, now) or is_overdue(o, now)), None
+        )
         if slow is not None:
             await self.arrivals.renew(slow)
         return found, opened
