@@ -280,12 +280,14 @@ export interface AddressSearchProps {
   /** "Use my current location": the browser's fix is sent once to find the address. */
   reverse?: (point: GeoPoint) => Promise<PlaceLookup>;
   onPicked: (lookup: PlaceLookup) => void;
+  /** What stands in the field, whenever somebody types: a street that the search doesn't know is still theirs. */
+  onTyped?: (text: string) => void;
   label?: string;
   placeholder?: string;
   id?: string;
 }
 
-export function AddressSearch({ search, details, reverse, onPicked, label = "Find your address", placeholder = "Street, estate or landmark", id }: AddressSearchProps) {
+export function AddressSearch({ search, details, reverse, onPicked, onTyped, label = "Find your address", placeholder = "Street, estate or landmark", id }: AddressSearchProps) {
   const fallbackId = useId();
   const inputId = id ?? `addr-${fallbackId}`;
   const listId = `${inputId}-list`;
@@ -375,7 +377,7 @@ export function AddressSearch({ search, details, reverse, onPicked, label = "Fin
           value={query}
           placeholder={placeholder}
           autoComplete="off"
-          onChange={(e) => { picked.current = null; setQuery(e.target.value); }}
+          onChange={(e) => { picked.current = null; setQuery(e.target.value); onTyped?.(e.target.value); }}
           onFocus={() => items.length && setOpen(true)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, items.length - 1)); }
@@ -407,7 +409,7 @@ export function AddressSearch({ search, details, reverse, onPicked, label = "Fin
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         {reverse && (
-          <button type="button" onClick={locate} disabled={busy !== null} className="font-semibold text-primary hover:underline disabled:opacity-60">
+          <button type="button" onClick={locate} disabled={busy !== null} className="min-h-11 font-semibold text-primary hover:underline disabled:opacity-60">
             {busy === "locate" ? "Finding you…" : "Use my current location"}
           </button>
         )}

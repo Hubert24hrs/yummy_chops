@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "./utils";
-import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import { ORDER_STATUS, formatNaira, type OrderStatus, type Tone } from "@gudmeal/api-client";
 
@@ -14,7 +14,7 @@ const variants: Record<ButtonVariant, string> = {
   secondary: "bg-secondary text-on-secondary hover:opacity-90 shadow-sm",
   outline: "border border-border bg-surface text-text hover:bg-surface-muted",
   ghost: "text-text hover:bg-surface-muted",
-  danger: "bg-danger text-white hover:opacity-90",
+  danger: "bg-danger text-on-primary hover:opacity-90", // its red is light in the dark: white can't be read on it there
 };
 const sizes: Record<ButtonSize, string> = {
   sm: "h-8 px-3 text-sm gap-1.5",
@@ -105,10 +105,12 @@ export function EmptyState({ title, body, action, icon }: { title: string; body?
   );
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+/** `title`: what it is about, where nothing went wrong: the shop is closed, a page is not there. No `onRetry` when trying again
+ * can't change the answer. */
+export function ErrorState({ message, onRetry, title = "Something went wrong" }: { message: string; onRetry?: () => void; title?: string }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-4 text-sm">
-      <p className="font-semibold text-danger">Something went wrong</p>
+      <p className="font-semibold text-danger">{title}</p>
       <p className="text-muted">{message}</p>
       {onRetry && <Button size="sm" variant="outline" className="min-h-11" onClick={onRetry}>Try again</Button>}
     </div>
@@ -295,23 +297,38 @@ export function FullLogo({ className, size = 160 }: { className?: string; size?:
 }
 
 // ------------------------------------------------------------------------------------- Table
-export interface Column<T> { key: string; header: string; render: (row: T) => ReactNode; className?: string }
+export interface Column<T> {
+  key: string; header: string; render: (row: T) => ReactNode; className?: string;
+  /** For the last column, when it has the buttons: it stays in view, however wide the table is. */
+  pinned?: boolean;
+}
+
+/** Of a box to scroll sideways: a shadow at the edge behind which there is more. It goes away at the end. */
+const MORE_BESIDE: CSSProperties = {
+  background: [
+    "linear-gradient(to right, var(--gm-surface) 40%, transparent) left / 32px 100% local",
+    "linear-gradient(to left, var(--gm-surface) 40%, transparent) right / 32px 100% local",
+    "radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--gm-text) 25%, transparent), transparent) left / 12px 100% scroll",
+    "radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--gm-text) 25%, transparent), transparent) right / 12px 100% scroll",
+  ].map((layer) => `${layer} no-repeat`).join(", ") + ", var(--gm-surface)",
+};
+const PINNED = "sticky right-0 border-l border-border";
 
 export function DataTable<T>({ rows, columns, rowKey, empty, onRowClick }: {
   rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; onRowClick?: (row: T) => void;
 }) {
   if (!rows.length) return <EmptyState title={empty ?? "Nothing here yet"} />;
   return (
-    <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+    <div className="overflow-x-auto rounded-lg border border-border bg-surface" style={MORE_BESIDE}>
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="border-b border-border bg-surface-muted text-xs uppercase tracking-wide text-muted">
-          <tr>{columns.map((c) => <th key={c.key} className={cn("px-4 py-3 font-semibold", c.className)}>{c.header}</th>)}</tr>
+          <tr>{columns.map((c) => <th key={c.key} className={cn("px-4 py-3 font-semibold", c.pinned && cn(PINNED, "bg-surface-muted"), c.className)}>{c.header}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={rowKey(row)} onClick={onRowClick ? () => onRowClick(row) : undefined}
               className={cn("border-b border-border last:border-0", onRowClick && "cursor-pointer hover:bg-surface-muted")}>
-              {columns.map((c) => <td key={c.key} className={cn("px-4 py-3 align-middle", c.className)}>{c.render(row)}</td>)}
+              {columns.map((c) => <td key={c.key} className={cn("px-4 py-3 align-middle", c.pinned && cn(PINNED, "bg-surface"), c.className)}>{c.render(row)}</td>)}
             </tr>
           ))}
         </tbody>

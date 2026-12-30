@@ -328,7 +328,8 @@ export function createApi(opts: ClientOptions) {
     groups: {
       mine: () => get<T.GroupOrder[]>("/v1/group-orders"),
       create: (body: T.GroupCreateRequest) => post<T.GroupOrder>("/v1/group-orders", body),
-      join: (code: string) => post<T.GroupOrder>("/v1/group-orders/join", { code }),
+      /** `name`: as in `GroupCreateRequest`. */
+      join: (code: string, name?: string) => post<T.GroupOrder>("/v1/group-orders/join", { code, name }),
       get: (id: string) => get<T.GroupOrder>(`/v1/group-orders/${id}`),
       setLines: (id: string, lines: T.CartLine[]) => put<T.GroupOrder>(`/v1/group-orders/${id}/lines`, { lines }),
       setReady: (id: string, ready: boolean) => put<T.GroupOrder>(`/v1/group-orders/${id}/ready`, { ready }),
@@ -466,7 +467,10 @@ export function createApi(opts: ClientOptions) {
     admin: {
       overview: () => get<T.Overview>("/v1/admin/overview"),
       analytics: (days = 14) => get<T.Analytics>("/v1/admin/analytics", { days }),
-      orders: (status?: T.OrderStatus) => get<T.Order[]>("/v1/admin/orders", { status, limit: 200 }),
+      /** The newest 200. `before`: `created_at` of the last row, for the next ones. `code`: only the order with this code (or
+       * tracking number, or id), whatever its status; an empty list when there is none. */
+      orders: (status?: T.OrderStatus, more: { before?: string; code?: string } = {}) =>
+        get<T.Order[]>("/v1/admin/orders", { status, limit: 200, ...more }),
       order: (id: string) => get<T.AdminOrder>(`/v1/admin/orders/${id}`),
       /** A step from `moves`. `confirmation` where the move `needs_confirmation`: how the team knows that the customer has it. */
       transition: (id: string, body: {

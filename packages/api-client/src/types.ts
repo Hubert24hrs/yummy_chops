@@ -338,6 +338,8 @@ export interface OrderEvent {
   id: string; order_id: string; from_status: OrderStatus | null; to_status: OrderStatus; actor_type: string;
   reason: string | null; at: string; kind?: "step" | "note"; text?: string | null;
   actor_id?: string; metadata?: Record<string, unknown>;
+  /** For our team: the name of whoever did it, null when nobody knows it. */
+  by_name?: string | null;
 }
 
 export interface Tracking {
@@ -372,6 +374,8 @@ export interface PaymentView {
   failure_reason: string | null; channel: string | null;
   /** What arrived, when it is not what we asked for (`status` "flagged"). */
   received_kobo?: Kobo | null;
+  /** For our team: which orders it paid for, by the code that everybody uses. A mixed cart has several, Plus has none. */
+  orders?: { id: string; code: string }[];
 }
 
 /** A rider's withdrawal, as finance sees it. The bank fields are null on requests made before riders gave an account. */
@@ -398,6 +402,8 @@ export interface WaybillDetails {
   origin_city: string; destination_city: string; origin_city_name: string; destination_city_name: string;
   origin_hub_id: string; destination_hub_id: string; origin_hub_name: string; destination_hub_name: string;
   destination_hub_address: string; destination_hub_hours: string;
+  /** Where the sender brings it, and when somebody is there; "" on waybills from before we kept them. */
+  origin_hub_address?: string; origin_hub_hours?: string;
   first_mile: "pickup" | "dropoff"; last_mile: "door" | "collect"; sender: WaybillParty; recipient: WaybillParty;
   size: ParcelSize; weight_kg: number; category: ParcelCategory; description: string;
   declared_value_kobo: Kobo | null; eta_from: string; eta_to: string;
@@ -525,7 +531,7 @@ export interface RiderRecord extends RiderFigures {
   reasons: { text: string; count: number }[]; rating: number; rating_count: number;
 }
 export interface AdminRiderRecord extends RiderRecord {
-  rider: { uid: string; name: string; status: string };
+  rider: { uid: string; name: string; status: string; kyc_status?: RiderKycStatus | null };
   jobs: {
     id: string; order_id: string; code: string | null; shop: string | null; status: string; offered_at: string;
     accepted_at: string | null; reason: string | null; ended_by: string | null;
@@ -612,6 +618,8 @@ export interface AdminOrder {
   /** The money that went back for this order, or that somebody asked for, the oldest first. Only for those who may ask for a refund. */
   refunds?: Refund[];
   ledger?: { kind: string; account: string; direction: string; amount_kobo: Kobo }[];
+  /** What people wrote to us about it, the newest first. Only for those who may answer requests. */
+  requests?: { id: string; reference: string | null; category_label: string; status: TicketStatus; status_label: string; created_at: string }[];
 }
 
 export interface Application {
@@ -665,7 +673,11 @@ export interface Refund {
   requested_by_name?: string | null; decided_by_name?: string | null; ticket_id?: string | null;
   /** The payment provider's words, its number for the refund, and where it was sent when we gave it an account. */
   provider_note?: string | null; provider_refund_id?: string | null; sent_to?: string | null; sent_at?: string | null;
+  /** The code of its order, which things it is about, and what else went back or may go back for the same order. */
+  order_code?: string | null; things?: RefundThing[];
+  others?: { id: string; amount_kobo: Kobo; status: string; reason_label: string | null; created_at: string; things: RefundThing[] }[];
 }
+export interface RefundThing { name: string; quantity: number }
 /** A refund as the person who paid sees it. `text` is one or two finished sentences: show it as it is, and no own promise
  * next to it. */
 export interface CustomerRefund {
@@ -698,7 +710,9 @@ export interface RefundRule {
 /** A comparison of one day's payments and refunds with the provider's own lists. */
 export interface MoneyCheck {
   id: string; kind: string; day: string; started_at: string; finished_at: string | null; checked: number; changed: number;
-  errors: number; differences: number; details: { what: string; text: string; [fact: string]: unknown }[];
+  errors: number; differences: number;
+  /** `what` "not_compared": the provider could not be asked, so nobody knows yet. `order_code`: with an `order_id`. */
+  details: { what: string; text: string; order_id?: string; order_code?: string | null; [fact: string]: unknown }[];
 }
 /** For the accountant. Received less refunded, provider fees and paid out is always `result_kobo` + `vat_kobo` + the four in
  * `owed_change`. */
@@ -744,6 +758,9 @@ export interface SupportTicket extends TicketBase {
   /** Which rule of the order watch opened it, for one of its alerts (category "operations"; see `WatchAlert`). */
   rule?: string | null;
   refund?: { id: string; amount_kobo: Kobo; status: string; decision_note: string | null } | null;
+  /** On the request's own page, for those who may ask for money back: every refund of its order, also from the order's page,
+   * and what of the things it is about has not gone back since they wrote. */
+  order_refunds?: Refund[]; still_missing?: RefundLine[];
 }
 
 /** A rider's emergency alert that is still open. `escalated` until someone on the team has taken it. */
@@ -752,6 +769,8 @@ export interface Emergency {
   /** Where the rider is, and how long ago that was (null: the phone did not say). */
   location: GeoPoint | null; location_age_seconds: number | null;
   rider: { uid: string; name: string | null; phone: string | null; vehicle: string | null };
+  /** Who said "I'm on it". */
+  assigned_name?: string | null;
 }
 
 /** A person's own request, with the team's answer once there is one. */
@@ -819,11 +838,15 @@ export interface RiderProfile {
   last_location: GeoPoint | null; last_location_at: string | null;
   /** Last night's figures over 30 days, null when there are none yet. */
   record?: (RiderFigures & { at: string }) | null;
+  /** Where the check of their ID card stands. "rejected": the sign-up was turned down (`status` says "suspended" then). */
+  kyc_status?: RiderKycStatus | null;
 }
 
 export interface AuditEvent {
   id: string; occurred_at: string; actor_id: string; actor_roles: string[]; action: string; resource_type: string;
-  resource_id: string; details: Record<string, unknown>;
+  resource_id: string;
+  /** `changes`: what is different from before, one by one, by the name of each field ("refunds.late_delivery.fees"). */
+  details: Record<string, unknown> & { changes?: { field: string; before: unknown; after: unknown }[] };
 }
 
 export interface LedgerOverview {
@@ -1016,6 +1039,8 @@ export interface PromoCode {
 export interface PointsEntry {
   id: string; kind: "earned" | "redeemed" | "reversed"; points: number; order_id: string | null;
   voucher_code: string | null; note: string; at: string;
+  /** Which order it is about, as people know it: its code, and the shop (null: a package). */
+  order_code?: string | null; shop?: string | null;
 }
 export interface RewardsOverview {
   points: number; lifetime_points: number; points_value_kobo: Kobo;
@@ -1068,6 +1093,8 @@ export interface GroupOrder {
 }
 export interface GroupCreateRequest {
   restaurant_id: string; fulfillment: Fulfillment; delivery_address?: DeliveryAddress | null; split_mode: SplitMode;
+  /** What the others call them, from somebody whose account has no name; else the account's first name is shown. */
+  name?: string;
 }
 export interface GroupPayResult { payment: StartedPayment; group: GroupOrder }
 
@@ -1145,7 +1172,8 @@ export interface MyBusinesses {
 export interface BranchInput {
   branch_name?: string | null; address: string; area?: string; location: GeoPoint; manager_phone?: string | null;
 }
-export interface Bank { code: string; name: string }
+/** `also`: the short names that people know it by ("GTB", "UBA"), for a search. */
+export interface Bank { code: string; name: string; also?: string[] }
 
 /** The answer to a menu spreadsheet (services/menu_tools.py): what would change, or what changed. */
 export interface MenuImportRow {
