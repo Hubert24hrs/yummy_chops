@@ -477,6 +477,7 @@ void main() {
       final api = _Api();
       final phones = MemoryContactPhoneStore();
       await open(tester, api, user: const GmUser(uid: 'g1', isAnonymous: true), phones: phones);
+      await tester.enterText(find.byKey(const ValueKey('group-name')), 'Ngozi');
       await tester.enterText(find.widgetWithText(TextField, 'Street address'), '12 Admiralty Way');
       await start(tester);
       expect(find.text(missingPhoneMessage), findsOneWidget);

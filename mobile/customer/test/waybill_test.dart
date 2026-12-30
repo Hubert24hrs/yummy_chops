@@ -123,6 +123,7 @@ void main() {
       final app = appWith(api);
       await _open(tester, server: api, app: app);
       await _press(tester, find.text('I’ll drop it at a hub'));
+      await _press(tester, find.text('Collect at a hub'));
       List<String> listed() => [
         for (final choice in tester.widgetList<RadioListTile<String>>(find.byType(RadioListTile<String>)))
           if (choice.value.startsWith('lagos-')) choice.value,

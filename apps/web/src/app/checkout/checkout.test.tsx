@@ -449,7 +449,7 @@ describe("checkout", () => {
       expect(screen.getByText(/This address is not in Ikoyi, the area you chose/)).toBeTruthy();
     });
 
-    it("directions lead to one door: they do not go along to another address that an order starts with by now", async () => {
+    it("directions lead to one door: they stay with their address, and never go along to another one", async () => {
       const work = { ...home, id: "a2", label: "Work", line1: "1 Herbert Macaulay Way", area: "Yaba", location: { lat: 6.5095, lng: 3.3711 }, instructions: "Third floor" };
       api.me.addresses.mockResolvedValue([home, work]);
       const sentTo = () => api.orders.quote.mock.calls.at(-1)![0].delivery_address;
@@ -457,11 +457,13 @@ describe("checkout", () => {
       await canPay();
       inSheet(/Instructions for the rider/, () => type("Delivery instructions", "Gate code 1234"));
       page.unmount();
-      const again = show(); // the same address: they are still there
+      chooseArea("Yaba", 6.5095, 3.3711); // whoever writes how to get to a door means that door
+      const again = show();
       await canPay();
       expect(sentTo()).toMatchObject({ id: "a1", instructions: "Gate code 1234" });
+      expect(screen.getByText(/This address is not in Yaba, the area you chose/)).toBeTruthy();
       again.unmount();
-      chooseArea("Yaba", 6.5095, 3.3711);
+      api.me.addresses.mockResolvedValue([work]); // they have removed the other one since
       show();
       await canPay();
       expect(sentTo()).toMatchObject({ id: "a2", instructions: "Third floor" });

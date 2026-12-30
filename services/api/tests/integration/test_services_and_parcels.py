@@ -87,7 +87,13 @@ async def test_services_categories_and_cities(client):
     promos = (await client.get("/v1/restaurants", params={"category": "promotions", "city": "lagos"})).json()
     assert {s["id"] for s in promos} == {"r-jollof-junction", "r-kiln-and-crust"}
     jj = next(s for s in promos if s["id"] == "r-jollof-junction")
-    assert jj["promotions"] == [{"code": "JOLLOF20", "label": "20% off at Jollof Junction (up to ₦2,000)"}]
+    assert jj["promotions"] == [
+        {
+            "code": "JOLLOF20",
+            "label": "20% off at Jollof Junction (up to ₦2,000)",
+            "min_subtotal_kobo": 0,  # it works on every order
+        }
+    ]
     local = (
         await client.get("/v1/restaurants", params={"category": "local", "pickup": True, **LEKKI})
     ).json()
