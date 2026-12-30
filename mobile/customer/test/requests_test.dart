@@ -517,6 +517,21 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('they collected it, and some of the money went back: something can still be wrong with it', (tester) async {
+      Map<String, dynamic> collected(String? at) => _order(
+        status: 'partially_refunded',
+        came: false,
+        more: {'fulfillment': 'pickup', 'rider': null, 'picked_up_at': at},
+      );
+      await _open(tester, _Api(order: collected('2026-12-25T17:45:43Z')), '/support/new?order=o1');
+      expect(find.text('Something is missing'), findsOneWidget);
+      expect(find.text('Damaged or spilled'), findsOneWidget);
+      await _close(tester);
+      await _open(tester, _Api(order: collected(null)), '/support/new?order=o1');
+      expect(find.text('Something is missing'), findsNothing);
+      await _close(tester);
+    });
+
     testWidgets('an order on its way is late; there are no things to choose yet', (tester) async {
       final api = _Api(order: _onItsWay)..then = _request();
       await _open(tester, api, '/support/new?order=o1');

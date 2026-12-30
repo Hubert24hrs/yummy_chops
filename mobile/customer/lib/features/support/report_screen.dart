@@ -46,8 +46,12 @@ List<TicketCategory> whatCanBeWrong(Order? order) {
   ];
 }
 
-/// (A waybill that has arrived is at step 4 of its own.)
-bool _came(Order order) => order.deliveredAt != null || const {'delivered', 'completed'}.contains(order.status);
+/// They have it: it was brought, or they collected it, also when some of the money went back since. (A waybill that has
+/// arrived is at step 4 of its own.)
+bool _came(Order order) =>
+    order.deliveredAt != null ||
+    const {'delivered', 'completed'}.contains(order.status) ||
+    (order.fulfillment == 'pickup' && order.waybill == null && order.pickedUpAt != null);
 
 /// The words for [category]: an order on its way did not come late yet, a package went to somebody else, and only food is
 /// spoiled.
