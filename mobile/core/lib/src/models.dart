@@ -607,6 +607,10 @@ abstract class WaybillDetails with _$WaybillDetails {
     @Default('') String originHubId,
     @Default('') String destinationHubId,
     @Default('') String originHubName,
+
+    /// Where the sender brings it, and when somebody is there. Empty from an older server.
+    @Default('') String originHubAddress,
+    @Default('') String originHubHours,
     @Default('') String destinationHubName,
     @Default('') String destinationHubAddress,
     @Default('') String destinationHubHours,
@@ -767,6 +771,10 @@ abstract class PointsEntry with _$PointsEntry {
     required String kind,
     required int points,
     String? orderId,
+
+    /// Which order it was, as people know it: its code, and the shop (null for a package).
+    String? orderCode,
+    String? shop,
     String? voucherCode,
     @Default('') String note,
     required DateTime at,
@@ -1176,7 +1184,13 @@ abstract class RiderPayout with _$RiderPayout {
 /// A bank to choose from, with the code the payment provider knows it by.
 @freezed
 abstract class BankOption with _$BankOption {
-  const factory BankOption({required String code, required String name}) = _BankOption;
+  const factory BankOption({
+    required String code,
+    required String name,
+
+    /// The short names that people know it by ("GTB", "UBA"), for a search.
+    @Default(<String>[]) List<String> also,
+  }) = _BankOption;
   factory BankOption.fromJson(Map<String, dynamic> json) => _$BankOptionFromJson(json);
 }
 

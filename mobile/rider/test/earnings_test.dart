@@ -27,7 +27,7 @@ class _Api extends GudMealApi {
 
   @override
   Future<List<BankOption>> riderBanks() async =>
-      const [BankOption(code: '058', name: 'Guaranty Trust Bank'), BankOption(code: '057', name: 'Zenith Bank')];
+      const [BankOption(code: '058', name: 'Guaranty Trust Bank', also: ['GTB', 'GTBank']), BankOption(code: '057', name: 'Zenith Bank')];
 
   @override
   Future<RiderBank> saveRiderBank(String bankCode, String accountNumber) async {
@@ -82,6 +82,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'guar'); // type to find it in a long list
     await tester.pumpAndSettle();
+    expect(find.text('Zenith Bank'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'gtbank'); // or what people call it
+    await tester.pumpAndSettle();
+    expect(find.text('Zenith Bank'), findsNothing);
     await tester.tap(find.text('Guaranty Trust Bank').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('account-number')), '012345');

@@ -229,7 +229,14 @@ class _BankSheetState extends ConsumerState<_BankSheet> with OneAtATime {
               key: const ValueKey('bank'),
               label: const Text('Bank'),
               expandedInsets: EdgeInsets.zero,
-              enableFilter: true, // a long list: type a few letters to find yours
+              enableFilter: true, // a long list: type a few letters to find yours, or its short name
+              filterCallback: (all, typed) {
+                final words = typed.trim().toLowerCase();
+                return [
+                  for (final entry in all)
+                    if ([entry.label, ...entry.value.also].any((name) => name.toLowerCase().contains(words))) entry
+                ];
+              },
               requestFocusOnTap: true,
               menuHeight: 280,
               onSelected: (bank) => setState(() => _bank = bank),

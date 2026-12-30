@@ -114,6 +114,9 @@ abstract class AuthRepository {
   Future<void> addGoogle({String? testEmail});
   Future<void> addEmail(String email, String password);
 
+  /// The name that shops, riders and the friends of a group order read. A guest can have one as well.
+  Future<void> rename(String name);
+
   /// Emails a link to the account's own address: opening it confirms the address ([GmUser.emailConfirmed]).
   Future<void> sendEmailConfirmation();
 
@@ -492,6 +495,12 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> rename(String name) async {
+    await _auth.currentUser?.updateDisplayName(name);
+    await reloadAccount();
+  }
+
+  @override
   Future<void> sendEmailConfirmation() async => _auth.currentUser?.sendEmailVerification();
 
   @override
@@ -857,6 +866,23 @@ class FakeAuthRepository implements AuthRepository {
 
   @override
   Future<void> addEmail(String email, String password) async => _add(SignInWay.email, email);
+
+  @override
+  Future<void> rename(String name) async {
+    _mayFail();
+    final user = _user;
+    if (user == null) return;
+    _user = GmUser(
+      uid: user.uid,
+      email: user.email,
+      name: name,
+      phone: user.phone,
+      isAnonymous: user.isAnonymous,
+      ways: user.ways,
+      emailConfirmed: user.emailConfirmed,
+    );
+    _controller.add(_user);
+  }
 
   int confirmationsSent = 0;
 

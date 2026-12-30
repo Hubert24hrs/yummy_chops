@@ -358,6 +358,12 @@ class GudMealApi {
         return text is String && text.isNotEmpty ? text : null;
       });
 
+  /// Orders below this amount pay the small order fee. Null when the server does not say.
+  Future<int?> smallOrderBelowKobo() => _call(() => _dio.get('/v1/config/public'), (d) {
+        final kobo = _map(d)['small_order_threshold_kobo'];
+        return kobo is int && kobo > 0 ? kobo : null;
+      });
+
   /// Whether customers can order from pharmacies: closed until Yummy Chops has its licence (Command Centre → Config).
   /// Open when the server does not say.
   Future<bool> pharmaciesOpen() => _call(() => _dio.get('/v1/config/public'), (d) {
@@ -666,17 +672,21 @@ class GudMealApi {
   // ------------------------------------------------------------------- group orders
   Future<List<GroupOrder>> myGroups() => _call(() => _dio.get('/v1/group-orders'), (d) => _list(d).map(GroupOrder.fromJson).toList());
   Future<GroupOrder> group(String id) => _call(() => _dio.get('/v1/group-orders/$id'), (d) => GroupOrder.fromJson(_map(d)));
-  Future<GroupOrder> createGroup({required String restaurantId, required String fulfillment, DeliveryAddress? address, String splitMode = 'each'}) =>
+
+  /// [name], here and when joining: what the others call somebody whose account has no name.
+  Future<GroupOrder> createGroup(
+          {required String restaurantId, required String fulfillment, DeliveryAddress? address, String splitMode = 'each', String? name}) =>
       _call(
           () => _dio.post('/v1/group-orders', data: {
                 'restaurant_id': restaurantId,
                 'fulfillment': fulfillment,
                 'delivery_address': ?address?.toJson(),
                 'split_mode': splitMode,
+                'name': ?name,
               }),
           (d) => GroupOrder.fromJson(_map(d)));
-  Future<GroupOrder> joinGroup(String code) =>
-      _call(() => _dio.post('/v1/group-orders/join', data: {'code': code}), (d) => GroupOrder.fromJson(_map(d)));
+  Future<GroupOrder> joinGroup(String code, {String? name}) =>
+      _call(() => _dio.post('/v1/group-orders/join', data: {'code': code, 'name': ?name}), (d) => GroupOrder.fromJson(_map(d)));
   Future<GroupOrder> setGroupLines(String id, List<CartLine> lines) => _call(
       () => _dio.put('/v1/group-orders/$id/lines', data: {'lines': [for (final l in lines) l.toJson()]}),
       (d) => GroupOrder.fromJson(_map(d)));
@@ -720,9 +730,10 @@ class GudMealApi {
   Future<ProfileChoices> profileChoices() =>
       _call(() => _dio.get('/v1/me/profile'), (d) => ProfileChoices.fromJson(_map(d)));
 
-  /// Only what is given changes. [notices]: 'rewards', 'email', 'sms' or 'whatsapp' → on or off.
-  Future<ProfileChoices> saveProfileChoices({String? ifUnavailable, Map<String, bool>? notices}) => _call(
-      () => _dio.patch('/v1/me/profile', data: {'if_unavailable': ?ifUnavailable, 'notices': ?notices}),
+  /// Only what is given changes. [notices]: 'rewards', 'email', 'sms' or 'whatsapp' → on or off. [name]: what our team
+  /// finds them by; the one that others read belongs to the sign-in (see [AuthRepository.rename]).
+  Future<ProfileChoices> saveProfileChoices({String? ifUnavailable, Map<String, bool>? notices, String? name}) => _call(
+      () => _dio.patch('/v1/me/profile', data: {'if_unavailable': ?ifUnavailable, 'notices': ?notices, 'display_name': ?name}),
       (d) => ProfileChoices.fromJson(_map(d)));
   Future<ProfileChoices> setFavourite(String restaurantId, bool favourite) => _call(
       () => _dio.put('/v1/me/favourites/$restaurantId', data: {'favourite': favourite}), (d) => ProfileChoices.fromJson(_map(d)));

@@ -1042,6 +1042,8 @@ _WaybillDetails _$WaybillDetailsFromJson(Map<String, dynamic> json) =>
       originHubId: json['origin_hub_id'] as String? ?? '',
       destinationHubId: json['destination_hub_id'] as String? ?? '',
       originHubName: json['origin_hub_name'] as String? ?? '',
+      originHubAddress: json['origin_hub_address'] as String? ?? '',
+      originHubHours: json['origin_hub_hours'] as String? ?? '',
       destinationHubName: json['destination_hub_name'] as String? ?? '',
       destinationHubAddress: json['destination_hub_address'] as String? ?? '',
       destinationHubHours: json['destination_hub_hours'] as String? ?? '',
@@ -1071,6 +1073,8 @@ Map<String, dynamic> _$WaybillDetailsToJson(_WaybillDetails instance) =>
       'origin_hub_id': instance.originHubId,
       'destination_hub_id': instance.destinationHubId,
       'origin_hub_name': instance.originHubName,
+      'origin_hub_address': instance.originHubAddress,
+      'origin_hub_hours': instance.originHubHours,
       'destination_hub_name': instance.destinationHubName,
       'destination_hub_address': instance.destinationHubAddress,
       'destination_hub_hours': instance.destinationHubHours,
@@ -1341,6 +1345,8 @@ _PointsEntry _$PointsEntryFromJson(Map<String, dynamic> json) => _PointsEntry(
   kind: json['kind'] as String,
   points: (json['points'] as num).toInt(),
   orderId: json['order_id'] as String?,
+  orderCode: json['order_code'] as String?,
+  shop: json['shop'] as String?,
   voucherCode: json['voucher_code'] as String?,
   note: json['note'] as String? ?? '',
   at: DateTime.parse(json['at'] as String),
@@ -1352,6 +1358,8 @@ Map<String, dynamic> _$PointsEntryToJson(_PointsEntry instance) =>
       'kind': instance.kind,
       'points': instance.points,
       'order_id': ?instance.orderId,
+      'order_code': ?instance.orderCode,
+      'shop': ?instance.shop,
       'voucher_code': ?instance.voucherCode,
       'note': instance.note,
       'at': instance.at.toIso8601String(),
@@ -2003,11 +2011,20 @@ Map<String, dynamic> _$RiderPayoutToJson(_RiderPayout instance) =>
       'account_last4': ?instance.accountLast4,
     };
 
-_BankOption _$BankOptionFromJson(Map<String, dynamic> json) =>
-    _BankOption(code: json['code'] as String, name: json['name'] as String);
+_BankOption _$BankOptionFromJson(Map<String, dynamic> json) => _BankOption(
+  code: json['code'] as String,
+  name: json['name'] as String,
+  also:
+      (json['also'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+);
 
 Map<String, dynamic> _$BankOptionToJson(_BankOption instance) =>
-    <String, dynamic>{'code': instance.code, 'name': instance.name};
+    <String, dynamic>{
+      'code': instance.code,
+      'name': instance.name,
+      'also': instance.also,
+    };
 
 _ChatApproval _$ChatApprovalFromJson(Map<String, dynamic> json) =>
     _ChatApproval(

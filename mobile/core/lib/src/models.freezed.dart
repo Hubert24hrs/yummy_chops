@@ -11453,7 +11453,8 @@ $GeoPointCopyWith<$Res>? get location {
 /// @nodoc
 mixin _$WaybillDetails {
 
- String? get trackingCode; String get originCity; String get destinationCity; String get originCityName; String get destinationCityName; String get originHubId; String get destinationHubId; String get originHubName; String get destinationHubName; String get destinationHubAddress; String get destinationHubHours; String get firstMile; String get lastMile; WaybillParty get sender; WaybillParty get recipient; String get size; double get weightKg; String get category; String get description; String get carrierName; String? get stage; String? get etaFrom; String? get etaTo;
+ String? get trackingCode; String get originCity; String get destinationCity; String get originCityName; String get destinationCityName; String get originHubId; String get destinationHubId; String get originHubName;/// Where the sender brings it, and when somebody is there. Empty from an older server.
+ String get originHubAddress; String get originHubHours; String get destinationHubName; String get destinationHubAddress; String get destinationHubHours; String get firstMile; String get lastMile; WaybillParty get sender; WaybillParty get recipient; String get size; double get weightKg; String get category; String get description; String get carrierName; String? get stage; String? get etaFrom; String? get etaTo;
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -11467,20 +11468,20 @@ $WaybillDetailsCopyWith<WaybillDetails> get copyWith => _$WaybillDetailsCopyWith
 @override
 bool operator ==(Object other) {
   final _this = this as WaybillDetails;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillDetails&&(identical(other.trackingCode, _this.trackingCode) || other.trackingCode == _this.trackingCode)&&(identical(other.originCity, _this.originCity) || other.originCity == _this.originCity)&&(identical(other.destinationCity, _this.destinationCity) || other.destinationCity == _this.destinationCity)&&(identical(other.originCityName, _this.originCityName) || other.originCityName == _this.originCityName)&&(identical(other.destinationCityName, _this.destinationCityName) || other.destinationCityName == _this.destinationCityName)&&(identical(other.originHubId, _this.originHubId) || other.originHubId == _this.originHubId)&&(identical(other.destinationHubId, _this.destinationHubId) || other.destinationHubId == _this.destinationHubId)&&(identical(other.originHubName, _this.originHubName) || other.originHubName == _this.originHubName)&&(identical(other.destinationHubName, _this.destinationHubName) || other.destinationHubName == _this.destinationHubName)&&(identical(other.destinationHubAddress, _this.destinationHubAddress) || other.destinationHubAddress == _this.destinationHubAddress)&&(identical(other.destinationHubHours, _this.destinationHubHours) || other.destinationHubHours == _this.destinationHubHours)&&(identical(other.firstMile, _this.firstMile) || other.firstMile == _this.firstMile)&&(identical(other.lastMile, _this.lastMile) || other.lastMile == _this.lastMile)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.recipient, _this.recipient) || other.recipient == _this.recipient)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.weightKg, _this.weightKg) || other.weightKg == _this.weightKg)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.carrierName, _this.carrierName) || other.carrierName == _this.carrierName)&&(identical(other.stage, _this.stage) || other.stage == _this.stage)&&(identical(other.etaFrom, _this.etaFrom) || other.etaFrom == _this.etaFrom)&&(identical(other.etaTo, _this.etaTo) || other.etaTo == _this.etaTo));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is WaybillDetails&&(identical(other.trackingCode, _this.trackingCode) || other.trackingCode == _this.trackingCode)&&(identical(other.originCity, _this.originCity) || other.originCity == _this.originCity)&&(identical(other.destinationCity, _this.destinationCity) || other.destinationCity == _this.destinationCity)&&(identical(other.originCityName, _this.originCityName) || other.originCityName == _this.originCityName)&&(identical(other.destinationCityName, _this.destinationCityName) || other.destinationCityName == _this.destinationCityName)&&(identical(other.originHubId, _this.originHubId) || other.originHubId == _this.originHubId)&&(identical(other.destinationHubId, _this.destinationHubId) || other.destinationHubId == _this.destinationHubId)&&(identical(other.originHubName, _this.originHubName) || other.originHubName == _this.originHubName)&&(identical(other.originHubAddress, _this.originHubAddress) || other.originHubAddress == _this.originHubAddress)&&(identical(other.originHubHours, _this.originHubHours) || other.originHubHours == _this.originHubHours)&&(identical(other.destinationHubName, _this.destinationHubName) || other.destinationHubName == _this.destinationHubName)&&(identical(other.destinationHubAddress, _this.destinationHubAddress) || other.destinationHubAddress == _this.destinationHubAddress)&&(identical(other.destinationHubHours, _this.destinationHubHours) || other.destinationHubHours == _this.destinationHubHours)&&(identical(other.firstMile, _this.firstMile) || other.firstMile == _this.firstMile)&&(identical(other.lastMile, _this.lastMile) || other.lastMile == _this.lastMile)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.recipient, _this.recipient) || other.recipient == _this.recipient)&&(identical(other.size, _this.size) || other.size == _this.size)&&(identical(other.weightKg, _this.weightKg) || other.weightKg == _this.weightKg)&&(identical(other.category, _this.category) || other.category == _this.category)&&(identical(other.description, _this.description) || other.description == _this.description)&&(identical(other.carrierName, _this.carrierName) || other.carrierName == _this.carrierName)&&(identical(other.stage, _this.stage) || other.stage == _this.stage)&&(identical(other.etaFrom, _this.etaFrom) || other.etaFrom == _this.etaFrom)&&(identical(other.etaTo, _this.etaTo) || other.etaTo == _this.etaTo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as WaybillDetails;
-  return Object.hashAll([runtimeType,_this.trackingCode,_this.originCity,_this.destinationCity,_this.originCityName,_this.destinationCityName,_this.originHubId,_this.destinationHubId,_this.originHubName,_this.destinationHubName,_this.destinationHubAddress,_this.destinationHubHours,_this.firstMile,_this.lastMile,_this.sender,_this.recipient,_this.size,_this.weightKg,_this.category,_this.description,_this.carrierName,_this.stage,_this.etaFrom,_this.etaTo]);
+  return Object.hashAll([runtimeType,_this.trackingCode,_this.originCity,_this.destinationCity,_this.originCityName,_this.destinationCityName,_this.originHubId,_this.destinationHubId,_this.originHubName,_this.originHubAddress,_this.originHubHours,_this.destinationHubName,_this.destinationHubAddress,_this.destinationHubHours,_this.firstMile,_this.lastMile,_this.sender,_this.recipient,_this.size,_this.weightKg,_this.category,_this.description,_this.carrierName,_this.stage,_this.etaFrom,_this.etaTo]);
 }
 
 @override
 String toString() {
   final _this = this as WaybillDetails;
-  return 'WaybillDetails(trackingCode: ${_this.trackingCode}, originCity: ${_this.originCity}, destinationCity: ${_this.destinationCity}, originCityName: ${_this.originCityName}, destinationCityName: ${_this.destinationCityName}, originHubId: ${_this.originHubId}, destinationHubId: ${_this.destinationHubId}, originHubName: ${_this.originHubName}, destinationHubName: ${_this.destinationHubName}, destinationHubAddress: ${_this.destinationHubAddress}, destinationHubHours: ${_this.destinationHubHours}, firstMile: ${_this.firstMile}, lastMile: ${_this.lastMile}, sender: ${_this.sender}, recipient: ${_this.recipient}, size: ${_this.size}, weightKg: ${_this.weightKg}, category: ${_this.category}, description: ${_this.description}, carrierName: ${_this.carrierName}, stage: ${_this.stage}, etaFrom: ${_this.etaFrom}, etaTo: ${_this.etaTo})';
+  return 'WaybillDetails(trackingCode: ${_this.trackingCode}, originCity: ${_this.originCity}, destinationCity: ${_this.destinationCity}, originCityName: ${_this.originCityName}, destinationCityName: ${_this.destinationCityName}, originHubId: ${_this.originHubId}, destinationHubId: ${_this.destinationHubId}, originHubName: ${_this.originHubName}, originHubAddress: ${_this.originHubAddress}, originHubHours: ${_this.originHubHours}, destinationHubName: ${_this.destinationHubName}, destinationHubAddress: ${_this.destinationHubAddress}, destinationHubHours: ${_this.destinationHubHours}, firstMile: ${_this.firstMile}, lastMile: ${_this.lastMile}, sender: ${_this.sender}, recipient: ${_this.recipient}, size: ${_this.size}, weightKg: ${_this.weightKg}, category: ${_this.category}, description: ${_this.description}, carrierName: ${_this.carrierName}, stage: ${_this.stage}, etaFrom: ${_this.etaFrom}, etaTo: ${_this.etaTo})';
 }
 
 
@@ -11491,7 +11492,7 @@ abstract mixin class $WaybillDetailsCopyWith<$Res>  {
   factory $WaybillDetailsCopyWith(WaybillDetails value, $Res Function(WaybillDetails) _then) = _$WaybillDetailsCopyWithImpl;
 @useResult
 $Res call({
- String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
+ String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String originHubAddress, String originHubHours, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
 });
 
 
@@ -11508,7 +11509,7 @@ class _$WaybillDetailsCopyWithImpl<$Res>
 
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? originHubAddress = null,Object? originHubHours = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
   return _then(WaybillDetails(
 trackingCode: freezed == trackingCode ? _self.trackingCode : trackingCode // ignore: cast_nullable_to_non_nullable
 as String?,originCity: null == originCity ? _self.originCity : originCity // ignore: cast_nullable_to_non_nullable
@@ -11518,6 +11519,8 @@ as String,destinationCityName: null == destinationCityName ? _self.destinationCi
 as String,originHubId: null == originHubId ? _self.originHubId : originHubId // ignore: cast_nullable_to_non_nullable
 as String,destinationHubId: null == destinationHubId ? _self.destinationHubId : destinationHubId // ignore: cast_nullable_to_non_nullable
 as String,originHubName: null == originHubName ? _self.originHubName : originHubName // ignore: cast_nullable_to_non_nullable
+as String,originHubAddress: null == originHubAddress ? _self.originHubAddress : originHubAddress // ignore: cast_nullable_to_non_nullable
+as String,originHubHours: null == originHubHours ? _self.originHubHours : originHubHours // ignore: cast_nullable_to_non_nullable
 as String,destinationHubName: null == destinationHubName ? _self.destinationHubName : destinationHubName // ignore: cast_nullable_to_non_nullable
 as String,destinationHubAddress: null == destinationHubAddress ? _self.destinationHubAddress : destinationHubAddress // ignore: cast_nullable_to_non_nullable
 as String,destinationHubHours: null == destinationHubHours ? _self.destinationHubHours : destinationHubHours // ignore: cast_nullable_to_non_nullable
@@ -11636,10 +11639,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String originHubAddress,  String originHubHours,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _WaybillDetails() when $default != null:
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.originHubAddress,_that.originHubHours,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   return orElse();
 
 }
@@ -11657,10 +11660,10 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String originHubAddress,  String originHubHours,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)  $default,) {final _that = this;
 switch (_that) {
 case _WaybillDetails():
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.originHubAddress,_that.originHubHours,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -11677,10 +11680,10 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? trackingCode,  String originCity,  String destinationCity,  String originCityName,  String destinationCityName,  String originHubId,  String destinationHubId,  String originHubName,  String originHubAddress,  String originHubHours,  String destinationHubName,  String destinationHubAddress,  String destinationHubHours,  String firstMile,  String lastMile,  WaybillParty sender,  WaybillParty recipient,  String size,  double weightKg,  String category,  String description,  String carrierName,  String? stage,  String? etaFrom,  String? etaTo)?  $default,) {final _that = this;
 switch (_that) {
 case _WaybillDetails() when $default != null:
-return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
+return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.originCityName,_that.destinationCityName,_that.originHubId,_that.destinationHubId,_that.originHubName,_that.originHubAddress,_that.originHubHours,_that.destinationHubName,_that.destinationHubAddress,_that.destinationHubHours,_that.firstMile,_that.lastMile,_that.sender,_that.recipient,_that.size,_that.weightKg,_that.category,_that.description,_that.carrierName,_that.stage,_that.etaFrom,_that.etaTo);case _:
   return null;
 
 }
@@ -11692,7 +11695,7 @@ return $default(_that.trackingCode,_that.originCity,_that.destinationCity,_that.
 @JsonSerializable()
 
 class _WaybillDetails implements WaybillDetails {
-  const _WaybillDetails({this.trackingCode, this.originCity = '', this.destinationCity = '', this.originCityName = '', this.destinationCityName = '', this.originHubId = '', this.destinationHubId = '', this.originHubName = '', this.destinationHubName = '', this.destinationHubAddress = '', this.destinationHubHours = '', this.firstMile = 'pickup', this.lastMile = 'door', required this.sender, required this.recipient, this.size = 'small', this.weightKg = 1, this.category = 'other', this.description = '', this.carrierName = '', this.stage, this.etaFrom, this.etaTo});
+  const _WaybillDetails({this.trackingCode, this.originCity = '', this.destinationCity = '', this.originCityName = '', this.destinationCityName = '', this.originHubId = '', this.destinationHubId = '', this.originHubName = '', this.originHubAddress = '', this.originHubHours = '', this.destinationHubName = '', this.destinationHubAddress = '', this.destinationHubHours = '', this.firstMile = 'pickup', this.lastMile = 'door', required this.sender, required this.recipient, this.size = 'small', this.weightKg = 1, this.category = 'other', this.description = '', this.carrierName = '', this.stage, this.etaFrom, this.etaTo});
   factory _WaybillDetails.fromJson(Map<String, dynamic> json) => _$WaybillDetailsFromJson(json);
 
 @override final  String? trackingCode;
@@ -11703,6 +11706,9 @@ class _WaybillDetails implements WaybillDetails {
 @override@JsonKey() final  String originHubId;
 @override@JsonKey() final  String destinationHubId;
 @override@JsonKey() final  String originHubName;
+/// Where the sender brings it, and when somebody is there. Empty from an older server.
+@override@JsonKey() final  String originHubAddress;
+@override@JsonKey() final  String originHubHours;
 @override@JsonKey() final  String destinationHubName;
 @override@JsonKey() final  String destinationHubAddress;
 @override@JsonKey() final  String destinationHubHours;
@@ -11732,18 +11738,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillDetails&&(identical(other.trackingCode, trackingCode) || other.trackingCode == trackingCode)&&(identical(other.originCity, originCity) || other.originCity == originCity)&&(identical(other.destinationCity, destinationCity) || other.destinationCity == destinationCity)&&(identical(other.originCityName, originCityName) || other.originCityName == originCityName)&&(identical(other.destinationCityName, destinationCityName) || other.destinationCityName == destinationCityName)&&(identical(other.originHubId, originHubId) || other.originHubId == originHubId)&&(identical(other.destinationHubId, destinationHubId) || other.destinationHubId == destinationHubId)&&(identical(other.originHubName, originHubName) || other.originHubName == originHubName)&&(identical(other.destinationHubName, destinationHubName) || other.destinationHubName == destinationHubName)&&(identical(other.destinationHubAddress, destinationHubAddress) || other.destinationHubAddress == destinationHubAddress)&&(identical(other.destinationHubHours, destinationHubHours) || other.destinationHubHours == destinationHubHours)&&(identical(other.firstMile, firstMile) || other.firstMile == firstMile)&&(identical(other.lastMile, lastMile) || other.lastMile == lastMile)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.recipient, recipient) || other.recipient == recipient)&&(identical(other.size, size) || other.size == size)&&(identical(other.weightKg, weightKg) || other.weightKg == weightKg)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.carrierName, carrierName) || other.carrierName == carrierName)&&(identical(other.stage, stage) || other.stage == stage)&&(identical(other.etaFrom, etaFrom) || other.etaFrom == etaFrom)&&(identical(other.etaTo, etaTo) || other.etaTo == etaTo));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _WaybillDetails&&(identical(other.trackingCode, trackingCode) || other.trackingCode == trackingCode)&&(identical(other.originCity, originCity) || other.originCity == originCity)&&(identical(other.destinationCity, destinationCity) || other.destinationCity == destinationCity)&&(identical(other.originCityName, originCityName) || other.originCityName == originCityName)&&(identical(other.destinationCityName, destinationCityName) || other.destinationCityName == destinationCityName)&&(identical(other.originHubId, originHubId) || other.originHubId == originHubId)&&(identical(other.destinationHubId, destinationHubId) || other.destinationHubId == destinationHubId)&&(identical(other.originHubName, originHubName) || other.originHubName == originHubName)&&(identical(other.originHubAddress, originHubAddress) || other.originHubAddress == originHubAddress)&&(identical(other.originHubHours, originHubHours) || other.originHubHours == originHubHours)&&(identical(other.destinationHubName, destinationHubName) || other.destinationHubName == destinationHubName)&&(identical(other.destinationHubAddress, destinationHubAddress) || other.destinationHubAddress == destinationHubAddress)&&(identical(other.destinationHubHours, destinationHubHours) || other.destinationHubHours == destinationHubHours)&&(identical(other.firstMile, firstMile) || other.firstMile == firstMile)&&(identical(other.lastMile, lastMile) || other.lastMile == lastMile)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.recipient, recipient) || other.recipient == recipient)&&(identical(other.size, size) || other.size == size)&&(identical(other.weightKg, weightKg) || other.weightKg == weightKg)&&(identical(other.category, category) || other.category == category)&&(identical(other.description, description) || other.description == description)&&(identical(other.carrierName, carrierName) || other.carrierName == carrierName)&&(identical(other.stage, stage) || other.stage == stage)&&(identical(other.etaFrom, etaFrom) || other.etaFrom == etaFrom)&&(identical(other.etaTo, etaTo) || other.etaTo == etaTo));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,trackingCode,originCity,destinationCity,originCityName,destinationCityName,originHubId,destinationHubId,originHubName,destinationHubName,destinationHubAddress,destinationHubHours,firstMile,lastMile,sender,recipient,size,weightKg,category,description,carrierName,stage,etaFrom,etaTo]);
+    return Object.hashAll([runtimeType,trackingCode,originCity,destinationCity,originCityName,destinationCityName,originHubId,destinationHubId,originHubName,originHubAddress,originHubHours,destinationHubName,destinationHubAddress,destinationHubHours,firstMile,lastMile,sender,recipient,size,weightKg,category,description,carrierName,stage,etaFrom,etaTo]);
 }
 
 @override
 String toString() {
-    return 'WaybillDetails(trackingCode: $trackingCode, originCity: $originCity, destinationCity: $destinationCity, originCityName: $originCityName, destinationCityName: $destinationCityName, originHubId: $originHubId, destinationHubId: $destinationHubId, originHubName: $originHubName, destinationHubName: $destinationHubName, destinationHubAddress: $destinationHubAddress, destinationHubHours: $destinationHubHours, firstMile: $firstMile, lastMile: $lastMile, sender: $sender, recipient: $recipient, size: $size, weightKg: $weightKg, category: $category, description: $description, carrierName: $carrierName, stage: $stage, etaFrom: $etaFrom, etaTo: $etaTo)';
+    return 'WaybillDetails(trackingCode: $trackingCode, originCity: $originCity, destinationCity: $destinationCity, originCityName: $originCityName, destinationCityName: $destinationCityName, originHubId: $originHubId, destinationHubId: $destinationHubId, originHubName: $originHubName, originHubAddress: $originHubAddress, originHubHours: $originHubHours, destinationHubName: $destinationHubName, destinationHubAddress: $destinationHubAddress, destinationHubHours: $destinationHubHours, firstMile: $firstMile, lastMile: $lastMile, sender: $sender, recipient: $recipient, size: $size, weightKg: $weightKg, category: $category, description: $description, carrierName: $carrierName, stage: $stage, etaFrom: $etaFrom, etaTo: $etaTo)';
 }
 
 
@@ -11754,7 +11760,7 @@ abstract mixin class _$WaybillDetailsCopyWith<$Res> implements $WaybillDetailsCo
   factory _$WaybillDetailsCopyWith(_WaybillDetails value, $Res Function(_WaybillDetails) _then) = __$WaybillDetailsCopyWithImpl;
 @override @useResult
 $Res call({
- String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
+ String? trackingCode, String originCity, String destinationCity, String originCityName, String destinationCityName, String originHubId, String destinationHubId, String originHubName, String originHubAddress, String originHubHours, String destinationHubName, String destinationHubAddress, String destinationHubHours, String firstMile, String lastMile, WaybillParty sender, WaybillParty recipient, String size, double weightKg, String category, String description, String carrierName, String? stage, String? etaFrom, String? etaTo
 });
 
 
@@ -11771,7 +11777,7 @@ class __$WaybillDetailsCopyWithImpl<$Res>
 
 /// Create a copy of WaybillDetails
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? trackingCode = freezed,Object? originCity = null,Object? destinationCity = null,Object? originCityName = null,Object? destinationCityName = null,Object? originHubId = null,Object? destinationHubId = null,Object? originHubName = null,Object? originHubAddress = null,Object? originHubHours = null,Object? destinationHubName = null,Object? destinationHubAddress = null,Object? destinationHubHours = null,Object? firstMile = null,Object? lastMile = null,Object? sender = null,Object? recipient = null,Object? size = null,Object? weightKg = null,Object? category = null,Object? description = null,Object? carrierName = null,Object? stage = freezed,Object? etaFrom = freezed,Object? etaTo = freezed,}) {
   return _then(_WaybillDetails(
 trackingCode: freezed == trackingCode ? _self.trackingCode : trackingCode // ignore: cast_nullable_to_non_nullable
 as String?,originCity: null == originCity ? _self.originCity : originCity // ignore: cast_nullable_to_non_nullable
@@ -11781,6 +11787,8 @@ as String,destinationCityName: null == destinationCityName ? _self.destinationCi
 as String,originHubId: null == originHubId ? _self.originHubId : originHubId // ignore: cast_nullable_to_non_nullable
 as String,destinationHubId: null == destinationHubId ? _self.destinationHubId : destinationHubId // ignore: cast_nullable_to_non_nullable
 as String,originHubName: null == originHubName ? _self.originHubName : originHubName // ignore: cast_nullable_to_non_nullable
+as String,originHubAddress: null == originHubAddress ? _self.originHubAddress : originHubAddress // ignore: cast_nullable_to_non_nullable
+as String,originHubHours: null == originHubHours ? _self.originHubHours : originHubHours // ignore: cast_nullable_to_non_nullable
 as String,destinationHubName: null == destinationHubName ? _self.destinationHubName : destinationHubName // ignore: cast_nullable_to_non_nullable
 as String,destinationHubAddress: null == destinationHubAddress ? _self.destinationHubAddress : destinationHubAddress // ignore: cast_nullable_to_non_nullable
 as String,destinationHubHours: null == destinationHubHours ? _self.destinationHubHours : destinationHubHours // ignore: cast_nullable_to_non_nullable
@@ -15074,7 +15082,8 @@ as String,
 /// @nodoc
 mixin _$PointsEntry {
 
- String get id; String get kind; int get points; String? get orderId; String? get voucherCode; String get note; DateTime get at;
+ String get id; String get kind; int get points; String? get orderId;/// Which order it was, as people know it: its code, and the shop (null for a package).
+ String? get orderCode; String? get shop; String? get voucherCode; String get note; DateTime get at;
 /// Create a copy of PointsEntry
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -15088,20 +15097,20 @@ $PointsEntryCopyWith<PointsEntry> get copyWith => _$PointsEntryCopyWithImpl<Poin
 @override
 bool operator ==(Object other) {
   final _this = this as PointsEntry;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PointsEntry&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.points, _this.points) || other.points == _this.points)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode)&&(identical(other.note, _this.note) || other.note == _this.note)&&(identical(other.at, _this.at) || other.at == _this.at));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PointsEntry&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.points, _this.points) || other.points == _this.points)&&(identical(other.orderId, _this.orderId) || other.orderId == _this.orderId)&&(identical(other.orderCode, _this.orderCode) || other.orderCode == _this.orderCode)&&(identical(other.shop, _this.shop) || other.shop == _this.shop)&&(identical(other.voucherCode, _this.voucherCode) || other.voucherCode == _this.voucherCode)&&(identical(other.note, _this.note) || other.note == _this.note)&&(identical(other.at, _this.at) || other.at == _this.at));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as PointsEntry;
-  return Object.hash(runtimeType,_this.id,_this.kind,_this.points,_this.orderId,_this.voucherCode,_this.note,_this.at);
+  return Object.hash(runtimeType,_this.id,_this.kind,_this.points,_this.orderId,_this.orderCode,_this.shop,_this.voucherCode,_this.note,_this.at);
 }
 
 @override
 String toString() {
   final _this = this as PointsEntry;
-  return 'PointsEntry(id: ${_this.id}, kind: ${_this.kind}, points: ${_this.points}, orderId: ${_this.orderId}, voucherCode: ${_this.voucherCode}, note: ${_this.note}, at: ${_this.at})';
+  return 'PointsEntry(id: ${_this.id}, kind: ${_this.kind}, points: ${_this.points}, orderId: ${_this.orderId}, orderCode: ${_this.orderCode}, shop: ${_this.shop}, voucherCode: ${_this.voucherCode}, note: ${_this.note}, at: ${_this.at})';
 }
 
 
@@ -15112,7 +15121,7 @@ abstract mixin class $PointsEntryCopyWith<$Res>  {
   factory $PointsEntryCopyWith(PointsEntry value, $Res Function(PointsEntry) _then) = _$PointsEntryCopyWithImpl;
 @useResult
 $Res call({
- String id, String kind, int points, String? orderId, String? voucherCode, String note, DateTime at
+ String id, String kind, int points, String? orderId, String? orderCode, String? shop, String? voucherCode, String note, DateTime at
 });
 
 
@@ -15129,12 +15138,14 @@ class _$PointsEntryCopyWithImpl<$Res>
 
 /// Create a copy of PointsEntry
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? points = null,Object? orderId = freezed,Object? voucherCode = freezed,Object? note = null,Object? at = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? kind = null,Object? points = null,Object? orderId = freezed,Object? orderCode = freezed,Object? shop = freezed,Object? voucherCode = freezed,Object? note = null,Object? at = null,}) {
   return _then(PointsEntry(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String,points: null == points ? _self.points : points // ignore: cast_nullable_to_non_nullable
 as int,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String?,orderCode: freezed == orderCode ? _self.orderCode : orderCode // ignore: cast_nullable_to_non_nullable
+as String?,shop: freezed == shop ? _self.shop : shop // ignore: cast_nullable_to_non_nullable
 as String?,voucherCode: freezed == voucherCode ? _self.voucherCode : voucherCode // ignore: cast_nullable_to_non_nullable
 as String?,note: null == note ? _self.note : note // ignore: cast_nullable_to_non_nullable
 as String,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
@@ -15223,10 +15234,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String kind,  int points,  String? orderId,  String? voucherCode,  String note,  DateTime at)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String kind,  int points,  String? orderId,  String? orderCode,  String? shop,  String? voucherCode,  String note,  DateTime at)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PointsEntry() when $default != null:
-return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode,_that.note,_that.at);case _:
+return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.orderCode,_that.shop,_that.voucherCode,_that.note,_that.at);case _:
   return orElse();
 
 }
@@ -15244,10 +15255,10 @@ return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String kind,  int points,  String? orderId,  String? voucherCode,  String note,  DateTime at)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String kind,  int points,  String? orderId,  String? orderCode,  String? shop,  String? voucherCode,  String note,  DateTime at)  $default,) {final _that = this;
 switch (_that) {
 case _PointsEntry():
-return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode,_that.note,_that.at);case _:
+return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.orderCode,_that.shop,_that.voucherCode,_that.note,_that.at);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -15264,10 +15275,10 @@ return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String kind,  int points,  String? orderId,  String? voucherCode,  String note,  DateTime at)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String kind,  int points,  String? orderId,  String? orderCode,  String? shop,  String? voucherCode,  String note,  DateTime at)?  $default,) {final _that = this;
 switch (_that) {
 case _PointsEntry() when $default != null:
-return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode,_that.note,_that.at);case _:
+return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.orderCode,_that.shop,_that.voucherCode,_that.note,_that.at);case _:
   return null;
 
 }
@@ -15279,13 +15290,16 @@ return $default(_that.id,_that.kind,_that.points,_that.orderId,_that.voucherCode
 @JsonSerializable()
 
 class _PointsEntry implements PointsEntry {
-  const _PointsEntry({required this.id, required this.kind, required this.points, this.orderId, this.voucherCode, this.note = '', required this.at});
+  const _PointsEntry({required this.id, required this.kind, required this.points, this.orderId, this.orderCode, this.shop, this.voucherCode, this.note = '', required this.at});
   factory _PointsEntry.fromJson(Map<String, dynamic> json) => _$PointsEntryFromJson(json);
 
 @override final  String id;
 @override final  String kind;
 @override final  int points;
 @override final  String? orderId;
+/// Which order it was, as people know it: its code, and the shop (null for a package).
+@override final  String? orderCode;
+@override final  String? shop;
 @override final  String? voucherCode;
 @override@JsonKey() final  String note;
 @override final  DateTime at;
@@ -15303,18 +15317,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PointsEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.points, points) || other.points == points)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode)&&(identical(other.note, note) || other.note == note)&&(identical(other.at, at) || other.at == at));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _PointsEntry&&(identical(other.id, id) || other.id == id)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.points, points) || other.points == points)&&(identical(other.orderId, orderId) || other.orderId == orderId)&&(identical(other.orderCode, orderCode) || other.orderCode == orderCode)&&(identical(other.shop, shop) || other.shop == shop)&&(identical(other.voucherCode, voucherCode) || other.voucherCode == voucherCode)&&(identical(other.note, note) || other.note == note)&&(identical(other.at, at) || other.at == at));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,kind,points,orderId,voucherCode,note,at);
+    return Object.hash(runtimeType,id,kind,points,orderId,orderCode,shop,voucherCode,note,at);
 }
 
 @override
 String toString() {
-    return 'PointsEntry(id: $id, kind: $kind, points: $points, orderId: $orderId, voucherCode: $voucherCode, note: $note, at: $at)';
+    return 'PointsEntry(id: $id, kind: $kind, points: $points, orderId: $orderId, orderCode: $orderCode, shop: $shop, voucherCode: $voucherCode, note: $note, at: $at)';
 }
 
 
@@ -15325,7 +15339,7 @@ abstract mixin class _$PointsEntryCopyWith<$Res> implements $PointsEntryCopyWith
   factory _$PointsEntryCopyWith(_PointsEntry value, $Res Function(_PointsEntry) _then) = __$PointsEntryCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String kind, int points, String? orderId, String? voucherCode, String note, DateTime at
+ String id, String kind, int points, String? orderId, String? orderCode, String? shop, String? voucherCode, String note, DateTime at
 });
 
 
@@ -15342,12 +15356,14 @@ class __$PointsEntryCopyWithImpl<$Res>
 
 /// Create a copy of PointsEntry
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? points = null,Object? orderId = freezed,Object? voucherCode = freezed,Object? note = null,Object? at = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? kind = null,Object? points = null,Object? orderId = freezed,Object? orderCode = freezed,Object? shop = freezed,Object? voucherCode = freezed,Object? note = null,Object? at = null,}) {
   return _then(_PointsEntry(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String,points: null == points ? _self.points : points // ignore: cast_nullable_to_non_nullable
 as int,orderId: freezed == orderId ? _self.orderId : orderId // ignore: cast_nullable_to_non_nullable
+as String?,orderCode: freezed == orderCode ? _self.orderCode : orderCode // ignore: cast_nullable_to_non_nullable
+as String?,shop: freezed == shop ? _self.shop : shop // ignore: cast_nullable_to_non_nullable
 as String?,voucherCode: freezed == voucherCode ? _self.voucherCode : voucherCode // ignore: cast_nullable_to_non_nullable
 as String?,note: null == note ? _self.note : note // ignore: cast_nullable_to_non_nullable
 as String,at: null == at ? _self.at : at // ignore: cast_nullable_to_non_nullable
@@ -22780,7 +22796,8 @@ as String?,
 /// @nodoc
 mixin _$BankOption {
 
- String get code; String get name;
+ String get code; String get name;/// The short names that people know it by ("GTB", "UBA"), for a search.
+ List<String> get also;
 /// Create a copy of BankOption
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -22794,20 +22811,20 @@ $BankOptionCopyWith<BankOption> get copyWith => _$BankOptionCopyWithImpl<BankOpt
 @override
 bool operator ==(Object other) {
   final _this = this as BankOption;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is BankOption&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.name, _this.name) || other.name == _this.name));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is BankOption&&(identical(other.code, _this.code) || other.code == _this.code)&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.also, _this.also));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as BankOption;
-  return Object.hash(runtimeType,_this.code,_this.name);
+  return Object.hash(runtimeType,_this.code,_this.name,const DeepCollectionEquality().hash(_this.also));
 }
 
 @override
 String toString() {
   final _this = this as BankOption;
-  return 'BankOption(code: ${_this.code}, name: ${_this.name})';
+  return 'BankOption(code: ${_this.code}, name: ${_this.name}, also: ${_this.also})';
 }
 
 
@@ -22818,7 +22835,7 @@ abstract mixin class $BankOptionCopyWith<$Res>  {
   factory $BankOptionCopyWith(BankOption value, $Res Function(BankOption) _then) = _$BankOptionCopyWithImpl;
 @useResult
 $Res call({
- String code, String name
+ String code, String name, List<String> also
 });
 
 
@@ -22835,11 +22852,12 @@ class _$BankOptionCopyWithImpl<$Res>
 
 /// Create a copy of BankOption
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? code = null,Object? name = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? code = null,Object? name = null,Object? also = null,}) {
   return _then(BankOption(
 code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String,
+as String,also: null == also ? _self.also : also // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
@@ -22924,10 +22942,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String code,  String name)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String code,  String name,  List<String> also)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _BankOption() when $default != null:
-return $default(_that.code,_that.name);case _:
+return $default(_that.code,_that.name,_that.also);case _:
   return orElse();
 
 }
@@ -22945,10 +22963,10 @@ return $default(_that.code,_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String code,  String name)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String code,  String name,  List<String> also)  $default,) {final _that = this;
 switch (_that) {
 case _BankOption():
-return $default(_that.code,_that.name);case _:
+return $default(_that.code,_that.name,_that.also);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -22965,10 +22983,10 @@ return $default(_that.code,_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String code,  String name)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String code,  String name,  List<String> also)?  $default,) {final _that = this;
 switch (_that) {
 case _BankOption() when $default != null:
-return $default(_that.code,_that.name);case _:
+return $default(_that.code,_that.name,_that.also);case _:
   return null;
 
 }
@@ -22980,11 +22998,20 @@ return $default(_that.code,_that.name);case _:
 @JsonSerializable()
 
 class _BankOption implements BankOption {
-  const _BankOption({required this.code, required this.name});
+  const _BankOption({required this.code, required this.name,  List<String> also = const <String>[]}): _also = also;
   factory _BankOption.fromJson(Map<String, dynamic> json) => _$BankOptionFromJson(json);
 
 @override final  String code;
 @override final  String name;
+/// The short names that people know it by ("GTB", "UBA"), for a search.
+ final  List<String> _also;
+/// The short names that people know it by ("GTB", "UBA"), for a search.
+@override@JsonKey() List<String> get also {
+  if (_also is EqualUnmodifiableListView) return _also;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_also);
+}
+
 
 /// Create a copy of BankOption
 /// with the given fields replaced by the non-null parameter values.
@@ -22999,18 +23026,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BankOption&&(identical(other.code, code) || other.code == code)&&(identical(other.name, name) || other.name == name));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BankOption&&(identical(other.code, code) || other.code == code)&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.also, _also));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,code,name);
+    return Object.hash(runtimeType,code,name,const DeepCollectionEquality().hash(_also));
 }
 
 @override
 String toString() {
-    return 'BankOption(code: $code, name: $name)';
+    return 'BankOption(code: $code, name: $name, also: $also)';
 }
 
 
@@ -23021,7 +23048,7 @@ abstract mixin class _$BankOptionCopyWith<$Res> implements $BankOptionCopyWith<$
   factory _$BankOptionCopyWith(_BankOption value, $Res Function(_BankOption) _then) = __$BankOptionCopyWithImpl;
 @override @useResult
 $Res call({
- String code, String name
+ String code, String name, List<String> also
 });
 
 
@@ -23038,11 +23065,12 @@ class __$BankOptionCopyWithImpl<$Res>
 
 /// Create a copy of BankOption
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? code = null,Object? name = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? code = null,Object? name = null,Object? also = null,}) {
   return _then(_BankOption(
 code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String,
+as String,also: null == also ? _self._also : also // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
