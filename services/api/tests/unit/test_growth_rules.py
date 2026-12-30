@@ -13,6 +13,7 @@ from gudmeal_api.domain.growth import (
     GrowthConfig,
     PlusConfig,
     invitation_terms,
+    invitation_to_send,
     new_code,
     normalise_code,
     points_for,
@@ -30,6 +31,7 @@ from gudmeal_api.domain.pricing import (
 )
 from gudmeal_api.errors import ValidationFailed, VoucherInvalid
 from gudmeal_api.ledger.ledger import plus_paid, validate_postings
+from gudmeal_api.services.membership import benefits_text
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 CFG = PricingConfig()
@@ -197,3 +199,11 @@ class TestPointsAndCodes:
 def test_an_invitation_promises_what_it_brings(friend, you, most, says):
     cfg = GrowthConfig(referee_reward_kobo=friend, referrer_reward_kobo=you, referrer_monthly_cap=most)
     assert invitation_terms(cfg) == says
+    sent = invitation_to_send(cfg, "ADAO7K2P")
+    assert "ADAO7K2P" in sent and ("₦1,000 off" in sent) is bool(friend) and "₦0" not in sent
+
+
+def test_plus_promises_points_only_while_there_are_any():
+    plan = PlusConfig(points_multiplier=2)
+    assert any("2× Yummy points" in line for line in benefits_text(plan))
+    assert not any("points" in line for line in benefits_text(plan, points=False))

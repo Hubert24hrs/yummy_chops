@@ -37,6 +37,10 @@ async def test_join_and_get_member_prices(flow, client, container):
     assert before["member"] is False and before["membership"] is None
     assert before["plan"]["price_kobo"] == PRICE and before["plan"]["vat_kobo"] == VAT
     assert any("Free delivery" in b for b in before["plan"]["benefits"])
+    assert any("points" in b for b in before["plan"]["benefits"])
+    await container.repos.store.set("platform_configuration/growth", {"points_enabled": False})
+    assert not any("points" in b for b in (await plus(client))["plan"]["benefits"])
+    await container.repos.store.delete("platform_configuration/growth")
     normal = await flow.quote()
 
     key = idem()

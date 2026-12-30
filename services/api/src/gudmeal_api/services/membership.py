@@ -57,7 +57,8 @@ def services_text(verticals: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def benefits_text(plan: PlusConfig) -> list[str]:
+def benefits_text(plan: PlusConfig, *, points: bool = True) -> list[str]:
+    """`points`: whether orders bring points at the moment."""
     services = services_text(plan.verticals)
     out = []
     if plan.free_delivery_min_subtotal_kobo:
@@ -69,7 +70,7 @@ def benefits_text(plan: PlusConfig) -> list[str]:
     if plan.service_fee_discount_bps:
         pct = plan.service_fee_discount_bps / 100
         out.append(f"{pct:g}% off the service fee on {services} orders")
-    if plan.points_multiplier > 1:
+    if points and plan.points_multiplier > 1:
         out.append(f"{plan.points_multiplier}× Yummy points on every completed order")
     return out
 
@@ -110,7 +111,7 @@ class MembershipService:
             "service_fee_discount_bps": plan.service_fee_discount_bps,
             "points_multiplier": plan.points_multiplier,
             "verticals": plan.verticals,
-            "benefits": benefits_text(plan),
+            "benefits": benefits_text(plan, points=(await self.repos.get_growth_config()).points_enabled),
         }
 
     async def overview(self, principal: Principal) -> dict[str, Any]:

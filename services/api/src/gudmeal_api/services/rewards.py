@@ -23,6 +23,7 @@ from ..domain.growth import (
     RewardsAccount,
     friends_a_month,
     invitation_terms,
+    invitation_to_send,
     membership_active,
     new_code,
     normalise_code,
@@ -117,10 +118,7 @@ class RewardsService:
                 "can_apply": cfg.referrals_enabled
                 and account.referred_by is None
                 and not await self._has_ordered(principal.uid),
-                "share_text": (
-                    f"Get {format_naira(cfg.referee_reward_kobo)} off your first Yummy Chops order with my code "
-                    f"{account.referral_code}."
-                ),
+                "share_text": invitation_to_send(cfg, account.referral_code),
             },
             "vouchers": [voucher_view(v) for v in await self.my_vouchers(principal.uid)],
             "history": [PointsEntry.model_validate(e).model_dump(mode="json") for e in entries],

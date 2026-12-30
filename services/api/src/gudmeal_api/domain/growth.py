@@ -146,6 +146,15 @@ def invitation_terms(cfg: GrowthConfig) -> str:
     return f"{theirs}; you get {yours} when it's delivered, {most}."
 
 
+def invitation_to_send(cfg: GrowthConfig, code: str) -> str:
+    """What a customer sends to a friend."""
+    if not cfg.referee_reward_kobo:
+        return f"I order on Yummy Chops. Use my code {code} when you join."
+    return (
+        f"Get {format_naira(cfg.referee_reward_kobo)} off your first Yummy Chops order with my code {code}."
+    )
+
+
 def friends_a_month(cfg: GrowthConfig) -> str:
     return "1 friend" if cfg.referrer_monthly_cap == 1 else f"{cfg.referrer_monthly_cap} friends"
 
