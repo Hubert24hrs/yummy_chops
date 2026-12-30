@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from conftest import PRINCIPALS, auth, idem, join_plus
+import pytest
+
+from conftest import ADDRESS, PRINCIPALS, auth, idem, join_plus
 
 
 async def rewards(client, who: str = "customer") -> dict:
@@ -13,9 +15,9 @@ async def rewards(client, who: str = "customer") -> dict:
     return r.json()
 
 
-async def quote_with(client, voucher: str, who: str = "customer"):
-    from conftest import ADDRESS
-
+async def quote_with(
+    client, voucher: str | None, who: str = "customer", number: str | None = None, **changes
+):
     body = {
         "restaurant_id": "r-jollof-junction",
         "lines": [
@@ -26,10 +28,10 @@ async def quote_with(client, voucher: str, who: str = "customer"):
             }
         ],
         "fulfillment": "delivery",
-        "delivery_address": ADDRESS,
+        "delivery_address": {**ADDRESS, "contact_phone": number or ADDRESS["contact_phone"]},
         "voucher_code": voucher,
     }
-    return await client.post("/v1/quotes", json=body, headers=auth(who))
+    return await client.post("/v1/quotes", json=body | changes, headers=auth(who))
 
 
 async def ledger(client) -> dict[str, int]:
@@ -222,3 +224,118 @@ async def test_monthly_cap_settings_and_staff_view(flow, client, container):
     assert stats["points_outstanding"] > 0
     audit = (await client.get("/v1/admin/audit?resource_type=config", headers=auth("admin"))).json()
     assert audit[0]["action"] == "growth_config.saved"
+
+
+# ---- whoever signs out is a new guest, and no new customer -------------------------------------------------------------
+ADAS = "0801 111 1111"  # Ada's number, written another way
+NEW = "+2348055550000"
+
+
+async def place(client, quote_id: str, who: str, number: str | None):
+    body = {"quote_id": quote_id, "channel": "web", "contact_phone": number}
+    return await client.post("/v1/orders", json=body, headers={**auth(who), **idem()})
+
+
+async def invited_by_chika(client, who: str) -> str:
+    """They enter Chika's invitation: the code of their gift."""
+    code = (await rewards(client, "customer3"))["referral"]["code"]
+    r = await client.post("/v1/rewards/referral", json={"code": code}, headers=auth(who))
+    assert r.status_code == 200, r.text
+    return r.json()["voucher"]["code"]
+
+
+def why_not(r) -> str:
+    assert r.status_code == 422 and r.json()["error"]["code"] == "voucher_invalid", r.text
+    return r.json()["error"]["message"]
+
+
+async def test_an_invitation_is_for_somebody_who_never_ordered_with_this_number(flow, client):
+    await flow.paid_order()  # Ada orders, signs out, and is a new guest: the second account
+    gift = await invited_by_chika(client, "customer2")
+    assert "somebody has ordered with this phone number" in why_not(
+        await quote_with(client, gift, "customer2")
+    )
+
+    quote = await quote_with(client, gift, "customer2", NEW)
+    assert quote.status_code == 201 and quote.json()["breakdown"]["discount_kobo"] == 100_000
+    quote_id = quote.json()["id"]
+    assert "new customers" in why_not(
+        await place(client, quote_id, "customer2", ADAS)
+    )  # the number at the door counts
+    r = await place(client, quote_id, "customer2", NEW)
+    assert r.status_code == 201, r.text
+
+    # One that is collected needs no number, except with a voucher that is for one person once.
+    pickup = {"fulfillment": "pickup", "delivery_address": None}
+    await client.post(f"/v1/orders/{r.json()['id']}/cancel", json={}, headers=auth("customer2"))
+    quote_id = (await quote_with(client, gift, "customer2", **pickup)).json()["id"]
+    assert "Add your phone number" in why_not(await place(client, quote_id, "customer2", None))
+    assert "new customers" in why_not(await place(client, quote_id, "customer2", ADAS))
+    assert (await place(client, quote_id, "customer2", NEW)).status_code == 201
+
+
+async def test_two_gifts_do_not_go_on_two_unpaid_orders_with_one_number(flow, client):
+    first, second = await invited_by_chika(client, "customer"), await invited_by_chika(client, "customer2")
+    plain = await quote_with(client, None, "customer", NEW)
+    assert (await place(client, plain.json()["id"], "customer", NEW)).status_code == 201
+    # An order that nobody has paid yet makes nobody a customer.
+    quote = await quote_with(client, second, "customer2", NEW)
+    assert quote.status_code == 201, quote.text
+
+    held = await quote_with(client, first, "customer", NEW)
+    order = await place(client, held.json()["id"], "customer", NEW)
+    assert order.status_code == 201, order.text
+    assert "new customers" in why_not(await place(client, quote.json()["id"], "customer2", NEW))
+    await client.post(f"/v1/orders/{order.json()['id']}/cancel", json={}, headers=auth("customer"))
+    assert (await place(client, quote.json()["id"], "customer2", NEW)).status_code == 201
+
+
+async def test_nobody_is_rewarded_for_inviting_themselves_or_an_old_customer(flow, client, container):
+    await flow.paid_order()
+    await invited_by_chika(client, "customer2")  # Ada again: this order has her number too
+    order = await flow.paid_order("customer2")
+    await flow.deliver(order["id"], "customer2")
+    chika = await rewards(client, "customer3")
+    assert chika["vouchers"] == [] and chika["referral"]["friends_rewarded"] == 0
+    assert flow.told("customer3")[-1] == "Your invitation brought no gift"
+    await container.handlers.dispatch("order.completed", {"order_id": order["id"]})  # told twice
+    assert flow.told("customer3").count("Your invitation brought no gift") == 1
+
+
+async def test_a_new_customer_stays_new_when_somebody_at_home_orders_after_them(flow, client):
+    await invited_by_chika(client, "customer2")
+    order = await flow.paid_order("customer2")
+    await flow.paid_order()  # with the same number, before the first one has arrived
+    await flow.deliver(order["id"], "customer2")
+    chika = await rewards(client, "customer3")
+    assert [v["source"] for v in chika["vouchers"]] == ["referrer"]
+
+
+async def test_whoever_has_a_known_number_on_the_account_can_enter_no_invitation(flow, client):
+    quote = await quote_with(client, None, "customer2", "08044444444")
+    order = (await place(client, quote.json()["id"], "customer2", None)).json()
+    ref = (
+        await client.post(
+            f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer2"), **idem()}
+        )
+    ).json()["reference"]
+    await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+    code = (await rewards(client))["referral"]["code"]
+    r = await client.post("/v1/rewards/referral", json={"code": code}, headers=auth("customer3"))
+    assert r.status_code == 422 and "new customers" in r.json()["error"]["message"]
+    # A guest gave the number with the address only: our team finds the order by it all the same.
+    assert (await flow.doc(order["id"])).customer_phone == "08044444444"
+
+
+@pytest.mark.parametrize("times", [1, 2])
+async def test_a_promo_code_counts_for_the_person_and_not_for_the_account(flow, client, times):
+    voucher = {"code": "HELLO", "kind": "fixed", "value": 50_000, "per_customer_limit": times}
+    r = await client.put("/v1/admin/vouchers/HELLO", json=voucher, headers=auth("admin"))
+    assert r.status_code == 200, r.text
+    held = [await flow.paid_order(voucher="HELLO")]
+    if times == 2:
+        held.append(await flow.paid_order("customer2", voucher="HELLO"))  # the same number, one is still left
+    assert "used with this phone number" in why_not(await quote_with(client, "HELLO", "customer2"))
+    assert (await quote_with(client, "HELLO", "customer2", NEW)).status_code == 201
+    await client.post(f"/v1/orders/{held[0]['id']}/cancel", json={}, headers=auth("customer"))
+    assert (await quote_with(client, "HELLO", "customer2")).status_code == 201  # given back with the order

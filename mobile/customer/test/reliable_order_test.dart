@@ -1243,6 +1243,25 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('pressed once more later: what is in the cart already does not go in twice', (tester) async {
+      final api = _Api(_completed)..again = found([jollof]);
+      final app = await _open(tester, api);
+      Future<int> again() async {
+        await tester.tap(find.text('Order again'));
+        await _wait(tester);
+        expect(find.text('CART'), findsOneWidget);
+        Navigator.of(tester.element(find.text('CART'))).pop();
+        await _wait(tester);
+        return app.read(cartProvider).items.single.quantity;
+      }
+
+      expect(await again(), 2);
+      expect(await again(), 2);
+      app.read(cartProvider.notifier).setQuantity(app.read(cartProvider).items.single.key, 1);
+      expect(await again(), 2, reason: 'one was missing');
+      await _close(tester);
+    });
+
     testWidgets('the cart says what the shop no longer sells', (tester) async {
       // The server knows two of them. The third has gone from the menu since it answered.
       final api = _Api(_completed)

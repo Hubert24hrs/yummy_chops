@@ -218,6 +218,7 @@ _RestaurantDetail _$RestaurantDetailFromJson(Map<String, dynamic> json) =>
                 MapEntry(k, OptionGroup.fromJson(e as Map<String, dynamic>)),
           ) ??
           const <String, OptionGroup>{},
+      groupOrders: json['group_orders'] as bool? ?? true,
     );
 
 Map<String, dynamic> _$RestaurantDetailToJson(
@@ -228,6 +229,7 @@ Map<String, dynamic> _$RestaurantDetailToJson(
   'avg_prep_minutes': instance.avgPrepMinutes,
   'sections': instance.sections.map((e) => e.toJson()).toList(),
   'option_groups': instance.optionGroups.map((k, e) => MapEntry(k, e.toJson())),
+  'group_orders': instance.groupOrders,
 };
 
 _OptionSelection _$OptionSelectionFromJson(Map<String, dynamic> json) =>

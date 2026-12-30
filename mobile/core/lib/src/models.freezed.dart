@@ -2140,7 +2140,8 @@ $MenuCategoryCopyWith<$Res> get category {
 /// @nodoc
 mixin _$RestaurantDetail {
 
- RestaurantCard get restaurant; String get address; int get avgPrepMinutes; List<MenuSection> get sections; Map<String, OptionGroup> get optionGroups;
+ RestaurantCard get restaurant; String get address; int get avgPrepMinutes; List<MenuSection> get sections; Map<String, OptionGroup> get optionGroups;/// Whether friends can order together here. An older server doesn't say.
+ bool get groupOrders;
 /// Create a copy of RestaurantDetail
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -2154,20 +2155,20 @@ $RestaurantDetailCopyWith<RestaurantDetail> get copyWith => _$RestaurantDetailCo
 @override
 bool operator ==(Object other) {
   final _this = this as RestaurantDetail;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is RestaurantDetail&&(identical(other.restaurant, _this.restaurant) || other.restaurant == _this.restaurant)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.avgPrepMinutes, _this.avgPrepMinutes) || other.avgPrepMinutes == _this.avgPrepMinutes)&&const DeepCollectionEquality().equals(other.sections, _this.sections)&&const DeepCollectionEquality().equals(other.optionGroups, _this.optionGroups));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RestaurantDetail&&(identical(other.restaurant, _this.restaurant) || other.restaurant == _this.restaurant)&&(identical(other.address, _this.address) || other.address == _this.address)&&(identical(other.avgPrepMinutes, _this.avgPrepMinutes) || other.avgPrepMinutes == _this.avgPrepMinutes)&&const DeepCollectionEquality().equals(other.sections, _this.sections)&&const DeepCollectionEquality().equals(other.optionGroups, _this.optionGroups)&&(identical(other.groupOrders, _this.groupOrders) || other.groupOrders == _this.groupOrders));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as RestaurantDetail;
-  return Object.hash(runtimeType,_this.restaurant,_this.address,_this.avgPrepMinutes,const DeepCollectionEquality().hash(_this.sections),const DeepCollectionEquality().hash(_this.optionGroups));
+  return Object.hash(runtimeType,_this.restaurant,_this.address,_this.avgPrepMinutes,const DeepCollectionEquality().hash(_this.sections),const DeepCollectionEquality().hash(_this.optionGroups),_this.groupOrders);
 }
 
 @override
 String toString() {
   final _this = this as RestaurantDetail;
-  return 'RestaurantDetail(restaurant: ${_this.restaurant}, address: ${_this.address}, avgPrepMinutes: ${_this.avgPrepMinutes}, sections: ${_this.sections}, optionGroups: ${_this.optionGroups})';
+  return 'RestaurantDetail(restaurant: ${_this.restaurant}, address: ${_this.address}, avgPrepMinutes: ${_this.avgPrepMinutes}, sections: ${_this.sections}, optionGroups: ${_this.optionGroups}, groupOrders: ${_this.groupOrders})';
 }
 
 
@@ -2178,7 +2179,7 @@ abstract mixin class $RestaurantDetailCopyWith<$Res>  {
   factory $RestaurantDetailCopyWith(RestaurantDetail value, $Res Function(RestaurantDetail) _then) = _$RestaurantDetailCopyWithImpl;
 @useResult
 $Res call({
- RestaurantCard restaurant, String address, int avgPrepMinutes, List<MenuSection> sections, Map<String, OptionGroup> optionGroups
+ RestaurantCard restaurant, String address, int avgPrepMinutes, List<MenuSection> sections, Map<String, OptionGroup> optionGroups, bool groupOrders
 });
 
 
@@ -2195,14 +2196,15 @@ class _$RestaurantDetailCopyWithImpl<$Res>
 
 /// Create a copy of RestaurantDetail
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? restaurant = null,Object? address = null,Object? avgPrepMinutes = null,Object? sections = null,Object? optionGroups = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? restaurant = null,Object? address = null,Object? avgPrepMinutes = null,Object? sections = null,Object? optionGroups = null,Object? groupOrders = null,}) {
   return _then(RestaurantDetail(
 restaurant: null == restaurant ? _self.restaurant : restaurant // ignore: cast_nullable_to_non_nullable
 as RestaurantCard,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
 as String,avgPrepMinutes: null == avgPrepMinutes ? _self.avgPrepMinutes : avgPrepMinutes // ignore: cast_nullable_to_non_nullable
 as int,sections: null == sections ? _self.sections : sections // ignore: cast_nullable_to_non_nullable
 as List<MenuSection>,optionGroups: null == optionGroups ? _self.optionGroups : optionGroups // ignore: cast_nullable_to_non_nullable
-as Map<String, OptionGroup>,
+as Map<String, OptionGroup>,groupOrders: null == groupOrders ? _self.groupOrders : groupOrders // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 /// Create a copy of RestaurantDetail
@@ -2296,10 +2298,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups,  bool groupOrders)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _RestaurantDetail() when $default != null:
-return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups);case _:
+return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups,_that.groupOrders);case _:
   return orElse();
 
 }
@@ -2317,10 +2319,10 @@ return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sectio
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups,  bool groupOrders)  $default,) {final _that = this;
 switch (_that) {
 case _RestaurantDetail():
-return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups);case _:
+return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups,_that.groupOrders);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -2337,10 +2339,10 @@ return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sectio
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( RestaurantCard restaurant,  String address,  int avgPrepMinutes,  List<MenuSection> sections,  Map<String, OptionGroup> optionGroups,  bool groupOrders)?  $default,) {final _that = this;
 switch (_that) {
 case _RestaurantDetail() when $default != null:
-return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups);case _:
+return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sections,_that.optionGroups,_that.groupOrders);case _:
   return null;
 
 }
@@ -2352,7 +2354,7 @@ return $default(_that.restaurant,_that.address,_that.avgPrepMinutes,_that.sectio
 @JsonSerializable()
 
 class _RestaurantDetail implements RestaurantDetail {
-  const _RestaurantDetail({required this.restaurant, this.address = '', this.avgPrepMinutes = 20,  List<MenuSection> sections = const <MenuSection>[],  Map<String, OptionGroup> optionGroups = const <String, OptionGroup>{}}): _sections = sections,_optionGroups = optionGroups;
+  const _RestaurantDetail({required this.restaurant, this.address = '', this.avgPrepMinutes = 20,  List<MenuSection> sections = const <MenuSection>[],  Map<String, OptionGroup> optionGroups = const <String, OptionGroup>{}, this.groupOrders = true}): _sections = sections,_optionGroups = optionGroups;
   factory _RestaurantDetail.fromJson(Map<String, dynamic> json) => _$RestaurantDetailFromJson(json);
 
 @override final  RestaurantCard restaurant;
@@ -2372,6 +2374,8 @@ class _RestaurantDetail implements RestaurantDetail {
   return EqualUnmodifiableMapView(_optionGroups);
 }
 
+/// Whether friends can order together here. An older server doesn't say.
+@override@JsonKey() final  bool groupOrders;
 
 /// Create a copy of RestaurantDetail
 /// with the given fields replaced by the non-null parameter values.
@@ -2386,18 +2390,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RestaurantDetail&&(identical(other.restaurant, restaurant) || other.restaurant == restaurant)&&(identical(other.address, address) || other.address == address)&&(identical(other.avgPrepMinutes, avgPrepMinutes) || other.avgPrepMinutes == avgPrepMinutes)&&const DeepCollectionEquality().equals(other.sections, _sections)&&const DeepCollectionEquality().equals(other.optionGroups, _optionGroups));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _RestaurantDetail&&(identical(other.restaurant, restaurant) || other.restaurant == restaurant)&&(identical(other.address, address) || other.address == address)&&(identical(other.avgPrepMinutes, avgPrepMinutes) || other.avgPrepMinutes == avgPrepMinutes)&&const DeepCollectionEquality().equals(other.sections, _sections)&&const DeepCollectionEquality().equals(other.optionGroups, _optionGroups)&&(identical(other.groupOrders, groupOrders) || other.groupOrders == groupOrders));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,restaurant,address,avgPrepMinutes,const DeepCollectionEquality().hash(_sections),const DeepCollectionEquality().hash(_optionGroups));
+    return Object.hash(runtimeType,restaurant,address,avgPrepMinutes,const DeepCollectionEquality().hash(_sections),const DeepCollectionEquality().hash(_optionGroups),groupOrders);
 }
 
 @override
 String toString() {
-    return 'RestaurantDetail(restaurant: $restaurant, address: $address, avgPrepMinutes: $avgPrepMinutes, sections: $sections, optionGroups: $optionGroups)';
+    return 'RestaurantDetail(restaurant: $restaurant, address: $address, avgPrepMinutes: $avgPrepMinutes, sections: $sections, optionGroups: $optionGroups, groupOrders: $groupOrders)';
 }
 
 
@@ -2408,7 +2412,7 @@ abstract mixin class _$RestaurantDetailCopyWith<$Res> implements $RestaurantDeta
   factory _$RestaurantDetailCopyWith(_RestaurantDetail value, $Res Function(_RestaurantDetail) _then) = __$RestaurantDetailCopyWithImpl;
 @override @useResult
 $Res call({
- RestaurantCard restaurant, String address, int avgPrepMinutes, List<MenuSection> sections, Map<String, OptionGroup> optionGroups
+ RestaurantCard restaurant, String address, int avgPrepMinutes, List<MenuSection> sections, Map<String, OptionGroup> optionGroups, bool groupOrders
 });
 
 
@@ -2425,14 +2429,15 @@ class __$RestaurantDetailCopyWithImpl<$Res>
 
 /// Create a copy of RestaurantDetail
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? restaurant = null,Object? address = null,Object? avgPrepMinutes = null,Object? sections = null,Object? optionGroups = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? restaurant = null,Object? address = null,Object? avgPrepMinutes = null,Object? sections = null,Object? optionGroups = null,Object? groupOrders = null,}) {
   return _then(_RestaurantDetail(
 restaurant: null == restaurant ? _self.restaurant : restaurant // ignore: cast_nullable_to_non_nullable
 as RestaurantCard,address: null == address ? _self.address : address // ignore: cast_nullable_to_non_nullable
 as String,avgPrepMinutes: null == avgPrepMinutes ? _self.avgPrepMinutes : avgPrepMinutes // ignore: cast_nullable_to_non_nullable
 as int,sections: null == sections ? _self._sections : sections // ignore: cast_nullable_to_non_nullable
 as List<MenuSection>,optionGroups: null == optionGroups ? _self._optionGroups : optionGroups // ignore: cast_nullable_to_non_nullable
-as Map<String, OptionGroup>,
+as Map<String, OptionGroup>,groupOrders: null == groupOrders ? _self.groupOrders : groupOrders // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

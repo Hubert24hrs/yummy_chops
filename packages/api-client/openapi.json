@@ -4957,6 +4957,10 @@
             "title": "Avg Prep Minutes",
             "type": "integer"
           },
+          "group_orders": {
+            "title": "Group Orders",
+            "type": "boolean"
+          },
           "location": {
             "$ref": "#/components/schemas/GeoPoint"
           },
@@ -4988,7 +4992,8 @@
           "opening_hours",
           "avg_prep_minutes",
           "sections",
-          "option_groups"
+          "option_groups",
+          "group_orders"
         ],
         "title": "RestaurantDetail",
         "type": "object"

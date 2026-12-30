@@ -386,6 +386,22 @@ void main() {
     }
   });
 
+  testWidgets('ordering with friends is offered as long as our team has it switched on', (tester) async {
+    for (final (answer, offered) in [
+      ({'group_orders': true}, findsOneWidget),
+      (<String, Object>{}, findsOneWidget), // an older server doesn't say
+      ({'group_orders': false}, findsNothing),
+    ]) {
+      final api = _Api({
+        ...menu([dish('a', 'Rice')]),
+        ...answer,
+      });
+      await pumpPage(tester, jollof, appWith(api), size: tall);
+      expect(find.text('Order with friends'), offered);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('an aisle shows what is left, and follows the menu', (tester) async {
     final api = _Api(
       menu(

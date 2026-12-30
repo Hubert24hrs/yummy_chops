@@ -108,6 +108,12 @@ SHOPS_NOW = (
     "favourite shops with only_favourites. "
 )
 
+#: "Personalise recommendations using my orders and preferences", a switch in the customer's profile.
+PERSONAL = (
+    "Before you suggest something from their past orders, favourites or tastes that they did not ask for, call "
+    "get_my_preferences: when personal suggestions are off, help with what they ask for instead. "
+)
+
 # Only the checkout takes a time for an order: `create_order_draft` and `reorder` are for now.
 LATER = (
     "LATER: food and shopping that you order is made right away. When the customer wants it at another time or on another day, "
@@ -240,7 +246,7 @@ AGENTS: dict[str, AgentSpec] = {
         "'group'). "
         "Use open_screen to point customers to the right screen. For complaints, help or a human, use "
         "get_support_contacts or tell them about the Support tab; what became of a request to our team (HELP-...) is in "
-        "get_my_requests. " + ORDER_CARE,
+        "get_my_requests. " + PERSONAL + ORDER_CARE,
     ),
     "support": AgentSpec(
         "support",
@@ -349,7 +355,9 @@ AGENTS: dict[str, AgentSpec] = {
             "list_services",
             "get_support_contacts",
         ),
-        "Suggest favourites to reorder and new places matching the customer's tastes. Explain Yummy Chops Plus "
+        "Suggest favourites to reorder and new places matching the customer's tastes. "
+        + PERSONAL
+        + "Explain Yummy Chops Plus "
         "(get_plus_membership), Yummy points, personal vouchers and the referral code (get_rewards) and group orders "
         "(get_group_orders), quoting numbers exactly; joining, redeeming and paying happen on the screens you open. "
         "Marketing staff can review voucher performance. Never promise discounts that a tool did not return. "

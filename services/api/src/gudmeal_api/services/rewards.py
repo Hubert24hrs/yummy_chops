@@ -37,6 +37,7 @@ from ..errors import Conflict, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
+from .newcomers import GIFT, known_number
 from .notices import Notifier
 
 logger = logging.getLogger(__name__)
@@ -180,11 +181,13 @@ class RewardsService:
         friend = str(owner["uid"])
         if friend == principal.uid:
             raise ValidationFailed("You can't use your own referral code")
-        if await self._has_ordered(principal.uid):
+        if await self._has_ordered(principal.uid) or await known_number(
+            self.repos, principal.uid, [principal.phone]
+        ):
             raise ValidationFailed("Referral codes are for new customers, before their first order")
         now = utcnow()
         voucher = Voucher(
-            code=f"YCR-{new_code(6)}",
+            code=f"{GIFT}{new_code(6)}",
             description="Welcome gift from a friend",
             kind="fixed",
             value=cfg.referee_reward_kobo,
@@ -226,8 +229,16 @@ class RewardsService:
             "voucher": voucher_view(voucher) if cfg.referee_reward_kobo > 0 else None,
         }
 
-    async def _reward_referrer(self, referee_uid: str, cfg: GrowthConfig) -> None:
-        """The referred customer's first order completed: the friend who invited them gets a voucher."""
+    async def _reward_referrer(self, order: Order, cfg: GrowthConfig) -> None:
+        """The referred customer's first order completed: the friend who invited them gets a voucher. Not for somebody who
+        has ordered before under another account: that is no new customer."""
+        referee_uid = order.customer_id
+        invited = await self.repos.rewards.get(referee_uid)
+        if invited is None or invited.referred_by is None or invited.referral_rewarded:
+            return
+        new_here = not await known_number(
+            self.repos, referee_uid, [order.customer_phone], before=order.created_at
+        )
         now = utcnow()
         month = now.strftime("%Y-%m")
         voucher_code = f"YCF-{new_code(6)}"
@@ -244,7 +255,7 @@ class RewardsService:
                 else RewardsAccount(uid=referee.referred_by)
             )
             month_rewards = friend.month_rewards if friend.month_key == month else 0
-            rewarded = cfg.referrer_reward_kobo > 0 and month_rewards < cfg.referrer_monthly_cap
+            rewarded = new_here and cfg.referrer_reward_kobo > 0 and month_rewards < cfg.referrer_monthly_cap
             tx.set(
                 self._account_path(referee_uid),
                 to_doc(referee.model_copy(update={"referral_rewarded": True, "updated_at": now})),
@@ -254,7 +265,7 @@ class RewardsService:
                 to_doc(
                     friend.model_copy(
                         update={
-                            "referrals_rewarded": friend.referrals_rewarded + 1,
+                            "referrals_rewarded": friend.referrals_rewarded + (1 if new_here else 0),
                             "month_key": month,
                             "month_rewards": month_rewards + (1 if rewarded else 0),
                             "updated_at": now,
@@ -290,7 +301,17 @@ class RewardsService:
                 f"Here's {format_naira(cfg.referrer_reward_kobo)} off your next order. Thanks for sharing Yummy Chops!",
                 kind=Notice.REWARDS,
             )
-        elif cfg.pays_for_inviting:  # they were told that this one counts, so they hear why it brings nothing
+        elif (
+            cfg.pays_for_inviting and not new_here
+        ):  # they were told that this one counts: why it brings nothing
+            await self.notifier.notify_user(
+                friend_uid,
+                "Your invitation brought no gift",
+                "The gift is for inviting somebody who is new here, and whoever used your code had ordered before. Thanks "
+                "for sharing Yummy Chops!",
+                kind=Notice.REWARDS,
+            )
+        elif cfg.pays_for_inviting:
             await self.notifier.notify_user(
                 friend_uid,
                 "Your friend's first order is done",
@@ -353,7 +374,7 @@ class RewardsService:
         for uid, key, amount in await self._earnings(order):
             await self.earn(uid, order.id, amount, key=key)
         if cfg.referrals_enabled:
-            await self._reward_referrer(order.customer_id, cfg)
+            await self._reward_referrer(order, cfg)
 
     async def on_order_refunded(self, payload: dict[str, Any]) -> None:
         """A refund after completion takes back points in proportion to the money refunded."""

@@ -59,8 +59,8 @@ export function ShopPage({ read, openItemId }: { read: { detail: RestaurantDetai
               <dt className="sr-only">Address</dt><dd>{detail.address}</dd></div>
             {r.min_order_kobo > 0 && <div><dt className="inline text-muted">Minimum order </dt><dd className="inline">{formatNaira(r.min_order_kobo)}</dd></div>}
           </dl>
-          {/* Group orders are for restaurants and beauty shops (ADR-0016). */}
-          {!service.retail && (
+          {/* Group orders are for restaurants and beauty shops (ADR-0016), as long as our team has them switched on. */}
+          {(detail.group_orders ?? !service.retail) && (
             <div className="mt-4">
               <GroupOrderButton shop={r} canOrder={!closed} />
             </div>

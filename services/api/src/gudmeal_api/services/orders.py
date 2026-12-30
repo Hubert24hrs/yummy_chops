@@ -484,7 +484,12 @@ class OrderService:
         # Reuse the quote's road distance: re-measuring could shift a fee with traffic, not with any change
         # the customer made.
         restaurant, result, _, _, eta, target, _ = await self.quotes.price_request(
-            req, customer_id=principal.uid, now=now, route=quoted_route(quote)
+            req,
+            customer_id=principal.uid,
+            numbers=[phone, principal.phone],
+            placing=True,
+            now=now,
+            route=quoted_route(quote),
         )
         release_at = None
         if quote.scheduled_for is not None:
@@ -514,7 +519,7 @@ class OrderService:
             short_code=await unused_code(self.repos.orders, "short_code"),
             customer_id=principal.uid,
             customer_name=principal.name,
-            customer_phone=contact_phone or principal.phone,
+            customer_phone=contact_phone or principal.phone or phone or None,
             vertical=restaurant.vertical,
             restaurant_id=restaurant.id,
             restaurant_name=restaurant.name,

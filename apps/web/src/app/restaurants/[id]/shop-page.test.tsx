@@ -61,6 +61,14 @@ describe("a shop's page", () => {
     expect(dish().disabled).toBe(true);
   });
 
+  it("offers to order with friends only as long as our team has that switched on", async () => {
+    restaurant.mockResolvedValue({ ...detail(), group_orders: false });
+    show({ ...detail(), group_orders: true });
+    expect(screen.getByRole("button", { name: "Order with friends" })).toBeTruthy();
+    await wait(121_000);
+    expect(screen.queryByRole("button", { name: "Order with friends" })).toBeNull();
+  });
+
   it("reads the menu again every two minutes: what is sold out can't be chosen any more", async () => {
     restaurant.mockResolvedValue(detail({}, [item({ is_available: false })]));
     show(detail());

@@ -478,6 +478,21 @@ void main() {
     expect(find.text('Buka Express'), findsNothing, reason: 'open, but it has paused');
   });
 
+  testWidgets('a tap on a pin brings that shop to the top of the list, with its own number', (tester) async {
+    final c = _container(_WithAPausedPlace());
+    await tester.pumpWidget(_app(c, const NearbyMapScreen()));
+    await tester.pumpAndSettle();
+    final map = tester.widget<GmMap>(find.byType(GmMap));
+    final shops = [for (final p in map.pins) if (p.id != null) p];
+    await tester.drag(find.byType(ListView), const Offset(0, -300)); // they looked further down
+    await tester.pumpAndSettle();
+    map.onPinTap!(shops.last.id!);
+    await tester.pumpAndSettle();
+    final first = find.byType(ListTile).first;
+    expect(find.descendant(of: first, matching: find.text(shops.last.label!)), findsOneWidget);
+    expect(find.descendant(of: first, matching: find.text('${shops.length}')), findsOneWidget);
+  });
+
   test('schematic projection keeps north up and every pin inside the box', () {
     const size = Size(300, 200);
     final p = MapProjection(const [admiralty, yaba], size);

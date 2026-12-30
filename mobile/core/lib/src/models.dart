@@ -120,6 +120,9 @@ abstract class RestaurantDetail with _$RestaurantDetail {
     @Default(20) int avgPrepMinutes,
     @Default(<MenuSection>[]) List<MenuSection> sections,
     @Default(<String, OptionGroup>{}) Map<String, OptionGroup> optionGroups,
+
+    /// Whether friends can order together here. An older server doesn't say.
+    @Default(true) bool groupOrders,
   }) = _RestaurantDetail;
   factory RestaurantDetail.fromJson(Map<String, dynamic> json) => _$RestaurantDetailFromJson(json);
 }

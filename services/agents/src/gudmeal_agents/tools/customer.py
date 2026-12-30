@@ -1423,14 +1423,16 @@ async def change_delivery_instructions(args: InstructionsArgs, ctx: ToolContext)
 
 async def get_my_preferences(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     p = await ctx.api.get("/v1/me/profile")
-    return ToolOutput(
-        {
-            "dietary": p["dietary"],
-            "allergens": p["allergens"],
-            "favourite_cuisines": p["favourite_cuisines"],
-            "personalisation_enabled": p["personalisation_consent"],
+    data = {"dietary": p["dietary"], "allergens": p["allergens"]}
+    if p["personalisation_consent"]:
+        data |= {"personal_suggestions": "on", "favourite_cuisines": p["favourite_cuisines"]}
+    else:
+        data |= {
+            "personal_suggestions": "off",
+            "note": "The customer switched personal suggestions off in their profile. Suggest nothing from their past orders, "
+            "favourites or tastes unless they ask for just that. Allergies and diets always count.",
         }
-    )
+    return ToolOutput(data)
 
 
 _PREFERENCE_LABELS = {

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -662,8 +664,13 @@ class _OrderAgainButtonState extends ConsumerState<OrderAgainButton> with OneAtA
       return;
     }
     final cart = ref.read(cartProvider.notifier);
+    // What is in the cart already is not wanted twice.
+    final there = {for (final i in ref.read(cartProvider).items) i.key: i.quantity};
     for (final item in again.items) {
-      cart.add(again.shopId, again.shopName, item);
+      final key = item.copyWith(restaurantId: again.shopId).key;
+      final has = math.min(item.quantity, there[key] ?? 0);
+      there[key] = (there[key] ?? 0) - has;
+      if (item.quantity > has) cart.add(again.shopId, again.shopName, item.copyWith(quantity: item.quantity - has));
     }
     cart.tell(again.missing.isEmpty ? null : CartNotice('Not sold any more: ${again.missing.join(', ')}'));
     context.push('/cart');

@@ -94,6 +94,11 @@ reports an unknown code when someone else's personal voucher is used.
   ₦1,000 voucher at once, valid 30 days on orders of ₦3,000 or more.
 - When their first order completes, the friend receives a ₦1,000 voucher, up to 10 such rewards per calendar month.
 - Every reward is idempotent per referred customer.
+- **New is meant by phone number too** (30 December 2026, `services/newcomers.py`): whoever signs out is a new guest
+  (ADR-0032), so an account alone does not say it. The gift is refused when another account has ordered with the number
+  that this order is placed with, and then the friend gets no reward either, and hears why. A promo code that counts once
+  per customer counts once per number in the same way, until its order is called off. An order that is collected needs a
+  phone number only when it uses such a voucher.
 
 ### 3. Group orders with split bill
 
@@ -180,7 +185,8 @@ No Yummy tool subscribes, redeems, joins or pays. Customers do those on the scre
    price under FCCPA), and loyalty and referral terms (expiry, abuse, tax treatment of rewards).
 3. **Revenue recognition.** Plus fees are recognised when paid; deferring them over the 30 days is an accounting
    refinement. The outstanding-points liability is reported, not booked.
-4. **Referral abuse controls** are basic: once per account, before the first paid order, a monthly cap, and a
-   minimum order. Device and phone checks need verified phone numbers.
+4. **Referral abuse controls** are basic: once per account and per phone number, before the first paid order, a monthly
+   cap, and a minimum order. Numbers are typed in and not confirmed: somebody who makes up another one for every order still
+   counts as new. Confirmed numbers need phone sign-in (docs/DEPLOYMENT.md, section 0).
 5. **Card auto-renewal** needs stored card authorisations (for example Paystack `authorization_code`) and a
    recurring-charge consent flow. Until then, card members renew by hand after a reminder.

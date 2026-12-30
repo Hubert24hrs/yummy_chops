@@ -26,6 +26,19 @@ class NearbyMapScreen extends ConsumerStatefulWidget {
 class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
   String? _selected;
   bool _openOnly = false;
+  final _cards = ScrollController();
+
+  @override
+  void dispose() {
+    _cards.dispose();
+    super.dispose();
+  }
+
+  /// The shop whose pin was tapped comes first in the list.
+  void _choose(String id) {
+    setState(() => _selected = id);
+    if (_cards.hasClients) _cards.jumpTo(0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +56,8 @@ class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
         data: (all) {
           // As the server means it: one that has paused is left out, too.
           final list = _openOnly ? all.where((p) => p.whyNoOrders == null).toList() : all;
+          final near = {for (final (i, p) in list.indexed) p.id: i + 1};
+          final cards = [...list.where((p) => p.id == _selected), ...list.where((p) => p.id != _selected)];
           final pins = [
             MapPin(place.near, PinKind.you, label: area.name),
             for (final p in list) MapPin(p.location, PinKind.place, id: p.id, label: p.name),
@@ -55,7 +70,7 @@ class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
                 pins: pins,
                 connectKitchenToHome: false,
                 selectedId: _selected,
-                onPinTap: (id) => setState(() => _selected = id),
+                onPinTap: _choose,
               ),
             ),
             Padding(
@@ -83,10 +98,11 @@ class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
               child: list.isEmpty
                   ? Center(child: Text('No $noun ${_openOnly ? 'open ' : ''}near ${area.name} right now.'))
                   : ListView.builder(
+                      controller: _cards,
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      itemCount: list.length,
+                      itemCount: cards.length,
                       itemBuilder: (context, i) {
-                        final p = list[i];
+                        final p = cards[i];
                         final selected = p.id == _selected;
                         return Card(
                           margin: const EdgeInsets.only(bottom: 8),
@@ -95,7 +111,7 @@ class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
                             leading: CircleAvatar(
                               backgroundColor: theme.colorScheme.primary,
                               foregroundColor: theme.colorScheme.onPrimary,
-                              child: Text('${i + 1}'),
+                              child: Text('${near[p.id]}'),
                             ),
                             title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
                             subtitle: Text([
@@ -110,7 +126,7 @@ class _NearbyMapScreenState extends ConsumerState<NearbyMapScreen> {
                               if (p.distanceKm != null) Text('${p.distanceKm!.toStringAsFixed(1)} km', style: theme.textTheme.bodySmall),
                             ]),
                             onTap: () => context.push('/restaurants/${p.id}'),
-                            onLongPress: () => setState(() => _selected = p.id),
+                            onLongPress: () => _choose(p.id),
                           ),
                         );
                       },

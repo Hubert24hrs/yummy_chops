@@ -90,6 +90,8 @@ export interface MenuSection { category: MenuCategory; items: MenuItem[] }
 export interface RestaurantDetail {
   restaurant: RestaurantCard; address: string; location: GeoPoint; opening_hours: OpeningHours;
   avg_prep_minutes: number; sections: MenuSection[]; option_groups: Record<string, OptionGroup>;
+  /** Whether friends can order together here. */
+  group_orders?: boolean;
 }
 
 export interface Restaurant {

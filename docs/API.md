@@ -45,6 +45,8 @@ The six services and their names are in [ADR-0025](adr/0025-six-services.md). Sh
 
 - A pharmacy, supermarket (Shop & Groceries) or market shopper (Buy Foodstuff) is a merchant with `vertical`
   `pharmacy`, `grocery` or `market`. `GET /v1/restaurants/{id}` returns its aisles as `sections`.
+- `group_orders` on `GET /v1/restaurants/{id}` says whether friends can order together there: at restaurants and beauty
+  shops, as long as our team has it switched on (`/v1/admin/config/growth`).
 - `avg_prep_minutes` on `GET /v1/restaurants/{id}` is what customers can count on: the shop's own word, or what it needed
   lately when that was longer. The shop reads both (`avg_prep_minutes`, `measured_prep_minutes`) under `/v1/partner`.
 - Products carry `unit_label` (size or market measure), `brand`, `emoji` and `is_available` (stock). `stock_left` is a number when the
@@ -212,7 +214,7 @@ Waybill fields in other responses:
 | `POST /v1/plus/subscribe` (Idempotency-Key) | customer | Join or renew: returns the payment page. Paying again works only in the last 7 days of a period; a page that is open is given again for 25 minutes. Nothing renews by itself |
 | `GET /v1/rewards` · `GET /v1/rewards/vouchers` | customer | Yummy points, redeem steps, personal vouchers, referral code, history. `referral.terms` says in one sentence what an invitation brings, with the limit for a month |
 | `POST /v1/rewards/redeem` (Idempotency-Key) `{"points"}` | customer | Turn points into a personal voucher (in steps, e.g. 500 points = ₦500) |
-| `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once |
+| `POST /v1/rewards/referral` `{"code"}` | customer | Apply a friend's code (new customers, once): a welcome voucher at once. That voucher, and a promo code that counts once per customer, also count once per phone number: `voucher_invalid` (422) on the quote, or on the order when only `contact_phone` says it; without any number such an order is refused in the same way |
 | `GET /v1/group-orders` · `POST /v1/group-orders` | customer | My group orders · start one at a Food or Beauty store (delivery address, `split_mode` `each` or `host`); 409 `restaurant_unavailable` when the store does not deliver, or has no pickup |
 | `POST /v1/group-orders/join` `{"code"}` | customer (rate-limited) | Join with the 6-character code |
 | `GET /v1/group-orders/{id}` | members | Members, everyone's items (live prices; `allergies`: what in one of my own items I told my account that I am allergic to), shares, my share, what is still unpaid, pay-by time; once it is an order, `order.progress` (`step`, `total_steps`, `label`) and `order.estimated_delivery_at` |

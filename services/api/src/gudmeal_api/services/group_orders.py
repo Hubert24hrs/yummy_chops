@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from ..domain.changes import given_back
 from ..domain.growth import (
     GROUP_CODE_PATTERN,
+    GROUP_SHOPS,
     GroupLine,
     GroupMember,
     GroupOrder,
@@ -42,7 +43,6 @@ from ..domain.models import (
     OrderStatus,
     QuoteRequest,
     RestaurantStatus,
-    Vertical,
 )
 from ..domain.money import format_naira
 from ..domain.notices import Notice
@@ -362,7 +362,7 @@ class GroupOrderService:
         restaurant = await self.repos.restaurants.get(data.restaurant_id)
         if restaurant is None or restaurant.status != RestaurantStatus.ACTIVE:
             raise NotFound("Store not found")
-        if restaurant.vertical not in (Vertical.FOOD, Vertical.BEAUTY):
+        if restaurant.vertical not in GROUP_SHOPS:
             raise ValidationFailed("Group orders are for restaurants and Beauty & Skin Care shops")
         ensure_offers(
             restaurant, data.fulfillment

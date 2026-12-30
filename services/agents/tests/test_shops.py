@@ -239,6 +239,22 @@ async def test_their_favourite_shops(stack):
     assert [r["restaurant_id"] for r in said["data"]["restaurants"]] == ["p-carefirst"]
 
 
+async def test_whoever_switched_personal_suggestions_off_gets_none(stack):
+    url, mine = "/v1/me/profile", {"favourite_cuisines": ["Nigerian"], "allergens": ["peanuts"]}
+    for on in (True, False):
+        r = await stack["api"].patch(
+            url, json={**mine, "personalisation_consent": on}, headers=bearer("customer")
+        )
+        assert r.status_code == 200, r.text
+        _, [said] = await ask(stack, "get_my_preferences", {})
+        told = said["data"]
+        assert told["allergens"] == ["peanuts"]  # they always count
+        assert told["personal_suggestions"] == ("on" if on else "off")
+        assert ("favourite_cuisines" in told, "note" in told) == (on, not on)
+    for name in ("customer", "growth"):
+        assert "when personal suggestions are off" in AGENTS[name].instructions, name
+
+
 async def test_favourites_in_another_city(stack):
     await at_home(stack)
     await likes(stack, "r-coal-city-kitchen")

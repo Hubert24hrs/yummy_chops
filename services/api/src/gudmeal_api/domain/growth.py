@@ -12,12 +12,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .models import CartLine, DeliveryAddress, Fulfillment, Model
+from .models import CartLine, DeliveryAddress, Fulfillment, Model, Vertical
 from .money import format_naira
 
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # no 0/O or 1/I/L: easy to read out and type
 REFERRAL_PATTERN = r"^[A-Z0-9]{5,12}$"
 GROUP_CODE_PATTERN = r"^[2-9A-HJ-NP-Z]{6}$"
+#: Friends can order together from these.
+GROUP_SHOPS: frozenset[Vertical] = frozenset({Vertical.FOOD, Vertical.BEAUTY})
 
 
 # ------------------------------------------------------------------------------------------- settings

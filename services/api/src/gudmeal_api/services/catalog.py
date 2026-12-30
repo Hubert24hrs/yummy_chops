@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..domain.catalog_groups import CATEGORIES_BY_VERTICAL, PROMOTIONS, category_matches, find_category
 from ..domain.cities import CITIES
 from ..domain.geo import GeoPoint, geohash_encode, haversine_km
+from ..domain.growth import GROUP_SHOPS
 from ..domain.hours import OpeningHours, SoldOutFor, availability, is_open, known_zone, next_opening
 from ..domain.models import (
     MERCHANT_VERTICALS,
@@ -113,6 +114,7 @@ class RestaurantDetail(BaseModel):
     avg_prep_minutes: int
     sections: list[MenuSection]
     option_groups: dict[str, OptionGroup]
+    group_orders: bool  # friends can order together here (our team can switch that off)
 
 
 class ItemInput(BaseModel):
@@ -397,6 +399,8 @@ class CatalogService:
             avg_prep_minutes=r.expected_prep_minutes,
             sections=sections,
             option_groups={gid: g for gid, g in groups.items() if gid in used},
+            group_orders=r.vertical in GROUP_SHOPS
+            and (await self.repos.get_growth_config()).group_orders_enabled,
         )
 
     async def search(

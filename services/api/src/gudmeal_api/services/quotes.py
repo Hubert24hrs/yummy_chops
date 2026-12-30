@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from ..domain.allergens import found_in
@@ -49,6 +49,7 @@ from ..maps import MapsService, RouteEstimate
 from ..maps.models import shop_delivers_to
 from ..repositories import Repositories
 from ..security.rbac import Principal
+from .newcomers import counts_once, ensure_theirs
 from .switches import PHARMACIES, Switches
 
 MAX_SCHEDULE_AHEAD = timedelta(days=7)
@@ -95,7 +96,9 @@ class QuoteService:
         self.ttl = timedelta(seconds=ttl_seconds)
         self.maps = maps or MapsService(None)
 
-    async def _voucher(self, code: str | None, customer_id: str) -> Voucher | None:
+    async def _voucher(
+        self, code: str | None, customer_id: str, numbers: Sequence[str | None], *, placing: bool
+    ) -> Voucher | None:
         if not code:
             return None
         voucher = await self.repos.vouchers.get(code.strip().upper())
@@ -111,6 +114,11 @@ class QuoteService:
                     "Pay for that order or cancel it, then use the voucher again."
                 )
             raise VoucherInvalid("You have already used this voucher")
+        if counts_once(voucher):
+            if placing and not any(numbers):  # an order that is collected needs none otherwise
+                raise VoucherInvalid("Add your phone number to use this voucher")
+            times = int(used.get("count", 0)) if used else 0
+            await ensure_theirs(self.repos, voucher, customer_id, numbers, used=times)
         return voucher
 
     async def plus_for(
@@ -215,6 +223,8 @@ class QuoteService:
         req: QuoteRequest,
         *,
         customer_id: str,
+        numbers: Sequence[str | None] = (),
+        placing: bool = False,
         now: datetime | None = None,
         route: RouteEstimate | None = None,
     ) -> tuple[Restaurant, PricingResult, list, float | None, int, datetime, RouteEstimate | None]:
@@ -222,6 +232,7 @@ class QuoteService:
 
         Delivery is priced on the road route: measured by Google Routes when Maps is configured, otherwise
         the straight line x road factor estimate. Pass `route` to re-price a quote on the same kilometres.
+        `numbers`: the customer's phone numbers, as far as they are known; `placing`: this price is being ordered now.
         """
         now = now or datetime.now(UTC)
         restaurant = await self.repos.restaurants.get(req.restaurant_id)
@@ -279,7 +290,7 @@ class QuoteService:
             route = None
         measured = route is not None and route.source == "google"
 
-        voucher = await self._voucher(req.voucher_code, customer_id)
+        voucher = await self._voucher(req.voucher_code, customer_id, numbers, placing=placing)
         plus = await self.plus_for(customer_id, restaurant.vertical.value, cfg, now)
         result = compute_price(
             lines=priced,
@@ -304,8 +315,9 @@ class QuoteService:
 
     async def create_quote(self, principal: Principal, req: QuoteRequest) -> Quote:
         now = datetime.now(UTC)
+        at_the_door = req.delivery_address.contact_phone if req.delivery_address else None
         restaurant, result, priced, distance, eta, target, route = await self.price_request(
-            req, customer_id=principal.uid, now=now
+            req, customer_id=principal.uid, numbers=[at_the_door, principal.phone], now=now
         )
         cfg = await self.repos.get_pricing_config()
         profile = await self.repos.customers.get(principal.uid)

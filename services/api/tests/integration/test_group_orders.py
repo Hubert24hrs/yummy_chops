@@ -541,3 +541,19 @@ async def test_friends_who_have_eaten_are_not_told_that_it_is_not_coming(client,
         {"order_id": order_id, "event_id": "e1", "metadata": {"refund_stage": "before_completion"}}
     )
     assert not [n for n in container.notifier.sent if n.title == "Group order called off"]
+
+
+async def test_the_shops_page_says_whether_friends_can_order_together(client):
+    async def offered(shop: str) -> bool:
+        return (await client.get(f"/v1/restaurants/{shop}")).json()["group_orders"]
+
+    assert await offered("r-jollof-junction") is True
+    shops = (await client.get("/v1/restaurants?vertical=grocery")).json()
+    listed = shops["items"] if isinstance(shops, dict) else shops
+    assert await offered(listed[0]["id"]) is False  # friends order together from restaurants and beauty shops
+    cfg = (await client.get("/v1/admin/config/growth", headers=auth("admin"))).json()
+    r = await client.put(
+        "/v1/admin/config/growth", json={**cfg, "group_orders_enabled": False}, headers=auth("admin")
+    )
+    assert r.status_code == 200, r.text
+    assert await offered("r-jollof-junction") is False
