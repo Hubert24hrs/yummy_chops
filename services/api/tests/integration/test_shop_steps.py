@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from test_money_fixes import staff_move
 
 from conftest import PRINCIPALS, auth
+from gudmeal_api.domain import wording
 
 SHOP = "/v1/partner/restaurants/r-jollof-junction/orders"
 
@@ -35,7 +36,8 @@ async def test_accepting_promises_a_time_of_arrival(flow, client):
     assert when(seen["estimated_delivery_at"]) > when(card["ready_by"])
     assert seen["promised_delivery_at"] == seen["estimated_delivery_at"] and seen["late"] is False
     [notice] = [n for n in flow.c.notifier.sent if n.title == "Order accepted"]
-    assert "should arrive at about" in notice.body
+    # "at about 2:20 PM", and in the hour before midnight "tomorrow at about 12:10 AM"
+    assert f"It should arrive {wording.about(when(seen['estimated_delivery_at']), now)}" in notice.body
 
 
 async def test_more_time_moves_the_arrival_and_tells_customer_and_rider(flow, client):

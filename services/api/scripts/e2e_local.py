@@ -1405,7 +1405,11 @@ def plus_and_rewards() -> None:
     """Yummy Chops Plus and rewards: subscribe, member benefit on a quote, referral code, points"""
     plus = call("GET", "/v1/plus", "customer")
     if not plus.get("member"):
-        complete_sandbox(call("POST", "/v1/plus/subscribe", "customer", {}, idem=True))
+        # A practice stack that was started again still has the payments and none of the documents. Whoever paid today is a
+        # member again with this request, and is not asked for the money a second time.
+        asked = call("POST", "/v1/plus/subscribe", "customer", {}, expect=(200, 201, 422), idem=True)
+        if "error" not in asked:
+            complete_sandbox(asked)
         plus = call("GET", "/v1/plus", "customer")
     check("customer is a Plus member", plus.get("member") and plus.get("membership"), plus.get("membership"))
     b = quote()["breakdown"]

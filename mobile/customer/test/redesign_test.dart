@@ -421,9 +421,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('I’ll drop it at a hub'));
     await tester.pumpAndSettle();
-    expect(find.text('Not available in this city yet'), findsOneWidget); // no door delivery in Abuja yet
     await tester.enterText(find.widgetWithText(TextField, 'Sender phone'), '+2348011111111');
     final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Not available in this city yet'), 100, scrollable: list); // no door delivery in Abuja yet
     await tester.scrollUntilVisible(find.widgetWithText(TextField, 'Recipient phone'), 200, scrollable: list);
     await tester.enterText(find.widgetWithText(TextField, 'Recipient name'), 'Musa Bello');
     await tester.enterText(find.widgetWithText(TextField, 'Recipient phone'), '+2348077777777');
