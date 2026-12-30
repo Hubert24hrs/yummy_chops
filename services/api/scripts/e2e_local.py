@@ -256,10 +256,11 @@ def quote(who: str = "customer", *, restaurant_id: str = JJ, lines: list | None 
     return call("POST", "/v1/quotes", who, body, expect=201)
 
 
-def place(who: str = "customer", **kw: Any) -> tuple[dict, dict]:
+def place(who: str = "customer", *, number: str | None = None, **kw: Any) -> tuple[dict, dict]:
+    """`number`: the phone number of the checkout's first field."""
     q = quote(who, **kw)
-    order = call("POST", "/v1/orders", who, {"quote_id": q["id"], "channel": "web"}, expect=201, idem=True)
-    return order, q
+    body = {"quote_id": q["id"], "channel": "web"} | ({"contact_phone": number} if number else {})
+    return call("POST", "/v1/orders", who, body, expect=201, idem=True), q
 
 
 def pay_by_card(order_id: str, who: str = "customer") -> dict:
@@ -1563,6 +1564,33 @@ def partner_tools() -> None:
 
 
 @flow
+def a_login_for_the_shop() -> None:
+    """Somebody at a shop gets a login of their own: found by address, staff see orders but no money, and it ends"""
+    shop, everybody = f"/v1/partner/restaurants/{JJ}", f"/v1/admin/restaurants/{JJ}/people"
+    who = call("POST", "/v1/admin/team/find", "admin", {"email": EMAILS["friend"]})
+    check("an administrator finds them by their address", who["email"] == EMAILS["friend"], who)
+    page = f"{everybody}/{who['uid']}"
+    call("GET", f"{shop}/orders", "friend", expect=403)
+    for other in ("support", "owner"):
+        call("PUT", page, other, {"role": "staff"}, expect=403)
+    call("PUT", page, "admin", {"role": "staff"})
+    try:
+        listed = {p["uid"]: p["role"] for p in call("GET", everybody, "admin")}
+        check("they are on the shop's list", listed.get(who["uid"]) == "staff", listed)
+        TOKENS.pop("friend", None)  # a fresh sign-in token carries the new role
+        call("GET", f"{shop}/orders", "friend")
+        for path in ("settlements", "analytics"):
+            call("GET", f"{shop}/{path}", "friend", expect=403)
+        call("PATCH", f"{shop}/settings", "friend", {}, expect=403)
+        check("staff see the orders, but neither the money nor the settings", True)
+    finally:
+        call("PUT", page, "admin", {"role": None})
+        TOKENS.pop("friend", None)
+    call("GET", f"{shop}/orders", "friend", expect=403)
+    check("taken away: they are a customer as before", call("GET", "/v1/me", "friend"))
+
+
+@flow
 def business_and_split_payments() -> None:
     """Businesses (ADR-0028): a business ID, a branch on the same menu, a bank account, a split card payment"""
     mine = call("GET", "/v1/partner/business", "owner")
@@ -1609,7 +1637,9 @@ def business_and_split_payments() -> None:
         connected,
     )
     riders_online()
-    accounts = {a["account"]: a["balance_kobo"] for a in call("GET", "/v1/admin/ledger", "finance")["accounts"]}
+    accounts = {
+        a["account"]: a["balance_kobo"] for a in call("GET", "/v1/admin/ledger", "finance")["accounts"]
+    }
     order = paid_order()
     board = items_of(call("GET", f"/v1/partner/restaurants/{JJ}/orders", "owner"))
     seen = next(o for o in board if o["id"] == order["id"])
@@ -2142,7 +2172,11 @@ def delivered_but_not_received() -> None:
     check("the order is stopped and looked into", o["status"] == "disputed", o["status"])
     desk = call("GET", "/v1/admin/support/tickets", "support", params={"status": "active"})
     mine = [t for t in items_of(desk) if t["order_id"] == o["id"]]
-    check("our team has it on its list with the customer's words", len(mine) == 1 and "my door" in str(mine), mine)
+    check(
+        "our team has it on its list with the customer's words",
+        len(mine) == 1 and "my door" in str(mine),
+        mine,
+    )
     page = call("GET", f"/v1/admin/orders/{o['id']}", "admin")
     moves = {m["to"] for m in page["moves"]}
     check("the team can decide either way", {"completed", "refund_pending"} <= moves, moves)
@@ -2446,7 +2480,8 @@ def open_or_closed() -> None:
 
 @flow
 def promo_code() -> None:
-    """A promo code: the team makes it, a customer pays less with it, Yummy Chops bears the cost, then it is off"""
+    """A promo code: the team makes it, a customer pays less with it, Yummy Chops bears the cost, then it is off. One that
+    counts once counts once per phone number, whatever account somebody orders with"""
     code = f"E2E{uuid.uuid4().hex[:6].upper()}"
     path = f"/v1/admin/vouchers/{code}"
     rules = {"kind": "fixed", "value": 50_000, "min_subtotal_kobo": 300_000, "per_customer_limit": 5}
@@ -2454,15 +2489,28 @@ def promo_code() -> None:
     call("PUT", path, "support", rules, expect=403)
     call("PUT", path, "admin", rules)
     full = quote(fulfillment="pickup")["breakdown"]
-    o = paid_order(fulfillment="pickup", voucher_code=code)
+    mine = f"+23480{uuid.uuid4().int % 10**8:08d}"  # nobody has ordered with this one
+    o = paid_order(fulfillment="pickup", voucher_code=code, number=mine)
     less = o["breakdown"]
     check(
         "the customer pays exactly N500 less",
         less["discount_kobo"] == 50_000 and full["total_kobo"] - less["total_kobo"] == 50_000,
         less,
     )
-    mine = next(v for v in call("GET", "/v1/admin/vouchers", "admin") if v["code"] == code)
-    check("the Command Centre counts it as used once", mine["used_count"] == 1, mine["used_count"])
+    used = next(v for v in call("GET", "/v1/admin/vouchers", "admin") if v["code"] == code)["used_count"]
+    check("the Command Centre counts it as used once", used == 1, used)
+
+    once = {"fulfillment": "pickup", "voucher_code": f"{code}X"}
+    call("PUT", f"{path}X", "admin", rules | {"per_customer_limit": 1})
+    first, _ = place(number=mine, **once)
+    again = {"quote_id": quote("friend", **once)["id"], "channel": "web"}
+    no = call("POST", "/v1/orders", "friend", again | {"contact_phone": mine}, expect=422, idem=True)
+    check("one that counts once is refused for the same number and another account", "already" in str(no), no)
+    call("POST", f"/v1/orders/{first['id']}/cancel", "customer", {"reason": "E2E check: plans changed"})
+    second, _ = place("friend", number=mine, **once)
+    check("called off, that order gives it back", second["breakdown"]["discount_kobo"] == 50_000, second)
+    call("POST", f"/v1/orders/{second['id']}/cancel", "friend", {"reason": "E2E check: plans changed"})
+    call("PUT", f"{path}X", "admin", rules | {"is_active": False})
     call("PUT", path, "admin", {**rules, "is_active": False})
     body = {
         "restaurant_id": JJ,
