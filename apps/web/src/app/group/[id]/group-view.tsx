@@ -182,7 +182,7 @@ export function GroupView({ id }: { id: string }) {
       )}
       {chosen && menu.data && (
         <ItemDialog key={chosen.id} item={chosen} groups={menu.data.option_groups} restaurantId={g.restaurant.id} restaurantName={g.restaurant.name}
-          onClose={() => setSelected(null)} onAdd={(line) => lines.mutate([...myCartLines(g), line])} />
+          notesHint="Allergic to something? Say it here" onClose={() => setSelected(null)} onAdd={(line) => lines.mutate([...myCartLines(g), line])} />
       )}
 
       <Card className="space-y-4 p-5">

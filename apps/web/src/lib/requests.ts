@@ -41,12 +41,16 @@ export function problemsWith(order: Order | null): Problem[] {
 /** Something for later can't be late before its time. */
 const isEarly = (o: Order) => Boolean(o.scheduled_for) && Date.parse(o.scheduled_for!) > Date.now();
 
+/** They have it, also when some of the money went back since. (The step does not say it: a waybill that has arrived is at
+ * step 4 of its own, and an order has none while money is on its way back.) */
+const came = (o: Order) => Boolean(o.delivered_at ?? o.completed_at) || o.status === "delivered" || o.status === "completed";
+
 function fits(id: TicketCategory, o: Order | null): boolean {
   if (!o) return ["payment", "rider", "shop", "account", "other"].includes(id);
-  const { step } = o.progress; // below 0: called off or under review, 0: not paid yet, from 5 on: it is there
+  const { step } = o.progress; // below 0: called off or under review, 0: not paid yet
   switch (id) {
-    case "missing_item": case "wrong_order": case "quality": case "substitution": return step >= 5 && !isPackage(o);
-    case "damaged": return step >= 5;
+    case "missing_item": case "wrong_order": case "quality": case "substitution": return came(o) && !isPackage(o);
+    case "damaged": return came(o);
     case "late_delivery": return step > 0 && (o.fulfillment === "delivery" || Boolean(o.waybill)) && !isEarly(o);
     case "not_received": return Boolean(o.actions?.not_received);
     case "rider": return Boolean(o.rider ?? o.rider_name ?? o.waybill) && step !== 0;
@@ -57,7 +61,7 @@ function fits(id: TicketCategory, o: Order | null): boolean {
 }
 
 function labelFor(id: TicketCategory, o: Order | null): string {
-  if (o && id === "late_delivery" && o.progress.step < 5) return "It is late";
+  if (o && id === "late_delivery" && !came(o)) return "It is late";
   if (o && id === "not_received" && isPackage(o)) return "It did not arrive"; // it went to somebody else
   if (o && id === "quality" && (o.vertical ?? "food") !== "food") return "Not good, or not fresh";
   return WORDS[id];

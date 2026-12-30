@@ -741,9 +741,21 @@ describe("after the order", () => {
     expect(asks()).toEqual([]);
   });
 
-  it("can be reviewed once", async () => {
+  /** Chooses these stars in the row for the shop, the delivery or, when there is only one, the "Rating". */
+  const give = async (what: string, stars: string) =>
+    fireEvent.click(within(await screen.findByRole("radiogroup", { name: what })).getByRole("radio", { name: stars }));
+
+  it("can be reviewed once: the shop and the delivery each get their own stars", async () => {
     await show({ ...completed, actions: { ...nothing, review: true } });
-    fireEvent.click(await screen.findByRole("radio", { name: "4 stars" }));
+    await screen.findByRole("heading", { name: "How was it?" });
+    expect(screen.getAllByRole("radio", { checked: false })).toHaveLength(10); // nobody has chosen for them
+    noButton("Submit review");
+    await give("The delivery", "1 star");
+    fireEvent.click(button("Submit review"));
+    expect(screen.getByRole("alert").textContent).toBe("Choose stars for Ofada Hub too");
+    expect(api.orders.review).not.toHaveBeenCalled();
+    await give("Ofada Hub", "4 stars");
+    expect(screen.queryByRole("alert")).toBeNull();
     api.orders.review.mockRejectedValueOnce(refused("conflict", "You have already reviewed this order"));
     fireEvent.click(button("Submit review"));
     expect(await screen.findByText("You have already reviewed this order")).toBeTruthy();
@@ -752,7 +764,20 @@ describe("after the order", () => {
     pressTwice(button("Submit review"));
     expect(await screen.findByText("Thank you for your review.")).toBeTruthy();
     expect(api.orders.review).toHaveBeenCalledTimes(2);
-    expect(api.orders.review).toHaveBeenLastCalledWith("o1", { food_rating: 4, delivery_rating: 4, comment: undefined });
+    expect(api.orders.review).toHaveBeenLastCalledWith("o1", { food_rating: 4, delivery_rating: 1, comment: undefined });
+  });
+
+  it.each([
+    ["the delivery can be left out", {}, "Ofada Hub", undefined],
+    ["an order they collected has only a shop", { fulfillment: "pickup" }, "Rating", undefined],
+    ["a package has only a delivery", { vertical: "parcel", restaurant_name: "Yummy Chops Packages", lines: [], parcel }, "Rating", 5],
+  ])("stars: %s", async (_, more, what, delivery) => {
+    await show({ ...completed, ...more, actions: { ...nothing, review: true } });
+    api.orders.review.mockResolvedValue({});
+    await give(what, "5 stars");
+    fireEvent.click(button("Submit review"));
+    expect(await screen.findByText("Thank you for your review.")).toBeTruthy();
+    expect(api.orders.review.mock.calls).toEqual([["o1", { food_rating: 5, delivery_rating: delivery, comment: undefined }]]);
   });
 
   it("can be ordered again: what the shop still sells goes into the cart, at today's prices", async () => {
@@ -865,6 +890,7 @@ describe("a package", () => {
     await show({ ...booked, status: "completed", progress: progress(5, "Delivered"), actions: { ...nothing, not_received: true, review: true } });
     fireEvent.click(await screen.findByRole("button", { name: "My package did not arrive" }));
     expect(screen.getByText(/Please ask the recipient and the people around them first/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "5 stars" }));
     expect(screen.getByPlaceholderText("Tell us how it went (optional)")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/restaurant|kitchen|food|dish/i);
   });

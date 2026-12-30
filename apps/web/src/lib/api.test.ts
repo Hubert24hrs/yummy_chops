@@ -1,10 +1,13 @@
 import { createApi } from "@gudmeal/api-client";
+import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./auth", () => ({ useAuth: vi.fn() }));
-vi.mock("./firebase", () => ({ appCheckToken: async () => null }));
+const auth = { getToken: async () => "mine", renewToken: async () => null };
+vi.mock("./auth", () => ({ useAuth: () => auth }));
+const proof = { token: null as string | null };
+vi.mock("./firebase", () => ({ appCheckToken: async () => proof.token }));
 
-const { renewingFetch } = await import("./api");
+const { renewingFetch, useAgentsApi, useApi } = await import("./api");
 
 const refused = () => new Response(JSON.stringify({ error: { code: "unauthenticated", message: "Your sign-in is not valid any more" } }), { status: 401 });
 const order = () => new Response(JSON.stringify({ id: "o1" }));
@@ -20,7 +23,26 @@ function client(renewToken: (() => Promise<string | null>) | undefined, answers:
   return { api: createApi({ baseUrl: "http://api.test", getToken: async () => token, fetchImpl: renewingFetch(renewToken) }), seen };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); proof.token = null; });
+
+describe("the proof that a request comes from our site (App Check)", () => {
+  // In production both servers refuse a request without it.
+  it.each([
+    ["our server", () => renderHook(() => useApi()).result.current.me.get()],
+    ["Yummy", () => renderHook(() => useAgentsApi()).result.current.deleteAllThreads()],
+  ])("goes along to %s", async (_who, ask) => {
+    const seen: (string | null)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: URL, init: RequestInit) => {
+      seen.push(new Headers(init.headers).get("x-firebase-appcheck"));
+      return new Response("{}");
+    }));
+    proof.token = "it is us";
+    await ask();
+    proof.token = null; // off on this computer
+    await ask();
+    expect(seen).toEqual(["it is us", null]);
+  });
+});
 
 describe("a sign-in that the server refuses", () => {
   it("is renewed, and the same request goes out once more: with its key, so that nothing happens twice", async () => {

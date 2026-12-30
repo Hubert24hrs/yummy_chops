@@ -341,7 +341,7 @@ function CardView({ card }: { card: ChatCard }) {
       <div className="space-y-1 rounded-md border border-border bg-background p-3 text-xs">
         <p className="font-mono font-bold">{String(card.tracking_code)} · {String(card.route)}</p>
         <p className="text-sm font-bold">{String(card.status)}</p>
-        {!card.delivered && <p>Expected {String(card.expected)}</p>}
+        {!card.delivered && card.status !== "Cancelled" && <p>Expected {String(card.expected)}</p>}
         {history.length > 0 && <p className="text-muted">{history.join(" → ")}</p>}
         <Link href={`/track/${String(card.tracking_code)}`} className="font-bold text-primary underline">Open tracking</Link>
       </div>

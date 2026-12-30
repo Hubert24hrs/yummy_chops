@@ -154,27 +154,55 @@ export function NotReceived({ order: o }: { order: Order }) {
   );
 }
 
+function StarsFor({ what, value, onChange }: { what: string; value: number; onChange: (stars: number) => void }) {
+  return (
+    <div>
+      <p className="break-words text-sm" aria-hidden="true">{what}</p>
+      <Stars label={what} value={value} onChange={onChange} />
+    </div>
+  );
+}
+
+/** The shop and the delivery get their own stars: neither pays for what the other did. An order that they collect has no
+ * delivery, and a package no shop. */
 export function ReviewForm({ order: o }: { order: Order }) {
   const api = useApi();
   const qc = useQueryClient();
-  const [rating, setRating] = useState(5);
+  const apart = o.fulfillment === "delivery" && !isPackage(o);
+  const [stars, setStars] = useState(0);
+  const [delivery, setDelivery] = useState(0);
   const [comment, setComment] = useState("");
+  const [missing, setMissing] = useState(false);
   const review = useAction({
     mutationFn: () => api.orders.review(o.id, {
-      food_rating: rating, delivery_rating: o.fulfillment === "delivery" ? rating : undefined, comment: comment.trim() || undefined,
+      food_rating: stars, delivery_rating: (apart ? delivery : o.fulfillment === "delivery" && stars) || undefined, comment: comment.trim() || undefined,
     }),
     onSettled: () => { void qc.invalidateQueries({ queryKey: ["order", o.id] }); },
   });
+  function send() {
+    setMissing(!stars);
+    if (stars) review.mutate();
+  }
   if (review.isSuccess) return <p role="status" className="text-sm font-semibold text-secondary">Thank you for your review.</p>;
   return (
     <>
       {o.actions?.review && (
         <Card className="space-y-3 p-5">
           <h2 className="font-semibold">How was it?</h2>
-          <Stars label="Rating" value={rating} onChange={setRating} />
-          <Textarea aria-label="Your review" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000}
-            placeholder={isPackage(o) ? "Tell us how it went (optional)" : "Tell others what you loved (optional)"} />
-          <Button className="min-h-11" onClick={() => review.mutate()} loading={review.isPending}>Submit review</Button>
+          {apart ? (
+            <>
+              <StarsFor what={o.restaurant_name} value={stars} onChange={setStars} />
+              <StarsFor what="The delivery" value={delivery} onChange={setDelivery} />
+            </>
+          ) : <Stars label="Rating" value={stars} onChange={setStars} />}
+          {(stars > 0 || delivery > 0) && (
+            <>
+              <Textarea aria-label="Your review" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000}
+                placeholder={isPackage(o) ? "Tell us how it went (optional)" : "Tell others what you loved (optional)"} />
+              {missing && !stars && <p role="alert" className="break-words text-sm text-danger">Choose stars for {o.restaurant_name} too</p>}
+              <Button className="min-h-11" onClick={send} loading={review.isPending}>Submit review</Button>
+            </>
+          )}
         </Card>
       )}
       <Problem error={review.error} />

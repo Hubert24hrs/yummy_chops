@@ -199,6 +199,12 @@ export function GroupItems({ group, onRemove, busy = false }: { group: GroupOrde
                   <span className="min-w-0 flex-1">{l.quantity} × {l.name}
                     {l.options.length > 0 && <span className="block text-xs text-muted">{l.options.join(" · ")}</span>}
                     {l.problem && <span className="block text-xs font-semibold text-danger">{l.problem}</span>}
+                    {l.allergies && l.allergies.length > 0 && (
+                      <span className="block break-words text-xs">
+                        <strong className="block text-danger">Contains or may contain: {l.allergies.join(", ")}</strong>
+                        Your profile says you are allergic to this. Ask the shop, or take it out.
+                      </span>
+                    )}
                   </span>
                   <span>{formatNaira(l.line_total_kobo)}</span>
                   {m.me && onRemove && (

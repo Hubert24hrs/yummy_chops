@@ -102,6 +102,15 @@ describe("withAllergies", () => {
     expect(withAllergies(lines("Allergies: egg · less pepper"), "egg")[0]!.notes).toBe("Allergies: egg · less pepper");
     expect(withAllergies(lines("Allergies: egg"), " egg ")[0]!.notes).toBe("Allergies: egg");
   });
+  it("does not cut what they wrote about a dish when another line has room for the allergy", () => {
+    const long = "x".repeat(195);
+    const two = [...lines(long), ...lines("soft please")];
+    expect(withAllergies(two, "egg").map((l) => l.notes)).toEqual([long, "Allergies: egg · soft please"]);
+    expect(withAllergies(withAllergies(two, "egg"), "egg").map((l) => l.notes)).toEqual([long, "Allergies: egg · soft please"]); // once
+    const [only] = withAllergies(lines(long), "egg"); // no room anywhere: the allergy comes first
+    expect(only!.notes).toHaveLength(200);
+    expect(only!.notes!.startsWith("Allergies: egg · xxx")).toBe(true);
+  });
   it("never takes another allergy for this one", () => {
     expect(withAllergies(lines("Allergies: eggplant"), "egg")[0]!.notes).toBe("Allergies: egg · Allergies: eggplant");
     expect(withAllergies(lines("Allergies: milk"), "egg")[0]!.notes).toBe("Allergies: egg · Allergies: milk");

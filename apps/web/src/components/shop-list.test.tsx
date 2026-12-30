@@ -163,7 +163,7 @@ describe("choosing a shop", () => {
     await screen.findByText("3 found near Lekki Phase 1", undefined, patient);
     restaurants.mockResolvedValue([{ ...JOLLOF, is_accepting_orders: false }]);
     act(() => { window.dispatchEvent(new Event("visibilitychange")); });
-    expect(await screen.findByText("Not taking orders right now")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText("Not taking orders right now")).toHaveLength(2)); // in the row of the popular ones too
     restaurants.mockRejectedValue(new ApiError(0, "network", "No connection"));
     act(() => { window.dispatchEvent(new Event("visibilitychange")); });
     await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ["merchants"] }).map((q) => q.state.status)).toEqual(["error"]));

@@ -57,6 +57,24 @@ describe("what can be wrong with an order", () => {
     expect(whichThings("damaged", parcel)).toBeNull();
   });
 
+  it("a waybill that has arrived came, although its own steps end at 4", () => {
+    const waybill = (over: object) => order({ vertical: "waybill", waybill: { tracking_code: "YCWK7Q2MPX9" }, lines: [], rider: null, ...over });
+    expect(labels(waybill({ progress: { step: 4, total_steps: 5, label: "Delivered" }, delivered_at: "2026-12-26T09:00:00Z" }))).toEqual([
+      "Damaged or spilled", "It came late", "Payment or refund", "About the rider", "Something else",
+    ]);
+    expect(labels(waybill({ status: "in_transit", ...step(3) }))).toEqual(["It is late", "Payment or refund", "About the rider", "Something else"]);
+  });
+
+  it("some of the money went back: what they got can still be wrong", () => {
+    const some = labels(order({ status: "partially_refunded", delivered_at: "2026-12-26T09:00:00Z" }));
+    for (const problem of ["Something is missing", "Damaged or spilled", "It came late"]) expect(some).toContain(problem);
+    const onItsWayBack = { status: "refund_pending", progress: { step: -1, total_steps: 5, label: "Refund in progress" } };
+    expect(labels(order({ ...onItsWayBack, delivered_at: "2026-12-26T09:00:00Z" }))).toContain("Something is missing");
+    // They collected this one: nobody delivered it.
+    expect(labels(order({ ...onItsWayBack, fulfillment: "pickup", completed_at: "2026-12-26T09:00:00Z" }))).toContain("Something is missing");
+    expect(labels(order(onItsWayBack))).not.toContain("Something is missing"); // called off before it came
+  });
+
   it("without an order: only what needs none", () => {
     expect(labels(null)).toEqual(["Payment or refund", "About the rider", "About the shop", "My account", "Something else"]);
     expect(whichThings("missing_item", null)).toBeNull();

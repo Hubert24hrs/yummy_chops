@@ -190,17 +190,18 @@ export function toCartLines(items: CartItem[]): CartLine[] {
 }
 
 /**
- * The allergy note rides on each shop's first line, so every shop sees it with the order. It comes before the
- * customer's own note about that line: a note holds 200 characters, and what is cut must never be the allergy.
+ * The allergy note rides on one line of each shop, so every shop sees it with the order: the first one that has room for it
+ * and for the customer's own note about that line. When none has, it goes on the first and comes first there: a note holds
+ * 200 characters, and what is cut must never be the allergy.
  */
 export function withAllergies(lines: CartLine[], allergies: string): CartLine[] {
   const note = allergies.trim();
   if (!note || !lines.length) return lines;
-  const [first, ...rest] = lines;
   const told = `Allergies: ${note}`;
-  if (first!.notes === told || first!.notes?.startsWith(`${told} · `)) return lines; // it came back with "Order again"
-  const text = first!.notes ? `${told} · ${first!.notes}` : told;
-  return [{ ...first!, notes: text.slice(0, 200) }, ...rest];
+  if (lines.some((l) => l.notes === told || l.notes?.startsWith(`${told} · `))) return lines; // it came back with "Order again"
+  const both = lines.map((l) => (l.notes ? `${told} · ${l.notes}` : told));
+  const at = Math.max(0, both.findIndex((text) => text.length <= 200));
+  return lines.map((l, i) => (i === at ? { ...l, notes: both[i]!.slice(0, 200) } : l));
 }
 
 /**

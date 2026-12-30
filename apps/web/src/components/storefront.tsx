@@ -117,12 +117,13 @@ export function PromoTag({ children }: { children: ReactNode }) {
 
 /** Square logo tile ("Popular brands", "These are for you"). */
 export function BrandTile({ card }: { card: RestaurantCard }) {
+  const closed = whyNoOrders(card);
   const promo = card.promotions?.length > 0;
   return (
     <Link href={`/restaurants/${card.id}`} className="block w-[104px] shrink-0 text-center focus-visible:outline-none">
-      <MerchantArt card={card} compact className="size-[104px] rounded-2xl transition-transform hover:-translate-y-0.5" />
+      <MerchantArt card={card} compact className={cn("size-[104px] rounded-2xl transition-transform hover:-translate-y-0.5", closed && "opacity-60")} />
       <p className="mt-1.5 truncate text-sm font-semibold">{card.name}</p>
-      {(promo || card.delivery_fee_kobo !== null) && (
+      {closed ? <p className="mt-1 break-words text-xs text-muted">{closed}</p> : (promo || card.delivery_fee_kobo !== null) && (
         <span className={cn("mt-1 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold", promo ? "bg-[#E0040B] text-white" : "bg-secondary-soft text-secondary")}>
           {promo ? "Promo" : card.delivery_fee_kobo === 0 ? "Free" : formatNaira(card.delivery_fee_kobo)}
         </span>

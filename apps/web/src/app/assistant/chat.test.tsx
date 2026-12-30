@@ -156,6 +156,16 @@ describe("what Yummy shows under an answer", () => {
     expect(screen.getByRole("link", { name: /Mama Put/ }).textContent).toBe("Mama PutNot taking orders right now, back at 6:30 PM");
   });
 
+  it("when a waybill is expected, and not once it was cancelled", async () => {
+    const waybill = { type: "waybill_tracking", tracking_code: "YCWK7Q2MPX9", route: "Lagos to Enugu", expected: "Tue 5 Jan", delivered: false, history: ["Booked"] };
+    await ask({ cards: [{ ...waybill, status: "On the way" }] });
+    expect(await screen.findByText("Expected Tue 5 Jan")).toBeTruthy();
+    cleanup();
+    await ask({ cards: [{ ...waybill, status: "Cancelled" }] });
+    expect(await screen.findByText("Cancelled")).toBeTruthy();
+    expect(screen.queryByText(/Expected/)).toBeNull();
+  });
+
   const order = {
     items: ["1 × Ofada rice"], subtotal: "₦3,500", delivery_fee: "₦800", service_fee: "₦200", vat: "₦15", discount: null, total: "₦4,515", estimated_arrival: "7:35 PM", service: "food",
   };

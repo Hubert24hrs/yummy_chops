@@ -38,7 +38,7 @@ const offline = new ApiError(0, "network_error", "We couldn't reach Yummy Chops.
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
-vi.mock("@/components/item-dialog", () => ({ ItemDialog: () => null }));
+vi.mock("@/components/item-dialog", () => ({ ItemDialog: ({ notesHint }: { notesHint?: string }) => <p>{notesHint}</p> }));
 
 const { GroupView } = await import("./group-view");
 /** For the first page of all, and for what comes only after two answers, on a computer with a lot to do. */

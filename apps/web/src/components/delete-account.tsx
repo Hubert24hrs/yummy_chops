@@ -29,7 +29,8 @@ export function DeleteAccount() {
       await api.me.checkAccountDeletion().catch((e: unknown) => {
         if (!(e instanceof ApiError && e.status === 404)) throw e;
       });
-      // Conversations with Yummy live in the assistant's own service; a failure there must not block the rest.
+      // Conversations with Yummy live in the assistant's own service. Without an answer from there it goes on: our server asks
+      // for it as well, until it is done.
       await agents.deleteAllThreads().catch(() => undefined);
       await api.me.deleteAccount();
       await signOut().catch(() => undefined);

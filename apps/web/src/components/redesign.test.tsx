@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({
 
 const { ServiceBubbles } = await import("./service-bubbles");
 const { routeForScreen } = await import("@/app/assistant/chat");
-const { deliveryLabel, MerchantCard } = await import("./storefront");
+const { BrandTile, deliveryLabel, MerchantCard } = await import("./storefront");
 const { RestaurantCard: ShopCard } = await import("./restaurant-card");
 const { ratingPercent, ratingStars } = await import("@/lib/ratings");
 
@@ -118,14 +118,19 @@ describe("Yummy navigation and store labels", () => {
   it("a shop that makes a pause says when it is back, and is never called closed", () => {
     vi.useFakeTimers({ now: new Date("2026-12-25T12:30:00Z") });
     const paused = { is_accepting_orders: false, paused_until: "2026-12-25T13:30:00Z" };
-    for (const one of [<MerchantCard key="1" card={card(paused)} />, <ShopCard key="2" card={card(paused)} />]) {
+    for (const one of [<MerchantCard key="1" card={card(paused)} />, <ShopCard key="2" card={card(paused)} />, <BrandTile key="3" card={card(paused)} />]) {
       show(one);
       expect(screen.getByText("Not taking orders right now, back at 2:30 PM")).toBeTruthy();
       expect(document.body.textContent).not.toMatch(/closed/i);
       cleanup();
     }
-    show(<MerchantCard card={card({ is_open: false, next_opening_at: "2026-12-26T07:00:00Z" })} />);
-    expect(screen.getByText("Closed · opens 8:00 AM")).toBeTruthy();
+    for (const Card of [MerchantCard, BrandTile]) {
+      show(<Card card={card({ is_open: false, next_opening_at: "2026-12-26T07:00:00Z" })} />);
+      expect(screen.getByText("Closed · opens 8:00 AM")).toBeTruthy();
+      cleanup();
+    }
+    show(<BrandTile card={card()} />); // open: what the delivery costs, as before
+    expect(screen.getByRole("link").textContent).toContain("₦900");
     cleanup();
     vi.useRealTimers();
   });

@@ -151,6 +151,20 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(onRemove).toHaveBeenCalledWith("l1");
   });
 
+  it("warns whoever reads it of what they are allergic to, at their own dish", () => {
+    const [mine, ...others] = group.lines;
+    const show = (allergies?: string[]) => render(<GroupItems group={{ ...group, status: "open", lines: [{ ...mine!, allergies }, ...others] }} />);
+    show(["egg", "milk"]);
+    const warning = screen.getByText("Contains or may contain: egg, milk");
+    expect(warning.closest("li")!.textContent).toContain(mine!.name);
+    expect(warning.parentElement!.textContent).toContain("Your profile says you are allergic to this. Ask the shop, or take it out.");
+    for (const none of [[], undefined]) { // nothing in it, or an older server
+      cleanup();
+      show(none);
+      expect(screen.queryByText(/Contains or may contain|allergic/)).toBeNull();
+    }
+  });
+
   it("labels group order states and routes Yummy's buttons", () => {
     expect(groupStatusLabel({ ...group, status: "open" })).toBe("Collecting orders");
     expect(groupStatusLabel(group)).toBe("Waiting for everyone to pay");
