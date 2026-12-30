@@ -251,9 +251,9 @@ describe("a request to our team", () => {
   });
 
   it("says when it does not exist", async () => {
-    api.support.get.mockRejectedValueOnce(new ApiError(404, "not_found", "Ticket not found"));
+    api.support.get.mockRejectedValueOnce(new ApiError(404, "not_found", "Request not found"));
     show();
-    expect(await screen.findByText("Ticket not found")).toBeTruthy();
+    expect(await screen.findByText("Request not found")).toBeTruthy();
     expect(screen.getByRole("link", { name: "All your requests" }).getAttribute("href")).toBe("/r/r-main/help");
   });
 });

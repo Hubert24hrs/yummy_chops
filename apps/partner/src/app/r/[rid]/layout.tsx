@@ -1,6 +1,7 @@
 "use client";
 
-import { Badge, Logo, cn } from "@gudmeal/ui";
+import { ApiError } from "@gudmeal/api-client";
+import { Badge, EmptyState, Logo, Skeleton, cn } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3, Bell, Building2, ClipboardList, Headset, Landmark, MessageSquareWarning, Settings, ShoppingBasket, UtensilsCrossed, type LucideIcon,
@@ -26,6 +27,9 @@ export default function RestaurantLayout({ children, params }: { children: React
   return <Gate><Shell rid={rid}>{children}</Shell></Gate>;
 }
 
+/** On a phone the row of pages is longer than the screen: the open one comes into view, wherever it stands in it. */
+const intoView = (link: HTMLAnchorElement | null) => { link?.scrollIntoView?.({ inline: "center", block: "nearest" }); };
+
 function Shell({ rid, children }: { rid: string; children: ReactNode }) {
   const api = useApi();
   const path = usePathname();
@@ -50,6 +54,22 @@ function Shell({ rid, children }: { rid: string; children: ReactNode }) {
     ...(mine?.role === "owner" ? [["business", "Business", Building2] as [string, string, LucideIcon]] : []),
     ["help", "Help", Headset],
   ];
+  const isOpen = (slug: string) => path.startsWith(`/r/${rid}/${slug}`);
+  /** What somebody must be allowed to do in the shop to see this page. Nothing is asked for before we know whether they are. */
+  const needs = nav.find(([slug]) => isOpen(slug))?.[3];
+
+  // The list has every shop of this person. Only our own team also opens others.
+  if (shops.data && !mine && !menu.data) {
+    if (menu.isPending) return <div className="p-8"><Skeleton className="h-40" /></div>;
+    if (menu.error instanceof ApiError && [403, 404].includes(menu.error.status)) {
+      return (
+        <div className="mx-auto max-w-lg wrap-anywhere p-4 sm:p-8">
+          <EmptyState title="This account has no access to this shop" body={user?.email ? `You are signed in as ${user.email}.` : undefined}
+            action={<Link href="/" className="inline-flex min-h-11 items-center font-semibold text-primary-strong underline">Go to the start page</Link>} />
+        </div>
+      );
+    }
+  }
 
   return (
     // Mobile: header row sized to content (auto) so short pages don't stretch it; min-w-0 lets the nav scroll
@@ -62,20 +82,19 @@ function Shell({ rid, children }: { rid: string; children: ReactNode }) {
           {/* Small screens (kitchen tablets, phones) hide the sidebar footer, so sign-out lives up here. */}
           <button className="-my-2 min-h-11 px-2 text-xs font-semibold text-primary disabled:opacity-60 lg:hidden" disabled={signOut.isPending} onClick={() => signOut.run()}>Sign out</button>
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-2 lg:flex-col lg:px-3" aria-label="Main">
-          {nav.filter(([, , , needs]) => !needs || may(mine?.role, needs)).map(([slug, label, Icon]) => {
-            const href = `/r/${rid}/${slug}`;
-            const active = path.startsWith(href);
-            return (
-              <Link key={slug} href={href} aria-current={active ? "page" : undefined}
+        {/* The soft edge says that there is more on the right. The last page can be pushed out from under it. */}
+        <div className="relative after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-10 after:bg-linear-to-l after:from-surface lg:after:hidden">
+          <nav className="flex gap-1 overflow-x-auto pb-2 pl-2 pr-10 lg:flex-col lg:px-3" aria-label="Main">
+            {nav.filter(([, , , ability]) => !ability || may(mine?.role, ability)).map(([slug, label, Icon]) => (
+              <Link key={slug} href={`/r/${rid}/${slug}`} aria-current={isOpen(slug) ? "page" : undefined} ref={isOpen(slug) ? intoView : undefined}
                 className={cn("flex min-h-11 shrink-0 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold",
-                  active ? "bg-primary-soft text-primary-strong" : "text-muted hover:bg-surface-muted hover:text-text")}>
+                  isOpen(slug) ? "bg-primary-soft text-primary-strong" : "text-muted hover:bg-surface-muted hover:text-text")}>
                 <Icon className="size-4" aria-hidden="true" /> {label}{" "}
                 {slug === "complaints" && complaints > 0 && <Badge tone="danger">{complaints} <span className="sr-only">without an answer</span></Badge>}
               </Link>
-            );
-          })}
-        </nav>
+            ))}
+          </nav>
+        </div>
         <div className="hidden space-y-2 border-t border-border p-4 text-xs text-muted lg:block">
           <p className="truncate">{user?.email}</p>
           <button className="min-h-11 font-semibold text-primary disabled:opacity-60" disabled={signOut.isPending} onClick={() => signOut.run()}>Sign out</button>
@@ -123,7 +142,12 @@ function Shell({ rid, children }: { rid: string; children: ReactNode }) {
             )}
           </div>
         )}
-        <div className="p-4 sm:p-6">{children}</div>
+        <div className="p-4 sm:p-6">
+          {needs && shops.isPending ? <Skeleton className="h-64" />
+            : needs && !may(mine?.role, needs) ? (
+              <EmptyState title={may("manager", needs) ? "Only the owner and managers see this page" : "Only the owner sees this page"} />
+            ) : children}
+        </div>
       </div>
     </div>
   );

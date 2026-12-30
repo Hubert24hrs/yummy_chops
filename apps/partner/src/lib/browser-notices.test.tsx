@@ -310,7 +310,7 @@ describe("the worker that shows them", () => {
     };
     for (const what of [
       data, { ...data, order_id: "" }, { ...data, ticket_id: "t-1" }, { kind: "support", restaurant_id: "r-main", ticket_id: "t-2" }, { kind: "support", restaurant_id: "r-main" },
-      { kind: "business", restaurant_id: "r-main", business_id: "YCB-1" },
+      { kind: "business", restaurant_id: "r-main", business_id: "YCB-1" }, { ...data, about: "menu" },
     ] as Record<string, string>[]) {
       expect(await pageOf(what)).toBe(noticePath({ kind: what.kind!, data: what }, "another"));
     }

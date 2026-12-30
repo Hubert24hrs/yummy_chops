@@ -11,30 +11,36 @@ import { z } from "zod";
 import { Dialog } from "@/components/dialog";
 import { useAction } from "@/lib/action";
 import { useApi } from "@/lib/api";
+import { has } from "@/lib/menu";
 import { PHOTO_TYPES, shrinkPhoto } from "@/lib/photo";
 import { may, useMyShops } from "@/lib/shops";
-import { howMany, shopWords } from "@/lib/words";
+import { KINDS, howMany, shopWords } from "@/lib/words";
 import { Availability } from "./availability";
 import { ImportDialog } from "./import-dialog";
 import { Options } from "./options";
 
+const MOST_LETTERS = 400;
+const csv = (s: string) => s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+/** Words with commas between them, as many as the server takes. */
+const list = (most: number, tooMany: string) => z.string().refine((s) => csv(s).length <= most, tooMany);
 const itemSchema = z.object({
   name: z.string().trim().min(2, "Enter the name").max(80, "Keep the name under 80 characters"),
   brand: z.string().trim().max(40, "Keep the brand under 40 characters"),
   unit_label: z.string().trim().max(30, "Keep the size under 30 characters"),
   emoji: z.string().trim().max(8, "One emoji is enough"),
   requires_prescription: z.boolean(),
-  description: z.string().max(400, "Keep the description under 400 characters"),
+  description: z.string().max(MOST_LETTERS, `Keep the description under ${MOST_LETTERS} characters`),
   price_naira: z.coerce.number().positive("Enter a price").max(1_000_000, "That price looks too high"),
   category_id: z.string().min(1, "Choose a category"),
-  kind: z.enum(["main", "combo", "side", "snack", "drink", "dessert", "extra", "product"]),
+  kind: z.enum(["main", "combo", "side", "snack", "drink", "dessert", "extra", "product"], "Choose a type"),
   serves: z.coerce.number().int("Use a whole number").min(1, "At least 1 person").max(20, "At most 20 people"),
-  tags: z.string(),
-  allergens: z.string(),
-  dietary: z.string(),
+  tags: list(15, "Use at most 15 tags"),
+  allergens: list(15, "Give at most 15 allergens"),
+  dietary: list(10, "Give at most 10 of these"),
 });
 type ItemValues = z.input<typeof itemSchema>;
-const csv = (s: string) => s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+/** From so many on, scrolling for one of them takes too long. */
+const MANY = 11;
 
 export default function MenuPage({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);
@@ -46,6 +52,7 @@ export default function MenuPage({ params }: { params: Promise<{ rid: string }> 
   const edits = may(mine.find((m) => m.restaurant.id === rid)?.role, "menu");
   const [editing, setEditing] = useState<MenuItem | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const [search, setSearch] = useState("");
 
   if (menu.isLoading) return <Skeleton className="h-96" />;
   // Only while there is nothing to show: what somebody is typing stays when the page can't be read again.
@@ -54,6 +61,8 @@ export default function MenuPage({ params }: { params: Promise<{ rid: string }> 
   const words = shopWords(restaurant.vertical);
   const { business_id } = restaurant;
   const branches = Boolean(business_id) && mine.filter((m) => m.restaurant.business_id === business_id).length > 1;
+  const looksFor = search.trim();
+  const found = items.filter((i) => has(i, looksFor));
 
   return (
     <div className="space-y-6">
@@ -70,9 +79,13 @@ export default function MenuPage({ params }: { params: Promise<{ rid: string }> 
         <strong className="font-semibold">Number left</strong> goes down by itself with every order. At 0 customers can&apos;t order it any more. Leave it empty if you don&apos;t count.
         {branches && " Your branches sell from the same list, so a number counts for all of them together."}
       </p>
+      {(items.length >= MANY || search) && (
+        <Input type="search" className="max-w-md" aria-label={`Search your ${words.list}`} placeholder={`Search your ${words.list}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+      )}
+      {looksFor && <p role="status" className="text-sm text-muted">{found.length ? `${found.length} found` : `Nothing on your ${words.list} has that name.`}</p>}
       {categories.map((cat) => {
-        const list = items.filter((i) => i.category_id === cat.id);
-        return (
+        const list = found.filter((i) => i.category_id === cat.id);
+        return (!looksFor || list.length > 0) && (
           <section key={cat.id} className="space-y-2">
             <h3 className="text-sm font-semibold uppercase tracking-wide text-muted">{cat.name} · {list.length}</h3>
             <div className="divide-y divide-border rounded-lg border border-border bg-surface">
@@ -84,7 +97,7 @@ export default function MenuPage({ params }: { params: Promise<{ rid: string }> 
       })}
       <Options rid={rid} groups={groups} items={items} words={words} edits={edits} />
       {importing && <ImportDialog rid={rid} shop={words.shop} onClose={() => setImporting(false)} />}
-      {editing && <ItemEditor rid={rid} words={words} item={editing === "new" ? null : editing} categories={categories} groups={groups} onClose={() => setEditing(null)} />}
+      {editing && <ItemEditor rid={rid} words={words} branches={branches} item={editing === "new" ? null : editing} categories={categories} groups={groups} onClose={() => setEditing(null)} />}
     </div>
   );
 }
@@ -144,8 +157,9 @@ function NumberLeft({ rid, item }: { rid: string; item: MenuItem }) {
   );
 }
 
-function ItemEditor({ rid, words, item, categories, groups, onClose }: {
-  rid: string; words: ReturnType<typeof shopWords>; item: MenuItem | null; categories: { id: string; name: string }[]; groups: OptionGroup[]; onClose: () => void;
+function ItemEditor({ rid, words, branches, item, categories, groups, onClose }: {
+  rid: string; words: ReturnType<typeof shopWords>; branches: boolean; item: MenuItem | null; categories: { id: string; name: string }[]; groups: OptionGroup[];
+  onClose: () => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -158,7 +172,7 @@ function ItemEditor({ rid, words, item, categories, groups, onClose }: {
       dietary: item.dietary.join(", ").replaceAll("_", " "),
       brand: item.brand ?? "", unit_label: item.unit_label ?? "", emoji: item.emoji ?? "", requires_prescription: item.requires_prescription ?? false,
     } : {
-      name: "", description: "", price_naira: 0, category_id: categories[0]?.id ?? "", kind: words.shop ? "product" : "main", serves: 1,
+      name: "", description: "", price_naira: "", category_id: categories[0]?.id ?? "", kind: words.shop ? "product" : "main", serves: 1,
       tags: "", allergens: "", dietary: "", brand: "", unit_label: "", emoji: "", requires_prescription: false,
     },
   });
@@ -199,19 +213,19 @@ function ItemEditor({ rid, words, item, categories, groups, onClose }: {
             <Field label="Size or measure" htmlFor="u" hint={words.unitHint} error={e.unit_label?.message}><Input id="u" {...register("unit_label")} /></Field>
           </>
         )}
-        <div className="sm:col-span-2"><Field label="Description" htmlFor="d"><Textarea id="d" {...register("description")} /></Field></div>
-        <Field label="Category" htmlFor="c"><Select id="c" {...register("category_id")}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
-        <Field label="Type" htmlFor="k">
-          <Select id="k" {...register("kind")}>{words.kinds.map((k) => <option key={k} value={k}>{k}</option>)}</Select>
+        <div className="sm:col-span-2"><Field label="Description" htmlFor="d" hint={`At most ${MOST_LETTERS} letters`} error={e.description?.message}><Textarea id="d" maxLength={MOST_LETTERS} {...register("description")} /></Field></div>
+        <Field label="Category" htmlFor="c" error={e.category_id?.message}><Select id="c" {...register("category_id")}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        <Field label="Type" htmlFor="k" hint={words.kindHint} error={e.kind?.message}>
+          <Select id="k" {...register("kind")}>{words.kinds.map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</Select>
         </Field>
         {words.shop ? (
           <Field label="Picture" htmlFor="em" hint="One emoji, shown until you add a photo" error={e.emoji?.message}><Input id="em" {...register("emoji")} /></Field>
         ) : (
           <Field label="Serves" htmlFor="s" error={e.serves?.message}><Input id="s" type="number" min={1} max={20} {...register("serves")} /></Field>
         )}
-        <Field label="Tags" htmlFor="t" hint="Words that people search for, with commas between them"><Input id="t" {...register("tags")} /></Field>
-        <Field label="Allergens" htmlFor="a" hint="What it contains, e.g. peanuts, shellfish, gluten"><Input id="a" {...register("allergens")} /></Field>
-        <Field label="Suitable for" htmlFor="sf" hint="e.g. halal, vegetarian, vegan, gluten free"><Input id="sf" {...register("dietary")} /></Field>
+        <Field label="Tags" htmlFor="t" hint="Words that people search for, with commas between them" error={e.tags?.message}><Input id="t" {...register("tags")} /></Field>
+        <Field label="Allergens" htmlFor="a" hint="What it contains, e.g. peanuts, shellfish, gluten" error={e.allergens?.message}><Input id="a" {...register("allergens")} /></Field>
+        <Field label="Suitable for" htmlFor="sf" hint="e.g. halal, vegetarian, vegan, gluten free" error={e.dietary?.message}><Input id="sf" {...register("dietary")} /></Field>
         {groups.length > 0 && (
           <fieldset className="sm:col-span-2">
             <legend className="text-sm font-semibold">Options that customers choose from</legend>
@@ -234,8 +248,37 @@ function ItemEditor({ rid, words, item, categories, groups, onClose }: {
           </label>
         )}
         {save.error && <p role="alert" className="text-sm text-danger sm:col-span-2">{save.error.message}</p>}
+        {item && <div className="border-t border-border pt-4 sm:col-span-2"><RemoveItem rid={rid} item={item} words={words} branches={branches} onRemoved={onClose} /></div>}
       </form>
     </Dialog>
+  );
+}
+
+/** Takes something off the menu for good, after a second question. What ran out is only set to sold out. */
+function RemoveItem({ rid, item, words, branches, onRemoved }: {
+  rid: string; item: MenuItem; words: ReturnType<typeof shopWords>; branches: boolean; onRemoved: () => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const remove = useAction({
+    mutationFn: () => api.partner.deleteItem(rid, item.id),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["menu", rid] }); onRemoved(); },
+  });
+  if (!asking) {
+    return <Button variant="ghost" className="min-h-11 text-danger!" onClick={() => setAsking(true)}><Trash2 className="size-4" aria-hidden="true" /> Remove from your {words.list}</Button>;
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="break-words font-semibold" id="remove">
+        Remove {item.name} from your {words.list}? Orders that have it stay as they are.{branches && " Your other branches don't sell it any more either."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="danger" className="min-h-11" aria-describedby="remove" loading={remove.isPending} onClick={() => remove.run()}>Remove it</Button>
+        <Button variant="outline" className="min-h-11" aria-describedby="remove" autoFocus disabled={remove.isPending} onClick={() => setAsking(false)}>Keep it</Button>
+      </div>
+      {remove.error && <p role="alert" className="text-danger">{remove.error.message}</p>}
+    </div>
   );
 }
 

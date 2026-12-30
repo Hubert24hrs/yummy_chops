@@ -274,6 +274,26 @@ describe("the bell on every page of a shop's site", () => {
     await again("/r/r-main/insights");
     expect(document.title).toBe("(1) New orders · Yummy Chops Partner");
   });
+
+  it("keeps the count in the title when an order is opened or closed: Next.js writes the title again for that", async () => {
+    board = [order({ short_code: "K7Q2AB" })];
+    await open("/r/r-main/orders");
+    const fresh = document.head.insertBefore(document.createElement("title"), document.head.querySelector("title"));
+    fresh.textContent = "Yummy Chops Partner"; // as React puts the title of a page into the document
+    await pass(0);
+    expect(document.title).toBe("(1) New orders · Yummy Chops Partner");
+    fresh.remove();
+  });
+
+  it("shows a new order above the list of finished ones, where the board is not in view", async () => {
+    const { again } = await open("/r/r-main/orders/finished");
+    expect(document.title).toBe("Orders · Yummy Chops Partner");
+    board = [order({ short_code: "K7Q2AB" })];
+    await pass(6);
+    expect(screen.getByRole("link", { name: /A new order is waiting for your answer/ }).getAttribute("href")).toBe("/r/r-main/orders");
+    await again("/r/r-main/orders");
+    expect(screen.queryByRole("link", { name: /waiting for your answer/ })).toBeNull();
+  });
 });
 
 describe("the other branches of the same person", () => {

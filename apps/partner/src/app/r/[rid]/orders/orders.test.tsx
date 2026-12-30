@@ -35,6 +35,8 @@ const order = (over: Partial<Order> & { status: OrderStatus }): Order => ({
   actions: ACTIONS[over.status], ...over,
 });
 
+const split = (split_to_business_kobo: number): Order["payment"] => ({ provider: "paystack", reference: "ref", status: "paid", paid_at: "2026-11-24T10:00:00Z", split_to_business_kobo });
+
 const item = (id: string, name: string, price_kobo: number, over: Partial<MenuItem> = {}): MenuItem => ({
   id, restaurant_id: "r-main", category_id: "c-rice", name, description: "", price_kobo, image_url: null, kind: "main", tags: [], dietary: [],
   allergens: [], serves: 1, spice_level: 0, is_available: true, is_active: true, popularity: 0, option_group_ids: [], prep_minutes: null, position: 0, ...over,
@@ -113,7 +115,7 @@ describe("the order board (ADR-0028)", () => {
     show();
     const card = within(await screen.findByRole("region", { name: "New" }));
     expect(card.getByText("Payment received")).toBeTruthy();
-    expect(card.getByText(/sent to your bank account by Paystack/)).toBeTruthy();
+    expect(card.getByText(/^Your earning/).textContent).toBe("Your earning: ₦5,950 · Paystack sends it to your bank account");
     // It starts with the time that this shop usually needs, as its settings have it.
     await waitFor(() => expect(card.getByRole("spinbutton")).toHaveProperty("value", "35"));
     fireEvent.click(card.getByRole("button", { name: "Confirm order" }));
@@ -149,7 +151,7 @@ describe("the order board (ADR-0028)", () => {
     })];
     await qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
     await waitFor(() => expect(screen.getByRole("status").textContent)
-      .toBe("Payment received for #K7Q2: ₦5,950 is on its way to your bank account (Paystack). Confirm the order to start."));
+      .toBe("Payment received for #K7Q2: Paystack sends ₦5,950 to your bank account. Confirm the order to start."));
 
     board = [...board, order({ status: "submitted_to_restaurant", short_code: "W3KL" })];
     await qc.invalidateQueries({ queryKey: ["orders", "r-main"] });
@@ -169,8 +171,15 @@ describe("the order board (ADR-0028)", () => {
     const card = within(await screen.findByRole("region", { name: "New" }));
     expect(card.getByText("Payment received")).toBeTruthy();
     expect(card.getByText(/in your weekly payout/)).toBeTruthy();
-    expect(card.queryByText(/sent to your bank account/)).toBeNull();
+    expect(card.queryByText(/to your bank account/)).toBeNull();
     expect(document.body.textContent).not.toMatch(/wallet|pay on delivery|cash on delivery/i);
+  });
+
+  it("says what we take back when Paystack sends more than the shop earns, because something came off the order", async () => {
+    board = [order({ status: "preparing", restaurant_earning_kobo: 1_190_000, payment: split(1_360_000) })];
+    show();
+    expect((await screen.findByText(/^Your earning/)).textContent)
+      .toBe("Your earning: ₦11,900. Paystack sends ₦13,600 to your bank account, and we take the ₦1,700 too much off what you earn next.");
   });
 
   it("shows the rider coming with their number and minutes away, then who picked the order up", async () => {
@@ -543,6 +552,24 @@ describe("the order that a notice is about", () => {
     expect(box.queryByText(/Your earning|payout|Payment received/)).toBeNull();
   });
 
+  const goesBack = "Paystack sends ₦13,600 for this order to your bank account. The customer gets their money back, so we take it off what you earn next.";
+  it.each<[string, Partial<Order>, string | null]>([
+    ["the shop could not take it", { cancellation: { by: "shop", text: "You could not fulfil this order: Chapman is sold out." } }, goesBack],
+    ["the customer called it off early", { cancellation: { by: "customer", text: "The customer cancelled this order." }, accepted_at: "2026-12-25T13:01:00Z" }, goesBack],
+    ["its money comes in the weekly payout", { cancellation: { by: "shop", text: "You could not fulfil this order." }, payment: split(0) }, null],
+    // The shop is paid for these all the same, or our team decides whether it is.
+    ["it was ready", { cancellation: { by: "customer", text: "The customer cancelled this order." }, accepted_at: "2026-12-25T13:01:00Z", ready_at: "2026-12-25T13:20:00Z" }, null],
+    ["our team ended it", { cancellation: { by: "team", text: "Our team cancelled this order." }, accepted_at: "2026-12-25T13:01:00Z" }, null],
+  ])("says whether the money for one that was called off goes back: %s", async (_why, over, said) => {
+    board = [];
+    api.orders.get.mockResolvedValueOnce(order({ status: "refunded", short_code: "BACK", actions: {}, payment: split(1_360_000), ...over }));
+    show("o-BACK");
+    const box = within(await screen.findByRole("region", { name: "The order you opened" }));
+    expect(await box.findByText(over.cancellation!.text)).toBeTruthy();
+    expect(box.queryByText(/Paystack/)?.textContent ?? null).toBe(said);
+    expect(box.queryByText(/Your earning/)).toBeNull();
+  });
+
   it("says what the shop earns on a finished one, but not on one of the reader's own, which comes without it", async () => {
     board = [];
     api.orders.get.mockResolvedValueOnce(order({ status: "completed", short_code: "DONE", actions: {} }));
@@ -714,6 +741,55 @@ describe("something is sold out (ADR-0046)", () => {
     await waitFor(() => expect(api.partner.reportSoldOut).toHaveBeenCalledTimes(2));
   });
 
+  it("says that the order is cancelled without an answer when nothing else is in it", async () => {
+    const gets = (text: RegExp) => screen.getByText(text).textContent!.replace(/^.*what to do\. /, "");
+    board = [taken({ lines: [CHAPMAN] })];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    expect(gets(/^We ask the customer/)).toBe("Without an answer in time the order is cancelled, and they get all their money back: nothing else is in it.");
+    fireEvent.change(screen.getByRole("combobox", { name: "How many are missing?" }), { target: { value: "1" } }); // the other one is still there
+    expect(gets(/^We ask the customer/)).toBe("Without an answer in time it comes off the order, and they get that money back.");
+
+    cleanup();
+    board = [taken({ lines: [CHAPMAN], if_unavailable: "remove" })];
+    show();
+    const box = await chapmanIsOut();
+    expect(box.getByText("This customer wants it taken off and refunded. Nothing else is in the order, so it is cancelled, and they get all the money back.")).toBeTruthy();
+    fireEvent.click(box.getByRole("button", { name: "Cancel the order and refund" }));
+    await waitFor(() => expect(sent()).toMatchObject({ line: 0, quantity: 2 }));
+  });
+
+  it("says on the card what happens without an answer", async () => {
+    const waits = async (over: Partial<Order>, ends: boolean) => {
+      board = [taken({ actions: { ...CAN, ready: false }, ...over })];
+      show();
+      const card = await column("Preparing");
+      expect(card.queryAllByText("Without an answer the order is cancelled: nothing else is in it.")).toHaveLength(ends ? 1 : 0);
+      expect(card.queryAllByText("You can mark the order ready after that.")).toHaveLength(ends ? 0 : 1);
+      cleanup();
+    };
+    await waits({ changes: [change()] }, false); // the rice is still in it
+    await waits({ lines: [CHAPMAN], changes: [change({ line: 0 })] }, true);
+    await waits({ lines: [CHAPMAN], changes: [change({ line: 0, quantity: 1 })] }, false); // the other Chapman is
+    await waits({ lines: [CHAPMAN, line("straw", "Straw", { line_total_kobo: 0 })], changes: [change({ line: 0 })] }, true); // only a free thing
+  });
+
+  it("says beside the button what is still to choose", async () => {
+    board = [taken()];
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Something is sold out" }));
+    const box = within(screen.getByRole("dialog"));
+    expect(box.getByText("Choose first: what is sold out")).toBeTruthy();
+    fireEvent.click(box.getByRole("radio", { name: /^2× Chapman/ }));
+    expect(box.queryByText(/^Choose first/)).toBeNull();
+    fireEvent.click(await box.findByRole("radio", { name: /^Party Jollof Rice/ }));
+    const missing = box.getByText("Choose first: your protein");
+    expect(box.getByRole("button", { name: "Ask the customer" }).getAttribute("aria-describedby")).toBe(missing.id);
+    fireEvent.click(box.getByRole("radio", { name: "Beef" }));
+    expect(box.queryByText(/^Choose first/)).toBeNull();
+    expect(box.getByRole("button", { name: "Ask the customer" })).toHaveProperty("disabled", false);
+  });
+
   it("counts a report once: pressed twice, and sent again after a lost answer", async () => {
     board = [taken()];
     show();
@@ -801,8 +877,34 @@ describe("something is sold out (ADR-0046)", () => {
     api.partner.withdrawSoldOut.mockRejectedValueOnce(decided);
     fireEvent.click(card.getByRole("button", { name: "We have it after all" }));
     expect((await card.findByRole("alert")).textContent).toBe(decided.message);
+    const again = vi.spyOn(qc, "invalidateQueries");
     fireEvent.click(card.getByRole("button", { name: "We have it after all" }));
     await waitFor(() => expect(api.partner.withdrawSoldOut).toHaveBeenLastCalledWith("r-main", "o-A1B2", "till-3-0001"));
+    await waitFor(() => expect(again).toHaveBeenCalledWith({ queryKey: ["menu", "r-main"] })); // it may be back on the menu
+  });
+
+  it("says no more that the shop has it after all once the same thing is reported again", async () => {
+    const over = { line: null, answer_by: null };
+    board = [taken({
+      lines: [JOLLOF], changes: [
+        change({ id: "a", state: "removed", text: "1 of 3 × Chapman was sold out and is off the order.", ...over }), // it is still off
+        change({ id: "b", state: "withdrawn", text: "You have Chapman after all.", ...over }),
+        change({ id: "c", state: "withdrawn", item_id: "zobo", text: "You have Zobo after all.", ...over }),
+        change({ id: "d", state: "withdrawn", options: ["Size: Large"], text: "You have large Chapman after all.", ...over }), // another one
+        change({ id: "e", state: "removed", text: "2 × Chapman was sold out and is off the order.", ...over }),
+      ],
+    })];
+    show();
+    const card = await column("Preparing");
+    expect(within(card.getByRole("list", { name: "What was sold out" })).getAllByRole("listitem").map((li) => li.textContent!.trim())).toEqual([
+      "1 of 3 × Chapman was sold out and is off the order.", "You have Zobo after all.", "You have large Chapman after all.",
+      "2 × Chapman was sold out and is off the order.",
+    ]);
+    cleanup();
+    board = [taken({ actions: { ...CAN, ready: false }, changes: [change({ id: "b", state: "withdrawn", text: "You have Chapman after all.", ...over }), change()] })];
+    show();
+    expect(await screen.findByText("The customer can choose until 6:03 PM what to do about 2 × Chapman.")).toBeTruthy();
+    expect(screen.queryByText("You have Chapman after all.")).toBeNull();
   });
 
   it("leaves the time out when this computer's clock can't be right, and says how the others ended", async () => {

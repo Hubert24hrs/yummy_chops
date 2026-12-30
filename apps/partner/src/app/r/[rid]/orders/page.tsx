@@ -2,16 +2,12 @@
 
 import type { Order } from "@gudmeal/api-client";
 import { Badge, EmptyState, ErrorState, Price, Skeleton } from "@gudmeal/ui";
-import { useQuery } from "@tanstack/react-query";
 import { BellRing, Bike, ChefHat, PackageCheck, X } from "lucide-react";
-import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
-import { useApi } from "@/lib/api";
-import { branchLine } from "@/lib/branch";
 import { linesKey, useShopOrders } from "@/lib/orders";
-import { useMyShops } from "@/lib/shops";
 import { useStored } from "@/lib/stored";
 import { OrderCard, cardId } from "./order-card";
+import { OtherOrder } from "./other-order";
 
 /** Being made, also when its rider is known already. */
 const unfinished = (o: Order) => ["restaurant_accepted", "preparing"].includes(o.status) || (o.status === "rider_assigned" && !o.ready_at);
@@ -72,7 +68,7 @@ export default function OrdersBoard({ params, searchParams }: { params: Promise<
             <p>
               <strong>Payment received</strong> for #{news.short_code}
               {news.payment.split_to_business_kobo
-                ? <>: <Price kobo={news.payment.split_to_business_kobo} className="font-semibold" /> is on its way to your bank account (Paystack)</>
+                ? <>: Paystack sends <Price kobo={news.payment.split_to_business_kobo} className="font-semibold" /> to your bank account</>
                 : ""}
               . Confirm the order to start.
             </p>
@@ -82,7 +78,7 @@ export default function OrdersBoard({ params, searchParams }: { params: Promise<
           </div>
         )}
       </div>
-      {wanted && !onBoard && <OtherOrder key={wanted} id={wanted} rid={rid} />}
+      {wanted && !onBoard && <OtherOrder key={wanted} id={wanted} rid={rid} from={`/r/${rid}/orders`} />}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map(({ title, icon: Icon, has, due }) => {
           const here = list.filter(has);
@@ -104,30 +100,5 @@ export default function OrdersBoard({ params, searchParams }: { params: Promise<
         )}
       </div>
     </div>
-  );
-}
-
-/** A notice or a complaint is about an order that is not on the board, mostly because it is over: how it ended. */
-function OtherOrder({ id, rid }: { id: string; rid: string }) {
-  const api = useApi();
-  const order = useQuery({ queryKey: ["order", id], queryFn: () => api.orders.get(id) });
-  // A request to our team can be about any shop of this person. Only the order's own board keeps up with it, and can change it.
-  const at = order.data?.restaurant_id;
-  const other = useMyShops().data?.find((m) => m.restaurant.id === at && at !== rid)?.restaurant;
-  return (
-    <section aria-label="The order you opened" className="max-w-md space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">The order you opened</h2>
-        <Link href={`/r/${rid}/orders`} className="flex min-h-11 items-center px-2 text-sm font-semibold text-primary-strong underline">Close</Link>
-      </div>
-      {order.isLoading ? <Skeleton className="h-48" />
-        : !order.data ? <ErrorState message={order.error?.message ?? "Unavailable"} onRetry={() => order.refetch()} />
-        : other ? (
-          <p className="break-words text-sm">
-            Order #{order.data.short_code} is at {other.name}, {branchLine(other)}.{" "}
-            <Link href={`/r/${other.id}/orders?order=${id}`} className="inline-flex min-h-11 items-center font-semibold text-primary-strong underline">See it there</Link>
-          </p>
-        ) : <OrderCard order={order.data} rid={rid} asOf={order.dataUpdatedAt} ticked={[]} onTick={() => undefined} />}
-    </section>
   );
 }

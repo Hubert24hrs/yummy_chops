@@ -7,6 +7,7 @@ import { Clock, Info, MessageCircleQuestion } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Dialog } from "@/components/dialog";
 import { useApi } from "@/lib/api";
+import { has } from "@/lib/menu";
 import { countdown, useNow } from "@/lib/now";
 import { linesKey } from "@/lib/orders";
 import { howMany, shopWords } from "@/lib/words";
@@ -16,10 +17,18 @@ const waiting = (order: Order) => (order.changes ?? []).filter((c) => c.state ==
 /** The places in `lines` that the customer is not being asked about: there is one question at a time for each. */
 export const freeLines = (order: Order) => order.lines.flatMap((_, i) => (waiting(order).some((c) => c.line === i) ? [] : [i]));
 
+/** Without so many of this line there is no order any more, so the server cancels it (`without` in domain/changes.py). */
+const isAll = ({ lines }: Order, line: number | null | undefined, missing: number) =>
+  line != null && missing >= (lines[line]?.quantity ?? Infinity) && lines.every((l, i) => i === line || l.line_total_kobo <= 0);
+
+/** "You have it after all" is over once the same thing is reported again. What came off the order, or was replaced, stays so. */
+const stillTrue = (change: OrderChange, i: number, all: OrderChange[]) => change.state !== "withdrawn"
+  || !all.slice(i + 1).some((later) => later.item_id === change.item_id && later.options.join() === change.options.join());
+
 /** What was sold out since the shop took the order: what the customer is still choosing, and how the rest ended. */
 export function SoldOutThings({ order, busy, onFound }: { order: Order; busy: boolean; onFound: (change: OrderChange) => void }) {
   const open = waiting(order);
-  const decided = (order.changes ?? []).filter((c) => c.state !== "waiting");
+  const decided = (order.changes ?? []).filter(stillTrue).filter((c) => c.state !== "waiting");
   return (
     <>
       {open.map((change) => (
@@ -33,9 +42,9 @@ export function SoldOutThings({ order, busy, onFound }: { order: Order; busy: bo
             </p>
           )}
           <TimeToChoose change={change} />
-          <p>You can mark the order ready after that.</p>
-          <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => onFound(change)}
-            aria-label={open.length > 1 ? `We have it after all: ${change.name}` : undefined}>We have it after all</Button>
+          <p>{isAll(order, change.line, change.quantity) ? "Without an answer the order is cancelled: nothing else is in it." : "You can mark the order ready after that."}</p>
+          <Button variant="outline" className="min-h-11 max-w-full" disabled={busy} onClick={() => onFound(change)}
+            aria-label={open.length > 1 ? `We have it after all: ${change.name}` : undefined}><span className="whitespace-normal">We have it after all</span></Button>
         </div>
       ))}
       {decided.length > 0 && (
@@ -82,10 +91,6 @@ function offers(items: MenuItem[], gone: PricedLine): MenuItem[] {
       && (i.id === gone.item_id ? i.option_group_ids.length > 0 && (i.is_available || i.stock_left === 0) : i.is_available))
     .sort((a, b) => near(a) - near(b));
 }
-const has = (item: MenuItem, search: string) => {
-  const text = [item.name, item.brand, item.unit_label, item.description].join(" ").toLowerCase();
-  return search.toLowerCase().split(/\s+/).every((word) => text.includes(word));
-};
 
 /** "Something is sold out", after the shop took the order: which thing, how many of them, and what the customer can have
  * instead. The customer decides, unless they said at checkout what to do then. */
@@ -117,8 +122,14 @@ export function SoldOutDialog({ order, rid, busy, error, onClose, onReport }: {
   const found = candidates.filter((i) => i !== offer && has(i, form.search.trim()));
   const groups = (offer?.option_group_ids ?? []).flatMap((id) => menu.data?.option_groups.filter((g) => g.id === id) ?? []);
   const chosen = (g: OptionGroup) => g.choices.filter((c) => form.chosen[g.id]?.includes(c.id)).map((c) => c.id);
-  const fits = groups.every((g) => chosen(g).length >= g.min_select && chosen(g).length <= g.max_select);
+  const unfit = groups.filter((g) => chosen(g).length < g.min_select || chosen(g).length > g.max_select);
   const sameDish = !!offer && offer.id === gone?.item_id;
+
+  /** What has to be chosen before it can be sent. A list of choices is often called "Choose your protein". */
+  const todo = [!gone && "what is sold out", ranOut && "what you offer", ...unfit.map((g) => g.name.replace(/^choose /i, ""))].filter(Boolean);
+  const all = isAll(order, at, missing);
+  /** The report itself cancels the order: nobody is asked. */
+  const ends = cancels || (!asks && all);
 
   // What the server said was about the form as it was sent.
   const problem = form.changed ? null : error;
@@ -156,19 +167,29 @@ export function SoldOutDialog({ order, rid, busy, error, onClose, onReport }: {
             </div>
           </div>
         ) : problem && <p role="alert" className="text-sm font-semibold text-danger">{problem.message}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {todo.length > 0 && <p id={`todo-${order.id}`} className="min-w-0 flex-1 basis-40 break-words text-sm text-muted">Choose first: {todo.join(", ")}</p>}
           <Button variant="ghost" className="min-h-11" onClick={onClose}>Go back</Button>
-          <Button variant={cancels ? "danger" : "primary"} className="min-h-11" loading={busy} disabled={!gone || !fits || ranOut || !!dearer}
-            onClick={() => send(false)}>{cancels ? "Cancel the order and refund" : asks ? "Ask the customer" : "Take it off and refund"}</Button>
+          <Button variant={ends ? "danger" : "primary"} className="min-h-11" loading={busy} disabled={todo.length > 0 || !!dearer}
+            aria-describedby={todo.length > 0 ? `todo-${order.id}` : undefined}
+            onClick={() => send(false)}>{ends ? "Cancel the order and refund" : asks ? "Ask the customer" : "Take it off and refund"}</Button>
         </div>
       </div>
     }>
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        {asks ? <p className="text-sm">We ask the customer what to do. Without an answer in time it comes off the order, and they get that money back.</p>
-          : <p className="flex items-start gap-2 rounded-md bg-accent-soft p-3 text-sm font-semibold">
+        {asks ? (
+          <p className="text-sm">
+            We ask the customer what to do. {all ? "Without an answer in time the order is cancelled, and they get all their money back: nothing else is in it."
+              : "Without an answer in time it comes off the order, and they get that money back."}
+          </p>
+        ) : (
+          <p className="flex items-start gap-2 rounded-md bg-accent-soft p-3 text-sm font-semibold">
             <Info className="size-5 shrink-0" aria-hidden="true" />
-            {cancels ? "This customer wants the order cancelled then. They get all the money back." : "This customer wants it taken off and refunded. If nothing else is in the order, it is cancelled."}
-          </p>}
+            {cancels ? "This customer wants the order cancelled then. They get all the money back."
+              : all ? "This customer wants it taken off and refunded. Nothing else is in the order, so it is cancelled, and they get all the money back."
+              : "This customer wants it taken off and refunded. If nothing else is in the order, it is cancelled."}
+          </p>
+        )}
         <fieldset className="min-w-0">
           <legend className="text-sm font-semibold">What is sold out?</legend>
           {order.lines.map((line, i) => (

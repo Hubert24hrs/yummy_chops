@@ -32,6 +32,7 @@ const api = {
     restaurants: vi.fn(async () => [{ role, restaurant: shop }]),
     updateItem: vi.fn(async (_rid: string, _id: string, _body: Record<string, unknown>) => ITEM),
     createItem: vi.fn(async (_rid: string, _body: Record<string, unknown>) => ITEM),
+    deleteItem: vi.fn(async (_rid: string, _id: string) => undefined),
     setAvailability: vi.fn(async (_rid: string, _id: string, _available: boolean, _until?: "changed" | "today"): Promise<unknown> => ({})),
     setChoiceAvailability: vi.fn(async (_rid: string, _group: string, _choice: string, _available: boolean, _until?: "changed" | "today") => PROTEIN),
     setStock: vi.fn(async (_rid: string, _id: string, _left: number | null): Promise<unknown> => ({})),
@@ -240,6 +241,107 @@ describe("somebody of the kitchen", () => {
     renderPage();
     await screen.findByRole("button", { name: "Edit Ofada rice" });
     await waitFor(() => expect(buttons()).toEqual(["Import from spreadsheet", "Add item", "Edit Ofada rice", "Add options", "Edit Protein"]));
+  });
+});
+
+describe("the search", () => {
+  it("is there on a long menu, and finds something by any word about it", async () => {
+    items = Array.from({ length: 10 }, (_, i) => ({ ...ITEM, id: `i${i}`, name: `Dish ${i}`, description: "" }));
+    renderPage();
+    await screen.findByText(/^Mains · 10$/);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    cleanup();
+
+    items = [...items, { ...ITEM, id: "malt", name: "Malta", brand: "Guinness", unit_label: "33 cl", description: "Cold, non-alcoholic" }];
+    renderPage();
+    const box = await screen.findByRole("searchbox", { name: "Search your menu" });
+    const shown = () => screen.queryAllByRole("button", { name: /^Edit / }).map((b) => b.getAttribute("aria-label"));
+    for (const words of ["malt", " guinness  33 ", "cold"]) {
+      fireEvent.change(box, { target: { value: words } });
+      expect(shown()).toEqual(["Edit Malta"]);
+    }
+    fireEvent.change(box, { target: { value: "pizza" } });
+    expect(shown()).toEqual([]);
+    expect(screen.getByText("Nothing on your menu has that name.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "" } });
+    expect(shown()).toHaveLength(11);
+  });
+});
+
+describe("the form of an item", () => {
+  const typeIn = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  it("says what is wrong beside every field, and starts without a price", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add item" }));
+    expect((screen.getByLabelText("Price (₦)") as HTMLInputElement).value).toBe(""); // a 0 would stay in front of what is typed
+    expect([...(screen.getByLabelText("Type") as HTMLSelectElement).options].map((o) => o.text))
+      .toEqual(["Main dish", "Combo", "Side", "Snack", "Drink", "Dessert", "Extra", "Product"]);
+    expect(screen.getByLabelText("Description")).toHaveProperty("maxLength", 400);
+    typeIn("Name", "Chapman");
+    typeIn("Description", "x".repeat(453)); // pasted by a browser that does not know the limit
+    typeIn("Tags", Array.from({ length: 16 }, (_, i) => `tag ${i}`).join(", "));
+    save();
+    await screen.findByText("Enter a price");
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent))
+      .toEqual(["Enter a price", "Keep the description under 400 characters", "Use at most 15 tags"]);
+    expect(api.partner.createItem).not.toHaveBeenCalled();
+    typeIn("Price (₦)", "3500");
+    typeIn("Description", "Cold");
+    typeIn("Tags", "cold, , drinks,");
+    save();
+    await waitFor(() => expect(api.partner.createItem.mock.calls[0]?.[1]).toMatchObject({ name: "Chapman", price_kobo: 350_000, tags: ["cold", "drinks"], kind: "main" }));
+  });
+
+  it("says that a category is missing, where a shop has none yet", async () => {
+    api.partner.menu.mockResolvedValueOnce({ restaurant: shop, categories: [], items: [], option_groups: [] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add item" }));
+    typeIn("Name", "Chapman");
+    typeIn("Price (₦)", "3500");
+    save();
+    expect((await screen.findByRole("alert")).textContent).toBe("Choose a category");
+  });
+
+  it("removes something after a second question, once", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Ofada rice" }));
+    const ask = () => fireEvent.click(screen.getByRole("button", { name: "Remove from your menu" }));
+    const question = "Remove Ofada rice from your menu? Orders that have it stay as they are.";
+    ask();
+    expect(screen.getByText(question)).toBeTruthy();
+    const keep = screen.getByRole("button", { name: "Keep it" });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.click(keep);
+    expect(screen.queryByText(question)).toBeNull();
+
+    ask();
+    api.partner.deleteItem.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops."));
+    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("We couldn't reach Yummy Chops.");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    api.partner.deleteItem.mockClear();
+    api.partner.deleteItem.mockImplementationOnce(async () => { items = []; return undefined; });
+    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("No items in this category yet.")).toBeTruthy();
+    expect(api.partner.deleteItem.mock.calls).toEqual([["r-main", "i1"]]);
+  });
+
+  it("says that the other branches lose it too, and offers no removing of something new", async () => {
+    shop = { id: "r-main", vertical: "food", business_id: "YC-OFH-1" };
+    api.partner.restaurants.mockImplementationOnce(async () => [{ role: "owner", restaurant: shop }, { role: "owner", restaurant: { ...shop, id: "r-lekki" } }]);
+    renderPage();
+    await screen.findByText(/a number counts for all of them together/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Ofada rice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from your menu" }));
+    expect(screen.getByText(/Your other branches don't sell it any more either\.$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add item" }));
+    expect(screen.queryByRole("button", { name: "Remove from your menu" })).toBeNull();
   });
 });
 

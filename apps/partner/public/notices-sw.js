@@ -2,12 +2,13 @@
 // "Tell me on this computer when an order comes in" on, and takes it away again.
 
 /** The page that a notice is about: the same as `noticePath` in src/lib/notices.ts (browser-notices.test.tsx compares them). */
-function pageOf({ kind, restaurant_id, ticket_id, order_id }) {
+function pageOf({ kind, restaurant_id, ticket_id, order_id, about }) {
   if (!restaurant_id) return "/";
   const shop = `/r/${restaurant_id}`;
   if (kind === "support") return `${shop}/help${ticket_id ? `/${ticket_id}` : ""}`;
   if (kind === "business") return `${shop}/business`;
   if (ticket_id) return `${shop}/complaints`;
+  if (about === "menu") return `${shop}/menu`;
   return `${shop}/orders${order_id ? `?order=${order_id}` : ""}`;
 }
 

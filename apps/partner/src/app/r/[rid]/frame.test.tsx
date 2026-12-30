@@ -7,15 +7,16 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 configure({ asyncUtilTimeout: 4_000 });
 
 /** What is around every page of a shop: its name, the menu, whether it takes orders, and the news. */
-let shop: Partial<Restaurant>;
+type Shop = Partial<Restaurant>;
+let shop: Shop;
 let role = "manager";
 /** Where else this person works. */
-let others: Partial<Restaurant>[] = [];
+let others: Shop[] = [];
 const api = {
   partner: {
     orders: vi.fn(async () => []),
     menu: vi.fn(async () => ({ restaurant: shop })),
-    restaurants: vi.fn(async () => [shop, ...others].map((restaurant) => ({ role, restaurant }))),
+    restaurants: vi.fn(async (): Promise<{ role: string; restaurant: Shop }[]> => [shop, ...others].map((restaurant) => ({ role, restaurant }))),
     complaints: vi.fn(async (): Promise<Partial<Complaint>[]> => []),
     setAccepting: vi.fn(async (_rid: string, _accepting: boolean, _minutes?: number) => ({})),
   },
@@ -29,7 +30,7 @@ vi.mock("next/link", () => ({ default: (props: ComponentProps<"a">) => <a {...pr
 
 const { default: RestaurantLayout } = await import("./layout");
 const known = <T,>(value: T) => Object.assign(Promise.resolve(value), { status: "fulfilled", value });
-function show(over: Partial<Restaurant> = {}) {
+function show(over: Shop = {}) {
   shop = { id: "r-main", name: "Ofada Hub", area: "Ikeja", vertical: "food", status: "active", is_accepting_orders: true, ...over };
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -118,6 +119,92 @@ describe("the menu of the site", () => {
     show();
     await waitFor(() => expect(api.me.unreadNotifications).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("link", { name: "Notices" })).toBeTruthy();
+  });
+});
+
+describe("the row of pages on a phone", () => {
+  it("brings the page that is open into view, also after a change to another one", async () => {
+    const seen: [string, unknown][] = [];
+    Element.prototype.scrollIntoView = function (this: Element, how) { seen.push([this.textContent!.trim(), how]); };
+    path = "/r/r-main/help";
+    show();
+    await screen.findByRole("heading", { name: "Ofada Hub" });
+    path = "/r/r-main/settings";
+    fireEvent.click(screen.getByRole("switch", { name: "Sound for new orders" })); // the frame is drawn again, as for a new page
+    await waitFor(() => expect(seen.map(([page]) => page)).toEqual(["Help", "Settings"]));
+    expect(seen[0]![1]).toEqual({ inline: "center", block: "nearest" });
+    delete (Element.prototype as Partial<Element>).scrollIntoView; // jsdom has none
+  });
+});
+
+describe("a page that was opened by its address", () => {
+  it.each([
+    ["staff", "settings", "Only the owner and managers see this page"], ["staff", "insights", "Only the owner and managers see this page"],
+    ["staff", "payouts", "Only the owner sees this page"], ["manager", "payouts", "Only the owner sees this page"],
+    ["manager", "settings", null], ["owner", "payouts", null], ["staff", "menu", null], ["a role that this page does not know", "payouts", null],
+  ])("tells %s at %s whose page it is, and asks for nothing that the server refuses", async (who, page, refusal) => {
+    role = who;
+    path = `/r/r-main/${page}`;
+    let list!: () => void;
+    const here = [{ role, restaurant: { id: "r-main", name: "Ofada Hub" } }];
+    api.partner.restaurants.mockImplementationOnce(() => new Promise((resolve) => { list = () => resolve(here); }));
+    show();
+    await screen.findByRole("heading", { name: "Ofada Hub" });
+    if (page !== "menu") expect(screen.queryByText("the page")).toBeNull(); // it is not known yet who somebody is here
+    list();
+    expect(await screen.findByText(refusal ?? "the page")).toBeTruthy();
+    if (refusal) expect(screen.queryByText("the page")).toBeNull();
+    else expect(screen.queryByText(/see this page/)).toBeNull();
+  });
+
+  it("is not kept back when the list of shops can't be read: the server decides", async () => {
+    role = "staff";
+    path = "/r/r-main/settings";
+    api.partner.restaurants.mockRejectedValueOnce(new ApiError(500, "internal_error", "Something went wrong"));
+    show();
+    expect(await screen.findByText("the page")).toBeTruthy();
+  });
+
+  it("says that the account has nothing to do with the shop, instead of a site that never works", async () => {
+    const no = new ApiError(403, "permission_denied", "You do not have access to this shop");
+    api.partner.restaurants.mockResolvedValueOnce([{ role: "owner", restaurant: { id: "r-lekki", name: "Lekki Chemist" } }]);
+    api.partner.menu.mockRejectedValueOnce(no);
+    show();
+    expect(await screen.findByText("This account has no access to this shop")).toBeTruthy();
+    expect(screen.getByText("You are signed in as cook@yummychops.test.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Go to the start page" }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText("the page")).toBeNull();
+    cleanup();
+
+    api.partner.restaurants.mockResolvedValueOnce([]); // our own team: no shop is theirs, and they may open them all
+    show();
+    expect(await screen.findByText("the page")).toBeTruthy();
+    cleanup();
+
+    api.partner.restaurants.mockResolvedValueOnce([]);
+    api.partner.menu.mockRejectedValueOnce(new ApiError(0, "network_error", "offline")); // that says nothing about the account
+    show();
+    expect(await screen.findByText("the page")).toBeTruthy();
+    expect(screen.queryByText("This account has no access to this shop")).toBeNull();
+  });
+});
+
+describe("whether customers can order now", () => {
+  it("says that the shop is closed outside its opening hours, and when it opens", async () => {
+    show({ is_open: false, next_opening_at: "2099-12-25T07:00:00Z" });
+    expect(await screen.findByText("Closed now · opens 25 Dec, 8:00 AM")).toBeTruthy();
+    expect(screen.queryByText("Accepting orders")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause orders" })).toBeTruthy(); // it still opens by itself
+    cleanup();
+    show({ is_open: false, next_opening_at: null }); // every day is switched off
+    expect(await screen.findByText("Closed now")).toBeTruthy();
+    cleanup();
+    show({ is_open: false, is_accepting_orders: false }); // the shop's own doing comes first
+    expect(await screen.findByText("Paused")).toBeTruthy();
+    cleanup();
+    show({ is_open: true });
+    expect(await screen.findByText("Accepting orders")).toBeTruthy();
   });
 });
 

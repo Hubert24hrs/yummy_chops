@@ -113,7 +113,8 @@ describe("the business page (ADR-0028)", () => {
     expect(within(branches).getByText("Not live yet")).toBeTruthy();
     expect(within(branches).getByText("No manager's number yet")).toBeTruthy();
     expect(within(branches).getByRole("link", { name: "+2348033333333" }).getAttribute("href")).toBe("tel:+2348033333333");
-    expect(within(branches).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/r/r-lekki/orders");
+    // Not "Open", which sounds as if it opened the branch for customers.
+    expect(within(branches).getByRole("link", { name: "Go to its orders: Lekki" }).getAttribute("href")).toBe("/r/r-lekki/orders");
 
     // No bank account yet: the owner connects one. Only the last 4 digits come back.
     await screen.findByRole("option", { name: "Guaranty Trust Bank" });
@@ -125,7 +126,7 @@ describe("the business page (ADR-0028)", () => {
     fireEvent.click(connect);
     fireEvent.click(connect); // before the page could switch it off
     await waitFor(() => expect(api.partner.connectBank).toHaveBeenCalledWith("YCB-7KQ2MX", "058", "0123456789"));
-    expect(await screen.findByText("Connected for split payments")).toBeTruthy();
+    expect(await screen.findByText("Paystack sends your part of card payments straight to this account")).toBeTruthy();
     expect(api.partner.connectBank).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Guaranty Trust Bank · account ending 6789")).toBeTruthy();
     expect(screen.getByText(/^Connected on .*25/)).toBeTruthy(); // an owner sees when it was last changed
@@ -205,10 +206,15 @@ describe("the business page (ADR-0028)", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Lekki" }));
     expect(screen.getByRole("link", { name: "Settings, Shop location" }).getAttribute("href")).toBe("/r/r-lekki/settings");
-    fireEvent.change(screen.getByLabelText("Branch manager's phone number"), { target: { value: "12" } });
-    expect(screen.getByText("Enter the full phone number")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Branch manager's phone number"), { target: { value: "+2348055555555" } });
-    const save = screen.getByRole("button", { name: "Save" });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    const type = (phone: string) => fireEvent.change(screen.getByLabelText("Branch manager's phone number"), { target: { value: phone } });
+    for (const words of ["12", "call me later", "0803 ask for Tunde"]) { // riders call this number
+      type(words);
+      expect(screen.getByRole("alert").textContent).toBe("Enter a phone number, like 0803 000 0000");
+      expect(save.disabled).toBe(true);
+    }
+    type("+2348055555555");
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(save);
     fireEvent.click(save); // before the page could switch it off
     await waitFor(() => expect(api.partner.updateBranch).toHaveBeenCalledWith("YCB-7KQ2MX", "r-lekki", {

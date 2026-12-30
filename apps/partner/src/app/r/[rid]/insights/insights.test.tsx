@@ -101,6 +101,20 @@ describe("a shop's figures", () => {
     await screen.findByText("Orders you took");
   });
 
+  it("starts the chart at the newest day, for every period", async () => {
+    const width = vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(1260); // jsdom measures nothing
+    show();
+    const chart = () => screen.findByRole("group", { name: "Daily sales, day by day" });
+    expect((await chart()).scrollLeft).toBe(1260);
+    const choose = (days: string) => fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: days } });
+    choose("90");
+    await waitFor(() => expect(api.partner.analytics).toHaveBeenLastCalledWith("r-main", 90));
+    (await chart()).scrollLeft = 0; // somebody looks at the first days
+    choose("30"); // it is known already, so the page does not load
+    expect((await chart()).scrollLeft).toBe(1260);
+    width.mockRestore();
+  });
+
   it("shows what a server from before tells, and leaves out the rest", async () => {
     api.partner.analytics.mockResolvedValueOnce(before);
     show();

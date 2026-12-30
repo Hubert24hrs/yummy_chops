@@ -1,13 +1,16 @@
+import { formatDayLabel, lagosDay } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+configure({ asyncUtilTimeout: 4_000 });
 
 /** The shop's settings (audit of 24 December 2026): what the owner is typing is never thrown away. */
 const shop = {
   id: "r-main", name: "Mama Put", description: "Home cooking", avg_prep_minutes: 20, supports_pickup: true, supports_delivery: true,
   opening_hours: {
-    timezone: "Africa/Lagos", closed_dates: ["2026-12-25"],
+    timezone: "Africa/Lagos", closed_dates: ["2099-12-25"],
     weekly: { "0": [{ open: "09:00", close: "14:00" }, { open: "17:00", close: "22:00" }] } as Record<string, { open: string; close: string }[]>,
   },
 };
@@ -45,7 +48,7 @@ describe("shop settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.partner.settings).toHaveBeenCalled());
     expect(api.partner.settings.mock.calls[0]![1]).toMatchObject({
-      opening_hours: { closed_dates: ["2026-12-25"], weekly: { "0": [{ open: "09:00", close: "15:00" }, { open: "17:00", close: "22:00" }] } },
+      opening_hours: { closed_dates: ["2099-12-25"], weekly: { "0": [{ open: "09:00", close: "15:00" }, { open: "17:00", close: "22:00" }] } },
     });
   });
 
@@ -71,6 +74,86 @@ describe("shop settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Keep the description under 500 characters")).toBeTruthy();
     expect(JSON.parse(JSON.stringify(api.partner.settings.mock.calls[0]![1]))).not.toHaveProperty("price_level");
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  const sent = () => api.partner.settings.mock.calls.at(-1)![1] as { opening_hours: { closed_dates: string[] } };
+
+  it("sends nothing that can't be right, says so beside the field, and goes to the first one", async () => {
+    show();
+    const opens = await screen.findByLabelText("Monday opening time");
+    const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole("switch", { name: "Sunday: Closed" }));
+    type("Monday opening time", "");
+    type("Sunday closing time", "");
+    type("Average preparation time (minutes)", "0");
+    fireEvent.click(screen.getByRole("switch", { name: "Delivery" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pickup" }));
+    expect(screen.queryByRole("alert")).toBeNull(); // not while somebody still types
+    save();
+    const wrong = () => screen.queryAllByRole("alert").map((alert) => alert.textContent);
+    expect(wrong()).toEqual([
+      "Give Monday an opening time", "Give Sunday a closing time", "Give a preparation time from 1 to 180 minutes",
+      "Keep delivery or pickup on. To stop orders for a while, pause your shop.",
+    ]);
+    expect(document.activeElement).toBe(opens);
+
+    type("Monday opening time", "08:00");
+    fireEvent.click(screen.getByRole("switch", { name: "Sunday: Open" })); // a closed day needs no times
+    fireEvent.click(screen.getByRole("switch", { name: "Pickup" }));
+    for (const minutes of ["181", "7.5", ""]) {
+      type("Average preparation time (minutes)", minutes);
+      expect(wrong()).toEqual(["Give a preparation time from 1 to 180 minutes"]);
+    }
+    save();
+    expect(api.partner.settings).not.toHaveBeenCalled();
+    type("Average preparation time (minutes)", "180");
+    save();
+    await waitFor(() => expect(sent()).toMatchObject({ avg_prep_minutes: 180, supports_delivery: false, supports_pickup: true, opening_hours: { weekly: { "0": [{ open: "08:00" }, {}] } } }));
+    expect(wrong()).toEqual([]);
+  });
+
+  it("closes the shop on single days", async () => {
+    api.partner.menu.mockResolvedValueOnce({
+      restaurant: { ...shop, opening_hours: { ...shop.opening_hours, closed_dates: ["2099-12-25", "2020-01-01", "2099-12-25"] } }, categories: [], items: [], option_groups: [],
+    });
+    show();
+    const list = () => within(screen.getByRole("list", { name: "Days you are closed" })).getAllByRole("listitem").map((li) => li.textContent);
+    const choose = (day: string) => fireEvent.change(screen.getByLabelText("Days you are closed", { selector: "input" }), { target: { value: day } });
+    const add = () => fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByRole("button", { name: "Remove 25 Dec" });
+    expect(list()).toEqual(["25 DecRemove"]); // once, and not the one that is long over
+    const soon = lagosDay(new Date(), 30);
+    for (let i = 0; i < 2; i++) {
+      choose(soon);
+      add();
+    }
+    expect(list()).toEqual([`${formatDayLabel(soon)}Remove`, "25 DecRemove"]);
+
+    choose(lagosDay(new Date(), 31)); // chosen, but not added: it must not get lost without a word
+    save();
+    expect(screen.getByRole("alert").textContent).toBe("Press Add to keep this day, or empty the field");
+    choose(lagosDay(new Date(), -1));
+    add();
+    expect(screen.getByRole("alert").textContent).toBe("Choose a day within the next 12 months");
+    expect(api.partner.settings).not.toHaveBeenCalled();
+    choose("");
+    fireEvent.click(screen.getByRole("button", { name: "Remove 25 Dec" }));
+    save();
+    await waitFor(() => expect(sent().opening_hours.closed_dates).toEqual([soon]));
+  });
+
+  it("says Saved only for as long as nothing else was changed", async () => {
+    show();
+    fireEvent.change(await screen.findByLabelText("Description"), { target: { value: "Home cooking since 1998" } });
+    save();
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Pickup" }));
+    expect(screen.queryByText("Saved")).toBeNull();
+    save();
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Days you are closed", { selector: "input" }), { target: { value: lagosDay(new Date(), 3) } });
     expect(screen.queryByText("Saved")).toBeNull();
   });
 

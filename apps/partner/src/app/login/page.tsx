@@ -3,6 +3,7 @@
 import { Button, Card, Field, ForgotPassword, FullLogo, Input } from "@gudmeal/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { NewBusiness } from "@/components/new-business";
 import { authErrorMessage, useAuth } from "@/lib/auth";
 
 export default function LoginPage() {
@@ -42,7 +43,7 @@ export default function LoginPage() {
           <Button block size="lg" variant="outline" loading={busy === "google"} disabled={busy !== null} onClick={() => enter("google")}>Continue with Google</Button>
         </form>
         <ForgotPassword email={email} send={sendPasswordReset} />
-        <p className="text-center text-xs text-muted">New business? Use “Register your business” on the Yummy Chops website.</p>
+        <NewBusiness />
       </Card>
     </div>
   );

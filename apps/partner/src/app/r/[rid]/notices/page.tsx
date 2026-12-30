@@ -10,6 +10,9 @@ import { branchLine } from "@/lib/branch";
 import { noticePath } from "@/lib/notices";
 import { useMyShops } from "@/lib/shops";
 
+/** So many come from the server at most (`inbox` in services/notices.py). */
+const MOST = 50;
+
 /** News for the people of a shop, the newest first. Seeing the list marks all of it as read; what was new still stands out. */
 export default function NoticesPage({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);
@@ -51,6 +54,7 @@ export default function NoticesPage({ params }: { params: Promise<{ rid: string 
           ))}
         </ul>
       )}
+      {list && list.length >= MOST && <p className="text-sm text-muted">These are the newest {MOST}.</p>}
     </div>
   );
 }

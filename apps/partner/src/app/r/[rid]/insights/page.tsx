@@ -30,6 +30,8 @@ const COMPLAINTS: Record<string, string> = {
 };
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 const minutes = (n: number) => (n < 1 ? "Under 1 min" : `${Math.round(n)} min`);
+/** Today is at the end of the chart. */
+const toTheEnd = (box: HTMLDivElement | null) => { if (box) box.scrollLeft = box.scrollWidth; };
 
 export default function InsightsPage({ params }: { params: Promise<{ rid: string }> }) {
   const { rid } = use(params);
@@ -61,8 +63,8 @@ export default function InsightsPage({ params }: { params: Promise<{ rid: string
           </div>
           <Card className="p-5">
             <h3 className="mb-4 font-semibold">Daily sales</h3>
-            {/* Three months of days are too many for a phone: they scroll. */}
-            <div className="overflow-x-auto" tabIndex={0} role="group" aria-label="Daily sales, day by day">
+            {/* Three months of days are too many for a phone: they scroll. Each period starts at its newest day. */}
+            <div key={days} ref={toTheEnd} className="overflow-x-auto" tabIndex={0} role="group" aria-label="Daily sales, day by day">
               <div className="pt-7" style={{ minWidth: a.data.series.length * 14 }}>
                 <BarChart label="Daily gross sales" data={a.data.series.map((s) => ({ label: formatDayLabel(s.date), value: s.gross_kobo }))} format={formatNaira} />
               </div>

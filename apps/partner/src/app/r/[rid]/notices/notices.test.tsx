@@ -45,6 +45,8 @@ describe("the page of a notice", () => {
     // The ticket is the customer's: the shop can't open it, but it reads the complaint.
     expect(to("shop", { restaurant_id: "r-lekki", order_id: "o-1", ticket_id: "t-1" })).toBe("/r/r-lekki/complaints");
     expect(to("support", { restaurant_id: "r-lekki", ticket_id: "t-2", role: "shop", order_id: "o-1" })).toBe("/r/r-lekki/help/t-2");
+    // The last one was ordered: it asks the shop to say on its menu when there is more.
+    expect(to("shop", { restaurant_id: "r-lekki", order_id: "o-1", about: "menu" })).toBe("/r/r-lekki/menu");
     expect(to("shop", { restaurant_id: "r-lekki" })).toBe("/r/r-lekki/orders"); // suspended, or open again: the top of the page says which
   });
 
@@ -72,6 +74,18 @@ describe("the list of notices", () => {
     await waitFor(() => expect(qc.getQueryData(["unread-notices"])).toEqual({ unread: 0 })); // the dot in the header goes
     expect(api.me.readNotifications.mock.calls).toEqual([[undefined, "shop"]]);
     expect(screen.getByText("New")).toBeTruthy(); // it still stands out: it was not seen before
+  });
+
+  it("says that there are older ones when the server sent as many as it does at most", async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => notice(`n-${i}`, { read_at: "2025-12-25T18:00:00Z" }));
+    api.me.notifications.mockResolvedValueOnce(many(50));
+    show();
+    expect(await screen.findByText("These are the newest 50.")).toBeTruthy();
+    cleanup();
+    api.me.notifications.mockResolvedValueOnce(many(49));
+    show();
+    expect(await screen.findAllByRole("link")).toHaveLength(49);
+    expect(screen.queryByText(/newest/)).toBeNull();
   });
 
   it("asks for nothing when all of it was read, and copes with a refusal", async () => {

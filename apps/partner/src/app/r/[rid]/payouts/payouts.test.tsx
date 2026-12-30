@@ -42,11 +42,11 @@ it("says in plain words what was sold, what was paid, and when there is nothing 
   expect(screen.getByText(/"Sales" also has what we pay you for orders that you prepared but that were then cancelled or not delivered\./)).toBeTruthy();
   await screen.findByRole("table");
   expect(rows()).toEqual([
-    ["Period", "Orders", "Sales", "Commission", "Other changes", "Payout", "Status"],
-    ["18 Dec – 24 Dec", "14", "₦80,000", "₦12,000", "₦0", "₦68,000", "Not paid yet"],
-    ["18 Dec – 24 Dec", "14", "₦80,000", "₦12,000", "-₦59,500", "₦8,500", "Paid"],
-    ["18 Dec – 24 Dec", "14", "₦80,000", "₦12,000", "-₦68,000", "₦0", "Nothing to pay out"],
-    ["18 Dec – 24 Dec", "14", "₦80,000", "₦12,000", "-₦70,000", "-₦2,000", "Nothing to pay out"],
+    ["Period", "Payout", "Status", "Orders", "Sales", "Commission", "Other changes"], // a phone shows the first three
+    ["18 Dec – 24 Dec", "₦68,000", "Not paid yet", "14", "₦80,000", "₦12,000", "₦0"],
+    ["18 Dec – 24 Dec", "₦8,500", "Paid", "14", "₦80,000", "₦12,000", "-₦59,500"],
+    ["18 Dec – 24 Dec", "₦0", "Nothing to pay out", "14", "₦80,000", "₦12,000", "-₦68,000"],
+    ["18 Dec – 24 Dec", "-₦2,000", "Nothing to pay out", "14", "₦80,000", "₦12,000", "-₦70,000"],
   ]);
   expect(document.body.textContent).not.toMatch(/ledger|settlement|wallet|cash/i);
 });

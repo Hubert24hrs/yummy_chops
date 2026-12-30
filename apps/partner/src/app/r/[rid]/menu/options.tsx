@@ -75,7 +75,7 @@ const groupSchema = z.object({
 }).refine((g) => g.max_select >= g.min_select, { path: ["max_select"], message: "Not fewer than they must choose" })
   .refine((g) => g.choices.length >= g.min_select, { path: ["min_select"], message: "There are not that many choices" });
 type GroupValues = z.input<typeof groupSchema>;
-const newChoice = () => ({ id: newIdempotencyKey("c"), name: "", price_naira: 0 });
+const newChoice = () => ({ id: newIdempotencyKey("c"), name: "", price_naira: "" }); // without a price it costs nothing more
 
 function GroupEditor({ rid, group, words, onClose }: {
   rid: string; group: OptionGroup | null; words: ReturnType<typeof shopWords>; onClose: () => void;
@@ -129,13 +129,14 @@ function GroupEditor({ rid, group, words, onClose }: {
         <fieldset className="space-y-3">
           <legend className="text-sm font-semibold">Choices</legend>
           {choices.fields.map((choice, i) => (
-            <div key={choice.key} className="flex items-start gap-2">
-              <div className="min-w-0 flex-1">
+            // On a phone the name has the first line for itself.
+            <div key={choice.key} className="flex flex-wrap items-start gap-2">
+              <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                 <Field label={`Choice ${i + 1}`} htmlFor={`cn${i}`} error={errors.choices?.[i]?.name?.message}><Input id={`cn${i}`} {...register(`choices.${i}.name`)} /></Field>
               </div>
-              <div className="w-28">
+              <div className="min-w-0 flex-1 sm:w-28 sm:flex-none">
                 <Field label="Extra price (₦)" htmlFor={`cp${i}`} error={errors.choices?.[i]?.price_naira?.message}>
-                  <Input id={`cp${i}`} type="number" step="50" min="0" aria-label={`Extra price (₦) of choice ${i + 1}`} {...register(`choices.${i}.price_naira`)} />
+                  <Input id={`cp${i}`} type="number" step="50" min="0" placeholder="0" aria-label={`Extra price (₦) of choice ${i + 1}`} {...register(`choices.${i}.price_naira`)} />
                 </Field>
               </div>
               {choices.fields.length > 1 && (

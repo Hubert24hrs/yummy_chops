@@ -10,6 +10,11 @@ const AT_THE_SHOP: OrderStatus[] = [
 ];
 /** On the board until it is delivered (docs/adr/0028-business-branches-and-split-payments.md). */
 const ACTIVE: OrderStatus[] = [...AT_THE_SHOP, "picked_up", "in_transit"];
+/** Not on the board any more. One that is `cancelled` was never paid, so no shop ever had it: a paid one is refunded (TRANSITIONS
+ * in the server's domain/order_state.py). */
+const OVER: OrderStatus[] = ["delivered", "completed", "refund_pending", "partially_refunded", "refunded", "disputed"];
+/** So many orders at most come from the server at once, the newest. */
+export const MOST_ORDERS = 100;
 
 /** What is in an order, as a text that changes when something comes off it or is replaced. What belongs to a line is kept by
  * its place (the ticks while packing, the line somebody picked), so it only counts while this stays the same. */
@@ -28,6 +33,12 @@ const ordersOf = (api: Api, rid: string, every?: number) => ({
 /** The shop's orders, for its board. One list with the bell below, which asks for it. */
 export function useShopOrders(rid: string) {
   return useQuery(ordersOf(useApi(), rid));
+}
+
+/** The orders that are over, the newest first. */
+export function useFinishedOrders(rid: string) {
+  const api = useApi();
+  return useQuery({ queryKey: ["finished-orders", rid], queryFn: () => api.partner.orders(rid, OVER) });
 }
 
 /** The orders of several shops, for the bell, which is on every page and asks for them `every` so many milliseconds. Also

@@ -3,7 +3,7 @@
 import { formatDateTime, type Business, type BusinessBranch, type MyBusinesses, type PlaceLookup } from "@gudmeal/api-client";
 import { AddressSearch, Badge, Button, Card, EmptyState, ErrorState, Field, Input, Select, Skeleton } from "@gudmeal/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { Building2, Landmark, MapPin, Phone, Plus } from "lucide-react";
+import { Building2, CircleCheck, Landmark, MapPin, Phone, Plus } from "lucide-react";
 import Link from "next/link";
 import { use, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
@@ -102,10 +102,7 @@ function IdCard({ business }: { business: Business }) {
       <div className="min-w-0">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">Your business ID</p>
         <p className="font-display text-3xl tracking-wider">{business.id}</p>
-        <p className="mt-1 max-w-prose text-sm text-muted">
-          Every item you add is tagged with this ID, so each split payment reaches {business.name}. Quote it when you
-          contact Yummy Chops.
-        </p>
+        <p className="mt-1 text-sm text-muted">Tell us this ID when you write to us about your business.</p>
       </div>
       <CopyButton text={business.id} label="Copy ID" />
     </Card>
@@ -130,16 +127,16 @@ function BranchRow({ branch, current, onEdit }: { branch: BusinessBranch; curren
         <p className="flex items-center gap-1 text-sm">
           <Phone className="size-4 shrink-0 text-muted" aria-hidden="true" />
           {branch.manager_phone
-            ? <>Manager: <a href={`tel:${branch.manager_phone}`} className="font-medium text-primary-strong">{branch.manager_phone}</a></>
+            ? <>Manager: <a href={`tel:${branch.manager_phone}`} className="inline-flex min-h-11 items-center font-medium text-primary-strong">{branch.manager_phone}</a></>
             : <span className="text-muted">No manager&apos;s number yet</span>}
         </p>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" className="min-h-11" onClick={onEdit} aria-label={`Edit ${branchLabel(branch)}`}>Edit</Button>
         {!current && (
           <Link href={`/r/${branch.restaurant_id}/orders`}
             className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-semibold text-primary hover:bg-surface-muted">
-            Open
+            Go to its orders<span className="sr-only">: {branchLabel(branch)}</span>
           </Link>
         )}
       </div>
@@ -147,7 +144,12 @@ function BranchRow({ branch, current, onEdit }: { branch: BusinessBranch; curren
   );
 }
 
-const phoneError = (phone: string) => (phone.trim() && phone.trim().length < 7 ? "Enter the full phone number" : undefined);
+/** Riders call this number. The server refuses the same ones (domain/people.py, phone_forms). */
+function phoneError(phone: string) {
+  const digits = phone.replace(/\D/g, "").length;
+  const wrong = phone.trim() && (/[^\d\s()+.-]/.test(phone) || digits < 7 || digits > 15);
+  return wrong ? "Enter a phone number, like 0803 000 0000" : undefined;
+}
 
 function AddBranchDialog({ business, onClose }: { business: Business; onClose: () => void }) {
   const api = useApi();
@@ -222,7 +224,7 @@ function AddBranchDialog({ business, onClose }: { business: Business; onClose: (
         )}
         <Field label="Branch manager's phone number" htmlFor="branch-phone" hint="Optional: who Yummy Chops calls about this branch's orders"
           error={phoneError(phone)}>
-          <Input id="branch-phone" inputMode="tel" autoComplete="off" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
+          <Input id="branch-phone" type="tel" inputMode="tel" autoComplete="off" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
         </Field>
         {add.error && <p role="alert" className="text-sm text-danger">{add.error.message}</p>}
       </div>
@@ -256,7 +258,7 @@ function EditBranchDialog({ business, branch, onClose }: { business: Business; b
           <Input id="edit-branch-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Branch manager's phone number" htmlFor="edit-branch-phone" error={phoneError(phone)}>
-          <Input id="edit-branch-phone" inputMode="tel" autoComplete="off" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
+          <Input id="edit-branch-phone" type="tel" inputMode="tel" autoComplete="off" value={phone} maxLength={20} onChange={(e) => setPhone(e.target.value)} />
         </Field>
         <p className="text-sm text-muted">
           Moving this branch to a new address? Open its{" "}
@@ -288,19 +290,21 @@ function BankCard({ business }: { business: Business }) {
   return (
     <Card className="h-fit min-w-0 space-y-3 p-5">
       <h2 className="flex items-center gap-2 font-semibold"><Landmark className="size-4" aria-hidden="true" /> Bank account</h2>
-      <p className="text-sm text-muted">
-        When a customer pays, Paystack sends your share straight to this account. Orders that are not paid out this way
-        (a cart with several shops, for example) and adjustments are settled in your weekly payout.
-      </p>
-      {business.bank_connected && !changing && (
+      {business.bank_connected && !changing ? (
         <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
-          <Badge tone="success">Connected for split payments</Badge>
+          <p className="flex gap-2 font-semibold text-success">
+            <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> Paystack sends your part of card payments straight to this account
+          </p>
           <p className="font-semibold">{business.settlement_account_name}</p>
           <p className="text-muted">{business.settlement_bank_name} · account ending {business.settlement_account_last4}</p>
           {business.settlement_changed_at && <p className="text-muted">Connected on {formatDateTime(business.settlement_changed_at)}</p>}
           <Button size="sm" variant="outline" className="min-h-11" onClick={() => setChanging(true)}>Change account</Button>
         </div>
-      )}
+      ) : <p className="text-sm text-muted">When a customer pays, Paystack sends your share straight to this account.</p>}
+      <p className="text-sm text-muted">
+        Orders that are not paid out this way (a cart with several shops, for example) and adjustments are settled in your
+        weekly payout.
+      </p>
       {changing && (
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (valid) connect.run(); }}>
           <Field label="Bank" htmlFor="bank">

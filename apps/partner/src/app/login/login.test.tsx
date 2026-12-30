@@ -13,6 +13,11 @@ afterEach(() => {
 });
 
 describe("signing in", () => {
+  it("shows a new business the way to the page where it registers", () => {
+    render(<LoginPage />);
+    expect(screen.getByRole("link", { name: "Register it on the Yummy Chops website" }).getAttribute("href")).toBe("https://yummy247.com/partner-with-us");
+  });
+
   it("emails a link to someone who forgot their password", async () => {
     render(<LoginPage />);
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: " owner@example.com " } });

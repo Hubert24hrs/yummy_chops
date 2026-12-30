@@ -30,9 +30,10 @@ export function PauseOrders({ shop }: { shop: Restaurant }) {
   const problem = save.error && <p role="alert" className="basis-full text-sm font-semibold text-danger">{save.error.message}</p>;
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <span role="status">
-        {shop.is_accepting_orders ? <Badge tone="success">Accepting orders</Badge>
-          : !isNew && <Badge tone="warning">{shop.paused_until ? `Paused until ${formatWhen(shop.paused_until)}` : "Paused"}</Badge>}
+      <span role="status" className="empty:-mr-3">
+        {!shop.is_accepting_orders ? !isNew && <Badge tone="warning">{shop.paused_until ? `Paused until ${formatWhen(shop.paused_until)}` : "Paused"}</Badge>
+          : shop.is_open === false ? <Badge>Closed now{shop.next_opening_at && ` · opens ${formatWhen(shop.next_opening_at)}`}</Badge>
+          : <Badge tone="success">Accepting orders</Badge>}
       </span>
       {shop.is_accepting_orders ? (
         <Button variant="outline" className="min-h-11" disabled={save.isPending} onClick={() => { save.reset(); setAsking(true); }}>Pause orders</Button>

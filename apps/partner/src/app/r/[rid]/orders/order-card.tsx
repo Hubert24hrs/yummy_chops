@@ -1,6 +1,8 @@
 "use client";
 
-import { ApiError, formatTime, formatWhen, idempotentCalls, type Order, type OrderStatus, type PricedLine, type SoldOutReport } from "@gudmeal/api-client";
+import {
+  ApiError, formatTime, formatWhen, idempotentCalls, type Order, type OrderChange, type OrderStatus, type PricedLine, type SoldOutReport,
+} from "@gudmeal/api-client";
 import { Badge, Button, Card, Input, Price, StatusBadge, cn } from "@gudmeal/ui";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bike, CalendarClock, Check, CircleCheck, Clock, Phone, Store, TriangleAlert } from "lucide-react";
@@ -15,6 +17,14 @@ const HURRY_SECONDS = 120;
 /** Money went back to the customer, or our team still looks into the order. The order's own figure does not know what that
  * costs the shop (the payouts and the insights do), so the card promises nothing. */
 const NOT_SETTLED: OrderStatus[] = ["refund_pending", "partially_refunded", "refunded", "disputed"];
+export const earningOf = ({ cancellation, status, restaurant_earning_kobo }: Order) =>
+  (cancellation || NOT_SETTLED.includes(status) ? undefined : restaurant_earning_kobo);
+
+/** The customer gets everything back, and the shop earns nothing on it. A shop that had it ready when somebody else called it
+ * off is paid all the same (`_paid_all_the_same` in the server's domain/refunds.py), and so may be one whose order our team or
+ * its rider ended: a notice tells it, and the card does not say that the money goes back. */
+const earnsNothing = ({ status, cancellation, accepted_at, ready_at }: Order) => ["refund_pending", "refunded", "cancelled"].includes(status)
+  && (!accepted_at || cancellation?.by === "shop" || (!ready_at && ["customer", "system"].includes(cancellation?.by ?? "")));
 
 /** `asOf`: when the server sent this order (its seconds count down from then). `ticked`: the lines packed so far. `wanted`:
  * somebody came to the board for this one. */
@@ -62,6 +72,7 @@ export function OrderCard({ order, rid, asOf, ticked, onTick, wanted }: {
   /** Also while the customer chooses what to do about something that is sold out: then it can't be marked ready. */
   const packing = can.ready || can.change_items;
   const split = order.payment.split_to_business_kobo ?? 0;
+  const earning = earningOf(order);
   const minutes = Number(prep);
   const minutesFit = Number.isInteger(minutes) && minutes >= 1 && minutes <= 180;
   const allTicked = order.lines.every((_, i) => ticked.includes(i));
@@ -74,14 +85,18 @@ export function OrderCard({ order, rid, asOf, ticked, onTick, wanted }: {
     await onceEach({ report, before: order.changes?.length }, (id) => api.partner.reportSoldOut(rid, order.id, { ...report, id }));
     if (report.sold_out) void qc.invalidateQueries({ queryKey: ["menu", rid] });
   });
+  const found = (change: OrderChange) => run(async () => {
+    await api.partner.withdrawSoldOut(rid, order.id, change.id);
+    void qc.invalidateQueries({ queryKey: ["menu", rid] }); // it is back on it, when the report had taken it off
+  });
   const dialog = { order, busy, error, onClose: () => ask(null) };
 
   return (
     <Card id={cardId(order.id)} tabIndex={-1} className={cn("space-y-3 p-4", wanted && "ring-2 ring-primary")}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-20 flex-1 break-words">
-          <p className="font-display text-lg">#{order.short_code}</p>
-          <p className="text-xs text-muted">{formatWhen(order.created_at)} · {order.customer_name ?? "Customer"}</p>
+        <div className="min-w-min flex-1">
+          <p className="whitespace-nowrap font-display text-lg">#{order.short_code}</p>
+          <p className="wrap-anywhere text-xs text-muted">{formatWhen(order.created_at)} · {order.customer_name ?? "Customer"}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
           <StatusBadge status={order.status} />
@@ -119,13 +134,18 @@ export function OrderCard({ order, rid, asOf, ticked, onTick, wanted }: {
           </li>
         ))}
       </ul>
-      <SoldOutThings order={order} busy={busy} onFound={(change) => run(() => api.partner.withdrawSoldOut(rid, order.id, change.id))} />
-      {order.cancellation ? <p className="text-sm font-semibold">{order.cancellation.text}</p>
-        : order.restaurant_earning_kobo !== undefined && !NOT_SETTLED.includes(order.status) && (
+      <SoldOutThings order={order} busy={busy} onFound={found} />
+      {order.cancellation ? (
+        <div className="space-y-1 text-sm">
+          <p className="font-semibold">{order.cancellation.text}</p>
+          {split > 0 && earnsNothing(order) && (
+            <p>Paystack sends <Price kobo={split} /> for this order to your bank account. The customer gets their money back, so we take it off what you earn next.</p>
+          )}
+        </div>
+      ) : earning !== undefined && (
         <div className="space-y-1 text-xs">
           <Badge tone="success"><CircleCheck className="size-3" aria-hidden="true" /> Payment received</Badge>
-          <p className="text-muted">Your earning: <Price kobo={order.restaurant_earning_kobo} className="font-semibold text-text" />
-            {split > 0 ? " · sent to your bank account by Paystack" : " · in your weekly payout"}</p>
+          <Earning kobo={earning} split={split} />
         </div>
       )}
       <RiderInfo order={order} />
@@ -190,6 +210,19 @@ export function OrderCard({ order, rid, asOf, ticked, onTick, wanted }: {
 
 /** Where a card is on the page, for what opens the board at one order. */
 export const cardId = (orderId: string) => `order-${orderId}`;
+
+/** `split`: what Paystack sends to the shop's bank account, as it was when the customer paid. Something may have come off the
+ * order since then. */
+function Earning({ kobo, split }: { kobo: number; split: number }) {
+  return (
+    <p className="text-muted">
+      Your earning: <Price kobo={kobo} className="font-semibold text-text" />
+      {split > kobo
+        ? <>. Paystack sends <Price kobo={split} /> to your bank account, and we take the <Price kobo={split - kobo} /> too much off what you earn next.</>
+        : split > 0 ? " · Paystack sends it to your bank account" : " · in your weekly payout"}
+    </p>
+  );
+}
 
 function LineText({ line }: { line: PricedLine }) {
   return (

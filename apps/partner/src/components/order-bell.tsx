@@ -34,7 +34,8 @@ function useRing(what: Parameters<typeof ring>[0], ids: string, playing: boolean
  * off is announced, so that nobody goes on working on it. On every page of a shop (`rid`), and where somebody chooses one. */
 export function OrderBell({ rid, sound }: { rid?: string; sound: Sound }) {
   const path = usePathname();
-  const onBoard = path.startsWith(`/r/${rid}/orders`);
+  const board = `/r/${rid}/orders`;
+  const onBoard = path === board;
   const mine = useMyShops(true);
   const others = (mine.data ?? []).filter((m) => m.restaurant.id !== rid).map((m) => m.restaurant);
   const lists = useOrdersAt([
@@ -62,11 +63,18 @@ export function OrderBell({ rid, sound }: { rid?: string; sound: Sound }) {
     return () => clearInterval(timer);
   }, [again]);
 
+  const title = `${unanswered ? `(${unanswered}) New orders · ` : path.startsWith(board) ? "Orders · " : ""}Yummy Chops Partner`;
   useEffect(() => {
-    const page = onBoard ? "Orders · " : "";
-    document.title = `${unanswered ? `(${unanswered}) New orders · ` : page}Yummy Chops Partner`;
-    return () => { document.title = "Yummy Chops Partner"; }; // signed out, or on the way to another shop: no bell looks after it
-  }, [unanswered, onBoard, path]);
+    const write = () => { if (document.title !== title) document.title = title; };
+    write();
+    // Next.js writes its own title when a page is opened, and also when only what follows the ? changes: some time after this.
+    const rewritten = new MutationObserver(write);
+    rewritten.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => {
+      rewritten.disconnect();
+      document.title = "Yummy Chops Partner"; // signed out, or on the way to another shop: no bell looks after it
+    };
+  }, [title]);
 
   return (
     <>
