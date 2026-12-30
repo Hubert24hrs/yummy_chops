@@ -3,7 +3,10 @@ itself (ADR-0040)."""
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+import pytest
+from sqlalchemy import select, update
+from test_payments_and_refunds import checkout
+from test_services_and_parcels import paid_parcel
 
 from conftest import PRINCIPALS, auth, idem, who_is
 from gudmeal_api.ledger.tables import PaymentRecord
@@ -324,6 +327,129 @@ async def test_a_finished_order_that_the_books_refuse(flow, container):
     done = await flow.sweep()
     assert (done["settled"], done["alerts_ended"]) == (1, 1)
     assert "books_differ" not in await flow.alerts("finance")
+
+
+async def breaks(*_args, **_more):
+    raise RuntimeError("something is in its way")
+
+
+@pytest.mark.parametrize("what", ["food", "parcel"])
+async def test_a_paid_order_that_the_server_cannot_send_on(flow, client, container, monkeypatch, what):
+    """It tries again every few minutes. Whoever paid waited, and only the log said why."""
+    real = container.orders.issue_codes
+    monkeypatch.setattr(container.orders, "issue_codes", breaks)
+    order = await (flow.paid_order() if what == "food" else paid_parcel(client))
+    assert (await flow.doc(order["id"])).status == "paid"
+    await flow.later(order["id"], minutes=9)
+    await flow.sweep()
+    assert "stuck" not in await flow.alerts()  # it is tried again first
+    await flow.later(order["id"], minutes=2)
+    assert (await flow.sweep())["alerts_opened"] == 1
+    alert = (await flow.alerts())["stuck"]
+    assert alert["order_id"] == order["id"] and alert["priority"] == "high"
+    says = "Jollof Junction does not have it yet" if what == "food" else "no rider is looked for yet"
+    assert says in alert["text"] and "stuck" not in await flow.alerts("finance")
+    await flow.later(order["id"], minutes=20)
+    assert (await flow.sweep())["alerts_opened"] == 0
+    assert (await flow.alerts())["stuck"]["priority"] == "urgent"
+    # Put right: the next round sends it on, and the alert ends by itself.
+    monkeypatch.setattr(container.orders, "issue_codes", real)
+    assert (await flow.sweep())["orders_sent_on"] == 1
+    assert "stuck" not in await flow.alerts()
+    detail = (await client.get(f"/v1/admin/orders/{order['id']}", headers=auth("support"))).json()
+    old = next(a for a in detail["alerts"] if a["rule"] == "stuck")
+    assert old["resolution"] == "Ended by itself: the order goes on"
+
+
+async def test_an_order_for_later_is_not_stuck(flow, container):
+    """It waits, paid, until its shop has to start."""
+    order = await flow.paid_order()
+    await container.repos.orders.update(
+        order["id"], {"status": "paid", "release_at": datetime.now(UTC) + timedelta(hours=5)}
+    )
+    await flow.later(order["id"], hours=4)
+    await flow.sweep()
+    assert "stuck" not in await flow.alerts() and (await flow.doc(order["id"])).status == "paid"
+
+
+async def test_a_delivered_order_that_the_server_cannot_finish(flow, client, container, monkeypatch):
+    order = await flow.paid_order()
+    with monkeypatch.context() as m:
+        m.setattr(container.orders, "_completed", breaks)
+        await flow.deliver(order["id"])
+        assert (await flow.doc(order["id"])).status == "delivered"
+        await flow.later(order["id"], minutes=14)
+        await flow.sweep()
+        assert "stuck" not in await flow.alerts()
+        await flow.later(order["id"], minutes=2)
+        await flow.sweep()
+        alert = (await flow.alerts())["stuck"]
+        assert alert["title"] == "A delivered order is not finished" and alert["order_id"] == order["id"]
+        assert "Try to complete it on its page" in alert["text"]
+    done = await flow.sweep()
+    assert (done["deliveries"], (await flow.doc(order["id"])).status) == (1, "completed")
+    assert "stuck" not in await flow.alerts()
+
+
+async def test_a_refund_that_does_not_get_on_record(flow, client, container, monkeypatch):
+    """The customer was told that the money goes back."""
+    order = await flow.paid_order()
+    with monkeypatch.context() as m:
+        m.setattr(container.payments, "give_back", breaks)
+        r = await client.post(
+            f"/v1/orders/{order['id']}/cancel", json={"reason": "Changed my mind"}, headers=auth("customer")
+        )
+        assert r.status_code == 200, r.text
+        await flow.later(order["id"], minutes=55)
+        await flow.sweep()
+        assert "books_differ" not in await flow.alerts("finance")
+        await flow.later(order["id"], minutes=10)
+        await flow.sweep()
+        alert = (await flow.alerts("finance"))["books_differ"]
+        assert alert["title"] == "A refund does not go on" and alert["order_id"] == order["id"]
+        assert "books_differ" not in await flow.alerts("support")
+        # What is in its way can be in the way of the look at it too.
+        m.setattr(container.payments, "refund_on_record", breaks)
+        await flow.sweep()
+        assert "books_differ" in await flow.alerts("finance")
+    await flow.sweep()
+    assert "books_differ" not in await flow.alerts("finance")
+    assert container.sandbox.refunds[0]["reference"] == order["payment_reference"]
+
+
+async def test_money_for_a_cancelled_order_that_does_not_go_back(flow, client, container, monkeypatch):
+    """Paid when its time was over. The alert stays as long as the money is here, however old the order gets."""
+    order = await flow.order()
+    ref = await checkout(client, order["id"])
+    await flow.later(order["id"], minutes=40)
+    await container.orders.expire_unpaid({"order_id": order["id"]})
+    assert (await flow.doc(order["id"])).status == "cancelled"
+
+    async def goes_by(**time) -> None:
+        await flow.later(order["id"], **time)
+        async with container.db.session() as s, s.begin():
+            row = (await s.scalars(select(PaymentRecord).where(PaymentRecord.reference == ref))).one()
+            row.updated_at -= timedelta(**time)
+
+    with monkeypatch.context() as m:
+        m.setattr(container.payments, "give_back", breaks)
+        await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+        await flow.sweep()
+        assert "books_differ" not in await flow.alerts("finance")  # it came just now
+        await goes_by(minutes=65)
+        assert (await flow.sweep())["alerts_opened"] == 1
+        alert = (await flow.alerts("finance"))["books_differ"]
+        assert alert["title"] == "Money was not given back" and alert["order_id"] == order["id"]
+        assert (
+            "₦17,720 was paid" in alert["text"] and ", which was called off, and no refund" in alert["text"]
+        )
+        await goes_by(days=4)
+        await flow.sweep()
+        assert "books_differ" in await flow.alerts("finance")
+        await goes_by(days=-4)
+    assert (await flow.sweep())["late_payments_refunded"] == 1
+    assert "books_differ" not in await flow.alerts("finance")
+    assert container.sandbox.refunds[0]["reference"] == ref
 
 
 async def test_the_payment_provider_does_not_answer(flow, client, container, monkeypatch):

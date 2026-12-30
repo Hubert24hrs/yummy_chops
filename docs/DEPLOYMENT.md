@@ -110,7 +110,7 @@ payment provider, works out the records of shops and riders, and deletes old pho
 **Run it again with every release:** what is there is brought up to date, and a new job starts. When the nightly check has
 not run for 36 hours, finance finds an alert about it. Then set the Paystack webhook URL to
 `https://<api-url>/v1/webhooks/paystack` and (optionally) restrict by Paystack's source IPs via
-`PAYSTACK_WEBHOOK_IP_ALLOWLIST`.
+`PAYSTACK_WEBHOOK_IP_ALLOWLIST`. Last, `infra/scripts/alarms.sh` with the address of whoever is on call (section 4c).
 
 ### The first day of production: an empty database
 
@@ -196,18 +196,23 @@ TERMII_BASE_URL=<from the Termii dashboard> SMS_SENDER_ID=<approved name> \
 does not start when one of them is there and the rest is missing. `GET /v1/config/public` shows under `notices` what is switched on. An
 environment from before 2026-12-25 needs the three new secrets first: run `bootstrap-gcp.sh` again, it skips what is there.
 
-## 4c. Watching it: events that were given up, slow questions
+## 4c. Watching it: alarms, events that were given up, slow questions
 
-- **Events nobody could handle.** An event that fails ten times goes to `gudmeal-domain-events-dlq`, and the subscription `gudmeal-events-dead` keeps it
-  for seven days. An alert for it (the notification channel is made in the console under Monitoring → Alerting → Edit notification channels):
+- **Alarms.** The Command Centre rings only where it is open. For the rest of the time:
 
   ```bash
-  gcloud monitoring policies create --project <project> --display-name "An event was given up" --combiner OR \
-    --condition-display-name "Events waiting in gudmeal-events-dead" --duration 0s --if "> 0" \
-    --condition-filter 'resource.type="pubsub_subscription" AND resource.labels.subscription_id="gudmeal-events-dead" AND metric.type="pubsub.googleapis.com/subscription/num_undelivered_messages"' \
-    --aggregation '{"alignmentPeriod":"300s","perSeriesAligner":"ALIGN_MAX"}' --notification-channels <channel>
+  infra/scripts/alarms.sh <project> <e-mail address> [channel ...]
   ```
 
+  makes four alarms in Cloud Monitoring, and brings them up to date when it is run again: an alert that became urgent because nobody
+  looked after it, or a rider's emergency (the server writes a line of the level CRITICAL for both); a job of the server that fails; an event
+  that was given up; more than ten answers with a server error in five minutes. An e-mail wakes nobody: add a phone. Its channel (SMS,
+  or the Google Cloud app) is made in the console under Monitoring → Alerting → Edit notification channels, because Google sends a code to it; then
+  give its id to the script. Alarms cost nothing until September 2027 at the earliest
+  ([prices](https://cloud.google.com/stackdriver/pricing), read on 30 December 2026). The script has been tried against a stand-in only: after the
+  first run send a test from the channel's page.
+- **Events nobody could handle.** An event that fails ten times goes to `gudmeal-domain-events-dlq`, and the subscription `gudmeal-events-dead` keeps it
+  for seven days.
   Read them with `gcloud pubsub subscriptions pull gudmeal-events-dead --limit 20`: the log of the API has the reason under the same time. Most are made
   good by the server itself: the sweep looks every five minutes for orders, refunds and riders that wait for something.
 - **An environment from before 2026-12-26** gets this subscription, 60 seconds for each event (with the ten of before, one that takes longer was

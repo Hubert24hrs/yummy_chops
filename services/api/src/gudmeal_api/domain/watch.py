@@ -25,6 +25,7 @@ Rule = Literal[
     "delivery_late",
     "not_collected",
     "waybill_late",
+    "stuck",
     "rider_report",
     "rider_suspended",
     "shop_rejections",
@@ -58,7 +59,7 @@ ORDER_RULES: frozenset[str] = frozenset(
 )
 #: Most press more the longer nobody has looked at them, because somebody is waiting. With these it is not about minutes.
 STEADY: dict[str, Priority] = {"not_collected": "normal", "waybill_late": "high"}
-BY_THE_MINUTE: frozenset[str] = (ORDER_RULES - STEADY.keys()) | {"rider_report", "rider_suspended"}
+BY_THE_MINUTE: frozenset[str] = (ORDER_RULES - STEADY.keys()) | {"rider_report", "rider_suspended", "stuck"}
 GROWS: frozenset[str] = BY_THE_MINUTE | MONEY_RULES
 #: A shop that does not answer has some minutes left, and then the order is refunded: this one can't wait to become urgent.
 STARTS_AT: dict[str, Priority] = {"not_accepted": "high"}
@@ -85,6 +86,9 @@ KEPT_AT_HUB = timedelta(days=3)
 #: A late one that was scanned a moment ago is on its way. After this long at the same place it is news once more, also
 #: when somebody has looked after it at the place before.
 NOT_MOVED = timedelta(days=1)
+#: Steps that the server takes by itself, and again every few minutes. After this long it does not help to try again.
+SENT_ON_WITHIN = timedelta(minutes=10)
+FINISHED_WITHIN = timedelta(minutes=15)
 HIGH_AFTER = timedelta(minutes=10)
 URGENT_AFTER = timedelta(minutes=20)
 
@@ -125,6 +129,8 @@ def over_because(rule: str, order: Order) -> str:
     """Why an alert about this order is over, for its notes."""
     if order.cancelled_at is not None and order.completed_at is None:
         return "the order was called off"
+    if rule == "stuck":
+        return "the order goes on"
     if order.status in (S.DELIVERED, S.COMPLETED, S.PARTIALLY_REFUNDED, S.REFUNDED):
         return "the customer has it" if order.fulfillment == Fulfillment.PICKUP else "it was delivered"
     if order.status == S.DISPUTED:

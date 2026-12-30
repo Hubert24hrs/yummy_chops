@@ -224,6 +224,7 @@ def test_what_somebody_took_or_solved_is_not_forgotten():
         "prep_late",
         "no_rider",
         "rider_not_at_shop",
+        "stuck",
         "rider_silent",
         "delivery_late",
         "rider_report",

@@ -1103,9 +1103,8 @@ class OrderService:
         )
         await self._notify_merchant(order)
 
-    async def send_on_overdue(self, grace: timedelta = timedelta(minutes=2)) -> int:
-        """Paid orders that should be with the shop, or looking for a rider, by now: their timer was lost, or the
-        server stopped between taking the payment and passing them on. The sweep job calls this (safe to repeat)."""
+    async def not_sent_on(self, grace: timedelta) -> list[tuple[Order, datetime]]:
+        """Paid orders that should be with the shop, or looking for a rider, for this long already, and since when."""
         cutoff = utcnow() - grace
         verticals = [
             v.value for v in Vertical if v != Vertical.WAYBILL
@@ -1113,13 +1112,21 @@ class OrderService:
         paid = await self.repos.orders.find(  # those for the next days are among them: none may be left out
             where=[("status", "==", S.PAID.value), ("vertical", "in", verticals)], limit=5_000
         )
-        sent = 0
+        waiting = []
         for order in paid:
             due = order.release_at
             if order.is_parcel and order.scheduled_for is not None:
                 due = order.scheduled_for - PARCEL_DISPATCH_LEAD
-            if order.updated_at > cutoff or (due is not None and due > cutoff):
-                continue
+            since = max(order.updated_at, due or order.updated_at)
+            if since <= cutoff:
+                waiting.append((order, since))
+        return waiting
+
+    async def send_on_overdue(self, grace: timedelta = timedelta(minutes=2)) -> int:
+        """Those whose timer was lost, or where the server stopped between taking the payment and passing them on. The sweep
+        job calls this (safe to repeat)."""
+        sent = 0
+        for order, _ in await self.not_sent_on(grace):
             sent += await self._try(self.release_parcel if order.is_parcel else self.release_scheduled, order)
         return sent
 
@@ -2244,6 +2251,48 @@ class OrderService:
             limit=500,
         )
         return [o for o in orders if o.completed_at and o.completed_at < cutoff]
+
+    async def refunds_stuck(self, older_than: timedelta) -> list[Order]:
+        """Orders that have waited this long for a refund that is not on record, or that is over: the sweep tries to go on
+        with them every few minutes, in vain."""
+        waiting = await self.repos.orders.find(where=[("status", "==", S.REFUND_PENDING.value)], limit=500)
+        cutoff, stuck = utcnow() - older_than, []
+        for order in waiting:
+            if order.updated_at >= cutoff:
+                continue
+            try:
+                _, on_record = await self._refund_asked(order)
+                goes_on = on_record and (await self.payments.gone_back(order)).under_way
+            except Exception:  # what is in its way is in the way of this look too
+                logger.exception("refund not looked at", extra={"extra_fields": {"order_id": order.id}})
+                goes_on = False
+            if not goes_on:
+                stuck.append(order)
+        return stuck
+
+    async def money_left(
+        self, older_than: timedelta, also: Iterable[str]
+    ) -> list[tuple[Order, int, datetime]]:
+        """Money that no order needs and that nobody has given back in this time, by order: paid for one that was called
+        off, or a second time for the same one. `also`: orders to look at however long ago they were made."""
+        now = utcnow()
+        cutoff = now - older_than
+        cancelled = await self.repos.orders.find(
+            where=[("status", "==", S.CANCELLED.value), ("created_at", ">=", now - REPAIR_WINDOW)],
+            order_by=[("created_at", "desc")],
+            limit=500,
+        )
+        others = {*also, *await self.payments.orders_paid_twice(now - REPAIR_WINDOW, cutoff)}
+        orders = {o.id: o for o in cancelled} | await self.repos.orders.get_many(sorted(others))
+        left: dict[str, tuple[Order, int, datetime]] = {}
+        for p in await self.payments.unrefunded_payments(list(orders)):
+            order = orders[p["order_id"]]
+            twice = order.status not in NOT_PAID and order.payment.reference not in (None, p["reference"])
+            since = max(p["updated_at"], order.updated_at) if order.status == S.CANCELLED else p["updated_at"]
+            if since < cutoff and (order.status == S.CANCELLED or twice):
+                kobo, first = left[order.id][1:] if order.id in left else (0, since)
+                left[order.id] = (order, kobo + p["amount_kobo"] - p["refunded_kobo"], min(first, since))
+        return list(left.values())
 
     async def settle_overdue(self, older_than: timedelta = timedelta(minutes=5)) -> int:
         """The sweep: shops and riders get their money for completed orders that were left out, and everybody else who

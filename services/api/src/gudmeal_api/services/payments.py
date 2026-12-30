@@ -3242,6 +3242,7 @@ class PaymentService:
                     "reference": r.reference,
                     "amount_kobo": r.amount_kobo,
                     "refunded_kobo": r.refunded_kobo,
+                    "updated_at": _aware(r.updated_at),
                 }
                 for r in rows
             ]

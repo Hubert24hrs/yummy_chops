@@ -93,9 +93,11 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   on 25 Nov 2026)
 - ✅ The first day rehearsed from an empty database: a real shop from application to first delivered order
   (`tests/integration/test_empty_start.py`; [DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production")
-- ⬜ Monitoring that wakes somebody: 5xx rate, outbox backlog, AI cost per day, and the log line `rider emergency` (level
-  CRITICAL). The Command Centre rings for orders, payments and refunds that stand still, but only where it is open. How
-  to make the alert for events that were given up is in [DEPLOYMENT.md](DEPLOYMENT.md), section 4c
+- 👤 Alarms that wake somebody: the Command Centre rings for orders, payments and refunds that stand still, but only where it
+  is open. `infra/scripts/alarms.sh` makes the alarms for the rest of the time (urgent alerts, a rider's emergency, jobs that
+  fail, events that were given up, 5xx). To do for each environment: run it with the address of whoever is on call, and add
+  their phone ([DEPLOYMENT.md](DEPLOYMENT.md), section 4c). It has not been run on Google Cloud yet
+- 👤 A budget with an alert for the cost of Yummy's AI model (Billing → Budgets & alerts)
 - ⬜ Backup restore drill; incident runbooks; on-call rota
 - 👤 NDPA: privacy notice (including what Meta processes for WhatsApp chats), DPIA, DPO, data-processing agreements, cookie policy; legal review of terms
 

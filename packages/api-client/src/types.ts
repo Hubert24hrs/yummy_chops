@@ -560,7 +560,7 @@ export interface Overview {
 export type AlertPriority = "normal" | "high" | "urgent";
 export interface WatchAlert {
   id: string;
-  /** not_accepted, prep_late, no_rider, rider_not_at_shop, rider_silent, delivery_late, not_collected, waybill_late,
+  /** not_accepted, prep_late, no_rider, rider_not_at_shop, rider_silent, delivery_late, not_collected, waybill_late, stuck,
    * rider_report, rider_suspended, shop_rejections, shop_delays, rider_drops, under_review, requests_waiting, refund_waiting,
    * payment_check, chargeback, books_differ, or manual (opened by the team). */
   rule: string;

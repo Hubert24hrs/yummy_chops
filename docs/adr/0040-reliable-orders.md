@@ -50,7 +50,9 @@ somebody of our team, whose answer got lost and who taps again gets the order as
 times that matter. What is wrong becomes an alert for the team, a ticket of the category `operations`: no answer from the
 shop, not ready in time, no rider, a rider who does not come or is silent, a late delivery, an order that nobody collects, a waybill
 past its day, a rider's report, a shop that turns down or delays many orders, a rider who gives many jobs back, a refund or payment that
-needs a person. An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
+needs a person. So do the steps that the server takes by itself, when it has tried them again and again: a paid order that does not get to
+its shop or to the riders (10 minutes), a delivered one that is not finished (15), a refund that is not on record, and money for an order
+that was called off (an hour). An alert ends by itself when its reason is gone, and gets more urgent when nobody looks at it (10 and 20 minutes). It
 always names the rider who has the order now. What riders wrote before stays in its notes. One that somebody took is silent, and one
 that somebody has solved stays solved, but not for ever: when its reason is still there without another word from our team, it is open
 again and at least `high`, after 30 minutes where people wait by the minute, 4 hours for an order under review or for requests, a day for

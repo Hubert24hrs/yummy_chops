@@ -39,12 +39,14 @@ from ..domain.rider_reasons import SHOPS_FAULT, ReportKind, words_for
 from ..domain.rider_record import how_many
 from ..domain.times import is_late, leaves_for_shop
 from ..domain.watch import (
+    FINISHED_WITHIN,
     GROWS,
     MONEY_ENDS,
     MONEY_RULES,
     ON_THE_WAY,
     ORDER_RULES,
     REVIEW_TAKES,
+    SENT_ON_WITHIN,
     TRIP_RULES,
     UNTIL_DECIDED,
     WAITING_FOR_RIDER,
@@ -87,6 +89,7 @@ REFUND_DECIDED = timedelta(days=1)
 #: A finished order whose money is still not on the books after this long: trying again every few minutes does not help.
 BOOKED_WITHIN = timedelta(hours=1)
 NOT_BOOKED = "watch-books_differ-order-"
+NOT_GIVEN_BACK = "watch-books_differ-left-"
 #: The same report of a rider reaches the customer again after this long.
 SAY_AGAIN = 300
 RANK = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
@@ -158,8 +161,14 @@ class OrderWatch:
                 continue
             found |= raised
             news += opened
-        for look in (self._reviews, self._requests, self._money, self._not_booked):
-            raised, opened = await look(now)
+        left = [a.order_id for a in open_now.values() if a.order_id and a.id.startswith(NOT_GIVEN_BACK)]
+        for raised, opened in (
+            await self._reviews(now),
+            await self._requests(now),
+            await self._money(now),
+            await self._not_booked(now),
+            await self._stuck(now, left),
+        ):
             found |= raised
             news += opened
         ended = 0
@@ -760,6 +769,72 @@ class OrderWatch:
             )
         return found, opened
 
+    async def _stuck(self, now: datetime, left: Iterable[str]) -> tuple[set[str], int]:
+        """Steps that the server takes by itself and has tried again and again: whoever waits for them would wait for ever, and
+        only the log would say so. `left`: orders whose money was still here the last time."""
+        found: set[str] = set()
+        opened = 0
+        again = "The server tries again every few minutes, and something is in its way."
+
+        async def tell(
+            alert_id: str, rule: str, title: str, text: str, order: Order, since: datetime
+        ) -> None:
+            nonlocal opened
+            found.add(alert_id)
+            opened += await self._raise(
+                alert_id, rule, title, text, since=since, now=now, order=order, priority="high"
+            )
+
+        for order, due in await self.orders.not_sent_on(SENT_ON_WITHIN):
+            what, where = (
+                ("package", "no rider is looked for yet")
+                if order.is_parcel
+                else ("order", f"{order.restaurant_name} does not have it yet")
+            )
+            await tell(
+                f"watch-stuck-{order.id}",
+                "stuck",
+                f"A paid {what} does not go on",
+                f"{what.capitalize()} {order.short_code} was paid, and {where}. {again} Call the customer. If it takes too "
+                "long, cancel it on its page: they get everything back.",
+                order,
+                due + SENT_ON_WITHIN,
+            )
+        for order in await self.repos.orders.find(where=[("status", "==", S.DELIVERED.value)], limit=500):
+            since = (order.delivered_at or order.updated_at) + FINISHED_WITHIN
+            if now >= since:
+                await tell(
+                    f"watch-stuck-{order.id}",
+                    "stuck",
+                    "A delivered order is not finished",
+                    f"Order {order.short_code} was delivered, but it is not finished: nobody is paid for it yet, and its rider "
+                    f"may not get another one. {again}{'' if order.is_leg else ' Try to complete it on its page.'}",
+                    order,
+                    since,
+                )
+        for order in await self.orders.refunds_stuck(BOOKED_WITHIN):
+            await tell(
+                f"{NOT_BOOKED}{order.id}",
+                "books_differ",
+                "A refund does not go on",
+                f"The customer of order {order.short_code} waits for a refund, and it is not on record, or not all of it, or the "
+                f"order does not know that it is over. {again} Look at the refunds on the order's page.",
+                order,
+                order.updated_at + BOOKED_WITHIN,
+            )
+        for order, kobo, since in await self.orders.money_left(BOOKED_WITHIN, left):
+            which = ", which was called off" if order.status == S.CANCELLED else " a second time"
+            await tell(
+                f"{NOT_GIVEN_BACK}{order.id}",
+                "books_differ",
+                "Money was not given back",
+                f"{format_naira(kobo)} was paid for order {order.short_code}{which}, and no refund is on record. {again} Look "
+                "at the payments on the order's page.",
+                order,
+                since + BOOKED_WITHIN,
+            )
+        return found, opened
+
     async def provider_asked(self, *, answered: int, unanswered: int) -> None:
         """Every few minutes we ask how open payments went. When no answer comes, customers who have paid wait for an order
         that does not go on, and nobody knows why."""
@@ -1019,7 +1094,7 @@ class OrderWatch:
             return False
         if rule in ORDER_RULES or rule in MONEY_ENDS or rule in UNTIL_DECIDED:
             return True
-        if alert.id.startswith(NOT_BOOKED):
+        if rule == "stuck" or alert.id.startswith((NOT_BOOKED, NOT_GIVEN_BACK)):
             return True
         if rule == "rider_report" and order is not None and alert.id.endswith(ABOUT_THE_SHOP):
             return order.picked_up_at is not None
