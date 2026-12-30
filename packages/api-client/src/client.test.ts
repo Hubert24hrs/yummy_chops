@@ -179,6 +179,16 @@ describe("idempotentCalls", () => {
     expect(await keyOf(send, { quote: "q1" })).toBe(first); // the retry that gets through still uses it
   });
 
+  it("keeps the key while the first try is still being worked on, or when a try was not looked at", async () => {
+    const send = idempotentCalls("payout");
+    const first = await keyOf(send, { kobo: 100_000 }, new ApiError(0, "network_error", "offline"));
+    const still = new ApiError(409, "conflict", "A request with this Idempotency-Key is still being processed");
+    expect(await keyOf(send, { kobo: 100_000 }, still)).toBe(first);
+    expect(await keyOf(send, { kobo: 100_000 }, new ApiError(429, "rate_limited", "Too many tries"))).toBe(first);
+    expect(await keyOf(send, { kobo: 100_000 }, new ApiError(401, "unauthenticated", "Sign in again"))).toBe(first);
+    expect(await keyOf(send, { kobo: 100_000 })).toBe(first); // and gets the answer of the first one
+  });
+
   it("uses a new key after the API refused the request (4xx), so the refusal is not repeated", async () => {
     const send = idempotentCalls("order");
     const first = await keyOf(send, { quote: "q1" }, refused);

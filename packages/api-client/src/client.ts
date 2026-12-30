@@ -43,12 +43,14 @@ export function newIdempotencyKey(prefix = "gm"): string {
 }
 
 /**
- * True when the API may not have answered a request: nothing came back, what came back was not the API's own
- * answer (an error page from a proxy), or the server failed (5xx). Sending it again with the same key is then safe.
+ * True when the API has not decided about a request yet: nothing came back, what came back was not the API's own
+ * answer (an error page from a proxy), or the server failed (5xx); the first try is still being worked on ("conflict");
+ * or it was not looked at (signed out, too many tries). Sending it again with the same key is then safe. The apps do the
+ * same (`isFinalAnswer` in mobile/core).
  */
-function mayNotHaveAnswered(error: unknown): boolean {
+function isUndecided(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
-  return error.status === 0 || error.status >= 500 || error.code === "bad_response";
+  return error.status === 0 || error.status >= 500 || [401, 429].includes(error.status) || ["conflict", "bad_response"].includes(error.code);
 }
 
 /**
@@ -57,8 +59,8 @@ function mayNotHaveAnswered(error: unknown): boolean {
  * The API keeps its answer under the key: the same key with the same body gets that answer again, and the same key
  * with another body is refused. So the key belongs to the request body:
  * - the same body again after a network error or a server failure (5xx) keeps its key, so trying again cannot do
- *   the thing twice;
- * - another body, or the same body after the API answered (done, or refused with a 4xx), gets a new key, so a
+ *   the thing twice, however often it is tried;
+ * - another body, or the same body after the API decided (done, or refused with a 4xx), gets a new key, so a
  *   corrected request is a new request and a refusal is not repeated for ever.
  *
  * `const send = idempotentCalls("redeem"); await send({ points }, (key) => api.rewards.redeem(points, key));`
@@ -74,7 +76,7 @@ export function idempotentCalls(prefix = "gm") {
       if (pending === mine) pending = null;
       return result;
     } catch (error) {
-      if (pending === mine && !mayNotHaveAnswered(error)) pending = null;
+      if (pending === mine && !isUndecided(error)) pending = null;
       throw error;
     }
   };
