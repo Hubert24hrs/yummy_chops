@@ -25,7 +25,7 @@ from gudmeal_agents.identity import KNOWN_ROLES, AuthError, Caller, ChannelToken
 from gudmeal_agents.llm import GeminiFactory
 from gudmeal_agents.main import build_registry, make_checkpointer
 from gudmeal_agents.offline import OfflineModels
-from gudmeal_agents.store import AgentRun, ToolInvocation
+from gudmeal_agents.store import AgentRun, AgentStore, ToolInvocation
 from gudmeal_agents.tools.customer import DraftArgs, NoArgs, order_summary
 from gudmeal_agents.tools.registry import ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec
 
@@ -588,6 +588,17 @@ async def test_the_postgres_checkpointer_runs_on_a_connection_pool(monkeypatch):
         assert pool.options["check"] is FakePool.check_connection  # a dropped connection is replaced
         assert events == ["created", "opened", "setup"]
     assert events[-1] == "closed"  # on shutdown
+
+
+async def test_a_connection_that_the_database_closed_is_replaced(tmp_path):
+    store = AgentStore(f"sqlite+aiosqlite:///{(tmp_path / 'yummy.db').as_posix()}")
+    await store.create_all()
+    async with store.engine.connect() as used:
+        connection = (await used.get_raw_connection()).driver_connection
+    # The database restarted while the connection waited for the next message: its other end is gone.
+    await connection._execute(connection._conn.close)
+    assert await store.create_thread("u1", "app", "Lunch")
+    await store.close()
 
 
 # ------------------------------------------------------------------------------------------- 7: blocked messages

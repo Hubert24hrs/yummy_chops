@@ -73,7 +73,8 @@ class ThreadAccessError(Exception):
 
 class AgentStore:
     def __init__(self, url: str) -> None:
-        kwargs: dict[str, Any] = {}
+        # The database closes its connections when it restarts: each one is tried before it is used again.
+        kwargs: dict[str, Any] = {"pool_pre_ping": True, "pool_recycle": 1800}
         if url.startswith("sqlite") and ":memory:" in url:
             kwargs = {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
         self.engine = create_async_engine(url, **kwargs)

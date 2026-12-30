@@ -464,6 +464,11 @@ The database (`gudmeal-sql`, db-f1-micro, one zone) restarted for Google's maint
 (6, 7 and 15 Dec); each time the jobs that run every minute failed for a minute or two and then carried on. Production needs a standby
 (regional) instance and a maintenance window at a quiet hour.
 
+Connections to the database: each running copy of the API opens at most 15, each copy of Yummy at most 19
+(`CHECKPOINT_POOL_MAX_SIZE` is 4 of them). With the 20 copies of each that `deploy.sh` allows in production that would be
+680, and a db-custom-2-7680 takes 400 unless told otherwise (the test database 25). Before the platform grows that large,
+raise the database flag `max_connections` (the database can restart for it), take a larger machine, or allow fewer copies.
+
 The first set-up, as it was done:
 
 1. `gcloud billing projects link yummy-chops-dev --billing-account <id>` and a US$20 budget alert.
