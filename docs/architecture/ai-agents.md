@@ -49,7 +49,7 @@ flowchart TD
   (fallback model from `GEMINI_FALLBACK_MODEL`). Production pins a stable model id verified with
   `scripts/check_gemini_models.py`.
 - Usage & cost: token usage from each response's `usage_metadata`, priced with env-configured rates,
-  stored per run in `agent_usage` and exposed to the Command Centre.
+  stored per run in `agent_runs` and exposed to the Command Centre.
 - Observability: LangSmith tracing when `LANGSMITH_TRACING=true`; structured logs otherwise.
 - Deterministic fallbacks: the budget meal planner, quotes, totals, ETAs and dispatch scoring are
   backend algorithms. If Gemini is unavailable the router falls back to rules and the assistant returns

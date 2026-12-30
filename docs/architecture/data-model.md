@@ -85,7 +85,7 @@ history lives in `order_events`, not arrays on the order.
 | `audit_events` | who did what, when | **append-only** (trigger) |
 
 The agents service owns a separate database (`gudmeal_agents`) with LangGraph checkpoint tables,
-`agent_threads`, `agent_tool_invocations` and `agent_usage`.
+`agent_threads`, `agent_tool_invocations` and `agent_runs` (with tokens and costs).
 
 ## Indexes
 
