@@ -14,9 +14,11 @@ import 'features/discover/discover_screen.dart';
 import 'features/group/group_screens.dart';
 import 'features/home/home_screen.dart';
 import 'features/info/info_screens.dart';
+import 'features/location/addresses_screen.dart';
 import 'features/location/delivery_location.dart';
 import 'features/location/nearby_map_screen.dart';
 import 'features/notices/notices.dart';
+import 'features/notices/notices_screen.dart';
 import 'features/orders/order_screen.dart';
 import 'features/orders/orders_screen.dart';
 import 'features/receipts/receipt_screen.dart';
@@ -24,9 +26,12 @@ import 'features/security/app_lock.dart';
 import 'features/parcel/parcel_screen.dart';
 import 'features/parcel/waybill_screen.dart';
 import 'features/plus/plus_screen.dart';
+import 'features/profile/favourites_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/restaurant/restaurant_screen.dart';
 import 'features/rewards/rewards_screen.dart';
+import 'features/support/report_screen.dart';
+import 'features/support/request_screen.dart';
 import 'features/support/support_screen.dart';
 import 'features/vertical/vertical_screen.dart';
 import 'providers.dart';
@@ -98,7 +103,24 @@ final routerProvider = Provider<GoRouter>((ref) {
               ],
             ),
           ]),
-          StatefulShellBranch(routes: [GoRoute(path: '/support', builder: (_, _) => const SupportScreen())]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: '/support',
+              builder: (_, _) => const SupportScreen(),
+              routes: [
+                GoRoute(
+                  path: 'new',
+                  parentNavigatorKey: _rootKey,
+                  builder: (_, s) => _gated(ReportScreen(orderId: s.uri.queryParameters['order'])),
+                ),
+                GoRoute(
+                  path: ':id',
+                  parentNavigatorKey: _rootKey,
+                  builder: (_, s) => _gated(RequestScreen(id: s.pathParameters['id']!)),
+                ),
+              ],
+            ),
+          ]),
           StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, _) => _gated(const ProfileScreen()))]),
         ],
       ),
@@ -123,7 +145,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       // The cart needs no one signed in; checkout uses the guest account when the customer has not saved one.
       GoRoute(path: '/cart', builder: (_, _) => const CartScreen()),
       GoRoute(path: '/checkout', builder: (_, _) => _gated(const CheckoutScreen())),
+      GoRoute(path: '/favourites', builder: (_, _) => _gated(const FavouritesScreen())),
+      GoRoute(path: '/addresses', builder: (_, _) => _gated(const AddressesScreen())),
       GoRoute(path: '/receipts', builder: (_, _) => _gated(const ReceiptsScreen())),
+      GoRoute(path: '/notices', builder: (_, _) => _gated(const NoticesScreen())),
       // Pages the website has too: help centre, package tracking by number, and the two sign-ups.
       GoRoute(path: '/help', builder: (_, _) => const HelpScreen()),
       GoRoute(path: '/track', builder: (_, s) => TrackScreen(code: s.uri.queryParameters['code'])),

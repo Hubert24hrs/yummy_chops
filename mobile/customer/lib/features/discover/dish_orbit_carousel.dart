@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../../shops.dart';
 import '../../ui/plates.dart';
 
 // ================================================================================================
@@ -321,7 +322,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
                         ),
                       ]),
                     ),
-                    if (_dishes.length > 1) Positioned(left: 6, top: plateTop + plate / 2 - 8, child: _pager(context)),
+                    if (_dishes.length > 1) Positioned(left: 0, top: plateTop + plate / 2 - 40, child: _pager(context)),
                   ]),
                 ),
               );
@@ -483,7 +484,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
           filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
             decoration: BoxDecoration(
               color: theme.colorScheme.surface.withValues(alpha: .72),
               borderRadius: BorderRadius.circular(20),
@@ -492,7 +493,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _tabs(theme),
-              const SizedBox(height: 14),
+              const SizedBox(height: 4),
               Stack(children: [
                 if (out != null && outFade < 1)
                   Opacity(
@@ -515,20 +516,25 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
           child: InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Text(label,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
-                  )),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                widthFactor: 1,
+                child: Text(label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
+                    )),
+              ),
             ),
           ),
         );
-    return Padding(
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.only(left: 14),
-      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      child: Wrap(alignment: WrapAlignment.spaceBetween, children: [
         tab('Overview', !_ingredients, () => setState(() => _ingredients = false)),
         tab('Ingredients', _ingredients, () => setState(() => _ingredients = true)),
       ]),
@@ -547,9 +553,9 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
 
     final details = [
       if (dish.area.isNotEmpty) dish.area,
-      if (!dish.isOpen) 'Closed now' else if (!dish.isAcceptingOrders) 'Paused',
+      ?dish.whyNoOrders,
       if (!dish.isAvailable) 'Sold out',
-      if (dish.etaMinutes != null && dish.isOpen) '${dish.etaMinutes} min',
+      if (dish.etaMinutes != null && dish.whyNoOrders == null) '${dish.etaMinutes} min',
       if (dish.deliveryFeeKobo != null) '${formatNaira(dish.deliveryFeeKobo!)} delivery',
     ].join(' · ');
     final liked = _liked.contains(dish);
@@ -584,10 +590,10 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
                 ),
         ),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 8),
       rise(
         4,
-        Row(children: [
+        Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Semantics(
             button: true,
             toggled: liked,
@@ -602,17 +608,16 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
                   _disliked.remove(dish);
                 }),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
+                  padding: const EdgeInsets.fromLTRB(14, 16, 18, 16),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(liked ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined, size: 16),
                     const SizedBox(width: 8),
-                    Text('${_compact(dish.likes + (liked ? 1 : 0))} orders', style: const TextStyle(fontSize: 11.5)),
+                    Text('${_compact(dish.likes)} orders', style: const TextStyle(fontSize: 11.5)),
                   ]),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 12),
           Semantics(
             button: true,
             toggled: disliked,
@@ -627,7 +632,7 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
                   _liked.remove(dish);
                 }),
                 child: Padding(
-                  padding: const EdgeInsets.all(9),
+                  padding: const EdgeInsets.all(16),
                   child: Icon(disliked ? Icons.thumb_down_alt_rounded : Icons.thumb_down_alt_outlined, size: 16),
                 ),
               ),
@@ -654,8 +659,8 @@ class DishOrbitCarouselState extends State<DishOrbitCarousel> with SingleTickerP
             child: AnimatedContainer(
               duration: morph,
               curve: const Cubic(.3, .7, .2, 1),
-              width: 20,
-              height: i == _index ? 30 : 14,
+              width: 36, // up to where the title begins: a finger needs more than the dot
+              height: i == _index ? 34 : 26,
               alignment: Alignment.center,
               child: AnimatedContainer(
                 duration: morph,
@@ -703,7 +708,8 @@ class _RatingBadge extends StatelessWidget {
               child: const Icon(Icons.star_rounded, size: 14, color: Color(0xCC1F1F1F)),
             ),
           ),
-          Positioned(left: 16, top: 2, child: Text(number, style: style)),
+          // Large enough for everybody: larger, it would cover the star.
+          Positioned(left: 16, top: 2, child: Text(number, style: style, textScaler: TextScaler.noScaling)),
           // Dark theme: light ink vanishes on the pastel badge, so redraw the number in dark ink where it
           // overlaps the badge (light over the card, dark over the badge).
           if (theme.brightness == Brightness.dark)
@@ -711,7 +717,7 @@ class _RatingBadge extends StatelessWidget {
               child: ClipRect(
                 clipper: const _RectClipper(_badge),
                 child: Stack(clipBehavior: Clip.none, children: [
-                  Positioned(left: 16, top: 2, child: Text(number, style: style.copyWith(color: _darkInk))),
+                  Positioned(left: 16, top: 2, child: Text(number, style: style.copyWith(color: _darkInk), textScaler: TextScaler.noScaling)),
                 ]),
               ),
             ),

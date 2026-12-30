@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../../../ui/payment_picker.dart';
+import '../../../widgets.dart' show TryAgainButton;
 import 'cart_widgets.dart';
 
 /// The grey "Summary" at the end of checkout: what each shop's order costs (from the server's quotes), the total
 /// to pay, and what the customer saves. While a price is being asked for it shows placeholders.
 class OrderSummaryPanel extends StatelessWidget {
-  const OrderSummaryPanel({super.key, required this.quotes, this.loading = false, this.message, this.error});
+  const OrderSummaryPanel({super.key, required this.quotes, this.loading = false, this.message, this.problem, this.toCart, this.again});
 
   /// Shop name and its quote, in the cart's shop order. Null when there is no price yet.
   final List<(String, Quote)>? quotes;
@@ -14,7 +16,13 @@ class OrderSummaryPanel extends StatelessWidget {
 
   /// Why there is no price yet ("Add your delivery address…").
   final String? message;
-  final String? error;
+
+  /// Why the server gives none, and the way back to the cart when something in it is sold out.
+  final ApiException? problem;
+  final VoidCallback? toCart;
+
+  /// Asks once more, when no answer came: nothing else on the page would do it.
+  final Future<void> Function()? again;
 
   @override
   Widget build(BuildContext context) {
@@ -34,13 +42,14 @@ class OrderSummaryPanel extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Summary', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 12),
-        if (error != null)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error!, style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600))),
+        PayProblem(problem, toCart: toCart),
+        if (again case final again? when !(problem?.isFinalAnswer ?? true)) TryAgainButton(again),
         if (loading && quotes == null)
           const _Placeholders()
-        else if (quotes == null)
-          Text(message ?? 'The price shows here once checkout has what it needs.', style: TextStyle(color: scheme.onSurfaceVariant))
-        else ...[
+        else if (quotes == null) ...[
+          if (problem == null)
+            Text(message ?? 'The price shows here once checkout has what it needs.', style: TextStyle(color: scheme.onSurfaceVariant)),
+        ] else ...[
           for (final (name, q) in quotes) ...[
             if (many)
               Padding(
@@ -51,16 +60,17 @@ class OrderSummaryPanel extends StatelessWidget {
                   Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800))),
                 ]),
               ),
-            ..._rows(context, q),
+            FeeRows(breakdown: q.breakdown, delivery: q.fulfillment == 'delivery'),
             if (many) ...[
-              _row(context, 'Shop total', Text(formatNaira(q.breakdown.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)), bold: true),
+              _row('Shop total', Text(formatNaira(q.breakdown.totalKobo), style: const TextStyle(fontWeight: FontWeight.w800)), bold: true),
               Text('${q.fulfillment == 'pickup' ? 'Ready' : 'Arrives'} around ${formatLagosWhen(q.estimatedDeliveryAt)}', style: theme.textTheme.bodySmall),
               const Divider(height: 24),
             ],
           ],
           if (!many) const Divider(height: 24),
-          Row(children: [
-            Expanded(child: Text('Total to pay', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900))),
+          // The amount goes under its name when there is no room next to it.
+          Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, children: [
+            Text('Total to pay', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
             Text(formatNaira(total), key: const ValueKey('total-to-pay'), style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
           ]),
           const SizedBox(height: 4),
@@ -102,16 +112,26 @@ class OrderSummaryPanel extends StatelessWidget {
     );
   }
 
-  List<Widget> _rows(BuildContext context, Quote q) {
-    final b = q.breakdown;
+}
+
+/// What makes up a price: the things, the delivery, every fee, VAT and a discount, each in a row of its own.
+class FeeRows extends StatelessWidget {
+  const FeeRows({super.key, required this.breakdown, required this.delivery});
+  final PriceBreakdown breakdown;
+
+  /// It is brought to them, not collected.
+  final bool delivery;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = breakdown;
     final scheme = Theme.of(context).colorScheme;
     // Plus made delivery free: say so instead of showing ₦0.
-    final freeDelivery = q.fulfillment == 'delivery' && b.deliveryFeeKobo == 0 && b.plusSavingsKobo > 0;
-    return [
-      _row(context, 'Products', Text(formatNaira(b.subtotalKobo))),
-      if (q.fulfillment == 'delivery')
+    final freeDelivery = delivery && b.deliveryFeeKobo == 0 && b.plusSavingsKobo > 0;
+    return Column(children: [
+      _row('Products', Text(formatNaira(b.subtotalKobo))),
+      if (delivery)
         _row(
-          context,
           'Delivery',
           freeDelivery
               ? Container(
@@ -121,24 +141,25 @@ class OrderSummaryPanel extends StatelessWidget {
                 )
               : Text(formatNaira(b.deliveryFeeKobo)),
         ),
-      _row(context, 'Service fee', Text(formatNaira(b.serviceFeeKobo + b.smallOrderFeeKobo))),
-      _row(context, 'VAT on fees', Text(formatNaira(b.vatKobo))),
+      _row('Service fee', Text(formatNaira(b.serviceFeeKobo))),
+      if (b.smallOrderFeeKobo > 0) _row('Small order fee', Text(formatNaira(b.smallOrderFeeKobo))),
+      _row('VAT on fees', Text(formatNaira(b.vatKobo))),
       if (b.discountKobo > 0)
-        _row(context, b.voucherCode == null ? 'Discount' : 'Discount (${b.voucherCode})',
+        _row(b.voucherCode == null ? 'Discount' : 'Discount (${b.voucherCode})',
             Text(formatNaira(-b.discountKobo), style: TextStyle(color: successColor(context), fontWeight: FontWeight.w700))),
       if (b.plusSavingsKobo > 0)
-        _row(context, 'Yummy Chops Plus saved you', Text(formatNaira(b.plusSavingsKobo), style: TextStyle(color: successColor(context)))),
-    ];
+        _row('Yummy Chops Plus saved you', Text(formatNaira(b.plusSavingsKobo), style: TextStyle(color: successColor(context)))),
+    ]);
   }
-
-  Widget _row(BuildContext context, String label, Widget value, {bool bold = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(children: [
-          Expanded(child: Text(label, style: TextStyle(fontSize: 15, fontWeight: bold ? FontWeight.w800 : FontWeight.w400))),
-          DefaultTextStyle.merge(style: const TextStyle(fontSize: 15), child: value),
-        ]),
-      );
 }
+
+Widget _row(String label, Widget value, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(children: [
+        Expanded(child: Text(label, style: TextStyle(fontSize: 15, fontWeight: bold ? FontWeight.w800 : FontWeight.w400))),
+        DefaultTextStyle.merge(style: const TextStyle(fontSize: 15), child: value),
+      ]),
+    );
 
 class _Placeholders extends StatelessWidget {
   const _Placeholders();

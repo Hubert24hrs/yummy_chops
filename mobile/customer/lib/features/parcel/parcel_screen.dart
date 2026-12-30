@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/illustrations.dart';
 import '../../ui/payment_picker.dart';
+import '../../widgets.dart' show WholeText;
+import '../location/address_fields.dart';
 import '../location/address_picker.dart';
+import '../orders/order_parts.dart' show ProblemText;
 import 'waybill_screen.dart';
 
 const _sizes = [
@@ -46,6 +48,25 @@ class _StopFields {
   /// middle of the [area].
   GeoPoint? pin;
 
+  /// What the address chosen last has put into [notes] and [phone].
+  String _itsNotes = '';
+  String _itsPhone = '';
+
+  /// Puts in an address that was found or saved, instead of the one before. A package has no fields of its own for the
+  /// estate, the house and the gate: they go with the street and the instructions. What the customer typed stays.
+  void take(DeliveryAddress a) {
+    pin = a.location;
+    line.text = _upTo(200, addressLine(a.copyWith(area: null))); // the area is a field of its own
+    final typed = (notes.text.startsWith(_itsNotes) ? notes.text.substring(_itsNotes.length) : notes.text)
+        .replaceFirst(RegExp(r'^[ ·]+'), '');
+    _itsNotes = _upTo(300, [if (a.gate != null) 'Gate: ${a.gate}', ?a.instructions].join(' · '));
+    notes.text = _upTo(300, [_itsNotes, typed].where((text) => text.isNotEmpty).join(' · '));
+    if (phone.text.trim().isEmpty || phone.text == _itsPhone) phone.text = _itsPhone = a.contactPhone ?? '';
+  }
+
+  /// The server takes no longer text.
+  static String _upTo(int longest, String text) => text.length > longest ? text.substring(0, longest) : text;
+
   void dispose() {
     line.dispose();
     name.dispose();
@@ -63,6 +84,9 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
   DateTime? _when;
   ParcelQuote? _quote;
   String? _error;
+
+  /// Why there is no price or no booking, from the server.
+  ApiException? _problem;
   bool _busy = false;
   final _scroll = ScrollController();
   final _orderKey = IdempotencyKey('parcel');
@@ -71,6 +95,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
   @override
   void initState() {
     super.initState();
+    areasWhenOpened(ref);
     final user = ref.read(authStateProvider).value ?? ref.read(authRepositoryProvider).currentUser;
     _pickup.name.text = user?.name ?? '';
     _pickup.phone.text = user?.phone ?? '';
@@ -117,27 +142,24 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
   Future<void> _find(_StopFields s, String title) async {
     final picked = await pickDeliveryAddress(context, title: title);
     if (picked == null || !mounted) return;
-    final areas = ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
+    final areas = ref.read(areasProvider).value ?? builtInAreas;
     final a = picked.address;
-    s.line.text = a.line1;
+    s.take(a);
     s.area = areas.where((x) => x.name == a.area && x.cityName == a.city).firstOrNull ?? nearestArea(a.location, areas) ?? s.area;
-    s.pin = a.location;
-    if (s.notes.text.trim().isEmpty) s.notes.text = a.instructions ?? '';
-    if (s.phone.text.trim().isEmpty) s.phone.text = a.contactPhone ?? '';
     _error = null;
+    _problem = null;
     _changed();
   }
 
   Future<void> _price() async {
-    final problem = _validate();
-    if (problem != null) {
-      setState(() => _error = problem);
-      return;
-    }
+    if (_busy) return;
+    final missing = _validate();
     setState(() {
-      _busy = true;
-      _error = null;
+      _busy = missing == null;
+      _error = missing;
+      _problem = null;
     });
+    if (missing != null) return;
     try {
       final q = await ref.read(apiProvider).parcelQuote(
             pickup: _stop(_pickup),
@@ -161,7 +183,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         }
       });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _problem = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -169,19 +191,19 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
 
   Future<void> _book() async {
     final quote = _quote;
-    if (quote == null) return;
-    setState(() => _busy = true);
+    if (_busy || quote == null) return;
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
     try {
       final api = ref.read(apiProvider);
       final order = await _orderKey.send(quote.id, (key) => api.createParcel(quote.id, key));
-      final checkout = await _checkoutKey.send(order.id, (key) => api.checkout(order.id, key));
-      // Provider-hosted payment page: card details never touch the app.
-      await launchUrl(Uri.parse(checkout.authorizationUrl), mode: LaunchMode.inAppBrowserView);
-      if (mounted) context.go('/orders/${order.id}?ref=${checkout.reference}');
+      if (mounted) await payForBooking(context, order, () => _checkoutKey.send(order.id, (key) => api.checkout(order.id, key)));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.message;
+        _problem = e;
         // The price is no longer held: the button goes back to asking for a new one.
         if (e.needsNewQuote) _quote = null;
       });
@@ -195,7 +217,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
     final day = await showDatePicker(context: context, firstDate: now, lastDate: now.add(const Duration(days: 6)), initialDate: now);
     if (day == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 10, minute: 0), helpText: 'Pickup time (7am – 9pm)');
-    if (time == null) return;
+    if (time == null || !mounted) return;
     setState(() {
       _when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
       _quote = null;
@@ -205,7 +227,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final areas = ref.watch(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
+    final areas = ref.watch(areasProvider).value ?? builtInAreas;
     final b = _quote?.breakdown;
     return Scaffold(
       appBar: AppBar(title: const Text('Package Delivery')),
@@ -253,7 +275,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                 })),
         ]),
         const SizedBox(height: 8),
-        TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(labelText: 'Short description (optional)'), onChanged: (_) => _changed()),
+        TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(label: WholeText('Short description (optional)')), onChanged: (_) => _changed()),
         _section(context, 'When?', Icons.schedule_rounded),
         SegmentedButton<bool>(
           segments: const [
@@ -304,7 +326,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
                 _row('Total', b.totalKobo, bold: true),
                 const SizedBox(height: 6),
                 Text(
-                  '${_quote!.scheduledFor != null ? 'Scheduled pickup' : 'Rider assigned after payment'} · delivered around ${formatLagosTime(_quote!.estimatedDeliveryAt)} · price held until ${formatLagosTime(_quote!.expiresAt)}',
+                  '${_quote!.scheduledFor != null ? 'Scheduled pickup' : 'Rider assigned after payment'} · delivered around ${formatLagosWhen(_quote!.estimatedDeliveryAt)} · price held until ${formatLagosTime(_quote!.expiresAt)}',
                   style: theme.textTheme.bodySmall,
                 ),
               ]),
@@ -318,11 +340,8 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
-              ),
+            if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ProblemText(_error)),
+            PayProblem(_problem, busy: _busy),
             FilledButton(
               key: const ValueKey('parcel-primary'),
               onPressed: _busy ? null : (_quote == null ? _price : _book),
@@ -356,7 +375,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         isExpanded: true,
         decoration: const InputDecoration(labelText: 'Area'),
         items: [
-          for (final a in areas) DropdownMenuItem(value: a, child: Text('${a.name}, ${a.cityName}')),
+          for (final a in areas) DropdownMenuItem(value: a, child: WholeText('${a.name}, ${a.cityName}')),
         ],
         onChanged: (a) => setState(() {
           s.area = a;
@@ -365,16 +384,21 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         }),
       ),
       const SizedBox(height: 8),
-      TextField(controller: s.line, decoration: const InputDecoration(labelText: 'Street address and landmark'), onChanged: (_) => _changed()),
+      TextField(
+        controller: s.line,
+        maxLength: 200,
+        decoration: const InputDecoration(label: WholeText('Street address and landmark'), hintText: 'With the house and the estate', counterText: ''),
+        onChanged: (_) => _changed(),
+      ),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: TextField(controller: s.name, decoration: InputDecoration(labelText: '$who name'), onChanged: (_) => _changed())),
+        Expanded(child: TextField(controller: s.name, decoration: InputDecoration(label: WholeText('$who name')), onChanged: (_) => _changed())),
         const SizedBox(width: 8),
         Expanded(
           child: TextField(
             controller: s.phone,
             keyboardType: TextInputType.phone,
-            decoration: InputDecoration(labelText: '$who phone'),
+            decoration: InputDecoration(label: WholeText('$who phone')),
             onChanged: (_) => _changed(),
           ),
         ),
@@ -382,7 +406,8 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
       const SizedBox(height: 8),
       TextField(
         controller: s.notes,
-        decoration: const InputDecoration(labelText: 'Instructions for the rider (optional)'),
+        maxLength: 300,
+        decoration: const InputDecoration(label: WholeText('Instructions for the rider (optional)'), hintText: 'e.g. second gate, by the pharmacy', counterText: ''),
         onChanged: (_) => _changed(), // they are part of what is priced and booked
       ),
     ]);
@@ -393,7 +418,7 @@ class _ParcelScreenState extends ConsumerState<ParcelScreen> {
         child: Row(children: [
           Icon(icon, size: 20, color: brandRed),
           const SizedBox(width: 8),
-          Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+          Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
         ]),
       );
 

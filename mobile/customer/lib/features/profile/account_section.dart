@@ -4,9 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
-import '../../ui/components.dart';
-import '../auth/sign_in_screen.dart' show TestGoogleAccountDialog, existingAccountNotice;
+import '../../widgets.dart' show ErrorRetry;
+import '../auth/sign_in_screen.dart' show existingAccountNotice;
+import '../cart/widgets/sold_out_choice.dart';
+import '../location/address_fields.dart';
 import '../location/address_picker.dart';
+import '../orders/order_forms.dart' show OneAtATime, openSheet;
+import '../orders/order_parts.dart' show ProblemText;
 import '../security/app_lock.dart';
 
 /// Profile, for a guest: "Save your account" with Google (and Apple when the build turns it on). Saving links the
@@ -23,7 +27,8 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
   bool _busy = false;
   String? _error;
 
-  Future<void> _save(Future<LinkOutcome> Function() link) async {
+  Future<void> _save(SignInWay way, Future<LinkOutcome> Function() link) async {
+    if (_busy) return;
     final messenger = ScaffoldMessenger.of(context);
     setState(() {
       _busy = true;
@@ -38,32 +43,21 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
         }),
       ));
     } catch (e) {
-      final reason = _reason(e);
       debugPrint('Save account failed: $e');
-      // Closing Google's account list is not an error.
-      if (reason == 'canceled') return;
-      if (mounted) setState(() => _error = "Your account wasn't saved ($reason). Please try again.");
+      // Closing Google's list of accounts is no error.
+      if (mounted && !signInCancelled(e)) setState(() => _error = signInProblem(e, way: way));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  /// A short reason to show (and for support): Firebase's or Google sign-in's error code when there is one.
-  static String _reason(Object e) {
-    try {
-      final code = (e as dynamic).code;
-      if (code != null) return code.toString().split('.').last;
-    } catch (_) {}
-    return e.runtimeType.toString();
-  }
-
   Future<void> _google(AuthRepository auth) async {
     String? testEmail;
     if (auth.googleAsksForTestEmail) {
-      testEmail = await showDialog<String>(context: context, builder: (_) => const TestGoogleAccountDialog());
-      if (testEmail == null) return;
+      testEmail = await askTestGoogleAddress(context);
+      if (testEmail == null || !mounted) return;
     }
-    await _save(() => auth.linkWithGoogle(testEmail: testEmail));
+    await _save(SignInWay.google, () => auth.linkWithGoogle(testEmail: testEmail));
   }
 
   @override
@@ -96,17 +90,13 @@ class _SaveAccountCardState extends ConsumerState<SaveAccountCard> {
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 key: const ValueKey('link-apple'),
-                onPressed: _busy ? null : () => _save(auth.linkWithApple),
+                onPressed: _busy ? null : () => _save(SignInWay.apple, auth.linkWithApple),
                 icon: const Icon(Icons.apple_rounded),
                 label: const Text('Continue with Apple'),
               ),
             ],
             if (_busy) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-              ),
+            ProblemText(_error),
             Align(
               child: TextButton(
                 key: const ValueKey('other-sign-in'),
@@ -140,59 +130,114 @@ class HomeAddressTile extends ConsumerStatefulWidget {
 }
 
 class _HomeAddressTileState extends ConsumerState<HomeAddressTile> {
-  bool _saving = false;
-
   Future<void> _useMyLocation() async {
     final messenger = ScaffoldMessenger.of(context);
-    final picked = await pickDeliveryAddress(context, title: 'Home address', start: AddressStart.myLocation, askPhone: true);
-    if (picked == null || !mounted) return;
-    setState(() => _saving = true);
-    try {
-      final api = ref.read(apiProvider);
+    final app = ProviderScope.containerOf(context, listen: false);
+    final picked = await pickDeliveryAddress(context, title: 'Home address', start: AddressStart.myLocation, save: (address) async {
+      final api = app.read(apiProvider);
       // "Change" replaces the Home address: a second "Home" would leave two, and the address book's order (by id,
       // not by age) decides which one shows and which one checkout uses.
-      final current = homeAddress(await ref.read(addressesProvider.future).catchError((Object _) => const <DeliveryAddress>[]));
-      final currentId = current?.id;
-      final address = picked.address.copyWith(
+      final current = homeAddress(await api.addresses());
+      final home = address.copyWith(
         label: 'Home',
         // The rider's number on the old Home address stays, unless the new one brings its own.
-        contactPhone: picked.address.contactPhone ?? current?.contactPhone,
+        contactPhone: address.contactPhone ?? current?.contactPhone,
       );
-      if (currentId != null) {
-        await api.updateAddress(currentId, address);
+      DeliveryAddress saved;
+      if (current?.id case final id?) {
+        await api.updateAddress(id, home);
+        saved = home.copyWith(id: id);
       } else {
-        await api.saveAddress(address);
+        saved = await api.saveAddress(home);
       }
-      if (!mounted) return;
-      ref.invalidate(addressesProvider);
-      final areas = ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
-      final area = nearestArea(address.location, areas);
-      if (area != null) ref.read(areaProvider.notifier).select(area);
-      messenger.showSnackBar(const SnackBar(content: Text('Home address saved')));
-    } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+      app.invalidate(addressesProvider);
+      app.read(usedAddressProvider.notifier).use(saved);
+    });
+    if (picked != null) messenger.showSnackBar(const SnackBar(content: Text('Home address saved')));
   }
 
   @override
   Widget build(BuildContext context) {
-    final home = homeAddress(ref.watch(addressesProvider).value ?? const []);
+    final home = homeAddress(ref.watch(addressesProvider).of(ref.watch(signedInUidProvider)) ?? const []);
     return Column(children: [
       ListTile(
         key: const ValueKey('home-address'),
         leading: const Icon(Icons.home_outlined),
         title: const Text('Home address', style: TextStyle(fontSize: 16)),
-        subtitle: Text(home == null ? 'Use my location' : [home.line1, home.area].whereType<String>().join(', ')),
-        trailing: _saving
-            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-            : home == null
-                ? const Icon(Icons.my_location_rounded)
-                : TextButton(key: const ValueKey('home-address-change'), onPressed: _useMyLocation, child: const Text('Change')),
-        onTap: _saving ? null : _useMyLocation,
+        subtitle: Text(home == null ? 'Use my location' : addressLine(home)),
+        trailing: home == null
+            ? const Icon(Icons.my_location_rounded)
+            : TextButton(key: const ValueKey('home-address-change'), onPressed: _useMyLocation, child: const Text('Change')),
+        onTap: _useMyLocation,
       ),
       const Divider(height: 1, indent: 16, endIndent: 16),
+    ]);
+  }
+}
+
+/// Profile → "If something is sold out": the same choice as at checkout, for the next orders.
+class SoldOutTile extends ConsumerWidget {
+  const SoldOutTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final choice = ref.watch(profileChoicesProvider).of(ref.watch(signedInUidProvider))?.ifUnavailable;
+    return Column(children: [
+      ListTile(
+        key: const ValueKey('sold-out-tile'),
+        leading: const Icon(Icons.remove_shopping_cart_outlined),
+        title: const Text(soldOutTitle, style: TextStyle(fontSize: 16)),
+        subtitle: choice == null ? null : Text(soldOutLabel(choice)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => openSheet(context, const _SoldOutSheet()),
+      ),
+      const Divider(height: 1, indent: 16, endIndent: 16),
+    ]);
+  }
+}
+
+class _SoldOutSheet extends ConsumerStatefulWidget {
+  const _SoldOutSheet();
+
+  @override
+  ConsumerState<_SoldOutSheet> createState() => _SoldOutSheetState();
+}
+
+class _SoldOutSheetState extends ConsumerState<_SoldOutSheet> with OneAtATime {
+  /// What they have just chosen. Before that, and when it could not be saved, it is as the server says.
+  String? _chosen;
+
+  /// Saved as soon as it is chosen.
+  void _choose(String choice) => once(() async {
+        final container = ProviderScope.containerOf(context, listen: false); // the sheet can be closed by then
+        setState(() => _chosen = choice);
+        try {
+          await container.read(apiProvider).saveProfileChoices(ifUnavailable: choice);
+        } on ApiException {
+          if (mounted) setState(() => _chosen = null);
+          rethrow;
+        } finally {
+          container.invalidate(profileChoicesProvider);
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = ref.watch(profileChoicesProvider);
+    final now = _chosen ?? choices.of(ref.watch(signedInUidProvider))?.ifUnavailable;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(soldOutTitle, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+      const SizedBox(height: 4),
+      const Text('For your next orders. You can also change it when you pay.'),
+      const SizedBox(height: 8),
+      if (now != null)
+        ListTileTheme.merge(contentPadding: EdgeInsets.zero, child: SoldOutChoice(value: now, onChanged: busy ? null : _choose))
+      else if (choices.hasError && !choices.isLoading)
+        ErrorRetry(error: choices.error!, onRetry: () => ref.refresh(profileChoicesProvider.future).then((_) {}, onError: (_) {}))
+      else
+        const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+      if (_chosen != null && !busy) Semantics(liveRegion: true, child: const Text('Saved')),
+      ProblemText(problem),
     ]);
   }
 }
@@ -226,7 +271,4 @@ class FingerprintTile extends ConsumerWidget {
 }
 
 /// Signs out (turning the fingerprint lock off): the app then starts afresh with a new guest.
-Future<void> signOutOfProfile(WidgetRef ref) async {
-  await ref.read(appLockProvider.notifier).setEnabled(false);
-  await ref.read(authRepositoryProvider).signOut();
-}
+Future<void> signOutOfProfile(WidgetRef ref) => ref.read(appLockProvider.notifier).signOut();

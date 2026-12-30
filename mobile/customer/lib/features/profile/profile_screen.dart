@@ -7,7 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
-import '../location/address_picker.dart';
+import '../../shops.dart';
+import '../../widgets.dart' show ErrorRetry, WholeText;
+import '../notices/notice_choices.dart' show NoticesTile;
+import '../notices/notices_screen.dart' show NoticeBell;
+import '../orders/order_forms.dart' show openSheet;
 import 'account_section.dart';
 import 'delete_account.dart';
 import 'whatsapp_sheet.dart';
@@ -34,14 +38,18 @@ class ProfileScreen extends ConsumerWidget {
             padding: EdgeInsets.fromLTRB(16, top + 12, 16, 36),
             child: Column(
               children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFF3A0D05), foregroundColor: Colors.white),
-                    onPressed: () => context.go('/support'),
-                    icon: const Icon(Icons.help_outline_rounded, size: 18),
-                    label: const Text('Help'),
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    const NoticeBell(),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF3A0D05), foregroundColor: Colors.white),
+                      onPressed: () => context.go('/support'),
+                      icon: const Icon(Icons.help_outline_rounded, size: 18),
+                      label: const Text('Help'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -96,16 +104,21 @@ class ProfileScreen extends ConsumerWidget {
                     if (guest) const SaveAccountCard(),
                     const HomeAddressTile(),
                     const FingerprintTile(),
-                    ListTile(
-                      leading: const Icon(Icons.shopping_bag_outlined),
-                      title: const Text('Order history'),
-                      trailing: FilledButton.tonal(onPressed: () => context.go('/orders'), child: const Text('View in Orders')),
-                    ),
-                    if (!guest) _tile(context, Icons.person_outline_rounded, 'Account', onTap: () => _account(context, user)),
-                    _tile(context, Icons.location_on_outlined, 'Saved addresses', onTap: () => _addresses(context)),
+                    _tile(context, Icons.shopping_bag_outlined, 'Order history', onTap: () => context.go('/orders')),
+                    if (!guest)
+                      _tile(
+                        context,
+                        Icons.person_outline_rounded,
+                        'Account',
+                        badge: user.ways.contains(SignInWay.email) && !user.emailConfirmed ? 'Confirm your address' : null,
+                        onTap: () => _account(context),
+                      ),
+                    _tile(context, Icons.favorite_border_rounded, 'Favourites', onTap: () => context.push('/favourites')),
+                    _tile(context, Icons.location_on_outlined, 'Addresses', onTap: () => context.push('/addresses')),
                     _tile(context, Icons.receipt_long_outlined, 'My receipts', onTap: () => context.push('/receipts')),
                     _tile(context, Icons.restaurant_menu_outlined, 'Food preferences', onTap: () => showFoodPreferences(context)),
-                    _tile(context, Icons.local_offer_outlined, 'Promo codes', onTap: () => _promos(context, ref)),
+                    const SoldOutTile(),
+                    _tile(context, Icons.local_offer_outlined, 'Promo codes', onTap: () => _promos(context)),
                     _tile(context, Icons.credit_card_outlined, 'Payments', onTap: () => _payments(context)),
                     _tile(context, Icons.workspace_premium_outlined, 'Yummy Chops Plus', badge: 'Free delivery', onTap: () => context.push('/plus')),
                     _tile(context, Icons.card_giftcard_rounded, 'Yummy points and invite friends', onTap: () => context.push('/rewards')),
@@ -114,9 +127,10 @@ class ProfileScreen extends ConsumerWidget {
                       context,
                       Icons.chat_outlined,
                       'Order on WhatsApp',
-                      onTap: () => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const WhatsAppSheet()),
+                      onTap: () => openSheet(context, const WhatsAppSheet()),
                     ),
-                    _tile(context, Icons.settings_outlined, 'App settings', onTap: () => _settings(context, ref)),
+                    _tile(context, Icons.settings_outlined, 'App settings', onTap: () => _settings(context)),
+                    const NoticesTile(),
                     // Nothing in browser builds, which have no notices.
                     ListenableBuilder(
                       listenable: Listenable.merge([ref.watch(phoneNoticesProvider).allowed, ref.watch(phoneNoticesProvider).unreachable]),
@@ -139,7 +153,7 @@ class ProfileScreen extends ConsumerWidget {
                     _tile(context, Icons.pedal_bike_rounded, 'Ride with Yummy Chops', onTap: () => context.push('/ride')),
                     _tile(context, Icons.quiz_outlined, 'FAQ and terms', onTap: () => context.push('/help')),
                     _tile(context, Icons.privacy_tip_outlined, 'Privacy policy', onTap: openPrivacyPolicy),
-                    if (user != null) _tile(context, Icons.download_outlined, 'Download my data', onTap: () => showMyData(context, ref)),
+                    if (user != null) _tile(context, Icons.download_outlined, 'Download my data', onTap: () => openSheet(context, const _MyData())),
                     // Signing out starts afresh with a new guest; a guest has nothing to sign out of.
                     if (!guest) _tile(context, Icons.logout_rounded, 'Sign out', danger: true, onTap: () => signOutOfProfile(ref)),
                     // Google Play: a signed-in customer can delete their account in the app (ADR-0035).
@@ -160,14 +174,14 @@ class ProfileScreen extends ConsumerWidget {
       children: [
         ListTile(
           leading: Icon(icon, color: color),
-          title: Row(
+          // Long titles and large text sizes wrap instead of running off the screen.
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              // Long titles and large text sizes wrap instead of running off the screen.
-              Flexible(
-                child: Text(title, style: TextStyle(color: color, fontSize: 16)),
-              ),
-              if (badge != null) ...[
-                const SizedBox(width: 8),
+              Text(title, style: TextStyle(color: color, fontSize: 16)),
+              if (badge != null)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(color: const Color(0xFFF4E8E3), borderRadius: BorderRadius.circular(6)),
@@ -176,7 +190,6 @@ class ProfileScreen extends ConsumerWidget {
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF3A0D05)),
                   ),
                 ),
-              ],
             ],
           ),
           trailing: const Icon(Icons.chevron_right_rounded),
@@ -187,261 +200,147 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  void _account(BuildContext context, GmUser user) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (_) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(leading: const Icon(Icons.badge_outlined), title: const Text('Name'), subtitle: Text(user.name ?? 'Not set')),
-          ListTile(leading: const Icon(Icons.mail_outline_rounded), title: const Text('Email'), subtitle: Text(user.email ?? 'Not set')),
-          ListTile(leading: const Icon(Icons.phone_outlined), title: const Text('Phone'), subtitle: Text(user.phone ?? 'Not set')),
-        ],
-      ),
-    ),
-  );
+  void _account(BuildContext context) => openSheet(context, const _Account());
 
-  void _payments(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (_) => const SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Payments', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            SizedBox(height: 8),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.lock_outline_rounded),
-              title: Text('Card, bank transfer or USSD'),
-              subtitle: Text('Paid on a secure payment page. Yummy Chops never stores your card.'),
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.undo_rounded),
-              title: Text('Refunds'),
-              subtitle: Text('They go back the way you paid.'),
-            ),
-          ],
+  void _payments(BuildContext context) => openSheet(
+    context,
+    const Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Payments', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.lock_outline_rounded),
+          title: Text('Card, bank transfer or USSD'),
+          subtitle: Text('Paid on a secure payment page. Yummy Chops never stores your card.'),
         ),
-      ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.undo_rounded),
+          title: Text('Refunds'),
+          subtitle: Text('They go back the way you paid.'),
+        ),
+      ],
     ),
   );
 
-  void _promos(BuildContext context, WidgetRef ref) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (_) => Consumer(
-      builder: (context, ref, _) {
-        final deals = [
-          ...?ref.watch(merchantsProvider((vertical: 'food', category: 'promotions', pickup: false, sort: 'recommended', query: null, cuisine: null))).value,
-          ...?ref.watch(merchantsProvider((vertical: 'beauty', category: 'promotions', pickup: false, sort: 'recommended', query: null, cuisine: null))).value,
-        ];
-        return SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(context).height * .6,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              children: [
-                const Text('Deals near you', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                const Text('Enter the code at checkout.'),
-                const SizedBox(height: 8),
-                if (deals.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: Text('No deals in your area right now')),
-                  ),
-                for (final m in deals)
-                  for (final p in m.promotions)
-                    Card(
-                      child: ListTile(
-                        title: Text(p.label, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(m.name),
-                        trailing: Chip(
-                          label: Text(p.code, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: .5)),
-                        ),
-                        onTap: () {
-                          Navigator.pop(context);
-                          context.push('/restaurants/${m.id}');
-                        },
-                      ),
-                    ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
-  );
+  void _promos(BuildContext context) => openSheet(context, const _Deals());
 
-  void _settings(BuildContext context, WidgetRef ref) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (_) => Consumer(
-      builder: (context, ref, _) {
-        final mode = ref.watch(themeModeProvider);
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                title: Text('Appearance', style: TextStyle(fontWeight: FontWeight.w800)),
-              ),
-              RadioGroup<ThemeMode>(
-                groupValue: mode,
-                onChanged: (m) => ref.read(themeModeProvider.notifier).set(m ?? ThemeMode.system),
-                child: const Column(
-                  children: [
-                    RadioListTile(value: ThemeMode.system, title: Text('Match my phone')),
-                    RadioListTile(value: ThemeMode.light, title: Text('Light')),
-                    RadioListTile(value: ThemeMode.dark, title: Text('Dark')),
-                  ],
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.location_city_outlined),
-                title: const Text('Delivery area'),
-                subtitle: Text('${ref.watch(areaProvider).name}, ${ref.watch(areaProvider).cityName}'),
-                onTap: () => showAreaPicker(context, ref),
-              ),
-            ],
-          ),
-        );
-      },
-    ),
-  );
-
-  void _addresses(BuildContext context) => showModalBottomSheet<void>(context: context, showDragHandle: true, isScrollControlled: true, builder: (_) => const _AddressBook());
-}
-
-class _AddressBook extends ConsumerStatefulWidget {
-  const _AddressBook();
-
-  @override
-  ConsumerState<_AddressBook> createState() => _AddressBookState();
-}
-
-class _AddressBookState extends ConsumerState<_AddressBook> {
-  final _line = TextEditingController();
-  final _label = TextEditingController(text: 'Home');
-  bool _adding = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _line.dispose();
-    _label.dispose();
-    super.dispose();
-  }
-
-  /// Search or GPS through the map picker: saves the exact pin the customer confirmed.
-  Future<void> _addFromMap() async {
-    final picked = await pickDeliveryAddress(context, title: 'Add an address', askPhone: true);
-    if (picked == null || !mounted) return;
-    try {
-      final label = picked.address.label ?? (_label.text.trim().isEmpty ? 'Home' : _label.text.trim());
-      await ref.read(apiProvider).saveAddress(picked.address.copyWith(label: label));
-      ref.invalidate(addressesProvider);
-      setState(() => _error = null);
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    }
-  }
-
-  Future<void> _save() async {
-    final area = ref.read(areaProvider);
-    if (_line.text.trim().length < 3) {
-      setState(() => _error = 'Enter the street address');
-      return;
-    }
-    try {
-      await ref
-          .read(apiProvider)
-          .saveAddress(
-            DeliveryAddress(
-              label: _label.text.trim().isEmpty ? null : _label.text.trim(),
-              line1: _line.text.trim(),
-              area: area.name,
-              city: area.cityName,
-              state: area.cityName,
-              location: area.location,
-            ),
-          );
-      ref.invalidate(addressesProvider);
-      setState(() {
-        _adding = false;
-        _line.clear();
-      });
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final saved = ref.watch(addressesProvider);
-    final area = ref.watch(areaProvider);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+  void _settings(BuildContext context) => openSheet(
+    context,
+    Consumer(
+      builder: (context, ref, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Saved addresses', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          saved.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (e, _) => Text('$e'),
-            data: (list) => Column(
+          const Text('App settings', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          const Text('Appearance', style: TextStyle(fontWeight: FontWeight.w800)),
+          RadioGroup<ThemeMode>(
+            groupValue: ref.watch(themeModeProvider),
+            onChanged: (m) => ref.read(themeModeProvider.notifier).set(m ?? ThemeMode.system),
+            child: Column(
               children: [
-                if (list.isEmpty) const Padding(padding: EdgeInsets.all(8), child: Text('No saved addresses yet')),
-                for (final a in list)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.place_rounded),
-                    title: Text(a.label ?? a.line1),
-                    subtitle: Text([a.line1, a.area, a.city].whereType<String>().join(', ')),
-                  ),
+                for (final (mode, name) in const [
+                  (ThemeMode.system, 'Match my phone'),
+                  (ThemeMode.light, 'Light'),
+                  (ThemeMode.dark, 'Dark'),
+                ])
+                  RadioListTile(contentPadding: EdgeInsets.zero, value: mode, title: Text(name)),
               ],
             ),
           ),
-          if (_adding) ...[
-            Text('In ${area.name}, ${area.cityName}', style: Theme.of(context).textTheme.bodySmall),
-            TextButton(onPressed: () => showAreaPicker(context, ref), child: const Text('Change area')),
-            TextField(
-              controller: _label,
-              decoration: const InputDecoration(labelText: 'Label (Home, Work…)'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _line,
-              decoration: const InputDecoration(labelText: 'Street address and landmark'),
-            ),
-            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            const SizedBox(height: 8),
-            FilledButton(onPressed: _save, child: const Text('Save address')),
-          ] else ...[
-            FilledButton.tonalIcon(onPressed: _addFromMap, icon: const Icon(Icons.map_rounded), label: const Text('Find on map')),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(onPressed: () => setState(() => _adding = true), icon: const Icon(Icons.add_rounded), label: const Text('Add address')),
-          ],
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.location_city_outlined),
+            title: const Text('Delivery area'),
+            subtitle: Text('${ref.watch(areaProvider).name}, ${ref.watch(areaProvider).cityName}'),
+            onTap: () => showAreaPicker(context, ref),
+          ),
         ],
       ),
+    ),
+  );
+}
+
+/// Whose account it is, and how they can sign in to it.
+class _Account extends ConsumerWidget {
+  const _Account();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final name = ref.watch(authStateProvider).value?.name?.trim() ?? '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Account', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        if (name.isNotEmpty) Text(name, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 12),
+        const Text('How you can sign in', style: TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        WaysToSignIn(auth: ref.watch(authRepositoryProvider)),
+      ],
+    );
+  }
+}
+
+/// The deals of the shops near the customer, with their codes.
+class _Deals extends ConsumerWidget {
+  const _Deals();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final place = ref.watch(placeProvider);
+    final lists = [
+      for (final service in merchantServices)
+        merchantsProvider(shopsNear(place, service.id, filters: const ShopFilters(category: 'promotions'))),
+    ];
+    final found = [for (final list in lists) ref.watch(list)];
+    final deals = [
+      for (final shops in found)
+        for (final shop in shops.value ?? const <RestaurantCard>[])
+          for (final deal in shop.promotions) (shop, deal),
+    ];
+    final failed = found.where((shops) => shops.hasError).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Deals near you', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        const Text('Enter the code at checkout.'),
+        const SizedBox(height: 8),
+        for (final (shop, deal) in deals)
+          Card(
+            child: ListTile(
+              title: Text(deal.label, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('${shop.name}\nCode: ${deal.code}'),
+              onTap: () {
+                final router = GoRouter.of(context);
+                closeSheet(context);
+                router.push('/restaurants/${shop.id}');
+              },
+            ),
+          ),
+        if (found.any((shops) => shops.isLoading) && deals.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (failed != null && deals.isEmpty)
+          ErrorRetry(error: failed.error!, onRetry: () => lists.forEach(ref.invalidate))
+        else if (deals.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('No deals in your area right now')),
+          ),
+      ],
     );
   }
 }
 
 /// Food preferences (the website's account page): allergies, diet, and whether orders may shape recommendations.
-Future<void> showFoodPreferences(BuildContext context) => showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const _FoodPreferencesSheet());
+Future<void> showFoodPreferences(BuildContext context) => openSheet(context, const _FoodPreferencesSheet());
 
 class _FoodPreferencesSheet extends ConsumerStatefulWidget {
   const _FoodPreferencesSheet();
@@ -499,12 +398,14 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
   }
 
   Future<void> _save() async {
+    final app = ProviderScope.containerOf(context, listen: false); // the sheet can be closed by then
     setState(() {
       _saving = true;
       _message = null;
     });
     try {
       await ref.read(apiProvider).saveFoodPreferences(FoodPreferences(allergens: FoodPreferences.split(_allergens.text), dietary: FoodPreferences.split(_dietary.text), personalise: _personalise));
+      app.invalidate(discoverFeedProvider); // "For you" there comes from them, too
       if (mounted) setState(() => _message = 'Preferences saved');
     } on ApiException catch (e) {
       if (mounted) setState(() => _message = e.message);
@@ -515,96 +416,102 @@ class _FoodPreferencesState extends ConsumerState<_FoodPreferencesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
-      child: _loading
-          ? const SizedBox(height: 160, child: Center(child: CircularProgressIndicator()))
-          : !_loaded
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Food preferences', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 12),
-                Text(_message ?? "We couldn't load your food preferences."),
-                const SizedBox(height: 12),
-                FilledButton(onPressed: _tryAgain, child: const Text('Try again')),
-              ],
-            )
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Food preferences', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _allergens,
-                  decoration: const InputDecoration(labelText: 'Allergies', helperText: 'Comma separated, e.g. peanuts, shellfish. Yummy never recommends these.', helperMaxLines: 2),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _dietary,
-                  decoration: const InputDecoration(labelText: 'Dietary preferences', helperText: 'e.g. vegetarian, halal'),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _personalise,
-                  onChanged: (v) => setState(() => _personalise = v),
-                  title: const Text('Personalise recommendations using my orders and preferences'),
-                ),
-                if (_message != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_message!)),
-                FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Saving…' : 'Save preferences')),
-              ],
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Food preferences', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        if (_loading)
+          const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()))
+        else if (!_loaded) ...[
+          Text(_message ?? "We couldn't load your food preferences."),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: _tryAgain, child: const Text('Try again')),
+        ] else ...[
+          TextField(
+            controller: _allergens,
+            decoration: const InputDecoration(labelText: 'Allergies', helperText: 'Comma separated, e.g. peanuts, shellfish. Yummy never recommends these.', helperMaxLines: 4),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _dietary,
+            decoration: const InputDecoration(label: WholeText('Dietary preferences'), helperText: 'e.g. vegetarian, halal'),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _personalise,
+            onChanged: (v) => setState(() => _personalise = v),
+            title: const Text('Personalise recommendations using my orders and preferences'),
+          ),
+          if (_message != null)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Semantics(liveRegion: true, child: Text(_message!))),
+          FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Saving…' : 'Save preferences')),
+        ],
+      ],
     );
   }
 }
 
 /// "Download my data" (the website's account page): everything Yummy Chops holds about the customer, to read and copy.
-Future<void> showMyData(BuildContext context, WidgetRef ref) async {
-  final messenger = ScaffoldMessenger.of(context);
-  try {
-    final data = await ref.read(apiProvider).exportMyData();
-    if (!context.mounted) return;
-    final text = const JsonEncoder.withIndent('  ').convert(data);
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheet) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: .8,
-        maxChildSize: .95,
-        builder: (_, scroll) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Your data', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text('Everything Yummy Chops holds about you: ${data.keys.join(', ')}.'),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: text));
-                  messenger.showSnackBar(const SnackBar(content: Text('Your data is copied. Paste it into a note or an email to keep it.')));
-                },
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('Copy my data'),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: scroll,
-                  child: SelectableText(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  } on ApiException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+class _MyData extends ConsumerStatefulWidget {
+  const _MyData();
+
+  @override
+  ConsumerState<_MyData> createState() => _MyDataState();
+}
+
+class _MyDataState extends ConsumerState<_MyData> {
+  final _data = FutureProvider.autoDispose<Map<String, dynamic>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).exportMyData());
+  bool _copied = false;
+
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) setState(() => _copied = true);
   }
+
+  Widget _show(Map<String, dynamic> data) {
+    final text = const JsonEncoder.withIndent('  ').convert(data);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Everything Yummy Chops holds about you: ${data.keys.join(', ')}.'),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: () => _copy(text),
+          icon: const Icon(Icons.copy_rounded),
+          label: const Text('Copy my data'),
+        ),
+        if (_copied)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text('Your data is copied. Paste it into a note or an email to keep it.'),
+            ),
+          ),
+        const SizedBox(height: 8),
+        SelectableText(text, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Your data', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 8),
+      switch (ref.watch(_data)) {
+        AsyncValue(value: final data?) => _show(data),
+        AsyncValue(:final error?, isLoading: false) => ErrorRetry(
+          error: error,
+          onRetry: () => ref.refresh(_data.future).then((_) {}, onError: (_) {}),
+        ),
+        _ => const Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      },
+    ],
+  );
 }

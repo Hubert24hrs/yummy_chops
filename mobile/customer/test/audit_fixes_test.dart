@@ -113,23 +113,12 @@ class _Api extends GudMealApi {
       );
   @override
   Future<List<OrderEvent>> orderEvents(String id) async => const [];
-  final tickets = <({String category, String description, String? orderId})>[];
-  List<MyTicket> answered = const [];
   @override
-  Future<MyTicket> openSupportTicket({
-    required String category,
-    required String description,
-    String? orderId,
-    Map<int, int> lines = const {},
-    String? paymentReference,
-    String? role,
-  }) async {
-    tickets.add((category: category, description: description, orderId: orderId));
-    return MyTicket(id: 'new', category: category, description: description, status: 'open', createdAt: DateTime.utc(2026, 12, 25));
-  }
-
+  Future<List<PersonalNotice>> notices(String app) async => const [];
   @override
-  Future<List<MyTicket>> myTickets({String? role}) async => answered;
+  Future<List<CustomerRefund>> refunds(String orderId) async => const [];
+  @override
+  Future<List<MyTicket>> myTickets({String? role}) async => const [];
   @override
   Future<List<Order>> myOrders() async => const [];
   final reviews = <(String, int, int?, String?)>[];
@@ -164,6 +153,7 @@ Future<ProviderContainer> _open(WidgetTester tester, Widget screen, _Api api, {b
       routerConfig: GoRouter(routes: [
         GoRoute(path: '/', builder: (_, _) => screen),
         GoRoute(path: '/group/:id', builder: (_, s) => Scaffold(body: Text('GROUP ${s.pathParameters['id']}'))),
+        GoRoute(path: '/support/new', builder: (_, s) => Scaffold(body: Text('PROBLEM WITH ${s.uri.queryParameters['order']}'))),
       ]),
     ),
   ));
@@ -319,6 +309,12 @@ void main() {
     for (final again in ['Allergies: peanuts', 'Allergies: peanuts · less pepper']) {
       expect(withAllergies([plain.copyWith(notes: again)], 'peanuts').single.notes, again);
     }
+    // Nothing they wrote is lost while another line has room for the allergy.
+    final about = 'less pepper, ' * 15;
+    final lines = [plain.copyWith(notes: about), plain.copyWith(notes: 'cold, please'), plain];
+    expect(withAllergies(lines, 'peanuts').map((l) => l.notes), [about, 'Allergies: peanuts · cold, please', null]);
+    final again = [plain.copyWith(notes: about), plain.copyWith(notes: 'Allergies: peanuts · cold, please')];
+    expect(withAllergies(again, 'peanuts'), again);
   });
 
   testWidgets('an optional extra can be taken off again', (tester) async {
@@ -371,13 +367,7 @@ void main() {
       await _open(tester, const OrderScreen(id: 'o1'), api);
       await tester.tap(find.text('Report a problem'));
       await tester.pumpAndSettle();
-      expect(find.text('About order #GM12AB · Jollof Junction'), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'What happened?'), 'The plantain was missing');
-      await tester.tap(find.text('Send to support'));
-      await tester.pumpAndSettle();
-      expect(api.tickets.single.orderId, 'o1');
-      expect(api.tickets.single.description, 'The plantain was missing');
-      expect(find.textContaining('answer'), findsOneWidget);
+      expect(find.text('PROBLEM WITH o1'), findsOneWidget); // its steps: requests_test.dart
       await _close(tester);
     });
 

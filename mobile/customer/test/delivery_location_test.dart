@@ -18,7 +18,10 @@ class _Api extends MapsApi {
   Future<List<DeliveryAddress>> addresses() async => existing;
 
   @override
-  Future<void> saveAddress(DeliveryAddress a) async => saved.add(a);
+  Future<DeliveryAddress> saveAddress(DeliveryAddress a) async {
+    saved.add(a);
+    return a.copyWith(id: 'a${saved.length}');
+  }
 }
 
 ProviderContainer _container(_Api api, AuthRepository auth, {CustomerLocation? location}) {
@@ -65,12 +68,15 @@ void main() {
     expect(api.reversed.single, yaba);
 
     await tester.enterText(find.widgetWithText(TextField, 'Street and house number'), '12 Herbert Macaulay Way');
+    final gate = find.widgetWithText(TextField, 'Gate or entrance (optional)');
+    await tester.scrollUntilVisible(gate, 80, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(gate, 'Second gate');
     await tester.tap(find.text('Use this address'));
     await tester.pumpAndSettle();
 
     expect(done, isTrue);
     final saved = api.saved.single;
-    expect(saved.label, 'Home');
+    expect((saved.label, saved.gate), ('Home', 'Second gate'));
     expect(saved.location, yaba); // the device's own fix
     expect(saved.line1, '12 Herbert Macaulay Way');
     expect(c.read(areaProvider).name, 'Yaba'); // Home now shows shops for that area

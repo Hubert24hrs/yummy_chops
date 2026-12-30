@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
@@ -13,6 +15,9 @@ import '../cart/widgets/cart_widgets.dart' show SoftBanner, warningColor;
 
 /// A package or a waybill: it was booked, no shop makes it, and it goes to somebody else.
 bool isPackage(Order o) => o.parcel != null || o.waybill != null;
+
+/// Packages are booked, not ordered.
+String orderThing(Order o) => isPackage(o) ? 'booking' : 'order';
 
 /// What an order is called: its shop, or who the package goes to.
 String orderTitle(Order o) {
@@ -49,6 +54,25 @@ List<String> orderSteps(Order o) {
     at: formatLocalWhen(at),
     was: o.isLate && promised != null ? formatLocalWhen(promised) : null,
   );
+}
+
+/// When a package that was booked for later is collected. Null once a rider has it, and for all else.
+String? pickupTime(Order o) {
+  final step = o.progress?.step ?? 0; // 1: booked, 2: a rider is on the way to it
+  return o.parcel == null || o.scheduledFor == null || step < 1 || step > 2 ? null : formatLocalWhen(o.scheduledFor);
+}
+
+/// A rider is on this delivery: the only time the API shares where they are and their number. (A waybill takes days.)
+bool isWithRider(Order o) => const {'rider_assigned', 'picked_up', 'in_transit'}.contains(o.status) && o.waybill == null;
+
+/// The minutes until the rider is at the customer's door, while they are known: not after a failed read (they would be
+/// wrong soon), and not once the rider is outside.
+int? liveMinutes(Order o, AsyncValue<LiveTracking> tracking) {
+  final t = tracking.value;
+  if (t == null || tracking.hasError || !t.isLive || o.arrivedAtDoorAt != null) return null;
+  if (t.phase == null && t.toPickup) return null; // an older server counts to the shop first
+  final minutes = t.etaMinutes ?? 0;
+  return minutes < 1 ? null : minutes;
 }
 
 /// The rider's name, as far as we have it.
@@ -88,12 +112,16 @@ class ProblemText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final problem = this.problem;
     if (problem == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Semantics(
-        liveRegion: true,
-        child: Text(problem!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+    return BroughtIntoView(
+      about: problem,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ),
       ),
     );
   }
@@ -154,15 +182,18 @@ class ArrivalTime extends StatelessWidget {
   }
 }
 
-/// What is happening, in the server's words, and when it arrives.
-class OrderHead extends StatelessWidget {
+/// What is happening, in the server's words, and when it arrives: not while the minutes are counted next to the map, which
+/// know it better.
+class OrderHead extends ConsumerWidget {
   const OrderHead({super.key, required this.order});
   final Order order;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final o = order;
+    final counting = isWithRider(o) && liveMinutes(o, ref.watch(trackingProvider(o.id))) != null;
+    final pickup = pickupTime(o);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -172,11 +203,160 @@ class OrderHead extends StatelessWidget {
           child: Text(o.progress?.label ?? statusLabel(o.status), style: text.headlineSmall),
         ),
         Text('#${o.shortCode} · ${o.restaurantName}', style: text.bodySmall),
-        if (arrival(o) != null)
+        if (pickup != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text.rich(
+              TextSpan(
+                text: 'Pickup: ',
+                children: [
+                  TextSpan(
+                    text: pickup,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+              style: text.titleMedium,
+            ),
+          ),
+        if (!counting && arrival(o) != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: ArrivalTime(o, style: text.titleMedium),
           ),
+      ],
+    );
+  }
+}
+
+/// The newest request to our team about this order: also the one that the server opens by itself after "I did not receive
+/// this order". Nothing without one.
+class OrderRequest extends ConsumerWidget {
+  const OrderRequest({super.key, required this.order});
+  final Order order;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mine = ref.watch(myTicketsProvider).value ?? const <MyTicket>[];
+    final request = mine.where((t) => t.orderId == order.id).firstOrNull; // they come with the newest first
+    if (request == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Icon(Icons.support_agent_rounded, color: scheme.primary),
+        title: Text('Your request ${request.reference}'.trim(), style: const TextStyle(fontWeight: FontWeight.w800)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(request.statusLabel, style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w700)),
+            if ((request.answerText ?? '').isNotEmpty) Text(request.answerText!),
+          ],
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => context.push('/support/${request.id}'),
+      ),
+    );
+  }
+}
+
+/// The rider's photo of what they handed over, for instance to a neighbour. It is only loaded when the customer wants to
+/// see it.
+class DeliveryPhoto extends ConsumerStatefulWidget {
+  const DeliveryPhoto({super.key, required this.order});
+  final Order order;
+
+  @override
+  ConsumerState<DeliveryPhoto> createState() => _DeliveryPhotoState();
+}
+
+class _DeliveryPhotoState extends ConsumerState<DeliveryPhoto> {
+  bool _open = false, _loading = false;
+  Uint8List? _photo;
+  Object? _error;
+
+  @override
+  void didUpdateWidget(DeliveryPhoto old) {
+    super.didUpdateWidget(old);
+    if (old.order.photoAt == widget.order.photoAt) return;
+    _photo = null; // they took another one
+    if (_open) _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    final from = widget.order.photoAt;
+    try {
+      final photo = await ref.read(apiProvider).orderPhoto(widget.order.id);
+      if (mounted) {
+        setState(() {
+          _photo = photo;
+          _error = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      _loading = false;
+    }
+    if (mounted && widget.order.photoAt != from) await _load();
+  }
+
+  void _toggle() {
+    setState(() => _open = !_open);
+    if (_open && _photo == null) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final taken = widget.order.photoAt;
+    if (taken == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return OrderCard(
+      children: [
+        Row(
+          children: [
+            Icon(Icons.photo_camera_outlined, color: scheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('The rider took a photo', style: TextStyle(fontWeight: FontWeight.w800)),
+                  Text(formatLocalWhen(taken), style: TextStyle(color: scheme.onSurfaceVariant)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_open) ...[
+          if (_photo case final photo?)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(GmRadius.md),
+                child: Image.memory(
+                  photo,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'What the rider handed over',
+                  errorBuilder: (_, _, _) => const Text('This photo can’t be shown on this phone.'),
+                ),
+              ),
+            )
+          else if (_error != null) ...[
+            Text('$_error'),
+            const SizedBox(height: 8),
+            TryAgainButton(_load),
+          ] else
+            const Center(
+              child: Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator()),
+            ),
+          const SizedBox(height: 10),
+        ],
+        OutlinedButton(onPressed: _toggle, child: Text(_open ? 'Hide the photo' : 'Show the photo')),
       ],
     );
   }

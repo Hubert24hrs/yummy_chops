@@ -6,9 +6,11 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
-import '../../ui/components.dart' show kmBetween;
+import '../../shops.dart' show possibleWay;
 import '../../ui/gm_map.dart';
 import '../../ui/payment_picker.dart';
+import '../../widgets.dart' show WholeText;
+import '../location/address_fields.dart';
 import '../location/address_picker.dart';
 import '../orders/payment_watch.dart';
 import 'cart_controller.dart';
@@ -16,10 +18,24 @@ import 'contact_phone.dart';
 import 'widgets/cart_widgets.dart';
 import 'widgets/checkout_sheets.dart';
 import 'widgets/order_summary.dart';
+import 'widgets/sold_out_choice.dart';
+
+/// What was ordered when paying did not get through is off, because they chose something else since.
+const calledOffNotice = 'We cancelled the order that was not paid. Nothing was charged.';
+
+/// Paying did not get through, and by the time they tried again the order was off.
+const notPaidInTimeNotice =
+    'This order was not paid in time, so it is cancelled. Check the new price and order again. Nothing was charged.';
+
+/// What was ordered here was paid on another phone or on the website: its page opens.
+const paidAlreadyNotice = 'You have paid for this order already.';
+
+/// What became of an order that was made at checkout. [gone]: it is off already, or was never made.
+enum _Became { unpaid, paid, gone }
 
 /// Checkout for the whole cart: each shop becomes its own order (one quote per shop) and one payment covers them
 /// all (`POST /v1/checkouts`, ADR-0030). The price is asked for by itself whenever something it depends on
-/// changes (address, delivery or pickup, time, voucher, the cart).
+/// changes (address, delivery or pickup, time, voucher, the cart, what happens when something is sold out).
 class CheckoutScreen extends ConsumerStatefulWidget {
   const CheckoutScreen({super.key});
 
@@ -29,6 +45,9 @@ class CheckoutScreen extends ConsumerStatefulWidget {
   /// "Far from current location": the delivery address is further than this from the phone.
   static const farKm = 1.0;
 
+  /// The most orders (one for each shop) that one payment can cover.
+  static const maxShops = 10;
+
   @override
   ConsumerState<CheckoutScreen> createState() => _CheckoutScreenState();
 }
@@ -36,7 +55,12 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final _line1 = TextEditingController();
   final _voucher = TextEditingController();
-  String _fulfillment = 'delivery';
+
+  /// How they want to get it. With a shop that does not have this way it goes the other one ([_fulfillment]).
+  String _wanted = 'delivery';
+
+  /// What each shop (by its id) says about itself on its menu, which the cart has read. One that is missing may do both.
+  final _shopCards = <String, RestaurantCard>{};
 
   /// Applied voucher code ('' = none): typing in the field changes nothing until "Apply".
   String _appliedVoucher = '';
@@ -46,8 +70,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   String? _phone;
   String? _allergies;
 
-  /// For the rider; sent as the address's instructions.
+  /// For the rider; sent as the address's instructions. Null: as they are on the address. '': none.
   String? _instructions;
+
+  /// The way to the door, for this order. Null: as it is on the address.
+  Door? _door;
+
+  /// What they chose here for when something is sold out. Null: as the last time, which the price says ([_soldOutNow]).
+  String? _ifSoldOut;
+  String? _soldOutNow;
 
   /// A later time for the order (UTC); null = as soon as possible.
   DateTime? _scheduledFor;
@@ -70,20 +101,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// One price per shop in the cart, in the cart's shop order. Null while there is none (being asked, or missing).
   List<(CartShop, Quote)>? _quotes;
   bool _quoting = false;
-  String? _quoteError;
-  String? _payError;
+
+  /// Why there is no price, and the shop that gives none.
+  (ApiException, CartShop)? _quoteProblem;
+  ApiException? _payProblem;
   bool _busy = false;
   Timer? _debounce;
 
   /// Only the latest request for a price is shown: an older answer arriving late is ignored.
   int _quoteRound = 0;
 
-  /// One key per shop's order; a new price is a new set of orders.
+  /// One key per shop's order; it is renewed by itself for a new price.
   final _orderKeys = <String, IdempotencyKey>{};
 
-  /// Orders already placed for a (quote id, phone): paying again (after a refusal or a dropped connection)
-  /// pays the same orders instead of placing new ones.
-  final _placed = <(String, String?), Order>{};
+  /// The price and the order (its id) of every shop (by its id) that was ordered from when paying did not get through.
+  /// Without an id nobody knows whether it was made: the answer did not arrive. Paying again goes on with them, also when
+  /// another shop needs a new price. As soon as they choose something else these are called off: nobody gets a thing
+  /// twice, and nothing waits for a payment on Orders.
+  final _placed = <String, (Quote, String?)>{};
+
+  /// By the price they were made for, the orders to call off before there is a new one (an order that is not paid holds on
+  /// to the voucher), with the reason for our team.
+  final _unwanted = <String, ({String shop, String? order, String why})>{};
+
+  /// What they were ordered with: this page may be gone when they are called off.
+  GudMealApi? _orderedWith;
 
   /// For the one payment of these orders.
   final _checkoutKey = IdempotencyKey('checkout');
@@ -93,11 +135,30 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     super.initState();
     final user = ref.read(authRepositoryProvider).currentUser;
     _phone = initialContactPhone(remembered: ref.read(contactPhoneStoreProvider).phoneFor(user?.uid), account: user?.phone);
+    _readWays();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _getQuote();
       _fromAddressBook();
     });
+  }
+
+  /// How the shops hand over. A menu that is still on its way may change it, and the price with it.
+  void _readWays() {
+    for (final shop in ref.read(cartProvider).shops) {
+      final menu = restaurantDetailProvider(shop.restaurantId);
+      if (!ref.read(menu.exists)) continue;
+      if (ref.read(menu).value case final there?) {
+        _shopCards[shop.restaurantId] = there.restaurant;
+        continue;
+      }
+      ref.read(menu.future).then((there) {
+        if (!mounted || _busy) return;
+        final before = _fulfillment;
+        setState(() => _shopCards[shop.restaurantId] = there.restaurant);
+        if (_fulfillment != before) _changed(now: true);
+      }, onError: (_) {});
+    }
   }
 
   /// The saved addresses fill in what is still empty, as on the website: delivery starts at the first saved address
@@ -110,7 +171,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     } catch (_) {
       return;
     }
-    if (!mounted || saved.isEmpty) return;
+    if (!mounted || saved.isEmpty || _busy) return; // nothing changes while it is being ordered
     var changed = false;
     if (_picked == null && _line1.text.trim().isEmpty) {
       final first = saved.first;
@@ -144,6 +205,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    if (!_busy) _callOffLater('Not paid at checkout'); // they leave without paying
     _line1.dispose();
     _voucher.dispose();
     super.dispose();
@@ -153,10 +215,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   void _changed({bool now = false}) {
     _debounce?.cancel();
     _quoteRound++;
+    _giveUp('Changed before it was paid');
     setState(() {
       _quotes = null;
-      _quoteError = null;
-      _payError = null;
+      _quoteProblem = null;
+      _payProblem = null;
     });
     if (now) {
       _getQuote();
@@ -181,6 +244,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         setState(() => _addressError = 'Yummy Chops does not deliver to where you are yet. Search for the address to deliver to.');
         return;
       }
+      // Directions to another address don't lead here. Those typed before there was one stay.
+      if (_picked != null) {
+        _instructions = null;
+        _door = null;
+      }
       _picked = PickedAddress(
         address: lookup.toAddress(pin: here),
         serviceable: true,
@@ -199,28 +267,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  /// The ways that every shop in the cart has.
+  ({String way, Map<String, String> missing}) get _ways =>
+      possibleWay(_wanted, [for (final shop in ref.read(cartProvider).shops) _shopCards[shop.restaurantId]]);
+
+  /// 'delivery' or 'pickup': as they want it, or the only way that every shop has.
+  String get _fulfillment => _ways.way;
+
   DeliveryAddress? get _address {
     if (_fulfillment == 'pickup') return null;
     final line1 = _line1.text.trim();
     if (line1.length < 3) return null;
-    final picked = _picked;
-    if (picked != null) {
-      return picked.address.copyWith(
-        line1: line1,
-        contactPhone: _contactPhone ?? picked.address.contactPhone,
-        instructions: _instructions ?? picked.address.instructions,
-      );
-    }
     final area = ref.read(areaProvider);
-    return DeliveryAddress(
-      line1: line1,
-      area: area.name,
-      city: area.cityName,
-      state: area.cityName,
-      location: area.location,
-      contactPhone: _contactPhone,
-      instructions: _instructions,
-    );
+    final address = _picked?.address ??
+        DeliveryAddress(line1: line1, area: area.name, city: area.cityName, state: area.cityName, location: area.location);
+    final instructions = _instructions ?? address.instructions;
+    return address.withDoor(_door ?? address.door).copyWith(
+          line1: line1,
+          contactPhone: _contactPhone ?? address.contactPhone,
+          instructions: instructions == '' ? null : instructions,
+        );
   }
 
   Future<void> _pickAddress() async {
@@ -230,12 +296,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _addressError = null;
     _line1.text = picked.address.line1;
     _needsStreet = false;
-    _instructions = null; // the new address brings its own directions
+    // The new address brings its own directions.
+    _instructions = null;
+    _door = null;
     if (_phone == null && picked.address.contactPhone != null) _phone = picked.address.contactPhone;
     _changed(now: true);
   }
 
-  /// A shop's lines, with the allergy note on its first line so the shop sees it (a line note is at most 200 long).
+  /// A shop's lines, with the allergy note on one of them so the shop sees it.
   List<CartLine> _linesFor(CartShop shop) => withAllergies(shop.toLines(), _allergies);
 
   /// What the customer pays: every shop's total.
@@ -245,49 +313,64 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _debounce?.cancel();
     final shops = ref.read(cartProvider).shops;
     if (shops.isEmpty) return;
+    final way = _fulfillment;
     final address = _address;
-    if (_fulfillment == 'delivery' && address == null) {
+    if (way == 'delivery' && address == null) {
       if (_quoting) setState(() => _quoting = false);
       return;
     }
     final round = ++_quoteRound;
     setState(() {
       _quoting = true;
-      _quoteError = null;
+      _quoteProblem = null;
     });
     try {
       final api = ref.read(apiProvider);
       final quotes = <(CartShop, Quote)>[];
       for (final (i, shop) in shops.indexed) {
         try {
+          if (i == 0) {
+            final (:any, :paid) = await _callOff(api);
+            if (!mounted) return;
+            if (paid.isNotEmpty) return _paidAlready(paid);
+            if (any) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(calledOffNotice)));
+          }
+          if (_placed[shop.restaurantId] case (final quote, _)?) {
+            quotes.add((shop, quote)); // ordered already, for this price
+            continue;
+          }
           final q = await api.quote(
             restaurantId: shop.restaurantId,
             lines: _linesFor(shop),
-            fulfillment: _fulfillment,
+            fulfillment: way,
             address: address,
             // A voucher is one discount: it goes with the first shop's order only.
             voucher: i == 0 && _appliedVoucher.isNotEmpty ? _appliedVoucher : null,
             scheduledFor: _scheduledFor,
+            ifUnavailable: _ifSoldOut,
           );
           quotes.add((shop, q));
         } on ApiException catch (e) {
-          throw shops.length > 1 ? ApiException(e.status, e.code, '${shop.restaurantName}: ${e.message}', e.details) : e;
+          if (!mounted || round != _quoteRound) return;
+          setState(() => _quoteProblem = (_named(e, shop, shops.length), shop));
+          return;
         }
       }
       if (!mounted || round != _quoteRound) return;
       setState(() {
         _quotes = quotes;
-        // A new price is a new order: it never goes out with the keys of the last one.
-        _orderKeys.clear();
-        _placed.clear();
-        _checkoutKey.renew();
+        _soldOutNow = quotes.first.$2.ifUnavailable;
       });
-    } on ApiException catch (e) {
-      if (mounted && round == _quoteRound) setState(() => _quoteError = e.message);
     } finally {
       if (mounted && round == _quoteRound) setState(() => _quoting = false);
     }
   }
+
+  /// What the server says, with the shop it is about: when there are several, its own words often don't say which.
+  static ApiException _named(ApiException e, CartShop shop, int shops) =>
+      shops == 1 || e.status == 0 || e.message.contains(shop.restaurantName)
+          ? e
+          : ApiException(e.status, e.code, '${shop.restaurantName}: ${e.message}', e.details);
 
   /// "Far from current location": the phone knows where it is and the address is more than a kilometre away.
   bool get _far {
@@ -297,21 +380,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     return kmBetween(here, picked.address.location) > CheckoutScreen.farKm;
   }
 
-  String get _addressTitle {
-    final picked = _picked;
-    final line1 = _line1.text.trim();
-    return picked?.address.label ?? (line1.isNotEmpty ? line1 : picked?.address.area ?? 'Delivery address');
-  }
-
   String get _payLabel => _quotes == null ? 'Pay to order' : 'Pay to order · ${formatNaira(_totalKobo)}';
 
   Future<void> _onPayPressed() async {
-    if (!_phoneOk) {
-      setState(() => _payError = _phoneProblem);
-      return;
-    }
+    if (ModalRoute.isCurrentOf(context) == false) return; // pressed twice: the question below is there already
     if (_far) {
-      final choice = await showFarAddressSheet(context, address: _addressTitle, payLabel: _payLabel);
+      final choice = await showFarAddressSheet(context, address: _address ?? _picked!.address, payLabel: _payLabel);
       if (!mounted || choice == null) return;
       if (choice == FarAddressChoice.edit) {
         await _pickAddress();
@@ -323,36 +397,46 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   Future<void> _pay() async {
     final quotes = _quotes;
-    if (quotes == null) return;
+    if (quotes == null || _busy || !_phoneOk) return;
     setState(() {
       _busy = true;
-      _payError = null;
+      _payProblem = null;
     });
     // Read now: once the orders are placed the cart must be emptied and Orders refreshed even if this screen has
     // gone in the meantime (a `ref` can no longer be used then). A cart left full would place the orders again.
     final container = ProviderScope.containerOf(context, listen: false);
+    final api = ref.read(apiProvider);
+    _orderedWith = api;
     try {
-      final api = ref.read(apiProvider);
       final phone = _contactPhone;
-      if (_fulfillment == 'delivery' && phone == null) {
-        setState(() => _payError = missingPhoneMessage);
-        return;
-      }
       // One order per shop. Each key goes with its price and this phone number: a retry keeps it, a changed
       // order gets a new one.
       final ids = <String>[];
       for (final (shop, quote) in quotes) {
-        final order = _placed[(quote.id, phone)] ??= await _orderKeys
-            .putIfAbsent(shop.restaurantId, () => IdempotencyKey('order'))
-            .send((quote.id, phone), (key) => api.createOrder(quote.id, key, contactPhone: phone));
-        ids.add(order.id);
+        var id = _placed[shop.restaurantId]?.$2;
+        if (id == null) {
+          _placed[shop.restaurantId] = (quote, null); // before it is sent: the answer may get lost
+          try {
+            final order = await _orderKeys
+                .putIfAbsent(shop.restaurantId, () => IdempotencyKey('order'))
+                .send((quote.id, phone), (key) => api.createOrder(quote.id, key, contactPhone: phone));
+            id = order.id;
+            _placed[shop.restaurantId] = (quote, id);
+          } on ApiException catch (e) {
+            if (e.isFinalAnswer) _placed.remove(shop.restaurantId); // no order was made
+            throw _named(e, shop, quotes.length);
+          }
+        }
+        ids.add(id);
       }
       // ONE payment for every shop's order.
       final checkout = await _checkoutKey.send(ids.join(','), (key) => api.checkoutMany(ids, key));
+      _placed.clear(); // from here on they are on Orders
       container.read(cartProvider.notifier).clear();
       // The new orders are on Orders straight away (an earlier, empty list is not kept).
       container.invalidate(myOrdersProvider);
       container.invalidate(orderSummaryProvider);
+      container.invalidate(profileChoicesProvider); // what happens when something is sold out is remembered there
       // A voucher used here is used up: it is no longer offered at the next checkout.
       if (_appliedVoucher.isNotEmpty) container.invalidate(myVouchersProvider);
       if (phone != null && mounted) {
@@ -368,33 +452,141 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       }
       if (mounted) context.go('/orders/${ids.first}?ref=${checkout.reference}${ids.length > 1 ? '&many=1' : ''}');
     } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _payError = e.message);
-      // The price is no longer held: a new one is asked for straight away (the message stays).
-      if (e.needsNewQuote) {
-        _quoteRound++;
-        setState(() => _quotes = null);
-        unawaited(_getQuote());
+      // Nothing was paid, and the cart is still full: they order from it again, so what was just ordered must not wait
+      // for a payment on Orders, nor hold on to the voucher.
+      if (e.isNoLongerAvailable) {
+        _callOffLater('Sold out before it was paid');
+      } else if (!mounted) {
+        _callOffLater('Not paid at checkout');
       }
+      final (:tooLate, :paid) = e.code == 'invalid_transition'
+          ? await _whatBecame(api)
+          : (tooLate: false, paid: const <String, String>{});
+      if (!mounted) return;
+      if (paid.isNotEmpty) return _paidAlready(paid);
+      setState(() {
+        _payProblem = tooLate ? ApiException(e.status, e.code, notPaidInTimeNotice) : e;
+        // Nobody can pay this price any more.
+        if (tooLate || e.needsNewQuote || e.isNoLongerAvailable) _quotes = null;
+      });
+      // The price is no longer held: a new one is asked for straight away (the message stays). A shop that was ordered
+      // from already keeps its price and its order.
+      if (tooLate || e.needsNewQuote) unawaited(_getQuote());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  /// Nobody will pay for what was ordered so far: it is to be called off, because of [why].
+  void _giveUp(String why) {
+    for (final MapEntry(key: shop, value: (quote, order)) in _placed.entries) {
+      _unwanted[quote.id] = (shop: shop, order: order, why: why);
+    }
+    _placed.clear();
+  }
+
+  /// Calls off what nobody wants any more; says whether there was any, and the orders (by their shop) that they have paid
+  /// for after all: those are left alone.
+  Future<({bool any, Map<String, String> paid})> _callOff(GudMealApi api) async {
+    var any = false;
+    final paid = <String, String>{};
+    for (final MapEntry(key: price, value: (:shop, :order, :why)) in _unwanted.entries.toList()) {
+      var became = _Became.gone;
+      String? id;
+      try {
+        id = order ?? await api.orderOfQuote(price);
+        if (id != null) became = await _look(api, id);
+        if (became == _Became.unpaid) await api.cancel(id!, reason: why);
+      } on ApiException catch (e) {
+        if (!e.isFinalAnswer) {
+          // It is tried again with the price, or when this page closes because of what they have paid for.
+          if (paid.isEmpty) rethrow;
+          break;
+        }
+        became = _Became.gone;
+      }
+      if (_unwanted.remove(price) == null) continue; // two changes in a row are both at it
+      if (became == _Became.unpaid) any = true;
+      if (became == _Became.paid) paid[shop] = id!;
+    }
+    return (any: any, paid: paid);
+  }
+
+  /// The server would also call off an order that is paid, and send the money back; and the payment company can know of a
+  /// payment that has not reached the server yet. So both are asked before an order is called off.
+  static Future<_Became> _look(GudMealApi api, String id) async {
+    final order = await api.order(id);
+    switch (order.status) {
+      case 'draft' || 'pending_payment':
+        final reference = order.payment.reference;
+        return reference != null && await api.verifyPayment(reference) == 'succeeded' ? _Became.paid : _Became.unpaid;
+      case 'cancelled' || 'refund_pending' || 'refunded' || 'partially_refunded':
+        return _Became.gone;
+      default:
+        return _Became.paid;
+    }
+  }
+
+  /// They have paid for these [orders] (by their shop) on another phone or on the website: what is in them leaves the cart,
+  /// so that nobody orders it again, and the page of the order opens.
+  void _paidAlready(Map<String, String> orders) {
+    final cart = ref.read(cartProvider.notifier);
+    for (final shop in ref.read(cartProvider).shops) {
+      if (orders.containsKey(shop.restaurantId)) shop.items.map((i) => i.key).forEach(cart.remove);
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(paidAlreadyNotice)));
+    context.go('/orders/${orders.values.first}');
+  }
+
+  /// Calls it off without anybody waiting for it: the page is gone, or there is no new price to come.
+  void _callOffLater(String why) {
+    _giveUp(why);
+    final api = _orderedWith;
+    if (api != null) unawaited(_callOff(api).then((_) {}, onError: (_) {}));
+  }
+
+  /// One of the orders can't be paid any more. [tooLate]: it was not paid in time, or was called off on another phone, and
+  /// is ordered again. [paid]: those that are paid already, by their shop.
+  Future<({bool tooLate, Map<String, String> paid})> _whatBecame(GudMealApi api) async {
+    var tooLate = false;
+    final paid = <String, String>{};
+    for (final MapEntry(key: shop, value: (_, id)) in _placed.entries.toList()) {
+      if (id == null) continue;
+      try {
+        final became = await _look(api, id);
+        if (became != _Became.unpaid) _placed.remove(shop);
+        if (became == _Became.gone) tooLate = true;
+        if (became == _Became.paid) paid[shop] = id;
+      } on ApiException {
+        // It is looked at again when they press Pay again.
+      }
+    }
+    return (tooLate: tooLate, paid: paid);
+  }
+
+  /// Something can't be ordered any more: the cart says so, marks it, and reads what the shops have now.
+  void _showInCart(ApiException problem, List<CartShop> shops) {
+    ref.read(cartProvider.notifier).tell(CartNotice(problem.message, lines: linesMeant(problem, shops)));
+    for (final shop in shops) {
+      ref.invalidate(restaurantDetailProvider(shop.restaurantId));
+    }
+    _backToCart();
+  }
+
   void _backToCart() {
-    final router = GoRouter.maybeOf(context);
+    if (ModalRoute.of(context)?.isCurrent == false) return; // pressed twice: it is closing, and the cart must not
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
-      router?.go('/cart');
+      GoRouter.maybeOf(context)?.go('/cart');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final cart = ref.watch(cartProvider);
-    ref.listen(cartProvider, (_, next) {
-      if (!next.isEmpty) _changed();
+    ref.listen(cartProvider.select((c) => c.items), (_, items) {
+      if (items.isNotEmpty) _changed();
     });
     // Asked once (never prompts): only used to say when the address is far from the phone.
     ref.watch(knownPositionProvider);
@@ -412,8 +604,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       );
     }
     final shops = cart.shops;
+    final (:way, missing: notOffered) = _ways;
+    final tooMany = shops.length - CheckoutScreen.maxShops;
     final quotes = _quotes;
-    final delivery = _fulfillment == 'delivery';
+    final delivery = way == 'delivery';
     final plus = ref.watch(plusProvider).asData?.value;
     // No leaving while the orders are being placed and paid: the answer must reach this screen (it empties the cart
     // and opens the payment page), or going back to the cart would place the same orders again.
@@ -445,15 +639,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
           child: PillToggle<String>(
             options: const [('delivery', 'Delivery', Icons.delivery_dining_rounded), ('pickup', 'Pickup', Icons.storefront_rounded)],
-            value: _fulfillment,
+            value: way,
+            off: {...notOffered.keys},
             onChanged: _busy
                 ? null
                 : (v) {
-                    _fulfillment = v;
+                    _wanted = v;
                     _changed(now: true);
                   },
           ),
         ),
+        for (final why in notOffered.values)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(why, style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+          ),
         ActionRow(
           key: const ValueKey('checkout-allergies'),
           icon: Icons.no_food_outlined,
@@ -477,6 +677,18 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
         if (delivery) ..._deliveryAddress(context),
         _timeOptions(context),
+        if (_ifSoldOut ?? _soldOutNow case final choice?) ...[
+          const SectionHeading(soldOutTitle, padding: EdgeInsets.fromLTRB(20, 28, 20, 4)),
+          SoldOutChoice(
+            value: choice,
+            onChanged: _busy
+                ? null
+                : (choice) {
+                    _ifSoldOut = choice;
+                    _changed(now: true); // the order takes it from the price
+                  },
+          ),
+        ],
         const SectionHeading('Payment'),
         if (plus != null && !plus.member && plus.plan.enabled)
           Padding(
@@ -487,8 +699,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 const Text('Free delivery with Yummy Chops Plus', style: TextStyle(fontWeight: FontWeight.w700)),
                 InkWell(
                   onTap: () => GoRouter.maybeOf(context)?.push('/plus'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    alignment: Alignment.centerLeft,
                     child: Text('More info',
                         style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w800, decoration: TextDecoration.underline)),
                   ),
@@ -502,16 +715,23 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         OrderSummaryPanel(
           quotes: quotes == null ? null : [for (final (shop, q) in quotes) (shop.restaurantName, q)],
           loading: _quoting,
-          error: _quoteError,
+          problem: _quoteProblem?.$1,
+          toCart: () => _showInCart(_quoteProblem!.$1, [_quoteProblem!.$2]),
+          again: _getQuote,
           message: delivery && _address == null ? 'Add your delivery address to see the total.' : null,
         ),
       ]),
       bottomNavigationBar: StickyBottomBar(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_payError != null && _payError != _phoneProblem)
+          PayProblem(_payProblem, toCart: () => _showInCart(_payProblem!, shops)),
+          if (tooMany > 0)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_payError!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
+              child: Text(
+                'One payment can cover up to ${CheckoutScreen.maxShops} shops. Remove the items of $tooMany '
+                '${tooMany == 1 ? 'shop' : 'shops'} to continue.',
+                style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600),
+              ),
             ),
           if (_phoneProblem != null && quotes != null)
             Padding(
@@ -525,7 +745,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
           FilledButton(
             key: const ValueKey('checkout-pay'),
-            onPressed: _busy || quotes == null || _quoting || !_phoneOk ? null : _onPayPressed,
+            onPressed: _busy || quotes == null || _quoting || _locating || !_phoneOk || tooMany > 0 ? null : _onPayPressed,
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
             child: Text(_busy ? 'Please wait…' : _payLabel, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
           ),
@@ -539,6 +759,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final theme = Theme.of(context);
     final picked = _picked;
     final pin = picked?.address.location ?? ref.watch(areaProvider).location;
+    final door = _door ?? picked?.address.door ?? const (estate: null, building: null, gate: null);
+    final instructions = _instructions ?? picked?.address.instructions ?? '';
     final far = _far;
     return [
       const SectionHeading('Delivery address'),
@@ -555,13 +777,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(picked == null ? 'Pin your exact address' : _addressTitle,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                if (picked == null)
+                if (picked != null)
+                  AddressText(_address ?? picked.address)
+                else ...[
+                  Text('Pin your exact address', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   Text('Delivering in ${ref.watch(areaProvider).name}. Search or use your location for a precise pin.',
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant))
-                else if (picked.address.area case final area? when area != _addressTitle)
-                  Text(area, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                ],
                 if (far)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -602,22 +824,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           ),
         ),
       ActionRow(
+        key: const ValueKey('checkout-door'),
+        icon: Icons.home_work_outlined,
+        title: 'Estate, house and gate',
+        subtitle: doorLine(door),
+        onTap: _busy
+            ? null
+            : () async {
+                final typed = await showDoorSheet(context, door);
+                if (typed == null || typed == door || !mounted) return;
+                _door = typed;
+                _changed(now: true); // the order takes its address from the price
+              },
+      ),
+      ActionRow(
         key: const ValueKey('checkout-instructions'),
         icon: Icons.sticky_note_2_outlined,
         title: 'Instructions for the rider',
-        subtitle: _instructions ?? picked?.address.instructions ?? 'Gate, landmark, which floor',
+        subtitle: instructions.isEmpty ? 'Gate code or landmark' : instructions,
         onTap: _busy
             ? null
             : () async {
                 final text = await showTextFieldSheet(
                   context,
                   title: 'Instructions for the rider',
-                  label: 'Gate, landmark, which floor',
-                  initial: _instructions ?? picked?.address.instructions,
+                  label: 'Gate code or landmark',
+                  initial: instructions,
                   maxLength: 300,
                 );
-                if (text == null || !mounted) return;
-                _instructions = text.isEmpty ? null : text;
+                if (text == null || text == instructions || !mounted) return;
+                _instructions = text;
                 _changed(now: true);
               },
       ),
@@ -664,7 +900,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final standardNote = eta == null
         ? 'As soon as possible'
         : delivery
-            ? '$eta–${eta + 15} min'
+            ? 'About $eta min'
             : 'Ready in about $eta min';
     final scheduled = _scheduledFor;
     final now = DateTime.now();
@@ -748,6 +984,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   List<Widget> _promo(BuildContext context, List<CartShop> shops) {
     final theme = Theme.of(context);
     final vouchers = ref.watch(myVouchersProvider).asData?.value ?? const <RewardVoucher>[];
+    final applied = _quotes?.first.$2.breakdown.voucherCode;
     void apply(String code) {
       _voucher.text = code;
       _appliedVoucher = code.trim().toUpperCase();
@@ -760,7 +997,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         key: const ValueKey('checkout-promo'),
         icon: Icons.local_offer_outlined,
         title: 'Got a promo code?',
-        subtitle: _appliedVoucher.isEmpty ? null : '$_appliedVoucher applied',
+        subtitle: applied == null ? null : '$applied applied',
         trailing: Icon(_promoOpen ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded),
         onTap: () => setState(() => _promoOpen = !_promoOpen),
       ),
@@ -773,7 +1010,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 child: TextField(
                   controller: _voucher,
                   textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(labelText: 'Promo or voucher code'),
+                  decoration: const InputDecoration(label: WholeText('Promo or voucher code')),
                   onSubmitted: apply,
                 ),
               ),

@@ -154,9 +154,9 @@ void main() {
     await pump(tester, const VerticalScreen(vertical: 'pharmacy', category: 'pain'), overrides: [
       serviceClosedProvider.overrideWith((ref, vertical) async => false),
       categoriesProvider.overrideWith((ref, v) async => const [BrowseCategory(id: 'pain', name: 'Pain & fever', emoji: '💊', merchants: 1)]),
-      merchantsProvider.overrideWith((ref, q) async => q.category == null ? [pharmacy] : const <RestaurantCard>[]),
+      merchantsProvider.overrideWith((ref, q) async => q.filters.category == null ? [pharmacy] : const <RestaurantCard>[]),
     ]);
-    expect(find.text('No matches nearby'), findsOneWidget);
+    expect(find.text('No shop fits these filters'), findsOneWidget);
     await tester.tap(find.text('Clear filters'));
     await tester.pumpAndSettle();
     expect(find.text('CareFirst Pharmacy'), findsWidgets);

@@ -53,6 +53,8 @@ class FakeApi extends GudMealApi {
   final quotedAddresses = <DeliveryAddress?>[];
 
   @override
+  Future<int> unreadNotices(String app) async => 0;
+  @override
   Future<Quote> quote({
     required String restaurantId,
     required List<CartLine> lines,
@@ -106,6 +108,10 @@ class _OrderingApi extends FakeApi {
     orders.add((quoteId, idempotencyKey, contactPhone));
     throw refuse!;
   }
+
+  /// Asked before what may have been ordered is given up: none of them was made.
+  @override
+  Future<String?> orderOfQuote(String quoteId) async => null;
 
   @override
   Future<List<Order>> myOrders() async => const [];
@@ -242,23 +248,15 @@ void main() {
     });
   });
 
-  test('Nigerian phone numbers normalise to E.164', () {
-    expect(normaliseNigerianPhone('0803 123 4567'), '+2348031234567');
-    expect(normaliseNigerianPhone('+2349061234567'), '+2349061234567');
-    expect(normaliseNigerianPhone('8031234567'), '+2348031234567');
-    expect(normaliseNigerianPhone('12345'), isNull);
-    // Other ways people write the same number.
-    expect(normaliseNigerianPhone('2348031234567'), '+2348031234567');
-    expect(normaliseNigerianPhone('+234 0803 123 4567'), '+2348031234567');
-    expect(normaliseNigerianPhone('002348031234567'), '+2348031234567');
-    expect(normaliseNigerianPhone('234 0803 123 4567'), '+2348031234567');
-    expect(normaliseNigerianPhone('+234 (0) 803 123 4567'), '+2348031234567');
-    // Checkout's rider number uses the same rules as the website (apps/web/src/lib/contact-phone.ts).
+  test("the rider's number is a Nigerian one, as on the website (apps/web/src/lib/contact-phone.ts)", () {
+    // How numbers are written is tested in core (sign_in_parts_test.dart).
     expect(riderContactPhone('2348031234567'), '+2348031234567');
+    expect(riderContactPhone('+234 0803 123 4567'), '+2348031234567');
+    expect(riderContactPhone('234 0803 123 4567'), '+2348031234567');
     expect(riderContactPhone('+234 (0) 803 123 4567'), '+2348031234567');
+    expect(riderContactPhone('+2349061234567'), '+2349061234567');
+    expect(riderContactPhone('12345'), isNull);
     expect(riderContactPhone(null), isNull);
-    expect(normaliseNigerianPhone('+234 1234 5678'), isNull);
-    expect(normaliseNigerianPhone('+2341803123456'), isNull);
   });
 
   testWidgets('item sheet requires the mandatory choice before adding', (tester) async {
@@ -712,7 +710,7 @@ void main() {
       await tapVisible(tester, find.byKey(const ValueKey('schedule-option')));
       await tester.tap(find.text('Tomorrow'));
       await tester.pumpAndSettle();
-      await tester.tap(find.descendant(of: find.byType(GridView), matching: find.byType(ChoiceChip)).first);
+      await tester.tap(find.descendant(of: find.byType(SliverGrid), matching: find.byType(ChoiceChip)).first);
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('Schedule for Tomorrow'));
       await settleQuote(tester);

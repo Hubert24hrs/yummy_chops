@@ -3,7 +3,6 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers.dart';
-import '../auth/sign_in_screen.dart' show normaliseNigerianPhone;
 import '../profile/account_section.dart' show homeAddress;
 
 /// Shown at checkout while a delivery order has no phone number: the rider must be able to call the customer.
@@ -13,7 +12,7 @@ const missingPhoneMessage = 'Add a phone number so the rider can call you';
 const invalidPhoneMessage = 'Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000';
 
 /// The number the rider calls, in E.164 (+234…), or null when [input] is not a Nigerian phone number.
-String? riderContactPhone(String? input) => input == null ? null : normaliseNigerianPhone(input);
+String? riderContactPhone(String? input) => input == null ? null : nigerianMobile(input);
 
 /// The phone number used at the last checkout, kept on this phone so the next checkout is filled in. It belongs to
 /// the customer who used it: after they sign out, the next person on the phone does not get their number (the rider
@@ -22,6 +21,9 @@ abstract class ContactPhoneStore {
   /// The number [uid] used last, or null when the last checkout on this phone was someone else's.
   String? phoneFor(String? uid);
   Future<void> save(String phone, {String? uid});
+
+  /// The account it belonged to is deleted.
+  Future<void> forget();
 }
 
 /// In memory (tests, and when the phone's storage can't be read). A number given without [uid] is anyone's.
@@ -38,6 +40,9 @@ class MemoryContactPhoneStore implements ContactPhoneStore {
     phone = value;
     this.uid = uid;
   }
+
+  @override
+  Future<void> forget() async => phone = uid = null;
 }
 
 /// In the app's shared preferences, read once in `main()`.
@@ -70,6 +75,12 @@ class SharedPrefsContactPhoneStore implements ContactPhoneStore {
     } else {
       await _prefs.setString(_uidKey, uid);
     }
+  }
+
+  @override
+  Future<void> forget() async {
+    await _prefs.remove(_key);
+    await _prefs.remove(_uidKey);
   }
 }
 

@@ -39,6 +39,12 @@ class _PayingApi extends GudMealApi {
 
   @override
   Future<List<OrderEvent>> orderEvents(String id) async => const [];
+  @override
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) async => const [];
+  @override
+  Future<List<MyTicket>> myTickets({String? role}) async => const [];
 
   @override
   Future<List<Order>> myOrders() async {
@@ -92,6 +98,30 @@ class _RepayApi extends _PayingApi {
   }
 }
 
+/// The payment is through before the order says so.
+class _SlowOrderApi extends _PayingApi {
+  _SlowOrderApi() : super(['succeeded']);
+
+  /// The order as it is now, and what goes back.
+  Order now = _order('pending_payment', 0, 'Awaiting payment', pay: true);
+  List<CustomerRefund> money = const [];
+
+  static Order _order(String status, int step, String label, {bool pay = false, String paid = 'pending'}) => Order(
+        id: 'o1',
+        shortCode: 'MZGBBZ',
+        status: status,
+        restaurantName: 'Suya Lane',
+        progress: OrderProgress(step: step, label: label),
+        payment: OrderPayment(provider: 'paystack', status: paid),
+        actions: OrderActions(pay: pay),
+      );
+
+  @override
+  Future<Order> order(String id) async => now;
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) async => money;
+}
+
 Future<void> _open(WidgetTester tester, _PayingApi api, _Page page, {bool paidTogether = false, PaymentWatchTiming? timing}) async {
   await tester.pumpWidget(ProviderScope(
     overrides: [
@@ -135,6 +165,39 @@ void main() {
     // Settled: nothing more is asked.
     await tester.pump(const Duration(seconds: 10));
     expect(api.verified, hasLength(3));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('paid, and the order does not say it yet: nobody is asked to pay again', (tester) async {
+    final api = _SlowOrderApi();
+    await _open(tester, api, _Page());
+    await tester.pump();
+    expect(find.text('Pay by card, transfer or USSD'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    const wait = 'Payment received. Your order goes ahead in a moment.';
+    expect(find.text(wait), findsOneWidget);
+    expect(find.text('Pay by card, transfer or USSD'), findsNothing);
+
+    api.now = _SlowOrderApi._order('paid', 1, 'Order received', paid: 'paid');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('RECEIPT o1'), findsOneWidget);
+    expect(find.text(wait, skipOffstage: false), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('paid after it was called off: what goes back is looked for until it is there', (tester) async {
+    final api = _SlowOrderApi()..now = _SlowOrderApi._order('cancelled', -1, 'Cancelled');
+    await _open(tester, api, _Page());
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Payment received'), findsOneWidget);
+    expect(find.textContaining('goes ahead'), findsNothing);
+    api.money = const [CustomerRefund(id: 'r1', amountKobo: 500000, status: 'on_the_way', text: 'It goes back to your bank.')];
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pump();
+    expect(find.text('Refund of ₦5,000'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

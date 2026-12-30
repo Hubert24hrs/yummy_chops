@@ -13,6 +13,8 @@ class _NoAddressesApi extends GudMealApi {
   _NoAddressesApi() : super(baseUrl: 'http://fake', token: () async => 'tok');
 
   @override
+  Future<int> unreadNotices(String app) async => 0;
+  @override
   Future<List<DeliveryAddress>> addresses() async => const [];
 }
 
@@ -160,7 +162,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Phone number'), '0803 123 4567');
     await tester.tap(find.text('Send code'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Send a new code or change the number'));
+    await tester.tap(find.text('Change the number'));
     await tester.pumpAndSettle();
     expect(find.text('Send code'), findsOneWidget);
     expect(find.widgetWithText(TextField, '6-digit code'), findsNothing);

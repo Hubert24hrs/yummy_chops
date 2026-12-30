@@ -261,22 +261,25 @@ class _BubbleFace extends StatelessWidget {
   static const _labelStyle = TextStyle(color: Color(0xFF2A0D06), fontWeight: FontWeight.w700, fontSize: 13, height: 1.15);
 
   /// The width a label needs: one line when it fits under the bubble, otherwise the narrowest width that keeps
-  /// it to two lines of about the same length ("Beauty &" / "Skin Care"), never starting a line with "&".
+  /// it to two lines of about the same length ("Beauty &" / "Skin Care"), never starting a line with "&". When large
+  /// letters don't fit into two whole lines they get smaller, so that no word is cut off.
   /// [style] must be the style the label is drawn with (the app's font), or the widths will not match.
-  static double labelWidth(String label, double maxWidth, TextStyle style, TextScaler scaler) {
+  static ({double width, TextScaler letters}) labelFit(String label, double maxWidth, TextStyle style, TextScaler letters) {
     double widthOf(String text) =>
-        (TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1)
+        (TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr, textScaler: letters, maxLines: 1)
               ..layout())
             .width;
-    final words = label.split(' ');
-    if (words.length < 2 || widthOf(label) <= maxWidth) return maxWidth;
-    var best = maxWidth;
-    for (var i = 1; i < words.length; i++) {
-      if (words[i] == '&') continue;
-      final both = math.max(widthOf(words.take(i).join(' ')), widthOf(words.skip(i).join(' ')));
-      if (both < best) best = both;
+    var width = widthOf(label);
+    if (width > maxWidth) {
+      final words = label.split(' ');
+      for (var i = 1; i < words.length; i++) {
+        if (words[i] == '&') continue;
+        width = math.min(width, math.max(widthOf(words.take(i).join(' ')), widthOf(words.skip(i).join(' '))));
+      }
     }
-    return best.ceilToDouble() + 1;
+    if (width <= maxWidth) return (width: width.ceilToDouble() + 1, letters: letters);
+    final size = style.fontSize!;
+    return (width: maxWidth, letters: TextScaler.linear(letters.scale(size) / size * maxWidth / width * .98));
   }
 
   @override
@@ -287,7 +290,7 @@ class _BubbleFace extends StatelessWidget {
     final labelPadding = padX * 2 + 2; // both sides, and the border
     final textMax = diameter * (small ? 1.06 : 1.08) - labelPadding;
     final style = DefaultTextStyle.of(context).style.merge(_labelStyle.copyWith(fontSize: small ? 12 : 13));
-    final textWidth = labelWidth(label, textMax, style, MediaQuery.textScalerOf(context));
+    final fit = labelFit(label, textMax, style, MediaQuery.textScalerOf(context));
     return Stack(clipBehavior: Clip.none, alignment: Alignment.topCenter, children: [
       // halo rings
       Container(
@@ -316,7 +319,7 @@ class _BubbleFace extends StatelessWidget {
         child: Container(
           // A long name ("Beauty & Skin Care") wraps to two even lines instead of running past the bubble or
           // covering a neighbour.
-          constraints: BoxConstraints(maxWidth: textWidth + labelPadding),
+          constraints: BoxConstraints(maxWidth: fit.width + labelPadding),
           padding: EdgeInsets.symmetric(horizontal: padX, vertical: 5),
           decoration: BoxDecoration(
             color: Colors.white,
@@ -324,7 +327,7 @@ class _BubbleFace extends StatelessWidget {
             border: Border.all(color: const Color(0xFFF1DCD3)),
             boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .08), blurRadius: 6, offset: const Offset(0, 2))],
           ),
-          child: Text(label, maxLines: 2, textAlign: TextAlign.center, style: style),
+          child: Text(label, maxLines: 2, textAlign: TextAlign.center, style: style, textScaler: fit.letters),
         ),
       ),
     ]);

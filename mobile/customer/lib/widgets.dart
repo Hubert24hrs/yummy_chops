@@ -29,96 +29,14 @@ class StatusChip extends StatelessWidget {
   }
 }
 
-/// Branded duotone art used until a restaurant uploads photos.
-class RestaurantArt extends StatelessWidget {
-  const RestaurantArt({super.key, required this.restaurant, this.height = 140});
-  final RestaurantCard restaurant;
-  final double height;
-
-  static const _palettes = [
-    [Color(0xFFE0040B), Color(0xFFF5A21A)],
-    [Color(0xFF2E8B1E), Color(0xFFA8D98E)],
-    [Color(0xFFB4442A), Color(0xFFF28C5B)],
-    [Color(0xFF6B2410), Color(0xFFE8C468)],
-  ];
+/// One line that must be read to its end (a page's title, the name of a field): when it is too long it gets smaller
+/// instead of being cut off.
+class WholeText extends StatelessWidget {
+  const WholeText(this.text, {super.key});
+  final String text;
 
   @override
-  Widget build(BuildContext context) {
-    if (restaurant.coverUrl != null) {
-      return Image.network(restaurant.coverUrl!, height: height, width: double.infinity, fit: BoxFit.cover);
-    }
-    final idx = restaurant.id.codeUnits.fold(0, (a, c) => a + c) % _palettes.length;
-    final colors = _palettes[idx];
-    final initials = restaurant.name.split(RegExp(r'\s+')).take(2).map((w) => w.isEmpty ? '' : w[0]).join();
-    return Container(
-      height: height,
-      width: double.infinity,
-      decoration: BoxDecoration(gradient: RadialGradient(center: Alignment.topRight, radius: 1.4, colors: [colors[1], colors[0]])),
-      padding: const EdgeInsets.all(12),
-      alignment: Alignment.bottomLeft,
-      child: Text(initials, style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w700)),
-    );
-  }
-}
-
-class RestaurantTile extends StatelessWidget {
-  const RestaurantTile({super.key, required this.restaurant, required this.onTap});
-  final RestaurantCard restaurant;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final r = restaurant;
-    final available = r.isOpen && r.isAcceptingOrders;
-    return Semantics(
-      button: true,
-      label: '${r.name}, ${r.rating > 0 ? 'rated ${r.rating.toStringAsFixed(1)}' : 'New'}${available ? '' : ', closed'}',
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Opacity(
-            opacity: available ? 1 : .6,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Stack(children: [
-                RestaurantArt(restaurant: r),
-                if (!available)
-                  Positioned.fill(
-                    child: Container(
-                      color: Colors.black45,
-                      alignment: Alignment.center,
-                      child: Text(r.isOpen ? 'Not taking orders' : 'Closed now',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-              ]),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(child: Text(r.name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-                    if (r.rating > 0) Icon(Icons.star_rounded, size: 18, color: theme.colorScheme.tertiary),
-                    Text(r.rating > 0 ? r.rating.toStringAsFixed(1) : 'New', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ]),
-                  const SizedBox(height: 2),
-                  Text('${r.cuisines.join(' · ')} · ${r.area}', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                  const SizedBox(height: 6),
-                  Text(
-                    [
-                      if (r.etaMinutes != null) '${r.etaMinutes} min',
-                      if (r.deliversToLocation == false) 'Pickup only here' else if (r.deliveryFeeKobo != null) '${formatNaira(r.deliveryFeeKobo)} delivery',
-                    ].join('  ·  '),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ]),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => FittedBox(fit: BoxFit.scaleDown, child: Text(text));
 }
 
 class ErrorRetry extends StatelessWidget {
@@ -166,4 +84,79 @@ class _TryAgainButtonState extends State<TryAgainButton> {
   @override
   Widget build(BuildContext context) =>
       OutlinedButton(onPressed: _busy ? null : _retry, child: Text(_busy ? 'Trying…' : 'Try again'));
+}
+
+/// For a page or a part of one whose answers get old: they are read again whenever it shows again, after another tab or
+/// after a page on top of it, and when the app comes back to the front.
+mixin ReadAgainWhenShown<T extends StatefulWidget> on State<T>, WidgetsBindingObserver {
+  /// Whether it is on the screen: the tabs and the pages under others are kept, with their tickers off.
+  bool? _shown;
+
+  void readAgain();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    // The first time it is read anyway.
+    if (shown && _shown == false) {
+      // Not while the tree is being built: what else shows these answers rebuilds with it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) readAgain();
+      });
+    }
+    _shown = shown;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _shown != false) readAgain();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
+
+/// Scrolls to [child] when it appears, and when [about] changes: what the server says has to be seen, also when it comes
+/// below the button that was pressed or where the keyboard has left little room.
+class BroughtIntoView extends StatefulWidget {
+  const BroughtIntoView({super.key, required this.about, required this.child});
+  final Object about;
+  final Widget child;
+
+  @override
+  State<BroughtIntoView> createState() => _BroughtIntoViewState();
+}
+
+class _BroughtIntoViewState extends State<BroughtIntoView> {
+  @override
+  void initState() {
+    super.initState();
+    _show();
+  }
+
+  @override
+  void didUpdateWidget(BroughtIntoView old) {
+    super.didUpdateWidget(old);
+    if (old.about != widget.about) _show();
+  }
+
+  /// Once it has its place on the page. When it is higher than the room there is, its beginning counts.
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final edge in const [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
+          if (mounted) Scrollable.ensureVisible(context, alignmentPolicy: edge);
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

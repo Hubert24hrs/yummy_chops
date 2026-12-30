@@ -16,6 +16,7 @@ class _UnpaidOrderApi extends GudMealApi {
   final verified = <String>[];
   final cancelled = <String>[];
   var paid = false;
+  var unpaid = 'pending_payment';
   ApiException? fails;
 
   @override
@@ -23,7 +24,7 @@ class _UnpaidOrderApi extends GudMealApi {
         id: id,
         shortCode: 'MZGBBZ',
         vertical: 'waybill',
-        status: paid ? 'paid' : 'pending_payment',
+        status: paid ? 'paid' : unpaid,
         restaurantName: 'Yummy Chops Waybill',
         payment: OrderPayment(provider: 'local_sandbox', status: paid ? 'paid' : 'pending'),
         actions: OrderActions(pay: !paid, cancel: !paid),
@@ -52,11 +53,16 @@ class _UnpaidOrderApi extends GudMealApi {
   }
 
   @override
-  Future<Order> cancel(String id) async {
+  Future<Order> cancel(String id, {String? reason}) async {
     if (fails != null) throw fails!;
     cancelled.add(id);
     return order(id);
   }
+
+  @override
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) async => const [];
 }
 
 /// The payment page, without a browser.
@@ -173,6 +179,17 @@ void main() {
     expect(find.text('RECEIPT o1'), findsOneWidget); // and the receipt printer comes up (ADR-0019)
 
     await tester.pumpWidget(const SizedBox()); // dispose the screen and its refresh timer
+  });
+
+  testWidgets('also one for which no payment was started yet', (tester) async {
+    final api = _UnpaidOrderApi()..unpaid = 'draft'; // the connection went between ordering and paying
+    final page = _Page();
+    await _open(tester, api, page);
+    await tester.tap(_payButton);
+    await tester.pumpAndSettle();
+    expect(api.checkouts, ['o1']);
+    expect(page.opened, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets("a payment page that didn't open: the customer is told, and the button opens it", (tester) async {

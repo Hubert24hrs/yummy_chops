@@ -7,22 +7,20 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/gm_map.dart';
+import '../../ui/payment_picker.dart' show PayProblem;
 import '../../widgets.dart';
+import '../cart/cart_controller.dart';
 import '../cart/widgets/cart_widgets.dart' show SoftBanner, warningColor;
-import '../notices/notices.dart' show OrderNewsCard;
-import '../support/support_screen.dart' show showTicketForm;
+import '../location/address_fields.dart' show addressLine;
+import '../notices/notices.dart' show OrderNewsCard, newsWasRead;
+import 'order_changes.dart';
 import 'order_forms.dart';
 import 'order_parts.dart';
+import 'order_refunds.dart';
 import 'payment_watch.dart';
 
 /// A paid shop order for later: it waits, and goes to the shop in time for the chosen time.
 bool _isWaitingForItsTime(Order o) => o.status == 'paid' && o.scheduledFor != null && !const {'parcel', 'waybill'}.contains(o.vertical);
-
-/// A rider is on this delivery: the only time the API shares their position and their number.
-const _onDelivery = {'rider_assigned', 'picked_up', 'in_transit'};
-
-/// Packages are booked, not ordered.
-String _thing(Order o) => isPackage(o) ? 'booking' : 'order';
 
 /// Opens the dialer or the map app, or says that this phone can't.
 Future<void> _openOutside(BuildContext context, WidgetRef ref, Uri uri) async {
@@ -55,6 +53,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
   String? _payReference;
   bool _paying = false;
   String? _payError;
+
+  /// Why the server doesn't let this order be paid.
+  ApiException? _payProblem;
+  bool _backToCart = false;
   // The receipt printer opens by itself once, right after this customer paid (not when an old order is opened).
   bool _receiptOffered = false;
 
@@ -74,6 +76,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
 
   /// The customer left the payment page before it was paid.
   String? _payNote;
+
+  /// The payment went through. The order itself says so a moment later: until then nobody pays for it again. When it was
+  /// called off meanwhile, the money goes back.
+  bool _paid = false;
 
   /// The payment being watched covers several shops' orders. Not once this order was paid again on its own from
   /// this screen (the shared payment did not go through): then only this order is paid.
@@ -96,6 +102,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     setState(() {
       _paying = true;
       _payError = null;
+      _payProblem = null;
     });
     try {
       // The server resumes a payment that is still open (same page).
@@ -112,7 +119,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
         if (mounted) setState(() => _payError = "The payment page didn't open. Please try again.");
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => _payError = e.message);
+      if (mounted) setState(() => _payProblem = e);
     } finally {
       if (mounted) {
         setState(() => _paying = false);
@@ -121,8 +128,42 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     }
   }
 
+  /// Something in this unpaid order is sold out, so nobody can pay for it: what the shop still has of it goes back into the
+  /// cart, which says what is wrong. When the cart has something of that shop, it is all still there, or they have started
+  /// anew: then the cart only opens.
+  Future<void> _toCart(Order o, ApiException problem) async {
+    if (_backToCart) return;
+    setState(() {
+      _backToCart = true;
+      _payError = null;
+    });
+    try {
+      final again = await sameAgain(ProviderScope.containerOf(context, listen: false), o);
+      // They have left the page, or are just leaving: nothing goes into their cart behind their back.
+      if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+      final cart = ref.read(cartProvider.notifier);
+      List<CartShop> there() => [...ref.read(cartProvider).shops.where((shop) => shop.restaurantId == again.shopId)];
+      if (there().isEmpty) {
+        for (final item in again.items) {
+          cart.add(again.shopId, again.shopName, item);
+        }
+      }
+      if (there().isEmpty) {
+        setState(() => _payError = 'Nothing of this order is sold any more.');
+        return;
+      }
+      cart.tell(CartNotice(problem.message, lines: linesMeant(problem, there())));
+      context.push('/cart');
+      await WidgetsBinding.instance.endOfFrame; // busy until the cart is open
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _payError = e.message);
+    } finally {
+      if (mounted) setState(() => _backToCart = false);
+    }
+  }
+
   /// Cancelling cannot be undone, so the customer is asked first; when the order can no longer be cancelled, the
-  /// reason is shown. [waiting]: pressed next to "Keep waiting".
+  /// reason is shown. [waiting]: pressed next to "Keep waiting", so it is clear why.
   Future<void> _cancel(Order o, {bool waiting = false}) async {
     if (_cancelling) return;
     setState(() {
@@ -130,25 +171,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
       _cancelError = null;
       _cancelledWaiting = waiting;
     });
-    final thing = _thing(o);
     try {
-      final sure = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text('Cancel this $thing?'),
-          content: Text('${isPackage(o) ? 'Booking' : 'Order'} #${o.shortCode} will be cancelled. This cannot be undone.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text('Keep my $thing')),
-            FilledButton(
-              key: const ValueKey('confirm-cancel-order'),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text('Cancel $thing'),
-            ),
-          ],
-        ),
-      );
-      if (sure != true || !mounted) return;
-      await ref.read(apiProvider).cancel(o.id);
+      final sure = await askToCancel(context, o, why: !waiting);
+      if (sure == null || !mounted) return;
+      await ref.read(apiProvider).cancel(o.id, reason: sure.reason);
       if (mounted) await _reload(); // the button is not back before the page shows that it is cancelled
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -187,7 +213,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(_together ? 'Payment received. Your orders are on their way to the shops.' : 'Payment received')),
       );
-      setState(() => _payNote = null);
+      setState(() {
+        _payNote = _payError = null;
+        _paid = true;
+      });
       if (_together) GoRouter.maybeOf(context)?.go('/orders');
     } else {
       setState(() {
@@ -202,9 +231,16 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     // Opened before: the page shows what it knew at once, and reads it again.
-    if (!ref.read(orderProvider(widget.id)).isLoading) {
+    final order = ref.read(orderProvider(widget.id));
+    final code = order.value?.waybill?.trackingCode;
+    final known = [
+      if (!order.isLoading) orderProvider(widget.id),
+      if (!ref.read(myTicketsProvider).isLoading) myTicketsProvider,
+      if (code != null && ref.read(waybillTrackingProvider(code).exists)) waybillTrackingProvider(code),
+    ];
+    if (known.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.invalidate(orderProvider(widget.id));
+        if (mounted) known.forEach(ref.invalidate);
       });
     }
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -216,11 +252,25 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     if (reference != null) _watchPayment(reference);
   }
 
+  /// What the page showed when the notices about this order were last marked as read.
+  String? _newsRead;
+
+  /// Who sees it here has read it: no dot at the bell for it.
+  void _markRead(Order o) {
+    final news = '${o.status} ${[for (final c in o.changes) c.state]} ${o.waiting?.since} ${o.isLate} ${o.arrivedAtDoorAt}';
+    if (news == _newsRead) return;
+    _newsRead = news;
+    newsWasRead(ProviderScope.containerOf(context, listen: false), (notice) => notice.data['order_id'] == widget.id);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     // Back in the app (the payment page was closed, or the phone was put down): ask straight away.
     ref.invalidate(orderProvider(widget.id));
+    ref.invalidate(trackingProvider(widget.id));
+    ref.invalidate(waybillTrackingProvider);
+    ref.invalidate(myTicketsProvider);
     final watcher = _watcher;
     if (watcher == null || watcher.settled) return;
     watcher.check().then((result) {
@@ -246,9 +296,12 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
     final order = ref.watch(orderProvider(widget.id));
     ref.listen(orderProvider(widget.id), (before, now) {
       _offerReceipt(now.value);
+      if (now case AsyncValue(isLoading: false, hasError: false, :final value?)) _markRead(value);
       // A waybill that has moved on has a new scan to show.
       final code = now.value?.waybill?.trackingCode;
       if (code != null && before?.value != null && before!.value != now.value) ref.invalidate(waybillTrackingProvider(code));
+      // Some steps open a request to our team by themselves ("I did not receive this order").
+      if (before?.value != null && now.value != null && before!.value!.status != now.value!.status) ref.invalidate(myTicketsProvider);
     });
     final theme = Theme.of(context);
     return Scaffold(
@@ -270,6 +323,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SoldOutQuestions(key: const ValueKey('questions'), order: o),
               if (order.hasError)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -284,6 +338,14 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                     Expanded(child: Text(o.cancellation!.text, style: const TextStyle(fontWeight: FontWeight.w700))),
                   ]),
                 ]),
+              if (!unpaid)
+                RefundCards(
+                  key: const ValueKey('refunds'),
+                  orderId: o.id,
+                  expected: expectsRefund(o) || _paid && step < 0,
+                  news: o,
+                ),
+              OrderRequest(order: o),
               if (waiting != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -309,10 +371,14 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   ),
                 ),
               if (_cancelledWaiting) ProblemText(cancelProblem),
-              if (can.pay)
+              if (_paid && unpaid)
+                OrderCard(children: [
+                  Text('Payment received. Your ${orderThing(o)} goes ahead in a moment.', style: const TextStyle(fontWeight: FontWeight.w800)),
+                ])
+              else if (can.pay)
                 OrderCard(children: [
                   Text('Finish paying ${formatNaira(o.breakdown?.totalKobo)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                  Text('Your ${_thing(o)} goes ahead as soon as it is paid.'),
+                  Text('Your ${orderThing(o)} goes ahead as soon as it is paid.'),
                   if (_payNote != null)
                     Padding(padding: const EdgeInsets.only(top: 6), child: Text(_payNote!, style: const TextStyle(fontWeight: FontWeight.w600))),
                   const SizedBox(height: 10),
@@ -332,7 +398,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                     child: const Text('Open the group order'),
                   ),
                 ]),
-              if (o.payment.status != 'paid') ProblemText(_payError),
+              if (o.payment.status != 'paid') ...[
+                PayProblem(_payProblem, busy: _backToCart, toCart: () => _toCart(o, _payProblem!)),
+                ProblemText(_payError),
+              ],
               if (step >= 0) Padding(padding: const EdgeInsets.only(top: 16), child: OrderSteps(order: o)),
               if (_isWaitingForItsTime(o))
                 Card(
@@ -344,13 +413,14 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   ),
                 ),
               if (!unpaid && activeOrderStatuses.contains(o.status)) const OrderNewsCard(),
-              if (_onDelivery.contains(o.status) && o.waybill == null) LiveDeliveryMap(key: const ValueKey('rider'), order: o),
-              if (o.waybill != null && o.waybill!.trackingCode != null && !unpaid) _WaybillHistory(details: o.waybill!),
+              if (isWithRider(o)) LiveDeliveryMap(key: const ValueKey('rider'), order: o),
+              if (o.waybill != null && o.waybill!.trackingCode != null && !unpaid) _WaybillHistory(details: o.waybill!, calledOff: step < 0),
               if (o.waybill != null ? ['paid', 'in_transit'].contains(o.status) : step >= 1 && step < 5) ...[
                 _OrderCode(key: const ValueKey('code'), order: o),
                 // Not a waybill: its address is where it was handed in, and its own card says where to collect it.
-                if (o.fulfillment == 'pickup' && o.waybill == null && o.restaurantAddress != null) _CollectHere(order: o),
+                if (o.fulfillment == 'pickup' && o.waybill == null) _CollectHere(order: o),
               ],
+              DeliveryPhoto(key: const ValueKey('photo'), order: o),
               if (parcel != null)
                 OrderCard(children: [
                   Text('${parcel.size[0].toUpperCase()}${parcel.size.substring(1)} package · ${parcel.category}',
@@ -367,8 +437,18 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
               for (final ln in o.lines)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(children: [Expanded(child: Text('${ln.quantity} × ${ln.name}')), Text(formatNaira(ln.lineTotalKobo))]),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${ln.quantity} × ${ln.name}'),
+                        if (ln.selectionLabels.isNotEmpty) Text(ln.selectionLabels.join(' · '), style: theme.textTheme.bodySmall),
+                      ]),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(formatNaira(ln.lineTotalKobo)),
+                  ]),
                 ),
+              DecidedChanges(order: o),
               if (o.lines.isNotEmpty) const Divider(),
               Row(children: [
                 const Expanded(child: Text('Total', style: TextStyle(fontWeight: FontWeight.w800))),
@@ -379,11 +459,12 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   padding: const EdgeInsets.only(top: 4),
                   child: Text('Refunded ${formatNaira(o.refundTotalKobo)}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 ),
-              if (step >= 0 && step < 5 && parcel == null && o.deliveryAddress != null)
+              // (A waybill has arrived at step 4 of its own.)
+              if (o.deliveryAddress case final address? when step >= 0 && step < 5 && o.deliveredAt == null && parcel == null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    'Delivering to ${[o.deliveryAddress!.line1, ?o.deliveryAddress!.area].join(', ')}',
+                    ['Delivering to ${addressLine(address)}', if (address.gate != null) 'Gate: ${address.gate}'].join('\n'),
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -391,7 +472,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 Padding(
                   key: const ValueKey('again'),
                   padding: const EdgeInsets.only(top: 12),
-                  child: OrderAgainButton(orderId: o.id),
+                  child: OrderAgainButton(order: o),
                 ),
               if (const ['paid', 'partially_refunded', 'refunded'].contains(o.payment.status))
                 Padding(
@@ -406,9 +487,17 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: TextButton.icon(
-                    onPressed: () => showTicketForm(context, ref, about: o),
+                    onPressed: () => context.push('/support/new?order=${o.id}'),
                     icon: const Icon(Icons.report_problem_outlined),
                     label: const Text('Report a problem'),
+                  ),
+                )
+              else if (unpaid) // a payment that our team has to look for
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: TextButton(
+                    onPressed: () => context.push('/support/new?order=${o.id}'),
+                    child: Text('Need help with this ${orderThing(o)}?'),
                   ),
                 ),
               NotReceived(order: o),
@@ -418,7 +507,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> with WidgetsBindingOb
                   padding: const EdgeInsets.only(top: 16),
                   child: OutlinedButton(
                     onPressed: _cancelling ? null : () => _cancel(o),
-                    child: Text('Cancel ${_thing(o)}'),
+                    child: Text('Cancel ${orderThing(o)}'),
                   ),
                 ),
               if (o.cancelNote != null && !(can.cancel && waiting != null))
@@ -551,14 +640,14 @@ class _CollectHere extends ConsumerWidget {
     final location = order.restaurantLocation;
     return OrderCard(children: [
       const Text('Collect it here', style: TextStyle(fontWeight: FontWeight.w800)),
-      Text('${order.restaurantName}, ${order.restaurantAddress}'),
+      Text([order.restaurantName, ?order.restaurantAddress].join(', ')),
       if (location != null)
         Padding(
           padding: const EdgeInsets.only(top: 10),
           child: OutlinedButton.icon(
             onPressed: () => _openOutside(context, ref, navigationUri(location)),
             icon: const Icon(Icons.directions_rounded),
-            label: const Text('Directions'),
+            label: const Text('Open in Maps'),
           ),
         ),
     ]);
@@ -566,8 +655,8 @@ class _CollectHere extends ConsumerWidget {
 }
 
 /// The rider who has the order and the customer's live delivery map: kitchen (or pickup), their address and the rider,
-/// refreshed every 10 s. Who the rider is, what they are doing and their number come with the order: that stays when
-/// the map can't be loaded.
+/// refreshed every 10 s, and sooner until the rider's phone has sent where they are. Who the rider is, what they are
+/// doing and their number come with the order: that stays when the map can't be loaded.
 class LiveDeliveryMap extends ConsumerStatefulWidget {
   const LiveDeliveryMap({super.key, required this.order, this.interval = const Duration(seconds: 10)});
   final Order order;
@@ -578,11 +667,10 @@ class LiveDeliveryMap extends ConsumerStatefulWidget {
 }
 
 class _LiveDeliveryMapState extends ConsumerState<LiveDeliveryMap> {
-  LiveTracking? _t;
-
-  /// The last request failed: the map stays, the minutes don't (they would be wrong soon).
-  bool _failed = false;
-  bool _loading = false;
+  /// The first position usually comes some seconds after the rider has taken it: for the first minute the app looks
+  /// again this soon.
+  static const _soon = Duration(seconds: 3), _soonTimes = 20;
+  int _looked = 0;
   Timer? _timer;
 
   static const _vehicles = {'bicycle': 'Bicycle', 'motorcycle': 'Motorcycle', 'car': 'Car'};
@@ -590,15 +678,19 @@ class _LiveDeliveryMapState extends ConsumerState<LiveDeliveryMap> {
   @override
   void initState() {
     super.initState();
-    _load();
-    _timer = Timer.periodic(widget.interval, (_) => _load());
+    ref.listenManual(trackingProvider(widget.order.id), (_, now) => _lookAgain(now), fireImmediately: true);
   }
 
   @override
   void didUpdateWidget(LiveDeliveryMap old) {
     super.didUpdateWidget(old);
     // Another rider, or the same one on the way to the customer now: not only after some seconds.
-    if (old.order.rider != widget.order.rider || old.order.status != widget.order.status) _load();
+    if (old.order.rider != widget.order.rider || old.order.status != widget.order.status) {
+      _looked = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
   }
 
   @override
@@ -607,43 +699,32 @@ class _LiveDeliveryMapState extends ConsumerState<LiveDeliveryMap> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (_loading) return;
-    _loading = true;
-    try {
-      final t = await ref.read(apiProvider).liveTracking(widget.order.id);
-      if (!mounted) return;
-      setState(() {
-        _t = t;
-        _failed = false;
-      });
-    } on ApiException {
-      // Keep the last good map; the next refresh tries again.
-      if (mounted) setState(() => _failed = true);
-    } finally {
-      _loading = false;
-    }
-  }
+  void _load() => ref.invalidate(trackingProvider(widget.order.id));
 
-  /// How long until they are at the customer's door, while that is known.
-  String? get _minutes {
-    final t = _t;
-    if (t == null || _failed || widget.order.arrivedAtDoorAt != null) return null;
-    if (!t.isLive) return "Waiting for the rider's location…";
-    final eta = t.etaMinutes ?? 0;
-    // Older servers (no phase) count to the shop first.
-    if (eta < 1 || (t.phase == null && t.toPickup)) return null;
-    return 'Arrives in about $eta min (${isMeasured(t.etaSource) ? 'live traffic' : 'estimate'})';
+  /// Every answer, also a failed one, starts the wait for the next.
+  void _lookAgain(AsyncValue<LiveTracking> now) {
+    if (now.isLoading) return;
+    _timer?.cancel();
+    final soon = now.value?.isLive == false && _looked++ < _soonTimes;
+    _timer = Timer(soon ? _soon : widget.interval, _load);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final o = widget.order;
-    final t = _t;
+    final tracking = ref.watch(trackingProvider(o.id));
+    final t = tracking.value;
+    // The last request failed: the map stays, the minutes don't.
+    final failed = tracking.hasError;
     final parcel = o.parcel != null;
-    final minutes = _minutes;
-    final phone = o.rider?.phone;
+    final eta = liveMinutes(o, tracking);
+    final minutes = eta != null
+        ? 'Arrives in about $eta min (${isMeasured(t?.etaSource) ? 'live traffic' : 'estimate'})'
+        : t != null && !t.isLive && !failed && o.arrivedAtDoorAt == null
+            ? '${riderName(o)} will show on the map as soon as their phone shares its location.'
+            : null;
+    final phone = o.rider?.phone ?? t?.rider?.phone;
     final details = [
       ?_vehicles[o.rider?.vehicle],
       ?phone,
@@ -660,14 +741,14 @@ class _LiveDeliveryMapState extends ConsumerState<LiveDeliveryMap> {
           route: t.route,
           height: 230,
         )
-      else if (!_failed)
+      else if (!failed)
         Container(
           height: 230,
           decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(18)),
           alignment: Alignment.center,
           child: const CircularProgressIndicator(),
         ),
-      if (t != null || !_failed) const SizedBox(height: 12),
+      if (t != null || !failed) const SizedBox(height: 12),
       Row(children: [
         Icon(Icons.delivery_dining_rounded, color: theme.colorScheme.primary),
         const SizedBox(width: 10),
@@ -692,18 +773,22 @@ class _LiveDeliveryMapState extends ConsumerState<LiveDeliveryMap> {
   }
 }
 
-final waybillTrackingProvider =
-    FutureProvider.family<WaybillTracking, String>((ref, code) => ref.watch(apiProvider).trackWaybill(code));
+final waybillTrackingProvider = FutureProvider.family<WaybillTracking, String>(
+  retry: failAtOnce,
+  (ref, code) => ref.watch(apiProvider).trackWaybill(code),
+);
 
 /// Waybill tracking number, expected dates and scan history (labels come from the public tracking endpoint).
 class _WaybillHistory extends ConsumerWidget {
-  const _WaybillHistory({required this.details});
+  const _WaybillHistory({required this.details, required this.calledOff});
   final WaybillDetails details;
+  final bool calledOff;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final tracking = ref.watch(waybillTrackingProvider(details.trackingCode!));
+    final scans = waybillTrackingProvider(details.trackingCode!);
+    final tracking = ref.watch(scans);
     return Card(
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
@@ -721,7 +806,7 @@ class _WaybillHistory extends ConsumerWidget {
             ),
           ]),
           if (tracking.value case final t?) ...[
-            if (!t.delivered) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected ${t.etaText}')),
+            if (!t.delivered && !calledOff) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Expected ${t.etaText}')),
             const SizedBox(height: 8),
             for (final m in t.milestones.reversed)
               Padding(
@@ -734,6 +819,11 @@ class _WaybillHistory extends ConsumerWidget {
                   ),
                 ]),
               ),
+          ] else if (tracking.hasError) ...[
+            const SizedBox(height: 6),
+            Text('${tracking.error}'),
+            const SizedBox(height: 8),
+            TryAgainButton(() => ref.refresh(scans.future).then((_) {}, onError: (_) {})),
           ],
           if (details.lastMile == 'collect')
             Padding(

@@ -5,22 +5,27 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
+import '../../shops.dart';
 import '../../ui/payment_picker.dart';
 import '../../widgets.dart';
 import '../cart/contact_phone.dart';
+import '../cart/widgets/order_summary.dart' show FeeRows;
+import '../cart/widgets/sold_out_choice.dart';
+import '../location/address_fields.dart';
 import '../location/address_picker.dart';
-import '../orders/order_parts.dart' show ArrivalTime, OrderSteps, StaleNote, arrival;
+import '../orders/order_parts.dart' show ArrivalTime, OrderSteps, ProblemText, StaleNote, arrival;
+import '../orders/order_refunds.dart' show RefundCards;
+import '../orders/payment_watch.dart' show PaymentCheck;
 import '../restaurant/restaurant_screen.dart' show ItemSheet;
 
 // ------------------------------------------------------------------------------------------ start a group
 /// "Order with friends" from a store: delivery (where to, and the number the rider calls) or pickup, who pays, then
 /// the group screen with its code.
 class StartGroupSheet extends ConsumerStatefulWidget {
-  const StartGroupSheet({super.key, required this.restaurantId});
-  final String restaurantId;
+  const StartGroupSheet({super.key, required this.shop});
+  final RestaurantCard shop;
 
   @override
   ConsumerState<StartGroupSheet> createState() => _StartGroupSheetState();
@@ -32,7 +37,14 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
 
   /// A saved address, or the exact place the customer found; without one, the street typed is in the delivery area.
   DeliveryAddress? _picked;
-  String _fulfillment = 'delivery';
+
+  /// The way from the street to the door, as it was typed here. Null: as the address has it.
+  Door? _typedDoor;
+  Door get _door => _typedDoor ?? _picked?.door ?? (estate: null, building: null, gate: null);
+
+  /// Only as their shop does it: a group can't change that any more.
+  late final _ways = possibleWay('delivery', [widget.shop]);
+  late String _fulfillment = _ways.way;
   String _split = 'each';
   bool _busy = false;
   String? _error;
@@ -62,6 +74,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
     setState(() {
       _picked = picked.address;
       _line1.text = picked.address.line1;
+      _typedDoor = null; // the new address brings its own
       if (_phone.text.trim().isEmpty) _phone.text = picked.address.contactPhone ?? '';
       _error = null;
     });
@@ -92,6 +105,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
       }
       address = (_picked ??
               DeliveryAddress(line1: line1, area: area.name, city: area.cityName, state: area.cityName, location: area.location))
+          .withDoor(_door)
           .copyWith(line1: line1, contactPhone: phone);
     }
     setState(() {
@@ -100,7 +114,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
     });
     try {
       final g = await ref.read(apiProvider).createGroup(
-            restaurantId: widget.restaurantId,
+            restaurantId: widget.shop.id,
             fulfillment: _fulfillment,
             address: address,
             splitMode: _split,
@@ -108,7 +122,7 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
       if (!mounted) return;
       if (address != null && phone != null) unawaited(rememberContactPhone(ref, phone, deliveredTo: _picked));
       final router = GoRouter.of(context);
-      Navigator.pop(context);
+      closeSheet(context);
       router.push('/group/${g.id}');
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -120,54 +134,75 @@ class _StartGroupSheetState extends ConsumerState<StartGroupSheet> {
   @override
   Widget build(BuildContext context) {
     final area = ref.watch(areaProvider);
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(left: 20, right: 20, bottom: MediaQuery.viewInsetsOf(context).bottom + 12),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Order with friends', style: Theme.of(context).textTheme.headlineSmall),
-          const Text('Friends join with a code and add their own items. You place one order when everyone is ready.'),
-          const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: const [ButtonSegment(value: 'delivery', label: Text('Delivery')), ButtonSegment(value: 'pickup', label: Text('Pickup'))],
-            selected: {_fulfillment},
-            onSelectionChanged: (s) => setState(() => _fulfillment = s.first),
-          ),
-          if (_fulfillment == 'delivery') ...[
-            const SizedBox(height: 8),
-            TextField(
-              controller: _line1,
-              decoration: InputDecoration(
-                labelText: 'Street address',
-                helperText: 'In ${_picked?.area ?? area.name}, ${_picked?.city ?? area.cityName}',
-                suffixIcon: IconButton(
-                  key: const ValueKey('group-find-address'),
-                  tooltip: 'Find the exact address',
-                  onPressed: _busy ? null : _find,
-                  icon: const Icon(Icons.search_rounded),
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Order with friends', style: Theme.of(context).textTheme.headlineSmall),
+            const Text('Friends join with a code and add their own items. You place one order when everyone is ready.'),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: [
+                for (final (way, name) in const [('delivery', 'Delivery'), ('pickup', 'Pickup')])
+                  ButtonSegment(value: way, label: Text(name), enabled: !_ways.missing.containsKey(way)),
+              ],
+              selected: {_fulfillment},
+              onSelectionChanged: (s) => setState(() => _fulfillment = s.first),
+            ),
+            for (final why in _ways.missing.values)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(why, style: Theme.of(context).textTheme.bodySmall)),
+            if (_fulfillment == 'delivery') ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _line1,
+                decoration: InputDecoration(
+                  labelText: 'Street address',
+                  helperText: 'In ${_picked?.area ?? area.name}, ${_picked?.city ?? area.cityName}',
+                  suffixIcon: IconButton(
+                    key: const ValueKey('group-find-address'),
+                    tooltip: 'Find the exact address',
+                    onPressed: _busy ? null : _find,
+                    icon: const Icon(Icons.search_rounded),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Phone number', helperText: 'The rider calls this number'),
-            ),
-          ],
-          const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'each', label: Text('Everyone pays')),
-              ButtonSegment(value: 'host', label: Text('I pay for all')),
+              ListTile(
+                key: const ValueKey('group-door'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.home_work_outlined),
+                title: const Text('Estate, house and gate'),
+                subtitle: Text(doorLine(_door)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: _busy
+                    ? null
+                    : () async {
+                        final typed = await showDoorSheet(context, _door);
+                        if (typed != null && mounted) setState(() => _typedDoor = typed);
+                      },
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phone,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'Phone number', helperText: 'The rider calls this number'),
+              ),
             ],
-            selected: {_split},
-            onSelectionChanged: (s) => setState(() => _split = s.first),
-          ),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-          const SizedBox(height: 12),
-          FilledButton(key: const ValueKey('start-group'), onPressed: _busy ? null : _start, child: Text(_busy ? 'Please wait…' : 'Start and get a code')),
-        ]),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'each', label: Text('Everyone pays')),
+                ButtonSegment(value: 'host', label: Text('I pay for all')),
+              ],
+              selected: {_split},
+              onSelectionChanged: (s) => setState(() => _split = s.first),
+            ),
+            ProblemText(_error),
+            const SizedBox(height: 12),
+            FilledButton(key: const ValueKey('start-group'), onPressed: _busy ? null : _start, child: Text(_busy ? 'Please wait…' : 'Start and get a code')),
+          ]),
+        ),
       ),
     );
   }
@@ -225,7 +260,7 @@ class _GroupHubScreenState extends ConsumerState<GroupHubScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Group orders')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('Order together from one store. Everyone picks their own food, and pays their own share or lets the host pay.'),
+        const Text('Order together from one restaurant or shop. Everyone picks their own things, and pays their own share or lets the host pay.'),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: TextField(controller: _code, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Group code'))),
@@ -283,7 +318,14 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
   final _shareKey = IdempotencyKey('share');
   final _restKey = IdempotencyKey('rest');
   bool _busy = false;
-  String? _error;
+  ApiException? _problem;
+
+  /// The payment that was started last is for what the others did not pay.
+  bool _paysRest = false;
+
+  /// What the host wants when something is sold out, once they have chosen it here. Until then what they chose the last
+  /// time counts, and the server knows it.
+  String? _ifSoldOut;
 
   @override
   void initState() {
@@ -320,23 +362,41 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
     if (_busy) return; // pressed twice before the buttons are drawn as busy
     setState(() {
       _busy = true;
-      _error = null;
+      _problem = null;
     });
     try {
       await run(ref.read(apiProvider));
-      if (mounted) ref.invalidate(groupProvider(widget.id));
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _problem = e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        ref.invalidate(groupProvider(widget.id)); // also after a refusal: each line says what is wrong with it
+      }
     }
+  }
+
+  /// One order for everybody. A retry keeps the key; another voucher or choice, or a "no" from the server (an item sold
+  /// out, say), makes the next attempt a new request.
+  Future<void> _place(GroupOrder g) => _act((api) async {
+        final typed = _voucher.text.trim();
+        final voucher = typed.isEmpty ? null : typed.toUpperCase();
+        final ifSoldOut = _ifSoldOut;
+        await _checkoutKey.send((voucher, ifSoldOut), (key) => api.checkoutGroup(g.id, key, voucher: voucher, ifUnavailable: ifSoldOut));
+        if (mounted) ref.invalidate(profileChoicesProvider); // the server remembers the choice for the next time
+      });
+
+  /// Sends all of the customer's own items with [line], so trying again after a lost answer doesn't add it twice.
+  Future<void> _add(GroupOrder g, CartLine line) async {
+    await ref.read(apiProvider).setGroupLines(g.id, [..._myLines(g), line]);
+    if (mounted) ref.invalidate(groupProvider(widget.id));
   }
 
   Future<void> _pay({required bool rest}) => _act((api) async {
         final res = await (rest ? _restKey : _shareKey).send(widget.id, (key) => api.payGroupShare(widget.id, key, coverRest: rest));
-        // Checked when the customer comes back to the app: there is nothing to check before they have paid.
-        paymentPageOpened(res.payment.reference);
-        await launchUrl(Uri.parse(res.payment.authorizationUrl), mode: LaunchMode.inAppBrowserView);
+        if (!mounted) return;
+        _paysRest = rest;
+        await openPaymentPage(res.payment);
       });
 
   void _addItems(GroupOrder g) {
@@ -345,36 +405,38 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) => Consumer(builder: (context, ref, _) {
-        final detail = ref.watch(restaurantDetailProvider(g.restaurant.id));
+        final menu = restaurantDetailProvider(g.restaurant.id);
         return SizedBox(
           height: MediaQuery.sizeOf(context).height * 0.75,
-          child: detail.when(
+          child: ref.watch(menu).when(
+            skipError: true, // the menu that was there stays, the server decides what can still be ordered
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(child: Text(e is ApiException ? e.message : 'Menu unavailable')),
+            error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.refresh(menu.future).then((_) {}, onError: (_) {})),
             data: (d) => ListView(children: [
               for (final s in d.sections) ...[
                 Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 4), child: Text(s.category.name, style: Theme.of(context).textTheme.titleMedium)),
                 for (final item in s.items)
                   ListTile(
                     enabled: item.isAvailable,
-                    title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text(formatNaira(item.priceKobo)),
+                    title: Text([item.name, ?item.unitLabel].join(' · '), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text([formatNaira(item.priceKobo), if (!item.isAvailable) 'Sold out'].join(' · ')),
                     trailing: const Icon(Icons.add_circle_rounded),
-                    onTap: () => showModalBottomSheet<void>(
-                      context: context,
-                      isScrollControlled: true,
-                      showDragHandle: true,
-                      builder: (_) => ItemSheet(
-                        item: item,
-                        groups: d.optionGroups,
-                        restaurantId: d.restaurant.id,
-                        restaurantName: d.restaurant.name,
-                        onAdd: (line) {
-                          Navigator.pop(sheetContext);
-                          _act((api) => api.setGroupLines(g.id, [..._myLines(g), line]));
-                        },
-                      ),
-                    ),
+                    onTap: () async {
+                      final added = await showModalBottomSheet<bool>(
+                        context: context,
+                        isScrollControlled: true,
+                        showDragHandle: true,
+                        builder: (_) => ItemSheet(
+                          item: item,
+                          groups: d.optionGroups,
+                          restaurantId: d.restaurant.id,
+                          restaurantName: d.restaurant.name,
+                          vertical: d.restaurant.vertical,
+                          onAdd: (line) => _add(g, line),
+                        ),
+                      );
+                      if (added == true && sheetContext.mounted) closeSheet(sheetContext);
+                    },
                   ),
               ],
             ]),
@@ -408,6 +470,9 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
           final me = g.members.where((m) => m.me).firstOrNull;
           final beforeOrder = g.status == 'open' || g.status == 'locked';
           final order = _orderOf(g);
+          final iPaid = g.shares.any((s) => s.me && s.status == 'paid' && !s.paidByHost);
+          // Paid here, and the group does not say it yet: nobody pays again.
+          final paidNow = payment == PaymentCheck.succeeded && (_paysRest ? g.canCoverRest : g.canPay);
           return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
             if (group.hasError)
               Padding(
@@ -447,6 +512,19 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 ),
               ),
             if (g.cancelReason != null) Text(g.cancelReason!, style: TextStyle(color: theme.colorScheme.error)),
+            // Only the host can open the order itself: everybody sees here what comes back of what they have paid. Also when
+            // they paid too late, or for a share that was paid already: the list of shares does not say that.
+            if (g.order case final order?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: RefundCards(
+                  orderId: order.id,
+                  news: (g, payment),
+                  expected: iPaid &&
+                      (g.status == 'cancelled' || const ['refund_pending', 'partially_refunded', 'refunded'].contains(order.status)),
+                  late: !iPaid,
+                ),
+              ),
             const SizedBox(height: 12),
             Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
               Text('Everyone\'s items', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
@@ -463,9 +541,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: Text('${l.quantity} × ${l.name}'),
-                  subtitle: l.problem != null
-                      ? Text(l.problem!, style: TextStyle(color: theme.colorScheme.error))
-                      : (l.options.isEmpty ? null : Text(l.options.join(' · '))),
+                  subtitle: _about(l),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(formatNaira(l.lineTotalKobo)),
                     if (m.me && g.status == 'open')
@@ -493,6 +569,15 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 selected: {g.splitMode},
                 onSelectionChanged: _busy ? null : (s) => _act((api) => api.setGroupSplitMode(g.id, s.first)),
               ),
+              if (_ifSoldOut ?? ref.watch(profileChoicesProvider).value?.ifUnavailable case final choice?) ...[
+                const SizedBox(height: 16),
+                Text(soldOutTitle, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                const Text('This counts for everyone in the group.'),
+                ListTileTheme.merge(
+                  contentPadding: EdgeInsets.zero,
+                  child: SoldOutChoice(value: choice, onChanged: _busy ? null : (choice) => setState(() => _ifSoldOut = choice)),
+                ),
+              ],
               const SizedBox(height: 8),
               TextField(controller: _voucher, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Voucher (optional)')),
               const SizedBox(height: 8),
@@ -503,15 +588,7 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                 ),
                 FilledButton(
                   key: const ValueKey('place-group-order'),
-                  onPressed: _busy || g.lines.isEmpty
-                      ? null
-                      : () => _act((api) async {
-                            final v = _voucher.text.trim();
-                            final voucher = v.isEmpty ? null : v.toUpperCase();
-                            // A retry keeps the key; a changed voucher, or a "no" from the server (an item sold
-                            // out, say), makes the next attempt a new request.
-                            await _checkoutKey.send(voucher, (key) => api.checkoutGroup(g.id, key, voucher: voucher));
-                          }),
+                  onPressed: _busy || g.lines.isEmpty ? null : () => _place(g),
                   child: const Text('Place group order'),
                 ),
                 TextButton(onPressed: _busy ? null : () => _act((api) => api.cancelGroup(g.id)), child: const Text('Cancel')),
@@ -531,7 +608,12 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
             if (g.status == 'ordered') ...[
               const Divider(height: 32),
               GroupBillCard(group: g),
-              if (g.canPay || g.canCoverRest) ...[
+              if (paidNow)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text('Payment received. It shows here in a moment.', style: TextStyle(fontWeight: FontWeight.w800)),
+                )
+              else if (g.canPay || g.canCoverRest) ...[
                 const SizedBox(height: 8),
                 const HowToPay(),
                 if (g.canPay && g.myShare != null)
@@ -542,18 +624,28 @@ class _GroupScreenState extends ConsumerState<GroupScreen> with WidgetsBindingOb
                   ),
                 if (g.canCoverRest)
                   OutlinedButton(onPressed: _busy ? null : () => _pay(rest: true), child: Text('Pay the rest · ${formatNaira(g.remainingKobo)}')),
+                PaymentNote(payment),
               ],
               if (g.splitMode == 'host' && g.isHost && groupIsUnpaid(g))
                 FilledButton(onPressed: () => context.push('/orders/${g.order!.id}'), child: Text('Pay ${formatNaira(g.totalKobo)} on the order page')),
               if (g.isHost && g.order != null)
                 TextButton(onPressed: () => context.push('/orders/${g.order!.id}'), child: const Text('Track the order')),
             ],
-            if (_error != null)
-              Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600))),
+            PayProblem(_problem),
           ]);
         },
       ),
     );
+  }
+
+  /// Under one of the items: what is wrong with it now, what was chosen for it, and what the shop should know.
+  Widget? _about(GroupLineView line) {
+    final lines = [
+      if (line.problem case final problem?) Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (line.options.isNotEmpty) Text(line.options.join(' · ')),
+      if (line.notes case final note? when note.isNotEmpty) Text('“$note”', style: const TextStyle(fontStyle: FontStyle.italic)),
+    ];
+    return lines.isEmpty ? null : Column(crossAxisAlignment: CrossAxisAlignment.start, children: lines);
   }
 }
 
@@ -574,7 +666,7 @@ Order? _orderOf(GroupOrder g) {
   );
 }
 
-/// Everyone's share once the host placed the order, and who has paid.
+/// The bill once the host placed the order: what it is made of, everyone's share, and who has paid.
 class GroupBillCard extends StatelessWidget {
   const GroupBillCard({super.key, required this.group});
   final GroupOrder group;
@@ -599,8 +691,16 @@ class GroupBillCard extends StatelessWidget {
         Text(each ? 'Who pays what' : '${g.hostName} is paying', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
         Text(formatNaira(g.totalKobo), style: const TextStyle(fontWeight: FontWeight.w900)),
       ),
-      const Text('Each person pays for their own items; delivery, fees, VAT and discounts are shared in proportion.',
-          style: TextStyle(fontSize: 12)),
+      if (g.order?.breakdown case final breakdown?)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: FeeRows(breakdown: breakdown, delivery: g.fulfillment == 'delivery'),
+        ),
+      Text(
+        '${each ? 'Each person pays for their own items. ' : ''}'
+        'Delivery, fees, VAT and any discount are shared in proportion to what each person ordered.',
+        style: const TextStyle(fontSize: 12),
+      ),
       for (final s in g.shares)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),

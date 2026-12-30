@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
+import '../../widgets.dart' show WholeText;
 import '../cart/cart_controller.dart';
 import '../cart/contact_phone.dart';
+import '../location/address_fields.dart';
 import 'order_parts.dart';
 
 /// What the customer can do with an order besides paying and cancelling. Whether they may comes from the server
@@ -56,24 +58,133 @@ mixin OneAtATime<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
 /// A sheet of the order page: it scrolls, so it also fits with large letters and with the keyboard open. True when what
 /// it is for was done.
-Future<bool> _openSheet(BuildContext context, Widget sheet) async =>
+Future<bool> openSheet(BuildContext context, Widget sheet) async =>
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
-          child: sheet,
+      // The keyboard takes its room from the sheet, so everything in it can be scrolled to above the keyboard.
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: sheet),
         ),
       ),
     ) ??
     false;
 
-/// Closes the sheet when it is done. Not one that the customer has closed meanwhile: that would close the page under it.
-void _closeDone(BuildContext context) {
-  if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, true);
+/// Why orders are cancelled, in words that our team reads as they are.
+const _whyCancel = [
+  'Ordered by mistake',
+  'It takes too long',
+  'I want to change my order',
+  'Wrong address or phone number',
+];
+const _whyCancelBooking = [
+  'Booked by mistake',
+  'It takes too long',
+  'I want to change the booking',
+  "I don't need to send it any more",
+];
+const _anotherReason = 'Something else';
+
+/// Asks for a clear yes before an order is cancelled, because that cannot be undone, and with [why] also for the reason.
+/// Nobody has to give one. Null when they keep the order.
+Future<({String? reason})?> askToCancel(BuildContext context, Order order, {bool why = true}) =>
+    showModalBottomSheet<({String? reason})>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => _CancelSheet(order: order, why: why),
+    );
+
+class _CancelSheet extends StatefulWidget {
+  const _CancelSheet({required this.order, required this.why});
+  final Order order;
+  final bool why;
+
+  @override
+  State<_CancelSheet> createState() => _CancelSheetState();
+}
+
+class _CancelSheetState extends State<_CancelSheet> {
+  final _words = TextEditingController();
+  String? _reason;
+
+  @override
+  void dispose() {
+    _words.dispose();
+    super.dispose();
+  }
+
+  void _cancel() {
+    final reason = _reason == _anotherReason ? _words.text.trim() : _reason;
+    closeSheet(context, (reason: reason == null || reason.isEmpty ? null : reason));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final o = widget.order;
+    final thing = orderThing(o);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Cancel this $thing?', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text('${isPackage(o) ? 'Booking' : 'Order'} #${o.shortCode} will be cancelled. This cannot be undone.'),
+              if (widget.why) ...[
+                const SizedBox(height: 14),
+                const Text("Why? You don't have to say.", style: TextStyle(fontWeight: FontWeight.w700)),
+                RadioGroup<String>(
+                  groupValue: _reason,
+                  onChanged: (reason) => setState(() => _reason = reason),
+                  child: Column(
+                    children: [
+                      for (final reason in [...(isPackage(o) ? _whyCancelBooking : _whyCancel), _anotherReason])
+                        RadioListTile(
+                          value: reason,
+                          toggleable: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(reason),
+                        ),
+                    ],
+                  ),
+                ),
+                if (_reason == _anotherReason)
+                  TextField(
+                    controller: _words,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 300,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(label: WholeText('Tell us in a few words')),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              FilledButton(
+                key: const ValueKey('confirm-cancel-order'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.colorScheme.error,
+                  foregroundColor: theme.colorScheme.onError,
+                ),
+                onPressed: _cancel,
+                child: Text('Cancel $thing'),
+              ),
+              TextButton(onPressed: () => closeSheet(context, null), child: Text('Keep my $thing')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// How the rider finds the door. The customer can change it while the server allows it, and the rider hears of it.
@@ -83,7 +194,7 @@ class DeliveryInstructions extends StatelessWidget {
 
   Future<void> _change(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
-    if (await _openSheet(context, _InstructionsSheet(order: order))) {
+    if (await openSheet(context, _InstructionsSheet(order: order))) {
       messenger.showSnackBar(const SnackBar(content: Text('Saved')));
     }
   }
@@ -94,6 +205,8 @@ class DeliveryInstructions extends StatelessWidget {
     if (address == null || !(order.actions?.editInstructions ?? false)) return const SizedBox.shrink();
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     final instructions = address.instructions?.trim() ?? '';
+    final door = [address.building, address.estate].nonNulls.join(', ');
+    final gate = address.gate ?? '';
     return OrderCard(
       children: [
         Row(
@@ -110,10 +223,12 @@ class DeliveryInstructions extends StatelessWidget {
             ),
           ],
         ),
-        Text(
-          instructions.isEmpty ? 'None yet. A gate code, a landmark or the floor helps the rider.' : instructions,
-          style: instructions.isEmpty ? muted : null,
-        ),
+        if (door.isNotEmpty) Text(door),
+        if (gate.isNotEmpty) Text('Gate: $gate'),
+        if (instructions.isNotEmpty)
+          Text(instructions)
+        else if (door.isEmpty && gate.isEmpty)
+          Text('None yet. A gate code, a landmark or the floor helps the rider.', style: muted),
         if (address.contactPhone != null) Text('The rider calls ${address.contactPhone}', style: muted),
       ],
     );
@@ -132,35 +247,53 @@ class _InstructionsSheet extends ConsumerStatefulWidget {
 
 class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with OneAtATime {
   late final _before = widget.order.deliveryAddress!;
+  late final _door = DoorText(_before.door);
   late final _instructions = TextEditingController(text: _before.instructions);
   late final _phone = TextEditingController(text: _before.contactPhone);
   String? _wrongPhone;
 
   @override
   void dispose() {
+    _door.dispose();
     _instructions.dispose();
     _phone.dispose();
     super.dispose();
   }
 
+  /// What is typed now, when it is something else than before ('' takes it away).
+  static String? _new(String? before, String? now) {
+    final text = (now ?? '').trim();
+    return text == (before ?? '').trim() ? null : text;
+  }
+
   /// Only what is new is sent: a number that was fine for the server must not stop them from changing the gate code.
   void _save() {
-    final text = _instructions.text.trim();
     final typed = _phone.text.trim();
     final phone = riderContactPhone(typed);
     if (typed != (_before.contactPhone ?? '') && phone == null) {
       setState(() => _wrongPhone = invalidPhoneMessage);
       return;
     }
-    final instructions = text == (_before.instructions ?? '').trim() ? null : text;
     final number = typed == (_before.contactPhone ?? '') || phone == _before.contactPhone ? null : phone;
-    if (instructions == null && number == null) {
-      Navigator.pop(context, false);
+    final instructions = _new(_before.instructions, _instructions.text);
+    final now = _door.door;
+    final estate = _new(_before.estate, now.estate);
+    final building = _new(_before.building, now.building);
+    final gate = _new(_before.gate, now.gate);
+    if ([number, instructions, estate, building, gate].nonNulls.isEmpty) {
+      closeSheet(context, false);
       return;
     }
     change(widget.order.id, (api) async {
-      await api.updateInstructions(widget.order.id, instructions: instructions, contactPhone: number);
-      if (mounted) _closeDone(context);
+      await api.updateInstructions(
+        widget.order.id,
+        instructions: instructions,
+        contactPhone: number,
+        estate: estate,
+        building: building,
+        gate: gate,
+      );
+      if (mounted) closeSheet(context);
     });
   }
 
@@ -172,6 +305,7 @@ class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with One
       children: [
         Text('Instructions for the rider', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
+        if (!parcel) DoorFields(_door), // where a package goes has only its street, and the instructions
         TextField(
           controller: _instructions,
           minLines: 2,
@@ -179,7 +313,7 @@ class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with One
           maxLength: 300,
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(
-            labelText: 'Delivery instructions',
+            label: WholeText('Delivery instructions'),
             hintText: 'Gate code, landmark, floor…',
           ),
         ),
@@ -191,7 +325,7 @@ class _InstructionsSheetState extends ConsumerState<_InstructionsSheet> with One
             if (_wrongPhone != null) setState(() => _wrongPhone = null);
           },
           decoration: InputDecoration(
-            labelText: parcel ? "Recipient's phone number" : 'Phone number',
+            label: WholeText(parcel ? "Recipient's phone number" : 'Phone number'),
             helperText: parcel
                 ? 'The rider calls this number at the drop-off.'
                 : 'The rider calls this number about your order.',
@@ -214,11 +348,19 @@ class NotReceived extends StatelessWidget {
   const NotReceived({super.key, required this.order});
   final Order order;
 
+  /// True once our team has it.
+  static Future<bool> ask(BuildContext context, Order order) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final sent = await openSheet(context, _NotReceivedSheet(order: order));
+    if (sent) container.invalidate(myTicketsProvider);
+    return sent;
+  }
+
   Future<void> _ask(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
-    if (await _openSheet(context, _NotReceivedSheet(order: order))) {
+    if (await ask(context, order)) {
       messenger.showSnackBar(
-        const SnackBar(content: Text('Sent to our team. You will see their answer in Support, under Your tickets.')),
+        const SnackBar(content: Text('Sent to our team. You will see their answer in Support, under Your requests.')),
       );
     }
   }
@@ -284,7 +426,7 @@ class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAt
     }
     await change(widget.order.id, (api) async {
       await api.dispute(widget.order.id, reason: reason);
-      if (mounted) _closeDone(context);
+      if (mounted) closeSheet(context);
     });
     _maybeSent |= unanswered;
   }
@@ -296,7 +438,7 @@ class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAt
     // Without an answer the order says whether our team has it: a second try would only be told that they do. When
     // nothing was sent they look at it for another reason, and what was typed stays.
     ref.listen(orderProvider(widget.order.id), (_, now) {
-      if (_maybeSent && now.value?.status == 'disputed') _closeDone(context);
+      if (_maybeSent && now.value?.status == 'disputed') closeSheet(context);
     });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -324,7 +466,7 @@ class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAt
             if (_empty) setState(() => _empty = false);
           },
           decoration: InputDecoration(
-            labelText: 'What happened?',
+            label: const WholeText('What happened?'),
             hintText: 'e.g. nobody called and nothing came',
             errorText: _empty ? 'Tell us in a few words what happened' : null,
             errorMaxLines: 3,
@@ -340,10 +482,36 @@ class _NotReceivedSheetState extends ConsumerState<_NotReceivedSheet> with OneAt
           onPressed: busy ? null : _send,
           child: Text(busy ? 'Sending…' : 'Yes, it did not arrive', textAlign: TextAlign.center),
         ),
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Go back')),
+        TextButton(onPressed: () => closeSheet(context, false), child: const Text('Go back')),
       ],
     );
   }
+}
+
+/// One to five stars.
+class StarPicker extends StatelessWidget {
+  const StarPicker({super.key, required this.stars, required this.onChanged});
+  final int stars;
+
+  /// Null while they can't be changed.
+  final ValueChanged<int>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      for (var n = 1; n <= 5; n++)
+        IconButton(
+          tooltip: n == 1 ? '1 star' : '$n stars',
+          isSelected: n <= stars,
+          onPressed: onChanged == null ? null : () => onChanged!(n),
+          icon: Icon(
+            n <= stars ? Icons.star_rounded : Icons.star_outline_rounded,
+            color: Theme.of(context).colorScheme.primary,
+            size: 30,
+          ),
+        ),
+    ],
+  );
 }
 
 /// "How was it?" on a finished order, as on the website: real shops show "New" until customers rate them.
@@ -381,7 +549,6 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final may = widget.order.actions?.review ?? false;
     if (_sent || (unanswered && !may)) {
       return Padding(
@@ -397,21 +564,7 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
     return OrderCard(
       children: [
         const Text('How was it?', style: TextStyle(fontWeight: FontWeight.w800)),
-        Row(
-          children: [
-            for (var n = 1; n <= 5; n++)
-              IconButton(
-                tooltip: n == 1 ? '1 star' : '$n stars',
-                isSelected: n <= _stars,
-                onPressed: busy ? null : () => setState(() => _stars = n),
-                icon: Icon(
-                  n <= _stars ? Icons.star_rounded : Icons.star_outline_rounded,
-                  color: theme.colorScheme.primary,
-                  size: 30,
-                ),
-              ),
-          ],
-        ),
+        StarPicker(stars: _stars, onChanged: busy ? null : (stars) => setState(() => _stars = stars)),
         if (_stars > 0) ...[
           TextField(
             controller: _comment,
@@ -419,9 +572,9 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
             minLines: 1,
             maxLines: 4,
             decoration: InputDecoration(
-              labelText: isPackage(widget.order)
-                  ? 'Tell us how it went (optional)'
-                  : 'Tell others what you loved (optional)',
+              label: WholeText(
+                isPackage(widget.order) ? 'Tell us how it went (optional)' : 'Tell others what you loved (optional)',
+              ),
             ),
           ),
           FilledButton(onPressed: busy ? null : _send, child: Text(busy ? 'Sending…' : 'Send rating')),
@@ -432,64 +585,77 @@ class _RateOrderState extends ConsumerState<RateOrder> with OneAtATime {
   }
 }
 
-/// "Order again": what the shop still sells goes into the cart, at today's prices, and the cart opens. When it no longer
-/// sells everything, the customer reads first what is left out.
+/// What a shop still sells of an order, ready for the cart, at today's prices.
+typedef SameAgain = ({String shopId, String shopName, List<CartItem> items, Set<String> missing});
+
+/// The things of [order] once more, as they were chosen then. `missing` has the names of what the shop doesn't sell any
+/// more. Nothing goes into the cart yet, so a failed call changes nothing.
+Future<SameAgain> sameAgain(ProviderContainer container, Order order) async {
+  final found = await container.read(apiProvider).reorderLines(order.id);
+  final items = <CartItem>[];
+  final missing = {...found.missing};
+  if (found.lines.isNotEmpty) {
+    // The answer says which things and how many. Their names and prices are on the menu.
+    final menu = await container.refresh(restaurantDetailProvider(found.restaurantId).future);
+    for (final line in found.lines) {
+      final item = cartItemFrom(line, menu);
+      if (item != null) {
+        items.add(item);
+      } else {
+        missing.addAll(order.lines.where((old) => old.itemId == line.itemId).map((old) => old.name).take(1));
+      }
+    }
+  }
+  return (shopId: found.restaurantId, shopName: found.restaurantName, items: items, missing: missing);
+}
+
+/// "Order again": what the shop still sells goes into the cart, and the cart opens; it says what is left out. When nothing
+/// of it is sold any more, the cart stays as it was.
 class OrderAgainButton extends ConsumerStatefulWidget {
-  const OrderAgainButton({super.key, required this.orderId});
-  final String orderId;
+  const OrderAgainButton({super.key, required this.order});
+  final Order order;
 
   @override
   ConsumerState<OrderAgainButton> createState() => _OrderAgainButtonState();
 }
 
 class _OrderAgainButtonState extends ConsumerState<OrderAgainButton> with OneAtATime {
-  Set<String> _missing = const {};
+  /// Nothing of the order is sold any more: the shop, where they may find something else.
+  SameAgain? _nothing;
 
   Future<void> _orderAgain() => once(() async {
-    final quote = await ref.read(apiProvider).reorder(widget.orderId);
-    if (!mounted) return; // they have left the page: nothing goes into their cart behind their back
-    final cart = ref.read(cartProvider.notifier);
-    for (final line in quote.lines) {
-      cart.add(
-        quote.restaurantId,
-        quote.restaurantName,
-        CartItem(
-          itemId: line.itemId,
-          name: line.name,
-          unitPriceKobo: line.unitPriceKobo + line.optionsUnitPriceKobo,
-          quantity: line.quantity,
-          selections: line.selections,
-          selectionLabels: line.selectionLabels,
-          notes: line.notes,
-        ),
-      );
-    }
-    if (quote.missing.isNotEmpty) {
-      setState(() => _missing = quote.missing.toSet());
+    final again = await sameAgain(ProviderScope.containerOf(context, listen: false), widget.order);
+    // They have left the page, or are just leaving: nothing goes into their cart behind their back.
+    if (!mounted || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+    if (again.items.isEmpty) {
+      setState(() => _nothing = again);
       return;
     }
+    final cart = ref.read(cartProvider.notifier);
+    for (final item in again.items) {
+      cart.add(again.shopId, again.shopName, item);
+    }
+    cart.tell(again.missing.isEmpty ? null : CartNotice('Not sold any more: ${again.missing.join(', ')}'));
     context.push('/cart');
     // Busy until the cart is open: once more would put everything into it twice.
     await WidgetsBinding.instance.endOfFrame;
   });
 
-  void _openCart() {
-    setState(() => _missing = const {});
-    context.push('/cart');
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (_missing.isNotEmpty) {
+    if (_nothing case final nothing?) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Semantics(
             liveRegion: true,
-            child: Text('Not sold any more: ${_missing.join(', ')}. Everything else is in your cart.'),
+            child: const Text('Nothing of this order is sold any more. Your cart is as it was.'),
           ),
           const SizedBox(height: 8),
-          OutlinedButton(onPressed: _openCart, child: const Text('Open your cart')),
+          OutlinedButton(
+            onPressed: () => context.push('/restaurants/${nothing.shopId}'),
+            child: Text('See what ${nothing.shopName} has', textAlign: TextAlign.center),
+          ),
         ],
       );
     }

@@ -2,14 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/payment_picker.dart';
+import '../../widgets.dart' show TryAgainButton, WholeText;
+import '../orders/order_parts.dart' show ProblemText;
 
 final waybillOriginsProvider = FutureProvider<List<WaybillOrigin>>((ref) => ref.watch(apiProvider).waybillOrigins());
-final waybillDestinationsProvider =
-    FutureProvider.family<WaybillDestinations, String>((ref, origin) => ref.watch(apiProvider).waybillDestinations(origin));
+final waybillDestinationsProvider = FutureProvider.family<WaybillDestinations, String>(
+    retry: failAtOnce, (ref, origin) => ref.watch(apiProvider).waybillDestinations(origin));
 
 /// Whether interstate waybills can be booked (null until known, and from a server that does not say: it could book
 /// every route it listed, so the screens show as before).
@@ -66,6 +67,9 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
   final _what = TextEditingController();
   WaybillQuote? _quote;
   String? _error;
+
+  /// Why there is no price or no booking, from the server.
+  ApiException? _problem;
   bool _busy = false;
   final _orderKey = IdempotencyKey('waybill');
   final _checkoutKey = IdempotencyKey('checkout');
@@ -73,6 +77,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
   @override
   void initState() {
     super.initState();
+    areasWhenOpened(ref);
     final user = ref.read(authStateProvider).value ?? ref.read(authRepositoryProvider).currentUser;
     _sender.name.text = user?.name ?? '';
     _sender.phone.text = user?.phone ?? '';
@@ -116,15 +121,14 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
   }
 
   Future<void> _price(WaybillDestination? dest, bool pickup, bool door) async {
-    final problem = _validate(dest, pickup, door);
-    if (problem != null) {
-      setState(() => _error = problem);
-      return;
-    }
+    if (_busy) return;
+    final missing = _validate(dest, pickup, door);
     setState(() {
-      _busy = true;
-      _error = null;
+      _busy = missing == null;
+      _error = missing;
+      _problem = null;
     });
+    if (missing != null) return;
     try {
       final q = await ref.read(apiProvider).waybillQuote(
             originCity: _origin,
@@ -148,7 +152,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         _checkoutKey.renew();
       });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _problem = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -156,17 +160,19 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
 
   Future<void> _book() async {
     final quote = _quote;
-    if (quote == null) return;
-    setState(() => _busy = true);
+    if (_busy || quote == null) return;
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
     try {
       final api = ref.read(apiProvider);
       final order = await _orderKey.send(quote.id, (key) => api.bookWaybill(quote.id, key));
-      final checkout = await _checkoutKey.send(order.id, (key) => api.checkout(order.id, key));
-      await launchUrl(Uri.parse(checkout.authorizationUrl), mode: LaunchMode.inAppBrowserView);
-      if (mounted) context.go('/orders/${order.id}?ref=${checkout.reference}');
+      if (mounted) await payForBooking(context, order, () => _checkoutKey.send(order.id, (key) => api.checkout(order.id, key)));
     } on ApiException catch (e) {
+      if (!mounted) return;
       setState(() {
-        _error = e.message;
+        _problem = e;
         // The price is no longer held: the button goes back to asking for a new one.
         if (e.needsNewQuote) _quote = null;
       });
@@ -194,8 +200,10 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
     final theme = Theme.of(context);
     if (ref.watch(interstateOpenProvider).value == false) return _comingSoon(theme);
     final origins = ref.watch(waybillOriginsProvider).value ?? const <WaybillOrigin>[];
-    final routes = ref.watch(waybillDestinationsProvider(_origin)).value;
-    final areas = ref.watch(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
+    final cities = waybillDestinationsProvider(_origin);
+    final read = ref.watch(cities);
+    final routes = read.value;
+    final areas = ref.watch(areasProvider).value ?? builtInAreas;
     final originInfo = origins.where((o) => o.id == _origin).firstOrNull;
     final dest = routes?.destinations.where((d) => d.city == _destination).firstOrNull;
     final pickup = _firstMile == 'pickup' && (originInfo?.homePickup ?? true);
@@ -223,7 +231,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               initialValue: p.area != null && p.area!.city == city ? p.area : null,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Area'),
-              items: [for (final a in areas.where((a) => a.city == city)) DropdownMenuItem(value: a, child: Text(a.name))],
+              items: [for (final a in areas.where((a) => a.city == city)) DropdownMenuItem(value: a, child: WholeText(a.name))],
               onChanged: (a) => setState(() {
                 p.area = a;
                 _quote = null;
@@ -232,7 +240,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             const SizedBox(height: 8),
             TextField(
               controller: p.line,
-              decoration: const InputDecoration(labelText: 'Street address and landmark'),
+              maxLength: 200,
+              decoration: const InputDecoration(label: WholeText('Street address and landmark'), hintText: 'With the house and the estate', counterText: ''),
               onChanged: (_) => _changed(),
             ),
           ],
@@ -277,7 +286,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             for (final d in routes?.destinations ?? const <WaybillDestination>[])
               DropdownMenuItem(
                 value: d.city,
-                child: Text(
+                child: WholeText(
                   '${d.name}: from ${formatNaira(d.fromKobo)}, '
                   '${d.transitDays.first == d.transitDays.last ? '${d.transitDays.first} day' : '${d.transitDays.first}–${d.transitDays.last} days'}',
                 ),
@@ -289,6 +298,11 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             _quote = null;
           }),
         ),
+        if (routes == null && read.hasError) ...[
+          ProblemText('${read.error}'),
+          const SizedBox(height: 8),
+          TryAgainButton(() => ref.refresh(cities.future).then((_) {}, onError: (_) {})),
+        ],
         section('How does it start?'),
         RadioGroup<String>(
           groupValue: pickup ? 'pickup' : 'dropoff',
@@ -319,8 +333,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Drop-off hub'),
             items: [
-              const DropdownMenuItem(value: null, child: Text('Nearest hub')),
-              for (final h in routes?.dropoffHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: Text(h.name)),
+              const DropdownMenuItem(value: null, child: WholeText('Nearest hub')),
+              for (final h in routes?.dropoffHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: WholeText(h.name)),
             ],
             onChanged: (v) => setState(() {
               _originHub = v;
@@ -358,8 +372,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Collection point'),
             items: [
-              const DropdownMenuItem(value: null, child: Text('Nearest collection point')),
-              for (final h in dest?.collectionHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: Text(h.name)),
+              const DropdownMenuItem(value: null, child: WholeText('Nearest collection point')),
+              for (final h in dest?.collectionHubs ?? const <WaybillHub>[]) DropdownMenuItem(value: h.id, child: WholeText(h.name)),
             ],
             onChanged: (v) => setState(() {
               _destHub = v;
@@ -399,7 +413,7 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
               }),
             ),
         ]),
-        TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(labelText: 'What is it? (optional)'), onChanged: (_) => _changed()),
+        TextField(controller: _what, maxLength: 200, decoration: const InputDecoration(label: WholeText('What is it? (optional)')), onChanged: (_) => _changed()),
         if (b != null) ...[
           const SizedBox(height: 16),
           Card(
@@ -430,11 +444,8 @@ class _WaybillScreenState extends ConsumerState<WaybillScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
-              ),
+            if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ProblemText(_error)),
+            PayProblem(_problem, busy: _busy),
             FilledButton(
               key: const ValueKey('waybill-primary'),
               onPressed: _busy ? null : (_quote == null ? () => _price(dest, pickup, door) : _book),

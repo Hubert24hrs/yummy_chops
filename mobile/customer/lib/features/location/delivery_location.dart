@@ -5,6 +5,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/gm_map.dart';
+import '../../widgets.dart' show WholeText;
 import 'address_picker.dart';
 
 /// True from the moment someone signs in on this phone until they have been asked where to deliver: the guest the app
@@ -42,29 +43,15 @@ class DeliveryLocationScreen extends ConsumerStatefulWidget {
 }
 
 class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen> {
-  bool _saving = false;
-  String? _error;
-
   Future<void> _pick(AddressStart start) async {
-    final picked = await pickDeliveryAddress(context, start: start, askPhone: true);
-    if (picked == null || !mounted) return;
-    setState(() {
-      _saving = true;
-      _error = null;
+    if (ModalRoute.of(context)?.isCurrent == false) return; // pressed twice: it is open already
+    final app = ProviderScope.containerOf(context, listen: false);
+    final picked = await pickDeliveryAddress(context, start: start, save: (address) async {
+      final saved = await app.read(apiProvider).saveAddress(address.copyWith(label: 'Home'));
+      app.invalidate(addressesProvider);
+      app.read(usedAddressProvider.notifier).use(saved);
     });
-    try {
-      final address = picked.address.copyWith(label: picked.address.label ?? 'Home');
-      await ref.read(apiProvider).saveAddress(address);
-      ref.invalidate(addressesProvider);
-      final areas = ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas];
-      final area = nearestArea(address.location, areas);
-      if (area != null) ref.read(areaProvider.notifier).select(area);
-      if (mounted) Navigator.of(context).pop(true);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    if (picked != null && mounted) closeSheet(context);
   }
 
   @override
@@ -79,7 +66,7 @@ class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen>
             child: InkWell(
               key: key,
               borderRadius: BorderRadius.circular(18),
-              onTap: _saving ? null : () => _pick(start),
+              onTap: () => _pick(start),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(children: [
@@ -100,7 +87,7 @@ class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen>
         );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Where should we deliver?')),
+      appBar: AppBar(title: const WholeText('Where should we deliver?')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Text(
           'Set your delivery address so we show the shops that deliver to you. You can change it any time from the '
@@ -130,13 +117,11 @@ class _DeliveryLocationScreenState extends ConsumerState<DeliveryLocationScreen>
             body: 'Move the pin on Google Maps to your gate',
             start: AddressStart.map,
           ),
-        if (_saving) const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator())),
-        if (_error != null) Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Center(
           child: TextButton(
             key: const ValueKey('where-later'),
-            onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+            onPressed: () => closeSheet(context, false),
             child: const Text('Not now'),
           ),
         ),
@@ -159,9 +144,7 @@ Future<void> askWhereToDeliverIfNeeded(BuildContext context, WidgetRef ref) asyn
       final saved = await ref.read(apiProvider).addresses();
       if (saved.isNotEmpty) {
         // Signed in on another phone, say: the shops shown are the ones around the customer's first address.
-        if (!context.mounted) return;
-        final area = nearestArea(saved.first.location, ref.read(areasProvider).value ?? const [...lagosAreas, ...enuguAreas]);
-        if (area != null) ref.read(areaProvider.notifier).select(area);
+        if (context.mounted && ref.read(usedAddressProvider) == null) ref.read(usedAddressProvider.notifier).use(saved.first);
         return;
       }
     } on ApiException {

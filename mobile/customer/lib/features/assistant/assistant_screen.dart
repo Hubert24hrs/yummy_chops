@@ -3,12 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../ui/gudy.dart';
 import '../../ui/illustrations.dart';
+import '../../ui/payment_picker.dart' show openPayPage, payPageDidNotOpen;
 import '../cart/contact_phone.dart' show usualAddress;
 
 class _Turn {
@@ -115,16 +115,18 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       // Sent with every message: an address or a number added meanwhile counts for the next order.
       final agents = ref.read(agentsApiProvider);
       final address = await usualAddress(ref);
-      _apply(await agents.chat(text.trim(), threadId: _threadId, address: address));
+      final res = await agents.chat(text.trim(), threadId: _threadId, address: address);
+      if (mounted) _apply(res);
     } on ApiException catch (e) {
-      setState(() => _turns.add(_Turn(false, e.message)));
+      if (mounted) setState(() => _turns.add(_Turn(false, e.message)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _decide(_Turn turn, bool approved) async {
-    final approval = turn.approval!;
+    final approval = turn.approval;
+    if (approval == null || _busy) return; // pressed twice
     setState(() {
       turn.approval = null;
       _busy = true;
@@ -144,18 +146,32 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Future<void> _listen() async {
-    if (_listening) {
-      await _speech.stop();
-      setState(() => _listening = false);
-      return;
+    final start = !_listening;
+    setState(() => _listening = start);
+    if (!start) return _speech.stop();
+    String problem;
+    try {
+      if (await _speech.initialize()) {
+        if (!mounted || !_listening) return; // left, or pressed again, while the phone asked for the microphone
+        // The phone stops by itself when nobody says anything (more).
+        _speech.statusListener = (status) {
+          if (mounted) setState(() => _listening = status == SpeechToText.listeningStatus);
+        };
+        await _speech.listen(onResult: (r) {
+          if (mounted) _input.text = r.recognizedWords;
+        }, listenOptions: SpeechListenOptions(localeId: 'en_NG'));
+        return;
+      }
+      problem = 'Yummy can’t hear you. Allow the microphone for Yummy Chops in your phone’s settings, or type your message.';
+    } on Exception {
+      problem = 'This phone can’t turn what you say into words. Please type your message.';
     }
-    final ok = await _speech.initialize();
-    if (!ok) return;
-    setState(() => _listening = true);
-    await _speech.listen(onResult: (r) {
-      _input.text = r.recognizedWords;
-      if (r.finalResult) setState(() => _listening = false);
-    }, listenOptions: SpeechListenOptions(localeId: 'en_NG'));
+    if (!mounted) return;
+    setState(() {
+      _listening = false;
+      _turns.add(_Turn(false, problem));
+    });
+    _toBottom();
   }
 
   void _open(String route) {
@@ -192,11 +208,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         Expanded(
           child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
             _GudyBubble(
-              text: 'Hi${name == null ? '' : ' $name'}! I’m Yummy. I can find food, groceries, foodstuff, pharmacy and beauty products, plan a meal within your budget, '
+              text: 'Hi${name == null ? '' : ' $name'}! I’m Yummy. I can find food, groceries, foodstuff and beauty products, plan a meal within your budget, '
                   'send packages across Lagos and Enugu, track orders and tell you how much you’ve spent. '
                   'You can write in English, Pidgin, Igbo, Yoruba or Hausa.',
             ),
-            if (_turns.isEmpty)
+            if (!_turns.any((t) => t.fromUser))
               Padding(
                 padding: const EdgeInsets.only(top: 8, left: 44),
                 child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -219,7 +235,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       text: t.text,
                       children: [
                         for (final card in t.cards) _CardView(card: card, onOpen: _open, onSay: _send),
-                        if (t.approval != null) _ApprovalView(approval: t.approval!, onDecide: (ok) => _decide(t, ok)),
+                        if (t.approval != null) _ApprovalView(approval: t.approval!, onDecide: _busy ? null : (ok) => _decide(t, ok)),
                         if (t.written)
                           ReportAnswer(
                             answer: t.text,
@@ -366,7 +382,7 @@ class _ReportAnswerState extends ConsumerState<ReportAnswer> {
             ]),
           ),
           for (final reason in answerReportReasons.entries)
-            ListTile(title: Text(reason.value), onTap: () => Navigator.of(context).pop(reason.key)),
+            ListTile(title: Text(reason.value), onTap: () => closeSheet(context, reason.key)),
         ]),
       ),
     );
@@ -395,12 +411,13 @@ class _ReportAnswerState extends ConsumerState<ReportAnswer> {
     return Align(
       alignment: Alignment.centerRight,
       child: TextButton.icon(
+        // Small to look at, and all of 48 px to press.
         style: TextButton.styleFrom(
           foregroundColor: quiet,
           textStyle: theme.textTheme.bodySmall,
           minimumSize: const Size(0, 36),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          tapTargetSize: MaterialTapTargetSize.padded,
         ),
         onPressed: _sending ? null : _report,
         icon: const Icon(Icons.flag_outlined, size: 16),
@@ -432,10 +449,14 @@ class _GudyBubble extends StatelessWidget {
               borderRadius: BorderRadius.circular(18).copyWith(bottomLeft: const Radius.circular(4)),
               border: Border.all(color: scheme.outline),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (text.isNotEmpty) GudyReplyText(text),
-              ...children,
-            ]),
+            // So that a shop that is pressed shows it on the bubble, not hidden behind its colour.
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (text.isNotEmpty) GudyReplyText(text),
+                ...children,
+              ]),
+            ),
           ),
         ),
       ]),
@@ -497,7 +518,7 @@ class _CardView extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.local_shipping_rounded),
             title: Text('${card['status']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-            subtitle: Text(['${card['tracking_code']} · ${card['route']}', if (card['delivered'] != true) 'Expected ${card['expected']}', if (history.isNotEmpty) history.join(' → ')].join('\n')),
+            subtitle: Text(['${card['tracking_code']} · ${card['route']}', if (card['delivered'] != true && card['status'] != 'Cancelled') 'Expected ${card['expected']}', if (history.isNotEmpty) history.join(' → ')].join('\n')),
           ),
         );
       case 'plus':
@@ -598,7 +619,9 @@ class _CardView extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: Icon(r['service'] == null || r['service'] == 'food' ? Icons.storefront_rounded : serviceCopy('${r['service']}').icon, color: brandRed),
               title: Text('${r['name']}'),
-              subtitle: Text([if (r['eta_minutes'] != null) '${r['eta_minutes']} min', if (r['delivery_fee'] != null) '${r['delivery_fee']} delivery'].join(' · ')),
+              subtitle: Text(r['no_orders_now'] != null
+                  ? '${r['no_orders_now']}'
+                  : [if (r['eta_minutes'] != null) '${r['eta_minutes']} min', if (r['delivery_fee'] != null) '${r['delivery_fee']} delivery'].join(' · ')),
               onTap: () => onOpen('/restaurants/${r['restaurant_id']}'),
             ),
         ]);
@@ -623,12 +646,22 @@ class _CardView extends StatelessWidget {
           child: FilledButton.tonalIcon(onPressed: () => onOpen('/support'), icon: const Icon(Icons.headset_mic_rounded, size: 18), label: const Text('Open Support')),
         );
       case 'support_ticket':
-        return Padding(padding: const EdgeInsets.only(top: 6), child: Text('Ticket ${card['ticket_id']} opened', style: const TextStyle(fontWeight: FontWeight.w700)));
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonalIcon(
+            onPressed: () => onOpen('/support/${card['ticket_id']}'),
+            icon: const Icon(Icons.support_agent_rounded, size: 18),
+            label: Text('Your request ${card['reference'] ?? ''}'.trim()),
+          ),
+        );
       case 'payment_link':
         return Padding(
           padding: const EdgeInsets.only(top: 8),
           child: FilledButton.icon(
-            onPressed: () => launchUrl(Uri.parse('${card['url']}'), mode: LaunchMode.inAppBrowserView),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              if (!await openPayPage('${card['url']}')) messenger.showSnackBar(const SnackBar(content: Text(payPageDidNotOpen)));
+            },
             icon: const Icon(Icons.lock_rounded),
             label: Text('Pay ${card['amount']} securely'),
           ),
@@ -642,13 +675,17 @@ class _CardView extends StatelessWidget {
 class _ApprovalView extends StatelessWidget {
   const _ApprovalView({required this.approval, required this.onDecide});
   final ChatApproval approval;
-  final ValueChanged<bool> onDecide;
+
+  /// Null while Yummy is busy.
+  final ValueChanged<bool>? onDecide;
 
   @override
   Widget build(BuildContext context) {
     final preview = approval.preview;
     final order = preview['order'] is Map ? Map<String, dynamic>.from(preview['order'] as Map) : null;
     final parcel = preview['parcel'] is Map ? Map<String, dynamic>.from(preview['parcel'] as Map) : null;
+    final collect = order?['fulfillment'] == 'pickup' && order?['service'] != 'waybill'; // a waybill's recipient collects it
+    final onDecide = this.onDecide;
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(12),
@@ -657,22 +694,56 @@ class _ApprovalView extends StatelessWidget {
         Text('${preview['title'] ?? 'Approve this action?'}', style: const TextStyle(fontWeight: FontWeight.w800)),
         if (order != null) ...[
           for (final item in (order['items'] as List? ?? const [])) Text('$item'),
-          Text('Total ${order['total']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-          if (order['estimated_arrival'] != null) Text('Arrives ~${order['estimated_arrival']}'),
+          _Amount('Subtotal', order['subtotal']),
+          if (!collect) _Amount('Delivery', order['delivery_fee']),
+          _Amount('Service fee', order['service_fee'], includes: order['service_fee_includes']),
+          _Amount('VAT', order['vat']),
+          if (order['discount'] != null) _Amount('Discount', '-${order['discount']}'),
+          _Amount('Total', order['total'], total: true),
+          if (order['estimated_arrival'] != null) Text('${collect ? 'Ready about' : 'Estimated arrival'} ${order['estimated_arrival']}'),
         ],
         if (parcel != null) ...[
           Text('From ${parcel['from']}'),
           Text('To ${parcel['to']}'),
-          Text('Total ${parcel['total']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          _Amount('Delivery', parcel['delivery_fee']),
+          _Amount('Booking fee', parcel['service_fee']),
+          _Amount('VAT', parcel['vat']),
+          _Amount('Total', parcel['total'], total: true),
         ],
         if (preview['message'] != null) Text('${preview['message']}', style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
         // A Wrap, not a Row: with large text the two buttons do not fit side by side.
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton(onPressed: () => onDecide(true), child: const Text('Approve')),
-          OutlinedButton(onPressed: () => onDecide(false), child: const Text('Not now')),
+          FilledButton(onPressed: onDecide == null ? null : () => onDecide(true), child: const Text('Approve')),
+          OutlinedButton(onPressed: onDecide == null ? null : () => onDecide(false), child: const Text('Not now')),
         ]),
       ]),
+    );
+  }
+}
+
+/// One line of what they are asked to pay, in Yummy's words. Nothing when Yummy does not know the [amount].
+class _Amount extends StatelessWidget {
+  const _Amount(this.name, this.amount, {this.includes, this.total = false});
+  final String name;
+  final Object? amount;
+
+  /// "a small order fee of ₦300", which has a line of its own at checkout.
+  final Object? includes;
+  final bool total;
+
+  @override
+  Widget build(BuildContext context) {
+    if (amount == null) return const SizedBox.shrink();
+    final style = TextStyle(fontWeight: total ? FontWeight.w800 : FontWeight.w400);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: MergeSemantics(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+          Expanded(child: Text(includes == null ? name : '$name\nIncludes $includes', style: style)),
+          Text('$amount', style: style),
+        ]),
+      ),
     );
   }
 }

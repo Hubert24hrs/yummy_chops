@@ -11,6 +11,7 @@ import 'package:gud_meal_customer/features/orders/order_screen.dart';
 import 'package:gud_meal_customer/features/plus/plus_screen.dart';
 import 'package:gud_meal_customer/features/rewards/rewards_screen.dart';
 import 'package:gud_meal_customer/features/security/app_lock.dart';
+import 'package:gud_meal_customer/features/support/request_screen.dart';
 import 'package:gud_meal_customer/features/support/support_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,6 +40,13 @@ class _Api extends GudMealApi {
       ];
   @override
   Future<List<MyTicket>> myTickets({String? role}) async => const [];
+  @override
+  Future<MyTicket> ticket(String id) async =>
+      MyTicket(id: id, category: 'other', description: 'Hello', status: 'open', createdAt: DateTime.utc(2026, 12, 25));
+  @override
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<int> unreadNotices(String app) async => 0;
 }
 
 /// The server's side of the phone's address: takes everything.
@@ -207,14 +215,28 @@ void main() {
   testWidgets('every kind of news opens its page; what has none is told', (tester) async {
     await open(tester);
     for (final (kind, data, page) in [
+      // "Chapman is sold out": the question waits on the page of the order.
+      (NoticeKind.order, {'order_id': 'o1', 'status': 'restaurant_accepted', 'change_id': 'c1'}, OrderScreen),
       (NoticeKind.groupOrder, {'group_order_id': 'g1'}, GroupScreen),
       (NoticeKind.plus, <String, String>{}, PlusScreen),
       (NoticeKind.rewards, <String, String>{}, RewardsScreen),
-      (NoticeKind.support, {'ticket_id': 't1'}, SupportScreen),
+      (NoticeKind.support, {'ticket_id': 't1', 'role': 'customer'}, RequestScreen),
+      (NoticeKind.support, {'ticket_id': 't2'}, RequestScreen),
+      (NoticeKind.support, <String, String>{}, SupportScreen),
     ]) {
       await tap(tester, Notice(kind: kind, data: data));
       expect(find.byType(page), findsOneWidget, reason: kind.wire);
     }
+    // What they asked as a rider is in the rider app: here it is only told.
+    await tap(tester, const Notice(kind: NoticeKind.support, body: 'We answered.', data: {'ticket_id': 't3', 'role': 'rider'}));
+    expect(find.text('We answered.'), findsOneWidget);
+    final ok = tester.widget<TextButton>(find.widgetWithText(TextButton, 'OK')).onPressed!;
+    ok();
+    ok(); // pressed twice: the page under it stays
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('We answered.'), findsNothing);
+    expect(find.byType(SupportScreen), findsOneWidget);
     await tap(tester, const Notice(kind: NoticeKind.application, title: 'Application approved', body: 'Welcome aboard.'));
     expect(auth.renewed, 1, reason: 'the new role comes with a new token');
     expect(find.text('Welcome aboard.'), findsOneWidget);

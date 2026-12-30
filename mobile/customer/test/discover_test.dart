@@ -150,13 +150,15 @@ void main() {
     await tester.tap(find.text('Ask Yummy'));
     expect(asked, jollofRice);
 
-    // Ingredients tab lists what's in it; liking bumps the count.
+    // Ingredients tab lists what's in it; a like is no order.
     await tester.tap(find.text('Ingredients'));
     await tester.pump();
     expect(find.text('contains celery'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_rounded), findsNothing);
     await tester.tap(find.text('980 orders'));
     await tester.pump();
-    expect(find.text('981 orders'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_rounded), findsOneWidget);
+    expect(find.text('980 orders'), findsOneWidget);
   });
 
   testWidgets('swiping swings the next plate in on the orbit; the pager jumps', (tester) async {
@@ -249,7 +251,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1'))),
-        discoverFeedProvider.overrideWith((ref) async => feed),
+        discoverFeedProvider.overrideWith((ref, _) async => feed),
         merchantsProvider.overrideWith((ref, q) async => const <RestaurantCard>[]),
       ],
       child: MaterialApp.router(theme: buildGudMealTheme(Brightness.light), routerConfig: router),

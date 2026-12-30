@@ -13,6 +13,8 @@ import 'package:gud_meal_customer/features/orders/orders_screen.dart';
 import 'package:gud_meal_customer/features/orders/payment_watch.dart';
 import 'package:gud_meal_customer/providers.dart';
 
+import 'pages.dart' show namesCutOff;
+
 /// Reliable orders (docs/adr/0040-reliable-orders.md): what the pages of the customer's orders show, and what they send.
 /// The orders are shortened answers of the server, with made-up people and numbers.
 
@@ -26,7 +28,11 @@ String _shown(String time) => formatLocalWhen(DateTime.parse(_at(time)));
 
 const _place = {'lat': 6.4478, 'lng': 3.4723};
 
-Map<String, dynamic> _address({String? instructions = 'Black gate', String phone = '+2348000000001'}) => {
+Map<String, dynamic> _address({
+  String? instructions = 'Black gate',
+  String phone = '+2348000000001',
+  Map<String, String> door = const {},
+}) => {
   'label': 'Home',
   'line1': '1 Test Close',
   'area': 'Lekki Phase 1',
@@ -34,6 +40,7 @@ Map<String, dynamic> _address({String? instructions = 'Black gate', String phone
   'location': _place,
   'instructions': instructions,
   'contact_phone': phone,
+  ...door,
 };
 
 Map<String, dynamic> _order(
@@ -292,7 +299,12 @@ class _Api extends GudMealApi {
 
   /// Null: the customer is not in this group (any more).
   Map<String, dynamic>? group1;
-  Map<String, dynamic> cart = const {};
+
+  /// What the shop still sells of the order.
+  Map<String, dynamic> again = const {};
+
+  /// What goes back to the customer, and their requests to our team (test/order_choices_and_refunds_test.dart has more).
+  List<Map<String, dynamic>> money = const [], requests = const [];
 
   /// No connection at all, only for some of the requests, or a clear no to what the customer asks for.
   bool offline = false;
@@ -363,7 +375,15 @@ class _Api extends GudMealApi {
   @override
   Future<GroupOrder> lockGroup(String id, bool locked) => _do('lock $id', () => GroupOrder.fromJson(group1!));
   @override
-  Future<Order> cancel(String id) => _do('cancel', _now);
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) =>
+      _read('refunds', () => money.map(CustomerRefund.fromJson).toList());
+  @override
+  Future<List<MyTicket>> myTickets({String? role}) =>
+      _read('requests', () => requests.map(MyTicket.fromJson).toList());
+  @override
+  Future<Order> cancel(String id, {String? reason}) => _do(reason == null ? 'cancel' : 'cancel: $reason', _now);
   @override
   Future<Order> updateInstructions(
     String id, {
@@ -373,11 +393,47 @@ class _Api extends GudMealApi {
     String? building,
     String? gate,
   }) =>
-      _do({'instructions': ?instructions, 'phone': ?contactPhone}, _now);
+      _do({
+        'instructions': ?instructions,
+        'phone': ?contactPhone,
+        'estate': ?estate,
+        'building': ?building,
+        'gate': ?gate,
+      }, _now);
   @override
   Future<Order> dispute(String id, {String? reason}) => _do('not received: $reason', _now);
   @override
-  Future<Quote> reorder(String id, {DeliveryAddress? address}) => _do('reorder $id', () => Quote.fromJson(cart));
+  Future<ReorderLines> reorderLines(String id) => _do('order again $id', () => ReorderLines.fromJson(again));
+
+  /// The shop's menu as it is today.
+  @override
+  Future<RestaurantDetail> restaurant(String id, {GeoPoint? near}) => _read(
+    'menu',
+    () => RestaurantDetail(
+      restaurant: RestaurantCard(id: id, name: 'Jollof Junction', isOpen: true),
+      sections: const [
+        MenuSection(
+          category: MenuCategory(id: 'mains', name: 'Mains'),
+          items: [
+            MenuItem(
+              id: 'jollof',
+              restaurantId: 'r-jollof',
+              name: 'Party Jollof Rice',
+              priceKobo: 570000,
+              optionGroupIds: ['protein'],
+            ),
+          ],
+        ),
+      ],
+      optionGroups: const {
+        'protein': OptionGroup(
+          id: 'protein',
+          name: 'Protein',
+          choices: [OptionChoice(id: 'turkey', name: 'Turkey', priceDeltaKobo: 50000)],
+        ),
+      },
+    ),
+  );
   @override
   Future<void> reviewOrder(String id, {required int foodRating, int? deliveryRating, String? comment}) =>
       _do((foodRating, deliveryRating, comment), () {});
@@ -447,6 +503,18 @@ Future<ProviderContainer> _open(
               path: '/orders/:id',
               builder: (_, s) => Scaffold(body: Text('ORDER ${s.pathParameters['id']}')),
             ),
+            GoRoute(
+              path: '/restaurants/:id',
+              builder: (_, s) => Scaffold(body: Text('SHOP ${s.pathParameters['id']}')),
+            ),
+            GoRoute(
+              path: '/support',
+              builder: (_, _) => const Scaffold(body: Text('SUPPORT')),
+            ),
+            GoRoute(
+              path: '/support/new',
+              builder: (_, s) => Scaffold(body: Text('ASK ${s.uri}')),
+            ),
           ],
         ),
       ),
@@ -514,29 +582,43 @@ void main() {
       final api = _Api({
         ..._late,
         'rider': {'name': 'Musa', 'phone': null, 'vehicle': 'bicycle'},
-      });
+      })..map = (_live('to_shop')..remove('rider'));
       await _open(tester, api);
       expect(find.text('Musa is on the way to Jollof Junction'), findsOneWidget);
       expect(find.text('Bicycle'), findsOneWidget);
       expect(find.text('Call Musa'), findsNothing);
+      // Their number is in the live map's answer too: a new rider's comes with whichever is read first.
+      api.map = _live('to_shop', minutes: 20);
+      await _wait(tester, const Duration(seconds: 10));
+      expect(find.text('Call Musa'), findsOneWidget);
       api.now = _late;
       await _wait(tester, _nextRead);
-      expect(find.text('Motorcycle · +2348000000200'), findsOneWidget);
+      expect(find.textContaining('Motorcycle · +2348000000200'), findsOneWidget);
       expect(find.text('Call Musa'), findsOneWidget);
       await _close(tester);
     });
 
     testWidgets("counts the minutes to the door from the rider's first position on", (tester) async {
+      const notYet = 'Musa will show on the map as soon as their phone shares its location.';
+      final byTheClock = find.textContaining('Arrives about ');
       final api = _Api(_late)..map = _live('to_shop');
       await _open(tester, api);
-      expect(find.text("Waiting for the rider's location…"), findsOneWidget);
+      expect(find.text(notYet), findsOneWidget);
+      expect(byTheClock, findsOneWidget, reason: 'the time is known also without a position');
 
       api.map = _live('at_shop', minutes: 45);
-      await _wait(tester, const Duration(seconds: 10));
+      await _wait(tester, const Duration(seconds: 3)); // the first position is looked for more often
       expect(find.text('Arrives in about 45 min (estimate)'), findsOneWidget);
-      expect(find.text("Waiting for the rider's location…"), findsNothing);
+      expect(byTheClock, findsNothing, reason: 'one time, not two that say something else');
+      expect(find.text(notYet), findsNothing);
       // A rider's phone can go silent: the minutes say from when they are.
       expect(find.text('Motorcycle · +2348000000200 · updated ${_shown('13:20')}'), findsOneWidget);
+
+      // Nothing was heard of the rider for some minutes: then only the time counts.
+      api.map = _live('at_shop', minutes: 45)..['eta_minutes'] = null;
+      await _wait(tester, const Duration(seconds: 10));
+      expect(find.textContaining('Arrives in'), findsNothing);
+      expect(byTheClock, findsOneWidget);
 
       api
         ..now = {
@@ -548,6 +630,13 @@ void main() {
       await _wait(tester, const Duration(seconds: 10));
       expect(find.text('Musa is on the way to you'), findsOneWidget);
       expect(find.text('Arrives in about 9 min (live traffic)'), findsOneWidget);
+      expect(byTheClock, findsNothing);
+
+      // The map can't be read any more: the minutes would be wrong soon, so the time is back.
+      api.down.add('map');
+      await _wait(tester, const Duration(seconds: 10));
+      expect(find.textContaining('Arrives in'), findsNothing);
+      expect(byTheClock, findsOneWidget);
       await _close(tester);
     });
 
@@ -602,6 +691,106 @@ void main() {
       await _wait(tester, _nextRead);
       expect(find.text('Arrived in Enugu'), findsOneWidget);
       expect(api.reads.where((r) => r == 'waybill'), hasLength(reads + 1));
+      await _close(tester);
+    });
+
+    testWidgets('the scans of a waybill: what is wrong and "Try again", and no date once it is called off', (tester) async {
+      final api = _Api(_waybill)..down.add('waybill');
+      await _open(tester, api);
+      expect(find.text(_noConnection), findsOneWidget);
+      expect(find.text('Lagos → Enugu'), findsOneWidget);
+      api.down.clear();
+      await tester.tap(find.text('Try again'));
+      await _wait(tester);
+      expect(find.text('Expected by 10 Jan'), findsOneWidget);
+      expect(find.text(_noConnection), findsNothing);
+
+      // Back in the app: there may be a new one.
+      final reads = api.reads.where((r) => r == 'waybill').length;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _wait(tester);
+      expect(api.reads.where((r) => r == 'waybill'), hasLength(reads + 1));
+
+      api.now = {
+        ..._waybill,
+        'status': 'refund_pending',
+        'progress': {'step': -1, 'total_steps': 5, 'label': 'Cancelled'},
+      };
+      await _wait(tester, _nextRead);
+      expect(find.textContaining('Left the Lagos hub'), findsOneWidget);
+      expect(find.textContaining('Expected'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a package for later says when it is collected, until a rider has it', (tester) async {
+      Map<String, dynamic> at(String status, int step, {String? time = '09:00'}) => {
+        ..._package,
+        'status': status,
+        'progress': {'step': step, 'total_steps': 5, 'label': 'Something'},
+        'scheduled_for': time == null ? null : _at(time),
+      };
+      final api = _Api(at('paid', 1));
+      await _open(tester, api);
+      expect(find.text('Pickup: ${_shown('09:00')}'), findsOneWidget);
+      api.now = at('rider_assigned', 2);
+      await _wait(tester, _nextRead);
+      expect(find.text('Pickup: ${_shown('09:00')}'), findsOneWidget);
+      for (final other in [at('in_transit', 3), at('paid', 1, time: null)]) {
+        api.now = other;
+        await _wait(tester, _nextRead);
+        expect(find.textContaining('Pickup: '), findsNothing);
+      }
+      await _close(tester);
+    });
+
+    testWidgets('not paid yet: there is a way to our team, and the request that they sent', (tester) async {
+      final api = _Api(_unpaid)
+        ..requests = [
+          {'id': 't1', 'number': 'YR-1', 'order_id': 'o1', 'status': 'open', 'status_label': 'Waiting for our team'},
+        ];
+      await _open(tester, api);
+      expect(find.textContaining('Your request'), findsOneWidget);
+      expect(find.text('Report a problem'), findsNothing, reason: 'the server does not allow it yet');
+      expect(api.reads, isNot(contains('refunds')));
+      await tester.tap(find.text('Need help with this order?'));
+      await tester.pumpAndSettle();
+      expect(find.text('ASK /support/new?order=o1'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('its things have what was chosen for them, and where it went is only said until it is there', (
+      tester,
+    ) async {
+      final api = _Api({
+        ..._preparing,
+        'lines': [
+          for (final size in ['Large', 'Small'])
+            {
+              'item_id': 'jollof',
+              'name': 'Jollof Rice',
+              'quantity': 1,
+              'selection_labels': ['Size: $size', 'Protein: Turkey'],
+              'line_total_kobo': 100000,
+            },
+        ],
+      });
+      await _open(tester, api);
+      expect(find.text('1 × Jollof Rice'), findsNWidgets(2));
+      expect(find.text('Size: Large · Protein: Turkey'), findsOneWidget);
+      expect(find.text('Size: Small · Protein: Turkey'), findsOneWidget);
+      expect(find.textContaining('Delivering to'), findsOneWidget);
+
+      // A waybill to somebody's door ends at step 4.
+      api.now = {
+        ..._waybill,
+        'status': 'delivered',
+        'progress': {'step': 4, 'total_steps': 5, 'label': 'Delivered'},
+        'delivery_address': _address(),
+        'delivered_at': _at('14:00'),
+      };
+      await _wait(tester, _nextRead);
+      expect(find.text('Lagos → Enugu'), findsOneWidget);
+      expect(find.textContaining('Delivering to'), findsNothing);
       await _close(tester);
     });
 
@@ -818,6 +1007,38 @@ void main() {
       await _close(tester);
     });
 
+    testWidgets('the estate, the house and the gate can be added, changed and taken away', (tester) async {
+      final api = _Api(_late)
+        ..then = {
+          ..._late,
+          'delivery_address': _address(door: {'estate': 'Test Estate', 'gate': 'Second gate'}),
+        };
+      await _open(tester, api);
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Estate (optional)'), 'Test Estate ');
+      await tester.enterText(find.widgetWithText(TextField, 'Gate or entrance (optional)'), 'Second gate');
+      await tester.tap(find.text('Save'));
+      await _wait(tester);
+      expect(api.sent, [
+        {'estate': 'Test Estate', 'gate': 'Second gate'},
+      ]);
+      expect(find.text('Test Estate'), findsOneWidget);
+      expect(find.text('Gate: Second gate'), findsOneWidget);
+
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Test Estate'), '');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'House, block, floor or flat (optional)'),
+        'Block C, flat 4',
+      );
+      await tester.tap(find.text('Save'));
+      await _wait(tester);
+      expect(api.sent.last, {'estate': '', 'building': 'Block C, flat 4'});
+      await _close(tester);
+    });
+
     testWidgets('a wrong number and a refusal are said in the form, and nothing that was typed is lost', (
       tester,
     ) async {
@@ -886,7 +1107,7 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'What happened?'), 'Nobody came');
       await _tapTwice(tester, find.text('Yes, it did not arrive'));
       expect(api.sent, ['not received: Nobody came']);
-      expect(find.text('Sent to our team. You will see their answer in Support, under Your tickets.'), findsOneWidget);
+      expect(find.text('Sent to our team. You will see their answer in Support, under Your requests.'), findsOneWidget);
       expect(find.text('Under review'), findsOneWidget);
       expect(find.text('I did not receive this order'), findsNothing);
       await _close(tester);
@@ -903,7 +1124,7 @@ void main() {
       await tester.tap(find.text('Yes, it did not arrive'));
       await _wait(tester);
       expect(find.text('You did not receive this order?'), findsNothing);
-      expect(find.text('Sent to our team. You will see their answer in Support, under Your tickets.'), findsOneWidget);
+      expect(find.text('Sent to our team. You will see their answer in Support, under Your requests.'), findsOneWidget);
       expect(find.text('Under review'), findsOneWidget);
       expect(api.sent, ['not received: Nobody came']);
       await _close(tester);
@@ -930,7 +1151,7 @@ void main() {
       await _wait(tester);
       expect(api.sent, ['not received: Nobody came', 'not received: Nobody came']);
       expect(find.text('You did not receive this order?'), findsNothing);
-      expect(find.text('Sent to our team. You will see their answer in Support, under Your tickets.'), findsOneWidget);
+      expect(find.text('Sent to our team. You will see their answer in Support, under Your requests.'), findsOneWidget);
       await _close(tester);
     });
 
@@ -973,74 +1194,211 @@ void main() {
   });
 
   group('order again', () {
-    Map<String, dynamic> quote({List<String> missing = const []}) => {
-      'id': 'q1',
-      'restaurant_id': 'r-jollof',
-      'restaurant_name': 'Jollof Junction',
-      'lines': [
+    const jollof = {
+      'item_id': 'jollof',
+      'quantity': 2,
+      'selections': [
         {
-          'item_id': 'jollof',
-          'name': 'Party Jollof Rice',
-          'quantity': 2,
-          'unit_price_kobo': 550000,
-          'options_unit_price_kobo': 50000,
-          'line_total_kobo': 1200000,
-          'selections': [
-            {
-              'group_id': 'protein',
-              'choice_ids': ['turkey'],
-            },
-          ],
-          'selection_labels': ['Protein: Turkey'],
-          'notes': 'Less pepper',
+          'group_id': 'protein',
+          'choice_ids': ['turkey'],
         },
       ],
-      'breakdown': {'subtotal_kobo': 1200000, 'total_kobo': 1300000},
-      'fulfillment': 'delivery',
-      'eta_minutes': 30,
-      'estimated_delivery_at': _at('14:00'),
-      'expires_at': _at('13:30'),
+      'notes': 'Less pepper',
+    };
+    Map<String, dynamic> found(List<Object> lines, {List<String> missing = const []}) => {
+      'restaurant_id': 'r-jollof',
+      'restaurant_name': 'Jollof Junction',
+      'vertical': 'food',
+      'lines': lines,
       'missing': missing,
     };
+    const suya = CartItem(itemId: 'suya', name: 'Beef Suya', unitPriceKobo: 450000, quantity: 1);
 
     testWidgets("the same things go into the cart once, at today's price, and it opens", (tester) async {
-      final api = _Api(_completed)..cart = quote();
+      final api = _Api(_completed)..again = found([jollof]);
       final app = await _open(tester, api);
       await _tapTwice(tester, find.text('Order again'));
-      expect(api.sent, ['reorder o1']);
+      expect(api.sent, ['order again o1']);
       expect(find.text('CART'), findsOneWidget);
       final item = app.read(cartProvider).items.single;
       expect((item.restaurantId, item.restaurantName, item.itemId), ('r-jollof', 'Jollof Junction', 'jollof'));
-      expect((item.quantity, item.unitPriceKobo, item.notes), (2, 600000, 'Less pepper'));
+      expect((item.quantity, item.unitPriceKobo, item.notes), (2, 620000, 'Less pepper'));
       expect(item.selections, const [
         OptionSelection(groupId: 'protein', choiceIds: ['turkey']),
       ]);
       expect(item.selectionLabels, ['Protein: Turkey']);
+      expect(app.read(cartProvider).notice, isNull);
       await _close(tester);
     });
 
-    testWidgets('what the shop no longer sells is named before the cart opens', (tester) async {
-      final app = await _open(tester, _Api(_completed)..cart = quote(missing: ['Chapman', 'Chapman', 'Moi moi']));
+    testWidgets('from the list too, next to what is in the cart already', (tester) async {
+      final api = _Api(_completed)..again = found([jollof]);
+      final app = await _open(tester, api, page: const OrdersScreen());
+      app.read(cartProvider.notifier).add('r-suya', 'Suya Lane', suya);
+      await tester.tap(find.text('History'));
+      await tester.pumpAndSettle();
+      await _tapTwice(tester, find.text('Order again'));
+      expect(find.text('CART'), findsOneWidget);
+      expect(app.read(cartProvider).items.map((i) => (i.itemId, i.quantity)), [('suya', 1), ('jollof', 2)]);
+      await _close(tester);
+    });
+
+    testWidgets('the cart says what the shop no longer sells', (tester) async {
+      // The server knows two of them. The third has gone from the menu since it answered.
+      final api = _Api(_completed)
+        ..again = found([
+          jollof,
+          {'item_id': 'dodo', 'quantity': 1, 'selections': <Object>[], 'notes': null},
+        ], missing: ['Chapman', 'Chapman', 'Moi moi as you had it']);
+      final app = await _open(tester, api);
       await tester.tap(find.text('Order again'));
       await _wait(tester);
+      expect(find.text('CART'), findsOneWidget);
+      expect(app.read(cartProvider).items.map((i) => i.itemId), ['jollof']);
+      expect(
+        app.read(cartProvider).notice!.text,
+        'Not sold any more: Chapman, Moi moi as you had it, Dodo (fried plantain)',
+      );
+      await _close(tester);
+    });
+
+    testWidgets('nothing left: it says so, the cart stays as it was, and the shop is one tap away', (tester) async {
+      final api = _Api(_completed)..again = found([], missing: ['Dodo (fried plantain)']);
+      final app = await _open(tester, api);
+      app.read(cartProvider.notifier).add('r-suya', 'Suya Lane', suya);
+      await tester.tap(find.text('Order again'));
+      await _wait(tester);
+      expect(find.text('Nothing of this order is sold any more. Your cart is as it was.'), findsOneWidget);
       expect(find.text('CART'), findsNothing);
-      expect(find.text('Not sold any more: Chapman, Moi moi. Everything else is in your cart.'), findsOneWidget);
-      expect(app.read(cartProvider).count, 2);
-      await tester.tap(find.text('Open your cart'));
+      expect(app.read(cartProvider).items.map((i) => i.itemId), ['suya']);
+      expect(app.read(cartProvider).notice, isNull);
+      await tester.tap(find.text('See what Jollof Junction has'));
+      await _wait(tester);
+      expect(find.text('SHOP r-jollof'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('no connection, or no menu: nothing goes into the cart, and it can be tried again', (tester) async {
+      final api = _Api(_completed)..again = found([jollof]);
+      final app = await _open(tester, api);
+      for (final broken in ['connection', 'menu']) {
+        api
+          ..offline = broken == 'connection'
+          ..down.addAll([if (broken == 'menu') 'menu']);
+        await tester.tap(find.text('Order again'));
+        await _wait(tester);
+        expect(find.text(_noConnection), findsWidgets, reason: broken);
+        expect(app.read(cartProvider).isEmpty, isTrue, reason: broken);
+      }
+      api.down.clear();
+      await tester.tap(find.text('Order again'));
       await _wait(tester);
       expect(find.text('CART'), findsOneWidget);
       expect(app.read(cartProvider).count, 2);
       await _close(tester);
     });
 
-    testWidgets('nothing left: the server says so and the cart stays empty', (tester) async {
-      final api = _Api(_completed)
-        ..refusal = ApiException(409, 'item_unavailable', 'Nothing from this order is sold any more');
+    testWidgets('they have left the page: nothing goes into the cart behind their back', (tester) async {
+      final api = _Api(_completed)..again = found([jollof]);
       final app = await _open(tester, api);
       await tester.tap(find.text('Order again'));
-      await _wait(tester);
-      expect(find.text('Nothing from this order is sold any more'), findsOneWidget);
+      await tester.pump();
+      GoRouter.of(tester.element(find.byType(OrderScreen))).pop();
+      await _wait(tester, const Duration(seconds: 1));
+      expect(find.text('BEFORE'), findsOneWidget);
+      expect(find.text('CART'), findsNothing);
       expect(app.read(cartProvider).isEmpty, isTrue);
+      await _close(tester);
+    });
+  });
+
+  group('an order that can’t be paid', () {
+    final soldOut = ApiException(
+      409,
+      'no_longer_available',
+      'Party Jollof Rice is sold out. Please take it out of your cart and order again.',
+      {
+        'items': ['Party Jollof Rice'],
+      },
+    );
+    final again = {
+      'restaurant_id': 'r-jollof',
+      'restaurant_name': 'Jollof Junction',
+      'vertical': 'food',
+      'lines': [
+        {'item_id': 'jollof', 'quantity': 2, 'selections': <Object>[], 'notes': null},
+      ],
+      'missing': <String>[],
+    };
+    final pay = find.text('Pay by card, transfer or USSD');
+
+    /// The server says no to the payment, and yes to everything after it.
+    Future<void> refused(WidgetTester tester, _Api api, ApiException why) async {
+      api.refusal = why;
+      await _tapTwice(tester, pay);
+      expect(api.sent, ['pay']);
+      expect(find.text(why.message), findsOneWidget);
+      api.refusal = null;
+    }
+
+    testWidgets('sold out meanwhile: what the server says, and its things are in the cart again, marked', (tester) async {
+      final api = _Api(_unpaid)..again = again;
+      final app = await _open(tester, api);
+      await refused(tester, api, soldOut);
+      await _tapTwice(tester, find.text('Back to the cart'));
+      expect(api.sent, ['pay', 'order again o1']);
+      expect(find.text('CART'), findsOneWidget);
+      final cart = app.read(cartProvider);
+      expect(cart.items.map((i) => (i.itemId, i.quantity)), [('jollof', 2)]);
+      expect(cart.notice!.text, soldOut.message);
+      expect(cart.notice!.lines, {cart.items.single.key});
+      await _close(tester);
+    });
+
+    testWidgets('they have things of that shop in the cart: it opens as it is', (tester) async {
+      final api = _Api(_unpaid)..again = again;
+      final app = await _open(tester, api);
+      const mine = CartItem(itemId: 'jollof', name: 'Party Jollof Rice', unitPriceKobo: 570000, quantity: 1);
+      app.read(cartProvider.notifier).add('r-jollof', 'Jollof Junction', mine);
+      await refused(tester, api, soldOut);
+      await tester.tap(find.text('Back to the cart'));
+      await _wait(tester);
+      expect(find.text('CART'), findsOneWidget);
+      expect(app.read(cartProvider).count, 1);
+      expect(app.read(cartProvider).notice!.lines, hasLength(1));
+      await _close(tester);
+    });
+
+    testWidgets('nothing of it is sold any more, or no connection: it says so here, and the cart stays', (tester) async {
+      final api = _Api(_unpaid)..again = {...again, 'lines': <Object>[], 'missing': ['Party Jollof Rice']};
+      final app = await _open(tester, api);
+      await refused(tester, api, soldOut);
+      await tester.tap(find.text('Back to the cart'));
+      await _wait(tester);
+      expect(find.text('Nothing of this order is sold any more.'), findsOneWidget);
+      expect(find.text('CART'), findsNothing);
+      api
+        ..again = again
+        ..offline = true;
+      await tester.tap(find.text('Back to the cart'));
+      await _wait(tester);
+      expect(find.text(_noConnection), findsWidgets);
+      expect(app.read(cartProvider).isEmpty, isTrue);
+      await _close(tester);
+    });
+
+    testWidgets('a blocked account: what the server says, and the way to our team', (tester) async {
+      final api = _Api(_unpaid);
+      await _open(tester, api);
+      await refused(
+        tester,
+        api,
+        ApiException(403, 'account_blocked', 'You can’t place orders at the moment. Please write to our support team.'),
+      );
+      expect(find.text('Back to the cart'), findsNothing);
+      await tester.tap(find.text('Write to Support'));
+      await _wait(tester);
+      expect(find.text('SUPPORT'), findsOneWidget);
       await _close(tester);
     });
   });
@@ -1112,7 +1470,7 @@ void main() {
       expect(find.text('Pickup code: 7315'), findsOneWidget);
       expect(api.reads, isNot(contains('delivery code')));
       expect(find.text('Jollof Junction, 12 Admiralty Way, Lekki Phase 1'), findsOneWidget);
-      await tester.tap(find.text('Directions'));
+      await tester.tap(find.text('Open in Maps'));
       await _wait(tester);
       expect(opened, [navigationUri(const GeoPoint(lat: 6.4478, lng: 3.4723))]);
 
@@ -1309,6 +1667,35 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('nothing of its forms is behind the keyboard, and what is wrong is seen at once', (tester) async {
+      const tooLate = 'The delivery instructions of this order can no longer be changed';
+      final api = _Api(_preparing)..refusal = ApiException(409, 'conflict', tooLate);
+      await _open(tester, api, phone: const Size(360, 640), letters: 1.6);
+      await tester.ensureVisible(find.text('Change'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      final all = find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField));
+      expect(all, findsNWidgets(5));
+      for (var i = 0; i < 5; i++) {
+        await tester.ensureVisible(all.at(i));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(all.at(i)).bottom, lessThanOrEqualTo(340), reason: 'field $i');
+        await tester.enterText(all.at(i), i == 4 ? '0803 123 4567' : 'Something new $i');
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await _wait(tester);
+      expect(tester.getRect(find.text(tooLate)).bottom, lessThanOrEqualTo(340));
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await _wait(tester); // the order is read again
+      await _close(tester);
+    });
+
     testWidgets('its forms fit with large letters', (tester) async {
       Future<void> open(String button, String title) async {
         await tester.ensureVisible(find.text(button));
@@ -1316,6 +1703,7 @@ void main() {
         await tester.tap(find.text(button));
         await tester.pumpAndSettle();
         expect(find.text(title), findsOneWidget);
+        expect(namesCutOff(tester), isEmpty, reason: title);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
       }
@@ -1326,6 +1714,12 @@ void main() {
       await _close(tester);
       await _open(tester, _Api(_completed), phone: const Size(360, 640), letters: 2);
       await open('I did not receive this order', 'You did not receive this order?');
+      await tester.ensureVisible(find.byTooltip('4 stars'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('4 stars'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tell others what you loved (optional)'), findsOneWidget);
+      expect(namesCutOff(tester), isEmpty);
       await _close(tester);
     });
 

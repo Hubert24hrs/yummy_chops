@@ -33,7 +33,9 @@ class CustomerNoticeDesk extends NoticeDesk {
         NoticeKind.groupOrder when notice.groupOrderId != null => '/group/${notice.groupOrderId}',
         NoticeKind.plus => '/plus',
         NoticeKind.rewards => '/rewards',
-        NoticeKind.support => '/support',
+        // What they asked as a rider or for their shop has its page in the other app.
+        NoticeKind.support when (notice.data['role'] ?? 'customer') == 'customer' =>
+          ['/support', ?notice.data['ticket_id']].join('/'),
         _ => null, // a sign-up that was answered, a shop's bank account, or something newer than this app
       };
 
@@ -44,14 +46,19 @@ class CustomerNoticeDesk extends NoticeDesk {
         notices.clear('order-$id');
       case ['', 'group', final id]:
         notices.clear('group-$id');
+      case ['', 'support', final id]:
+        notices.clear('ticket-$id');
     }
   }
 
   @override
   void refresh(Notice notice) {
+    _ref.invalidate(myNoticesProvider);
+    _ref.invalidate(unreadNoticesProvider);
     final order = notice.orderId, group = notice.groupOrderId;
     if (order != null) {
       _ref.invalidate(orderProvider(order));
+      _ref.invalidate(refundsProvider(order));
       _ref.invalidate(myOrdersProvider);
       _ref.invalidate(orderSummaryProvider);
     }
@@ -59,6 +66,7 @@ class CustomerNoticeDesk extends NoticeDesk {
       case NoticeKind.groupOrder:
         if (group != null) _ref.invalidate(groupProvider(group));
         _ref.invalidate(myGroupsProvider);
+        _ref.invalidate(refundsProvider); // a friend's share: the notice only names the group
       case NoticeKind.plus:
         _ref.invalidate(plusProvider);
       case NoticeKind.rewards:
@@ -66,6 +74,7 @@ class CustomerNoticeDesk extends NoticeDesk {
         _ref.invalidate(myVouchersProvider);
       case NoticeKind.support:
         _ref.invalidate(myTicketsProvider);
+        _ref.invalidate(ticketProvider);
       default:
     }
   }
@@ -84,6 +93,38 @@ class CustomerNoticeDesk extends NoticeDesk {
     } else if (page != _onScreen) {
       unawaited(_router.push(page));
     }
+  }
+}
+
+/// A line of the list of notices, as the phone gets it.
+extension NoticeOfTheList on PersonalNotice {
+  Notice get onPhone => Notice(
+    kind: NoticeKind.of(kind),
+    title: title,
+    body: body,
+    data: {
+      for (final MapEntry(:key, :value) in data.entries)
+        if (value != null) key: '$value',
+    },
+  );
+}
+
+/// News that the customer has read on the page it is about is not new any more, on any phone. When this fails it stays new
+/// until the next time.
+Future<void> newsWasRead(ProviderContainer container, bool Function(PersonalNotice notice) about) async {
+  try {
+    final news = await container.refresh(myNoticesProvider.future);
+    final read = [
+      for (final notice in news)
+        if (notice.readAt == null && about(notice)) notice.id,
+    ];
+    if (read.isEmpty) return;
+    await container.read(apiProvider).readNotices('customer', ids: read);
+    container
+      ..invalidate(myNoticesProvider)
+      ..invalidate(unreadNoticesProvider);
+  } catch (_) {
+    // Not worth a message: the page itself says when the connection is gone.
   }
 }
 

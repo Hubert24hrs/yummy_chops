@@ -5,10 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_customer/app.dart';
+import 'package:gud_meal_customer/features/cart/contact_phone.dart';
 import 'package:gud_meal_customer/features/location/address_picker.dart';
 import 'package:gud_meal_customer/features/profile/profile_screen.dart';
 import 'package:gud_meal_customer/features/security/app_lock.dart';
+import 'package:gud_meal_customer/phone_store.dart';
 import 'package:gud_meal_customer/providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'maps_test.dart' show FakeLocation, MapsApi, yaba;
 
@@ -26,7 +30,10 @@ class _Api extends MapsApi {
   final updated = <String>[];
 
   @override
-  Future<void> saveAddress(DeliveryAddress a) async => saved.add(a.copyWith(id: 'a${saved.length + 1}'));
+  Future<DeliveryAddress> saveAddress(DeliveryAddress a) async {
+    saved.add(a.copyWith(id: 'a${saved.length + 1}'));
+    return saved.last;
+  }
 
   @override
   Future<void> updateAddress(String id, DeliveryAddress a) async {
@@ -106,10 +113,11 @@ Future<void> _pumpProfile(
   CustomerLocation? location,
   AppLockStore? lockStore,
   _Agents? agents,
+  Brightness brightness = Brightness.light,
 }) async {
   _phone(tester);
   final router = GoRouter(routes: [
-    GoRoute(path: '/', builder: (_, _) => const ProfileScreen()),
+    for (final path in ['/', '/account']) GoRoute(path: path, builder: (_, _) => const ProfileScreen()),
     for (final p in ['/sign-in', '/orders', '/support', '/receipts', '/plus', '/rewards', '/group', '/track', '/partner-with-us', '/ride', '/help'])
       GoRoute(path: p, builder: (_, _) => Scaffold(body: Text('PAGE $p'))),
   ]);
@@ -124,7 +132,7 @@ Future<void> _pumpProfile(
       if (location != null) customerLocationProvider.overrideWithValue(location),
       if (lockStore != null) appLockStoreProvider.overrideWithValue(lockStore),
     ],
-    child: MaterialApp.router(theme: buildGudMealTheme(Brightness.light), routerConfig: router),
+    child: MaterialApp.router(theme: buildGudMealTheme(brightness), routerConfig: router),
   ));
   await tester.pumpAndSettle();
 }
@@ -234,7 +242,7 @@ void main() {
       await openDelete(tester);
       expect(find.text('Delete your account?'), findsOneWidget);
       expect(find.textContaining('We keep the record of past orders and payments'), findsOneWidget);
-      expect(find.textContaining('Orders still on the way must be finished first.'), findsOneWidget);
+      expect(find.textContaining('Orders, group orders and refunds that are not finished yet must be finished first.'), findsOneWidget);
 
       await tester.tap(find.text('Keep my account')); // called off: nothing happens
       await tester.pumpAndSettle();
@@ -247,7 +255,47 @@ void main() {
       expect(agents.deletes, 1);
       expect(api.deletes, 1);
       expect(auth.currentUser?.uid, isNot('u-ada'));
+      expect(find.text('Deleting your account…'), findsNothing);
+    });
+
+    testWidgets('the app starts afresh, says once that the account is deleted, and has forgotten its number', (tester) async {
+      _phone(tester);
+      SharedPreferences.setMockInitialValues({});
+      final number = await SharedPrefsContactPhoneStore.open();
+      await number.save('+2348031234567', uid: 'u-ada');
+      final (auth, phone, api) = (FakeAuthRepository(_ada), PhoneStore(), _DeletingApi());
+      await tester.pumpWidget(PerUserScope(
+        auth: auth,
+        child: ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(auth),
+            apiProvider.overrideWithValue(api),
+            agentsApiProvider.overrideWithValue(_Agents()),
+            configProvider.overrideWithValue(_config()),
+            biometricAuthProvider.overrideWithValue(FakeBiometrics(available: false)),
+            contactPhoneStoreProvider.overrideWithValue(number),
+            phoneStoreProvider.overrideWithValue(phone),
+            forYouProvider.overrideWith((ref) async => const <RestaurantCard>[]),
+            myOrdersProvider.overrideWith((ref) async => const <Order>[]),
+          ],
+          child: const GudMealApp(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final before = tester.element(find.byType(GudMealApp));
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pumpAndSettle();
+
+      expect(api.deletes, 1);
+      expect(before.mounted, isFalse, reason: 'the app of the one who left is gone');
+      expect(auth.currentUser?.isAnonymous, isTrue);
+      // The new guest is asked where to deliver at the same moment; the words show there too.
       expect(find.text('Your account has been deleted.'), findsOneWidget);
+      expect(phone.toSay, isNull);
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty, reason: 'their number is not kept on the phone');
     });
 
     testWidgets('says it is deleting while the server works, and a second tap cannot start another', (tester) async {
@@ -270,6 +318,52 @@ void main() {
       expect(auth.currentUser?.uid, isNot('u-ada'));
     });
 
+    testWidgets('a page that opens over the message stays when the message goes', (tester) async {
+      final api = _DeletingApi()..hold = Completer<void>();
+      await _pumpProfile(tester, FakeAuthRepository(_ada), api: api, agents: _Agents());
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Deleting your account…'), findsOneWidget);
+      unawaited(GoRouter.of(tester.element(find.byType(ProfileScreen))).push('/orders')); // they press a notice
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      api.hold!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('PAGE /orders'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileScreen), findsOneWidget);
+      expect(find.text('Deleting your account…'), findsNothing);
+    });
+
+    testWidgets('a question that is answered twice closes only itself', (tester) async {
+      final api = _DeletingApi()..refuse = ApiException(409, 'conflict', 'Your refund is on its way.');
+      await _pumpProfile(tester, FakeAuthRepository(_ada), api: api);
+      final router = GoRouter.of(tester.element(find.byType(ProfileScreen)));
+      unawaited(router.push('/account')); // on top of another page, so that a page too many would be missed
+      await tester.pumpAndSettle();
+
+      Future<void> twice(Finder button) async {
+        final press = tester.widget<ButtonStyleButton>(button).onPressed!;
+        press();
+        press();
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileScreen), findsOneWidget);
+        expect(router.canPop(), isTrue);
+      }
+
+      await openDelete(tester);
+      await twice(find.widgetWithText(TextButton, 'Keep my account'));
+      await openDelete(tester);
+      await twice(find.byKey(const ValueKey('confirm-delete-account')));
+      expect(find.text('Your refund is on its way.'), findsOneWidget);
+      await twice(find.widgetWithText(TextButton, 'OK'));
+      expect(find.text('Your refund is on its way.'), findsNothing);
+      expect(api.deletes, 0);
+    });
+
     testWidgets('a lost connection closes the message and asks to try again', (tester) async {
       final auth = FakeAuthRepository(_ada);
       final api = _DeletingApi()..refuse = Exception('no route to host');
@@ -279,6 +373,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Deleting your account…'), findsNothing);
       expect(find.textContaining('Check your internet connection'), findsOneWidget);
+      expect(find.text('My orders'), findsNothing); // nothing to see to there: only the connection failed
       expect(auth.currentUser?.uid, 'u-ada');
     });
 
@@ -299,6 +394,58 @@ void main() {
       expect(find.textContaining('an order that is not finished yet (order GM12AB)'), findsOneWidget);
       expect(auth.currentUser?.uid, 'u-ada');
       expect(agents.deletes, 0, reason: 'they keep the account, so they keep their chats with Yummy');
+    });
+
+    testWidgets('a refund on its way keeps the account for now, and the orders are one press away', (tester) async {
+      const reason = "Your refund of ₦4,500 for order GM12AB needs your bank details. Please add your bank account on the order's page. "
+          'Once the money is there you can delete your account.';
+      final api = _DeletingApi()..refuse = ApiException(409, 'conflict', reason);
+      await _pumpProfile(tester, FakeAuthRepository(_ada), api: api);
+      await openDelete(tester);
+      await tester.tap(find.byKey(const ValueKey('confirm-delete-account')));
+      await tester.pumpAndSettle();
+      expect(find.text(reason), findsOneWidget);
+      expect(find.text('Write to us'), findsOneWidget);
+      await tester.tap(find.text('My orders'));
+      await tester.pumpAndSettle();
+      expect(find.text('PAGE /orders'), findsOneWidget);
+      expect(api.deletes, 0);
+    });
+
+    testWidgets('the questions can be read in the light and in the dark, and fit a small phone with large letters', (tester) async {
+      final semantics = tester.ensureSemantics();
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final brightness in Brightness.values) {
+        final api = _DeletingApi()..refuse = ApiException(409, 'conflict', 'Your refund is on its way.');
+        await _pumpProfile(tester, FakeAuthRepository(_ada), api: api, brightness: brightness);
+        await openDelete(tester);
+        final button = find.byKey(const ValueKey('confirm-delete-account'));
+        final style = tester.widget<FilledButton>(button).style!;
+        expect(style.backgroundColor!.resolve({}), Theme.of(tester.element(button)).colorScheme.error);
+        Future<void> check(String what) async {
+          for (final rule in [androidTapTargetGuideline, labeledTapTargetGuideline, textContrastGuideline]) {
+            await expectLater(tester, meetsGuideline(rule), reason: '$what, $brightness');
+          }
+          tester.view
+            ..physicalSize = const Size(360, 640)
+            ..devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: what); // nothing overflows
+          _phone(tester);
+          tester.platformDispatcher.textScaleFactorTestValue = 1;
+          await tester.pumpAndSettle();
+        }
+
+        await check('the question');
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.text('Your refund is on its way.'), findsOneWidget);
+        await check('a refusal');
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+      semantics.dispose();
     });
   });
 
@@ -392,7 +539,75 @@ void main() {
       await tester.pumpAndSettle();
       expect(auth.currentUser, isNull);
       expect(container.read(appLockProvider), isFalse);
+      expect(container.read(appLockStoreProvider).enabled, isFalse);
       expect(find.byKey(const ValueKey('app-lock')), findsNothing);
+    });
+
+    testWidgets('it stays locked until they are signed out, also for who closes the app meanwhile', (tester) async {
+      final lastWord = Completer<void>(); // the server is told first that this phone gets no more notices
+      final auth = FakeAuthRepository(_ada)..beforeSignOut = () => lastWord.future;
+      final container = await pumpLocked(tester, auth, FakeBiometrics(passes: false), on: true);
+      final store = container.read(appLockStoreProvider);
+      await tester.tap(find.byKey(const ValueKey('app-lock-sign-out')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('app-lock')), findsOneWidget);
+      expect(find.text('inside the app'), findsNothing);
+      expect(find.text('Signing out…'), findsOneWidget);
+      for (final key in ['app-unlock', 'app-unlock-pin', 'app-lock-sign-out']) {
+        expect(tester.widget<ButtonStyleButton>(find.byKey(ValueKey(key))).enabled, isFalse, reason: key);
+      }
+      expect(store.enabled, isTrue);
+
+      // Swiped away now, and opened again: still signed in, so still locked.
+      await tester.pumpWidget(const SizedBox());
+      final again = ProviderContainer(overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        biometricAuthProvider.overrideWithValue(FakeBiometrics(passes: false)),
+        appLockStoreProvider.overrideWithValue(store),
+      ]);
+      addTearDown(again.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: again,
+        child: MaterialApp(
+          builder: (context, child) => AppLockGate(child: child!),
+          home: const Scaffold(body: Text('inside the app')),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-lock')), findsOneWidget);
+      expect(find.text('inside the app'), findsNothing);
+    });
+
+    testWidgets('signed out from the lock, the app starts afresh for the next one, without a lock', (tester) async {
+      _phone(tester);
+      final (auth, store) = (FakeAuthRepository(_ada), MemoryAppLockStore(enabled: true));
+      await tester.pumpWidget(PerUserScope(
+        auth: auth,
+        child: ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(auth),
+            apiProvider.overrideWithValue(_Api()),
+            configProvider.overrideWithValue(_config()),
+            biometricAuthProvider.overrideWithValue(FakeBiometrics(passes: false)),
+            appLockStoreProvider.overrideWithValue(store),
+            forYouProvider.overrideWith((ref) async => const <RestaurantCard>[]),
+            myOrdersProvider.overrideWith((ref) async => const <Order>[]),
+          ],
+          child: const GudMealApp(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-lock')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('app-lock-sign-out')));
+      await tester.pumpAndSettle();
+      expect(auth.currentUser?.isAnonymous, isTrue);
+      expect(find.byKey(const ValueKey('app-lock')), findsNothing);
+      expect(store.enabled, isFalse);
+
+      await auth.signInWithEmail('bola@example.com', 'a-test-password');
+      await tester.pumpAndSettle();
+      final now = ProviderScope.containerOf(tester.element(find.byType(GudMealApp)));
+      expect(now.read(appLockProvider), isFalse, reason: 'it was turned off with the one who left');
     });
 
     testWidgets('never locks a guest, nor when it is off', (tester) async {

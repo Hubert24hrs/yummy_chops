@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
+import '../../widgets.dart' show ErrorRetry, WholeText;
+import '../orders/order_parts.dart' show ProblemText;
 
 /// Yummy points, voucher redemption, personal vouchers and the referral code.
 class RewardsScreen extends ConsumerStatefulWidget {
@@ -20,12 +22,19 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    againWhenOpened(ref, rewardsProvider);
+  }
+
+  @override
   void dispose() {
     _code.dispose();
     super.dispose();
   }
 
   Future<void> _run(Future<String> Function() action) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -56,15 +65,18 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final rewards = ref.watch(rewardsProvider);
+    final rewards = ref.watch(rewardsProvider).only(ref.watch(signedInUidProvider));
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Rewards')),
       body: rewards.when(
+        skipError: true,
+        skipLoadingOnReload: true,
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text(e is ApiException ? e.message : 'Could not load your rewards')),
+        error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.refresh(rewardsProvider.future).then((_) {}, onError: (_) {})),
         data: (r) {
-          final steps = (r.redeem.redeemablePoints ~/ r.redeem.stepPoints).clamp(0, 10);
+          final steps = r.redeem.enabled ? (r.redeem.redeemablePoints ~/ r.redeem.stepPoints).clamp(0, 10) : 0;
+          final invitation = r.referral;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
             Container(
               padding: const EdgeInsets.all(20),
@@ -77,7 +89,10 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const Text('Yummy points', style: TextStyle(fontWeight: FontWeight.w700)),
                   Text('${r.points}', style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900)),
-                  Text('Worth ${formatNaira(r.pointsValueKobo)} · ${_earning(r.earn)}'),
+                  // While our team has switched the points off, nothing is promised that the server refuses.
+                  Text(r.redeem.enabled
+                      ? 'Worth ${formatNaira(r.pointsValueKobo)} · ${_earning(r.earn)}'
+                      : 'Yummy points are not available right now.'),
                   if (steps == 0 && r.redeem.enabled)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -89,7 +104,7 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
             if (steps > 0) ...[
               const SizedBox(height: 16),
               Text('Turn points into a voucher', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-              Wrap(spacing: 8, children: [
+              Wrap(spacing: 8, runSpacing: 4, children: [
                 for (var i = 1; i <= steps; i++)
                   ActionChip(
                     key: ValueKey('redeem-${i * r.redeem.stepPoints}'),
@@ -109,23 +124,26 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                   subtitle: Text('${v.description} · orders from ${formatNaira(v.minSubtotalKobo)}'),
                 ),
             ],
-            if (r.referral.enabled) ...[
+            if (invitation.enabled) ...[
               const SizedBox(height: 16),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Invite friends', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                    Text('Friends get ${formatNaira(r.referral.friendGetsKobo)} off their first order; you get '
-                        '${formatNaira(r.referral.youGetKobo)} when it\'s delivered.'),
+                    if (invitation.terms.isNotEmpty)
+                      Text(invitation.terms)
+                    else if (invitation.friendGetsKobo > 0 && invitation.youGetKobo > 0) // a server from before the terms
+                      Text('Friends get ${formatNaira(invitation.friendGetsKobo)} off their first order; you get '
+                          '${formatNaira(invitation.youGetKobo)} when it\'s delivered.'),
                     const SizedBox(height: 8),
                     Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                      SelectableText(r.referral.code,
+                      SelectableText(invitation.code,
                           key: const ValueKey('referral-code'),
                           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 3)),
                       FilledButton.tonalIcon(
                         onPressed: () async {
-                          await Clipboard.setData(ClipboardData(text: r.referral.shareText));
+                          await Clipboard.setData(ClipboardData(text: invitation.shareText));
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied. Paste it in a chat with friends.')));
                           }
@@ -134,24 +152,24 @@ class _RewardsScreenState extends ConsumerState<RewardsScreen> {
                         label: const Text('Copy invite'),
                       ),
                     ]),
-                    if (r.referral.friendsRewarded > 0) Text('${r.referral.friendsRewarded} friends rewarded so far.'),
+                    if (invitation.friendsRewarded case final n when n > 0)
+                      Text('${n == 1 ? '1 friend has' : '$n friends have'} ordered with your code.'),
                   ]),
                 ),
               ),
             ],
-            if (r.referral.canApply) ...[
+            if (invitation.canApply) ...[
               const SizedBox(height: 16),
               Text('Got a friend\'s code?', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
               Row(children: [
                 Expanded(
-                  child: TextField(controller: _code, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Referral code')),
+                  child: TextField(controller: _code, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(label: WholeText('Referral code'))),
                 ),
                 const SizedBox(width: 8),
                 FilledButton(onPressed: _busy ? null : () => _run(_apply), child: const Text('Apply')),
               ]),
             ],
-            if (_error != null)
-              Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error))),
+            ProblemText(_error),
             if (r.history.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('History', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),

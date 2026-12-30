@@ -7,11 +7,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/components.dart';
+import '../../widgets.dart' show WholeText;
 
 // Screens the website already had and the app did not: the help centre, the two sign-ups (sell on Yummy Chops,
 // ride with Yummy Chops) and tracking a package by its number. The words match the website's pages.
 
-/// Help centre: common questions, privacy and terms (the website's /help).
+/// Help centre: common questions, privacy and terms, in the words of the website's /help.
 ///
 /// The first answer comes from the server with the rates of now ([feesTextProvider]); this is what it says until then.
 const helpFaqs = [
@@ -30,21 +31,31 @@ const helpFaqs = [
         'will never ask for your PIN or OTP.'
   ),
   (
-    "What if the restaurant can't fulfil my order?",
-    "If a restaurant rejects or doesn't confirm your paid order in time, you're refunded in full automatically."
-  ),
-  (
-    'Something was missing or wrong',
-    'Open the order and tap "Report a problem" within 48 hours. Our team reviews it and answers in Support under Your '
-        'tickets. Approved refunds go back the way you paid.'
-  ),
-  (
-    'What is the delivery code?',
-    'A 4-digit code shown on your order. Give it to the rider only when you have your order: it confirms the delivery.'
+    "What if the shop can't fulfil my order?",
+    "If the shop turns your order down or doesn't confirm it in time, everything you paid goes back to you without you "
+        'asking. If only something in it is sold out, nothing is replaced without your yes: you can take what the shop '
+        "offers instead, leave it out, or cancel the order. What you don't get is refunded."
   ),
   (
     'Can I cancel?',
-    'Yes, until the restaurant accepts your order. After that the kitchen has started cooking: contact support.'
+    'Yes, while the order still shows "Cancel": an order from a shop until the shop accepts it, a package until a rider '
+        'takes it. If we find no rider for a long time we tell you, and you can cancel then too. Each time you get back '
+        'everything you paid. After that, open the order and press "Report a problem".'
+  ),
+  (
+    'What is the delivery code?',
+    'A 4-digit code shown on your order. Give it to the rider only when you have your order: it confirms the delivery. '
+        'If you collect the order yourself, show the shop your pickup code.'
+  ),
+  (
+    'Something was missing or wrong',
+    'Open the order and press "Report a problem" within 48 hours, with photos if you like. Our team looks into it, and '
+        'you find the answer in Support, under Your requests. Approved refunds go back the way you paid.'
+  ),
+  (
+    'When do I get my refund?',
+    "You can follow it on the order's page. Your bank can take up to 10 working days to show the money. If the bank "
+        "can't tell which account you paid from, we ask you there for your bank account and send it to that one."
   ),
 ];
 
@@ -84,9 +95,9 @@ class HelpScreen extends ConsumerWidget {
           ),
         block(
           'Privacy',
-          'We process your data under the Nigeria Data Protection Act 2023 to deliver orders, prevent fraud and, with '
-              'your consent, personalise recommendations. You can download your data from your profile or ask us to '
-              'delete it.',
+          'We process your data under the Nigeria Data Protection Act 2023 to deliver orders, prevent fraud and suggest '
+              'what you may like. Under Profile you can switch the suggestions off, download your data or delete your '
+              'account.',
         ),
         block(
           'Terms',
@@ -139,7 +150,7 @@ class _Field extends StatelessWidget {
         controller: controller,
         keyboardType: keyboard,
         maxLength: maxLength,
-        decoration: InputDecoration(labelText: label, helperText: hint, counterText: ''),
+        decoration: InputDecoration(label: WholeText(label), helperText: hint, helperMaxLines: 3, errorMaxLines: 3, counterText: ''),
         validator: validator == null ? null : (v) => validator!((v ?? '').trim()),
       ),
     );
@@ -205,6 +216,7 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
   @override
   void initState() {
     super.initState();
+    areasWhenOpened(ref);
     final user = ref.read(authRepositoryProvider).currentUser;
     _contact.text = user?.name ?? '';
     _email.text = user?.email ?? '';
@@ -219,7 +231,7 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
   }
 
   Future<void> _submit(Area area) async {
-    if (!_form.currentState!.validate()) return;
+    if (_busy || !_form.currentState!.validate()) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -254,10 +266,10 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
         padding: const EdgeInsets.only(bottom: 12),
         child: DropdownButtonFormField<Area>(
           key: key,
-          isExpanded: true, // a long name is cut short instead of running past the edge
+          isExpanded: true, // a long name gets smaller instead of running past the edge
           initialValue: areas.contains(value) ? value : areas.first,
           decoration: InputDecoration(labelText: label),
-          items: [for (final a in areas) DropdownMenuItem(value: a, child: Text('${a.name}, ${a.cityName}'))],
+          items: [for (final a in areas) DropdownMenuItem(value: a, child: WholeText('${a.name}, ${a.cityName}'))],
           onChanged: onChanged,
         ),
       );
@@ -265,11 +277,11 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final areas = ref.watch(areasProvider).value ?? [ref.watch(areaProvider)];
+    final areas = ref.watch(areasProvider).value ?? builtInAreas;
     final Area area = _area ?? ref.watch(areaProvider);
     final kind = businessKinds.firstWhere((k) => k.id == _kind);
     return Scaffold(
-      appBar: AppBar(title: const Text('Register your business')),
+      appBar: AppBar(title: const WholeText('Register your business')),
       body: _sent
           ? const _Received(
               title: 'Application received',
@@ -295,8 +307,8 @@ class _BusinessApplyState extends ConsumerState<BusinessApplyScreen> {
                     key: const ValueKey('business-kind'),
                     isExpanded: true,
                     initialValue: _kind,
-                    decoration: const InputDecoration(labelText: 'Kind of business'),
-                    items: [for (final k in businessKinds) DropdownMenuItem(value: k.id, child: Text(k.label))],
+                    decoration: const InputDecoration(label: WholeText('Kind of business')),
+                    items: [for (final k in businessKinds) DropdownMenuItem(value: k.id, child: WholeText(k.label))],
                     onChanged: (v) => setState(() => _kind = v ?? 'food'),
                   ),
                 ),
@@ -396,7 +408,7 @@ class _RiderApplyState extends ConsumerState<RiderApplyScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_form.currentState!.validate()) return;
+    if (_busy || !_form.currentState!.validate()) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -495,6 +507,7 @@ class _TrackState extends ConsumerState<TrackScreen> {
   }
 
   Future<void> _track() async {
+    if (_busy) return;
     final code = _code.text.trim().toUpperCase();
     if (code.length < 6) {
       setState(() => _error = 'Enter the tracking number on your waybill, e.g. YCW2ABC3DEF');
@@ -552,7 +565,8 @@ class _TrackState extends ConsumerState<TrackScreen> {
                 ]),
                 const SizedBox(height: 6),
                 Text(t.label, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                if (!t.delivered) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Expected ${t.etaText}')),
+                if (!t.delivered && t.step >= 0 && t.label != 'Cancelled')
+                  Padding(padding: const EdgeInsets.only(top: 4), child: Text('Expected ${t.etaText}')),
                 const SizedBox(height: 8),
                 for (final m in t.milestones.reversed)
                   Padding(

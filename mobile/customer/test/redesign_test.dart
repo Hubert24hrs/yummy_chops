@@ -13,7 +13,7 @@ import 'package:gud_meal_customer/features/vertical/vertical_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:gud_meal_customer/ui/components.dart';
 import 'package:gud_meal_customer/ui/gudy.dart';
-import 'package:gud_meal_customer/widgets.dart' show RestaurantTile;
+import 'package:gud_meal_customer/ui/payment_picker.dart' show payForBooking;
 
 const ada = GmUser(uid: 'u1', name: 'Ada Obi', email: 'ada@example.com');
 const jollof = RestaurantCard(
@@ -30,6 +30,8 @@ class FakeApi extends GudMealApi {
   /// The orders a payment was started for.
   final checkouts = <String>[];
 
+  @override
+  Future<int> unreadNotices(String app) async => 0;
   @override
   Future<ParcelQuote> parcelQuote({
     required ParcelStop pickup,
@@ -80,12 +82,16 @@ class FakeApi extends GudMealApi {
   ];
   final destinationRequests = <String>[];
 
+  /// What the server answers instead of the cities they can go to.
+  ApiException? noRoutes;
+
   @override
   Future<List<WaybillOrigin>> waybillOrigins() async => sendingCities;
 
   @override
   Future<WaybillDestinations> waybillDestinations(String origin) async {
     destinationRequests.add(origin);
+    if (noRoutes case final problem?) throw problem;
     return _destinations;
   }
 
@@ -134,17 +140,25 @@ class FakeApi extends GudMealApi {
     );
   }
 
+  /// Why nothing can be booked.
+  ApiException? refusal;
+  int bookings = 0;
+
   @override
-  Future<Order> bookWaybill(String quoteId, String idempotencyKey) async => Order(id: 'order-$quoteId', shortCode: 'WAY123', status: 'draft', restaurantName: 'x');
+  Future<Order> bookWaybill(String quoteId, String idempotencyKey) async {
+    bookings++;
+    await Future<void>.delayed(const Duration(milliseconds: 50)); // a second press comes before the answer
+    return refusal == null ? Order(id: 'order-$quoteId', shortCode: 'WAY123', status: 'draft', restaurantName: 'x') : throw refusal!;
+  }
 }
 
-/// The pages opened in the browser over the app, without a browser.
-List<Object?> _openedPages(WidgetTester tester) {
+/// The pages opened in the browser over the app, without a browser. [broken]: the phone can't open one.
+List<Object?> _openedPages(WidgetTester tester, {bool broken = false}) {
   const launcher = MethodChannel('plugins.flutter.io/url_launcher');
   final opened = <Object?>[];
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (call) async {
     opened.add((call.arguments as Map)['url']);
-    return true;
+    return broken ? throw PlatformException(code: 'ACTIVITY_NOT_FOUND') : true;
   });
   addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
   return opened;
@@ -162,7 +176,7 @@ Future<void> pumpRouted(WidgetTester tester, Widget home, {List overrides = cons
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   final router = GoRouter(routes: [
     GoRoute(path: '/', builder: (_, _) => home),
-    for (final p in ['/food', '/beauty', '/send', '/assistant', '/checkout', '/sign-in'])
+    for (final p in ['/food', '/beauty', '/send', '/assistant', '/checkout', '/sign-in', '/support'])
       GoRoute(path: p, builder: (_, _) => Scaffold(body: Text('PAGE $p'))),
     GoRoute(path: '/restaurants/:id', builder: (_, s) => Scaffold(body: Text('STORE ${s.pathParameters['id']}'))),
     GoRoute(path: '/orders/:id', builder: (_, s) => Scaffold(body: Text('ORDER ${s.uri}'))),
@@ -226,7 +240,7 @@ void main() {
     ];
     await pumpRouted(tester, const VerticalScreen(vertical: 'food'), overrides: [
       categoriesProvider.overrideWith((ref, v) async => categories),
-      merchantsProvider.overrideWith((ref, q) async => q.category == 'promotions' ? [jollof] : [jollof, const RestaurantCard(id: 'r-closed', name: 'Closed Kitchen', rating: 4.1)]),
+      merchantsProvider.overrideWith((ref, q) async => q.filters.category == 'promotions' ? [jollof] : [jollof, const RestaurantCard(id: 'r-closed', name: 'Closed Kitchen', rating: 4.1)]),
     ]);
     expect(find.text('Search in Food'), findsOneWidget);
     expect(find.text('Local food'), findsOneWidget);
@@ -363,18 +377,33 @@ void main() {
     expect(find.text('ORDER /orders/order-pq1?ref=YC-PKG123-1'), findsOneWidget, reason: 'the order watches its payment');
   });
 
+  testWidgets('a booked package goes on at its own page, also when the payment page can’t be opened', (tester) async {
+    final opened = _openedPages(tester, broken: true);
+    const booked = Order(id: 'o1', shortCode: 'PKG123', status: 'draft', restaurantName: 'x');
+    await pumpRouted(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(onPressed: () => payForBooking(context, booked, () => FakeApi().checkout('o1', 'key')), child: const Text('Pay')),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Pay'));
+    await tester.pumpAndSettle();
+    expect(opened, ['https://pay.example.com/o1']);
+    expect(find.text('ORDER /orders/o1?ref=YC-PKG123-1'), findsOneWidget);
+  });
+
   testWidgets('a shop nobody has rated yet is new, not the worst one', (tester) async {
     expect([ratingPercent(4.8), ratingPercent(0)], ['96%', 'New']);
     expect([ratingSummary(4.8, 120), ratingSummary(0, 0)], ['96% positive (120)', 'New, no ratings yet']);
     const fresh = RestaurantCard(id: 'r-new', name: 'Iya Basira', area: 'Yaba', isOpen: true, deliveryFeeKobo: 90000);
     await pumpRouted(tester, Scaffold(body: ListView(children: [
       MerchantCard(merchant: fresh, onTap: () {}),
-      RestaurantTile(restaurant: fresh, onTap: () {}),
     ])));
-    expect(find.text('New'), findsNWidgets(2));
+    expect(find.text('New'), findsOneWidget);
     expect(find.textContaining('0%'), findsNothing);
-    expect(find.text('0.0'), findsNothing);
-    expect(find.bySemanticsLabel(RegExp('Iya Basira, New')), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('Iya Basira, New')), findsOneWidget);
   });
 
   testWidgets('interstate waybill: hub drop-off to Abuja for collection shows the price and expected dates, then the payment page', (tester) async {
@@ -409,6 +438,17 @@ void main() {
     await tester.scrollUntilVisible(_howToPay, 200, scrollable: list);
     expect(_notAWayToPay, findsNothing);
 
+    // A blocked account: the server says why, and Support is a press away. The price stays.
+    const blocked = 'You can’t place orders at the moment. Please write to our support team.';
+    api.refusal = ApiException(403, 'account_blocked', blocked);
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.tap(find.byKey(const ValueKey('waybill-primary')));
+    await tester.pumpAndSettle();
+    expect(api.bookings, 1);
+    expect(find.text(blocked), findsOneWidget);
+    expect(find.text('Write to Support'), findsOneWidget);
+    api.refusal = null;
+
     await tester.tap(find.byKey(const ValueKey('waybill-primary')));
     await tester.pumpAndSettle();
     expect(opened, ['https://pay.example.com/order-wq1']);
@@ -438,6 +478,27 @@ void main() {
     await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
     expect(find.byKey(const ValueKey('waybill-primary')), findsOneWidget);
     expect(find.text('Coming soon'), findsNothing);
+  });
+
+  testWidgets('interstate waybill: when the cities cannot be read, it says why and they can be asked for again', (tester) async {
+    const noConnection = "We couldn't reach Yummy Chops. Check your connection and try again.";
+    final api = FakeApi()..noRoutes = ApiException(0, 'network_error', noConnection);
+    await pumpRouted(tester, const WaybillScreen(), overrides: [apiProvider.overrideWithValue(api)]);
+    expect(find.text(noConnection), findsOneWidget);
+    expect(api.destinationRequests, hasLength(1));
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text(noConnection), findsOneWidget);
+
+    api.noRoutes = null;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text(noConnection), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    expect(api.destinationRequests, hasLength(3));
+    await tester.tap(find.byKey(const ValueKey('wb-to-lagos')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Abuja: from'), findsWidgets);
   });
 
   testWidgets('interstate waybill: starts from the first open city when nothing can be sent from Lagos yet', (tester) async {

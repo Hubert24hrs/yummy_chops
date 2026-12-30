@@ -7,6 +7,7 @@ import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../widgets.dart';
 import '../cart/cart_controller.dart';
+import 'order_changes.dart' show PleaseChooseMark, isWaitingForChoice;
 import 'order_forms.dart' show OrderAgainButton;
 import 'order_parts.dart';
 
@@ -22,42 +23,9 @@ class OrdersScreen extends ConsumerStatefulWidget {
   ConsumerState<OrdersScreen> createState() => _OrdersScreenState();
 }
 
-class _OrdersScreenState extends ConsumerState<OrdersScreen> with WidgetsBindingObserver {
-  /// Whether the tab is the one on screen: the tab shell keeps the other tabs alive with their tickers off.
-  bool? _shown;
-
+class _OrdersScreenState extends ConsumerState<OrdersScreen> with WidgetsBindingObserver, ReadAgainWhenShown {
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final shown = TickerMode.valuesOf(context).enabled;
-    // Shown again after another tab: read the list again (the first time it is read anyway).
-    if (shown && _shown == false) {
-      // Not while the tree is being built: the list's other readers rebuild with it.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _refresh();
-      });
-    }
-    _shown = shown;
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _shown != false) _refresh();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  void _refresh() {
+  void readAgain() {
     ref.invalidate(myOrdersProvider);
     ref.invalidate(orderSummaryProvider);
   }
@@ -159,6 +127,36 @@ class _History extends ConsumerWidget {
           empty: EmptyState(
               icon: Icons.receipt_long_outlined, title: 'No past orders yet', body: 'Completed, cancelled and refunded orders appear here'),
         ),
+        const _OlderOrders(),
+      ]),
+    );
+  }
+}
+
+/// What is further back than the latest orders, for who wants to see it.
+class _OlderOrders extends ConsumerWidget {
+  const _OlderOrders();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final latest = ref.watch(myOrdersProvider).value ?? const <Order>[];
+    final older = ref.watch(olderOrdersProvider);
+    if (older.value case final all?) {
+      return Column(children: [
+        for (final o in all)
+          if (!latest.any((known) => known.id == o.id)) _OrderRow(key: ValueKey(o.id), order: o),
+        if (all.length >= mostOrders) const Text('These are your last $mostOrders orders.'),
+      ]);
+    }
+    if (latest.length < latestOrders) return const SizedBox.shrink(); // these are all
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(children: [
+        OutlinedButton(
+          onPressed: older.isLoading ? null : ref.read(olderOrdersProvider.notifier).read,
+          child: Text(older.isLoading ? 'Looking for them…' : 'Show older orders'),
+        ),
+        if (older.hasError && !older.isLoading) ProblemText('${older.error}'),
       ]),
     );
   }
@@ -237,6 +235,7 @@ class _OrderRow extends StatelessWidget {
                       ]),
                     ),
                     const SizedBox(height: 6),
+                    if (isWaitingForChoice(o)) const Padding(padding: EdgeInsets.only(bottom: 6), child: PleaseChooseMark()),
                     StatusChip(o.status, label: o.progress?.label),
                     const SizedBox(height: 6),
                     ArrivalTime(o),
@@ -252,7 +251,7 @@ class _OrderRow extends StatelessWidget {
           ),
         ),
         if (o.actions?.reorder ?? false)
-          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: OrderAgainButton(orderId: o.id)),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: OrderAgainButton(order: o)),
       ]),
     );
   }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/location/delivery_location.dart';
+import 'phone_store.dart';
 import 'providers.dart';
 import 'ui/components.dart';
 import 'ui/gudy.dart';
@@ -23,18 +24,22 @@ class AppShell extends ConsumerWidget {
         if (context.mounted) askWhereToDeliverIfNeeded(context, ref);
       });
     });
-    // Signed out because the session ended elsewhere (the password changed or the account was deleted): the app
-    // carries on as a guest, so say why once, instead of the customer finding their orders gone.
-    final auth = ref.read(authRepositoryProvider);
-    if (auth.sessionEnded.value) {
+    // The app starts afresh when somebody leaves, and carries on as a guest. Here it says once what is left to say: that
+    // their account is deleted, or why they were signed out (the session ended elsewhere: the password changed or the
+    // account was deleted), instead of the customer finding their orders gone.
+    final (auth, phone) = (ref.read(authRepositoryProvider), ref.read(phoneStoreProvider));
+    bool left() => auth.sessionEnded.value || (phone.toSay != null && (auth.currentUser?.isAnonymous ?? true));
+    if (left()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!context.mounted || !auth.sessionEnded.value) return;
+        if (!context.mounted || !left()) return;
+        final word = phone.toSay;
+        phone.toSay = null;
         auth.sessionEnded.value = false;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           key: const ValueKey('session-ended'),
           duration: const Duration(seconds: 10),
-          content: const Text("You've been signed out because your account's password or access changed."),
-          action: SnackBarAction(label: 'Sign in', onPressed: () => context.push('/sign-in')),
+          content: Text(word ?? "You've been signed out because your account's password or access changed."),
+          action: word == null ? SnackBarAction(label: 'Sign in', onPressed: () => context.push('/sign-in')) : null,
         ));
       });
     }

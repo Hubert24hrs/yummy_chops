@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +15,8 @@ import 'package:gud_meal_customer/features/profile/profile_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 import 'package:gud_meal_customer/ui/components.dart';
 
+import 'pages.dart' show namesCutOff;
+
 /// Everything the website has is in the app too (owner's request of 2026-11-17): the home page's closing
 /// sections, Google sign-in, the phone's current location, the profile's extras, the help centre, the two
 /// sign-ups, package tracking and a Discover list of every kind of shop.
@@ -27,9 +30,15 @@ class _Api extends GudMealApi {
   FoodPreferences preferences = const FoodPreferences(allergens: ['peanuts'], dietary: ['halal'], personalise: true);
   final businesses = <Map<String, dynamic>>[];
   final riders = <Map<String, dynamic>>[];
+  ApiException? refusal;
+
+  /// Where the package is that can be tracked.
+  String stand = 'On the road to Enugu';
   bool serviceable = true;
   String precision = 'rooftop';
 
+  @override
+  Future<int> unreadNotices(String app) async => 0;
   @override
   Future<FoodPreferences> foodPreferences() async => preferences;
 
@@ -54,7 +63,8 @@ class _Api extends GudMealApi {
   Future<void> applyAsBusiness(Map<String, dynamic> application) async => businesses.add(application);
 
   @override
-  Future<void> applyAsRider(Map<String, dynamic> application) async => riders.add(application);
+  Future<void> applyAsRider(Map<String, dynamic> application) async =>
+      refusal == null ? riders.add(application) : throw refusal!;
 
   @override
   Future<WaybillTracking> trackWaybill(String code) async {
@@ -63,7 +73,7 @@ class _Api extends GudMealApi {
       trackingCode: code,
       origin: 'Lagos',
       destination: 'Enugu',
-      label: 'On the road to Enugu',
+      label: stand,
       etaText: 'Thu 19 Nov',
       milestones: [
         WaybillScan(stage: 'received', label: 'Received at the Lagos hub', at: DateTime.utc(2026, 11, 17, 9), place: 'Ikeja hub'),
@@ -220,7 +230,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('checkout-use-my-location')));
     await tester.pumpAndSettle();
-    expect(find.text('12 Admiralty Way'), findsOneWidget); // the street is the delivery address
+    expect(find.text('12 Admiralty Way, Lekki Phase 1'), findsOneWidget); // the street and its area are the delivery address
     expect(find.text('Pin your exact address'), findsNothing);
     expect(find.text('Far from current location'), findsNothing, reason: 'the address is where the phone is');
 
@@ -287,6 +297,10 @@ void main() {
     expect(answers['How do I pay?'], startsWith('By card, bank transfer or USSD on a secure payment page.'));
     expect(answers['Something was missing or wrong'], endsWith('Approved refunds go back the way you paid.'));
     expect(answers.values.where((a) => a.contains(_notAWayToPay)), isEmpty);
+    for (final MapEntry(key: question, value: answer) in answers.entries) {
+      expect(answer, isNot(contains('kitchen')), reason: question); // these answers are for every service
+      expect(answer, isNot(contains('restaurant')), reason: question);
+    }
     await tester.scrollUntilVisible(find.text('Terms'), 200, scrollable: page);
     expect(find.text('Privacy'), findsOneWidget);
     expect(find.textContaining('Nigeria Data Protection Act 2023'), findsOneWidget);
@@ -378,6 +392,14 @@ void main() {
     await tester.enterText(find.widgetWithText(TextFormField, 'WhatsApp phone number'), '08039876543');
     await tester.enterText(find.widgetWithText(TextFormField, 'Email'), 'emeka@gmail.com');
     await tester.enterText(find.widgetWithText(TextFormField, 'Residential address'), '12 Admiralty Way, Lekki');
+    const suspended = 'Your rider account is suspended. Please contact our support team';
+    api.refusal = ApiException(409, 'conflict', suspended);
+    await tester.ensureVisible(signUp);
+    await tester.tap(signUp);
+    await tester.pumpAndSettle();
+    expect(find.text(suspended), findsOneWidget);
+    expect(find.text('Emeka Obi', skipOffstage: false), findsOneWidget, reason: 'nothing typed is lost');
+    api.refusal = null;
     await tester.ensureVisible(signUp);
     await tester.tap(signUp);
     await tester.pumpAndSettle();
@@ -395,6 +417,31 @@ void main() {
       expect(find.textContaining(id), findsOneWidget, reason: id);
     }
     expect(find.textContaining(RegExp('guarantor|plate|permit', caseSensitive: false)), findsNothing);
+  });
+
+  testWidgets('the sign-ups fit a small phone with large letters, also what is missing', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (form, send, missing, chosen) in [
+      (const BusinessApplyScreen(), 'Send application', 'Enter the name of your restaurant or shop', ['Restaurant (Order Food)', 'Lekki Phase 1, Lagos']),
+      (const RiderApplyScreen(), 'Sign up as a rider', 'Enter your WhatsApp number', ['Motorcycle']),
+    ]) {
+      await _pump(tester, form);
+      tester.view
+        ..physicalSize = const Size(360, 9000) // the whole form: an overflow anywhere fails the test by itself
+        ..devicePixelRatio = 1;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(send));
+      await tester.pumpAndSettle();
+      expect(find.text(missing), findsOneWidget);
+      expect(namesCutOff(tester), isEmpty, reason: send);
+      for (final choice in chosen) {
+        // A line that breaks has a box on each of its lines, and a list shows only the first.
+        final words = tester.renderObject<RenderParagraph>(find.text(choice));
+        expect(words.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: choice.length)), hasLength(1), reason: choice);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('a package is tracked by its number without signing in', (tester) async {
@@ -419,10 +466,19 @@ void main() {
     expect(find.text('Lagos → Enugu'), findsNothing);
   });
 
+  testWidgets('a package that was called off is not expected any more', (tester) async {
+    await _pump(tester, const TrackScreen(), api: _Api()..stand = 'Cancelled');
+    await tester.enterText(find.byType(TextField), 'YCW2ABC3DEF');
+    await tester.tap(find.text('Track'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.textContaining('Expected'), findsNothing);
+  });
+
   testWidgets('Discover lists every kind of shop in demand and names the service', (tester) async {
     String? asked;
     await _pump(tester, const DiscoverScreen(), overrides: [
-      discoverFeedProvider.overrideWith((ref) async => const DiscoverFeed()),
+      discoverFeedProvider.overrideWith((ref, _) async => const DiscoverFeed()),
       merchantsProvider.overrideWith((ref, q) async {
         asked = q.vertical;
         return const [
