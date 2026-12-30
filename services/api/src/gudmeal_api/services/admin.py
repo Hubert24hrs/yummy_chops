@@ -721,8 +721,10 @@ class AdminService:
                 # A shop's first statement starts with the day on which it first earned something.
                 start = period_start or (as_utc(ended) if ended else lagos_day_start(as_utc(first)))
                 starts[owner_id] = min(start, starts.get(owner_id, start))
-            for restaurant_id, t in totals.items():
-                start = starts[restaurant_id]
+            for restaurant_id, t in sorted(totals.items()):
+                start, account = starts[restaurant_id], f"liability:restaurant:{restaurant_id}"
+                # Two people who make them at the same moment come one after the other: no day is on two statements.
+                await self.ledger.lock_account(s, account)
                 overlaps = await s.scalar(
                     select(RestaurantSettlement.id)
                     .where(
@@ -741,7 +743,7 @@ class AdminService:
                         CommissionRecord.created_at < period_end,
                     )
                 )
-                owed = await self.ledger.balance(s, f"liability:restaurant:{restaurant_id}")
+                owed = await self.ledger.balance(s, account)
                 promised = await s.scalar(
                     select(func.coalesce(func.sum(RestaurantSettlement.net_kobo), 0)).where(
                         RestaurantSettlement.restaurant_id == restaurant_id,

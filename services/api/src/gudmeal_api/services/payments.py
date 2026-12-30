@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import StringConstraints
-from sqlalchemy import ColumnElement, and_, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -1407,10 +1407,13 @@ class PaymentService:
         parts: Mapping[str, int] | None = None,
         process: bool = True,
     ) -> dict[str, Any]:
+        written = select(RefundRecord).where(RefundRecord.idempotency_key == idempotency_key)
         async with self.db.transaction() as s:
-            existing = await s.scalar(
-                select(RefundRecord).where(RefundRecord.idempotency_key == idempotency_key)
-            )
+            existing = await s.scalar(written)
+            if existing is None:
+                # Asked for twice at the same moment, the other one writes it down while we wait for the payment.
+                await s.execute(self._paid(wanted.order_id, payment_id))
+                existing = await s.scalar(written)
             if existing is not None:
                 return refund_view(existing)
             refund = await self._add_refund(
@@ -1421,6 +1424,17 @@ class PaymentService:
         if approved and process:
             return await self.process_refund(refund.id)
         return refund_view(refund)
+
+    @staticmethod
+    def _paid(order_id: str | None, payment_id: str | None) -> Select[tuple[PaymentRecord]]:
+        """The payments that a refund can go back to, kept from everybody else until the transaction ends."""
+        stmt = select(PaymentRecord).where(PaymentRecord.status == "succeeded")
+        if order_id is not None:
+            stmt = stmt.where(PaymentRecord.order_id == order_id)
+        if payment_id or order_id is None:
+            stmt = stmt.where(PaymentRecord.id == payment_id)
+        stmt = stmt.order_by(PaymentRecord.created_at).with_for_update()
+        return stmt.execution_options(populate_existing=True)
 
     async def _add_refund(
         self,
@@ -1434,13 +1448,7 @@ class PaymentService:
         parts: Mapping[str, int] | None = None,
     ) -> RefundRecord:
         order_id = wanted.order_id
-        stmt = select(PaymentRecord).where(PaymentRecord.status == "succeeded")
-        if order_id is not None:
-            stmt = stmt.where(PaymentRecord.order_id == order_id)
-        if payment_id or order_id is None:
-            stmt = stmt.where(PaymentRecord.id == payment_id)
-        stmt = stmt.order_by(PaymentRecord.created_at).with_for_update()
-        captured = list((await s.execute(stmt.execution_options(populate_existing=True))).scalars())
+        captured = list((await s.execute(self._paid(order_id, payment_id))).scalars())
         if not captured:
             raise ValidationFailed("Order has no captured payment to refund")
         payment = captured[-1]

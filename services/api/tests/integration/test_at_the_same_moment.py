@@ -21,7 +21,7 @@ from test_order_changes import cooking, sold_out
 from test_paid_in_time import GOES_ON, page
 from test_refund_attempts import PART, Bank, ago, another, half_paid_back, retry
 from test_refund_journeys import SHOP_ACCOUNT, ask, books, check, decide, yesterday
-from test_settlements import generate, owed
+from test_settlements import generate, owed, statements
 
 from conftest import PRINCIPALS, auth, idem
 from gudmeal_api.ledger.outbox import add_outbox_event
@@ -294,6 +294,35 @@ async def test_two_things_sold_out_together(flow, client, container):
     assert len(rows) == 2 and sum(r.amount_kobo for r in rows) == paid - doc.breakdown.total_kobo
 
 
+async def test_a_refund_that_the_other_one_has_just_written_down(flow, container, monkeypatch):
+    """Both saw none yet, and one of them waited for the payment. It finds the other's refund then, instead of failing."""
+    order_id = await cooking(flow)
+    write = container.payments._add_refund
+
+    async def takes_a_moment(*args: Any, **kwargs: Any) -> Any:
+        refund = await write(*args, **kwargs)
+        await asyncio.sleep(0.3)  # the payment is still locked, and nobody else sees this refund yet
+        return refund
+
+    monkeypatch.setattr(container.payments, "_add_refund", takes_a_moment)
+
+    def back() -> Awaitable[dict[str, Any]]:
+        return container.payments.create_refund(
+            order_id=order_id,
+            amount_kobo=50_000,
+            reason="Sold out",
+            liability="platform",
+            stage="before_completion",
+            requested_by="system",
+            idempotency_key=f"order:{order_id}:refund:once",
+            auto_approve=True,
+        )
+
+    one, other = await at_once(back(), back())
+    assert one["id"] == other["id"]
+    assert [r.id for r in await refunds(container, order_id)] == [one["id"]]
+
+
 # ------------------------------------------------------------------------------------------- shops, riders, the books
 @pytest.mark.parametrize("percent", [0, 40, 100])
 async def test_settled_twice_while_the_bank_takes_the_money(flow, client, container, monkeypatch, percent):
@@ -337,6 +366,24 @@ async def test_a_shops_statement_is_paid_twice(flow, client, container):
     # Whoever was slower hears that the money is sent, and with which reference.
     assert went_through(answers) == [200, 409], [r.text for r in answers]
     assert ((await booked(container))["restaurant_payout"], await owed(container)) == (1, 0)
+
+
+async def test_two_people_make_the_shops_statements(flow, client, container, monkeypatch):
+    """For different last days, and in the same moment: no day of a shop is on two statements, and nobody sees an error."""
+    order = await flow.paid_order()
+    assert (await flow.deliver(order["id"]))["status"] == "completed"
+    earned, now = await owed(container), datetime.now(UTC)
+    balance = container.ledger.balance
+
+    async def takes_a_moment(*args: Any) -> int:
+        kobo = await balance(*args)
+        await asyncio.sleep(0.3)  # the statement is not there yet, and the next one looks for it
+        return kobo
+
+    monkeypatch.setattr(container.ledger, "balance", takes_a_moment)
+    earlier = now - timedelta(milliseconds=1)
+    await at_once(*(generate(client, None, end) for end in (now, earlier, now)))
+    assert [row["net_kobo"] for row in await statements(client)] == [earned]
 
 
 async def test_the_nightly_check_starts_twice(flow, client, container):
