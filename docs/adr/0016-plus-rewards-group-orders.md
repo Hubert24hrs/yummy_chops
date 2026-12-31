@@ -186,7 +186,6 @@ No Yummy tool subscribes, redeems, joins or pays. Customers do those on the scre
 3. **Revenue recognition.** Plus fees are recognised when paid; deferring them over the 30 days is an accounting
    refinement. The outstanding-points liability is reported, not booked.
 4. **Referral abuse controls** are basic: once per account and per phone number, before the first paid order, a monthly
-   cap, and a minimum order. Numbers are typed in and not confirmed: somebody who makes up another one for every order still
-   counts as new. Confirmed numbers need phone sign-in (docs/DEPLOYMENT.md, section 0).
+   cap, and a minimum order. Confirmed phone numbers need phone sign-in (docs/DEPLOYMENT.md, section 0).
 5. **Card auto-renewal** needs stored card authorisations (for example Paystack `authorization_code`) and a
    recurring-charge consent flow. Until then, card members renew by hand after a reminder.

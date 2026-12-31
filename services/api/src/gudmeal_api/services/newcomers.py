@@ -1,6 +1,6 @@
 """Is somebody new here, and may they (still) use this voucher? Whoever signs out, or opens a private window, is a new guest
-(ADR-0032), so their account alone does not say it: the phone number they order with says it too. Numbers are typed in and not
-confirmed, so this ends the easy way; somebody who makes up another number for every order still counts as new (ADR-0016)."""
+(ADR-0032), so their account alone does not say it: the phone number they order with says it too (ADR-0016). Confirmed numbers
+need sign-in by text message, which the owner has yet to switch on."""
 
 from __future__ import annotations
 
