@@ -21,13 +21,14 @@ collect for somebody who wants to start work, and a lot of personal data for Yum
    | `voters_card` | Voter's card |
    | `passport` | International passport |
 
-2. **The team still checks by hand** on the Command Centre's Rider KYC page: the photo can be read, the name is the one
+2. **The team still checks by hand** on the Command Centre's page Riders' ID cards: the photo can be read, the name is the one
    they signed up with, and the card has not expired. Then **Verify rider**, or **Ask for a new photo** with a note that
    the rider reads. Only a verified rider can go online, as before.
 3. **Nothing else is asked for.** The guarantor form's page is gone. Photos of the other kinds are refused ("Only a
    photo of your ID card is needed now. Please update the app.").
    A rider without a photo of an ID card cannot be verified, and "Activate" on the Riders page only ends a suspension:
    nobody goes online without this check. Somebody whose sign-up was turned down can sign up again and starts afresh.
+   Somebody who is suspended cannot: that is for our support team.
 4. **Riders who are verified stay verified**, whatever they sent. Documents from before stay with their KYC, and only
    the reviewing team can open them ("Sent before").
 5. The rules for files are unchanged: through the API, JPEG, PNG or WebP up to 5 MB, kept privately, readable by the

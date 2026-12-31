@@ -18,7 +18,7 @@ ThemeData buildGudMealTheme(Brightness brightness) {
     tertiary: dark ? GmDark.accent : GmLight.accent,
     onTertiary: dark ? GmDark.text : GmLight.text,
     error: dark ? GmDark.danger : GmLight.danger,
-    onError: Colors.white,
+    onError: dark ? GmDark.onPrimary : GmLight.onPrimary,
     surface: dark ? GmDark.surface : GmLight.surface,
     onSurface: dark ? GmDark.text : GmLight.text,
     onSurfaceVariant: dark ? GmDark.muted : GmLight.muted,
@@ -60,6 +60,9 @@ ThemeData buildGudMealTheme(Brightness brightness) {
       fillColor: scheme.surface,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(GmRadius.md), borderSide: BorderSide(color: scheme.outline)),
       enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(GmRadius.md), borderSide: BorderSide(color: scheme.outline)),
+      // With large letters the words under a field need more than one line.
+      helperMaxLines: 3,
+      errorMaxLines: 3,
     ),
     chipTheme: base.chipTheme.copyWith(shape: const StadiumBorder()),
   );

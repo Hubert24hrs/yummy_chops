@@ -54,6 +54,15 @@ _OTHER = {
     "garden egg": "aubergine",
 }
 _NOT_IN_VEGAN = frozenset({"dairy", "egg", "fish", "shellfish"})
+#: How the apps and Yummy start the note of one line of the order, in front of the customer's own words about it.
+TOLD = "Allergies:"
+#: What people answer who have none. It is no warning: a kitchen that sees "Allergy: no" every day stops looking.
+_NONE = re.compile(
+    r"((i|we) have |i am |i'm )?"
+    r"(no|none|nope|nil|nothing|n/?a|not allergic|no (known |food )?allerg(y|ies))"
+    r"( at all| to (anything|any food))?",
+    re.IGNORECASE,
+)
 _FILLER = frozenset({"allergy", "allergic", "allergies", "the", "any", "all", "not", "none", "have", "food"})
 
 
@@ -86,6 +95,14 @@ def _groups(text: str, terms: dict[str, tuple[str, ...]]) -> set[str]:
         if f" {word} " in text:
             found.update(groups)
     return found
+
+
+def told_in(note: str | None) -> list[str]:
+    """What a customer says they are allergic to, in the note of a line of their order: after "Allergies:", where the checkout
+    and a group order write it, or in words of their own ("I am allergic to nuts"). In doubt it is a warning."""
+    parts = [part.strip() for part in (note or "").split(" · ") if "allerg" in part.lower()]
+    said = [re.sub(r"^allerg(y|ies)\s*:\s*", "", part, flags=re.IGNORECASE) for part in parts]
+    return [what for what in said if what and not _NONE.fullmatch(what.strip(" .,!"))]
 
 
 def _meanings(word: str) -> set[str]:

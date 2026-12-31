@@ -1,4 +1,4 @@
-# Yummy Chops — status report (2026-12-25)
+# Yummy Chops — status report (2026-12-26)
 
 **Bottom line:** the core marketplace, payments/ledger, dispatch, AI agents, three web apps and two Flutter
 apps are implemented and tested locally. On 2026-11-15 the owner chose a multi-service direction (see
@@ -52,7 +52,31 @@ documents. What changed for people:
   facts and the lawyer's approval are in `apps/web/src/lib/legal.ts`.
 
 Totals are in "What has been tested". The rules the audit chose are in [API.md](API.md), "Rules since the platform
-audit". Online since 25 December 2026: the test server, the three websites and the tester apps.
+audit". Online since 25 December 2026: the test server, the three websites and the tester apps. Since 26 December they are at the version
+in which everything is paid in the app and riders verify with one ID card ([ADR-0038](adr/0038-everything-paid-in-the-app.md),
+[ADR-0039](adr/0039-riders-one-id-card.md)).
+
+## Reliable orders (25 to 30 December 2026)
+
+The owner asked for an upgrade against what people complain about most with food delivery: orders nobody answers, riders who never
+come, missing or wrong food, refunds that never arrive. What became of each of its 368 points is in
+[UPGRADE_REPORT.md](UPGRADE_REPORT.md), the 19 situations that had to be tested are in [UPGRADE_CHECKLIST.md](UPGRADE_CHECKLIST.md).
+In short:
+
+- **No order is forgotten.** Every step has a time. When it passes, the shop is reminded, another rider is called, the customer is
+  told, and our team gets an alert that stays until the matter is solved ([ADR-0040](adr/0040-reliable-orders.md)).
+- **Sold out after the order:** the shop says so for one thing and may offer another; nothing is replaced without the customer's
+  yes ([ADR-0046](adr/0046-sold-out-after-the-order.md)).
+- **Refunds by rule:** the reason decides what goes back and who bears it, two people look at it after a delivery, the customer sees
+  each step, and every night our books are compared with the payment provider's ([ADR-0041](adr/0041-refund-rules-and-daily-check.md)).
+- **Help:** a report names the dishes, may have photos, gets a number and an answer in time
+  ([ADR-0042](adr/0042-support-requests.md)).
+- **Records** of shops and riders that people can check ([ADR-0043](adr/0043-shop-and-rider-records.md)), **news** that is not lost
+  ([ADR-0044](adr/0044-reaching-people.md)), and **choosing food**: search, filters, favourites, addresses with a gate
+  ([ADR-0045](adr/0045-choosing-food.md)).
+
+It is not online yet. Text messages, e-mail, news by WhatsApp and calls through one number are built as connections and switched
+off: each needs an account of the owner's, and none has been tried with a real one.
 
 ## Notifications on phones (25 December 2026, [ADR-0037](adr/0037-phone-notices.md))
 
@@ -71,9 +95,9 @@ screen is still to be confirmed.
 
 | Area | Contents |
 |---|---|
-| Architecture | System/data/security/AI docs, 23 ADRs (ADR-0023: the name Yummy Chops and the yummy247.com domain; ADR-0022: the brand's logo, icons and colours; ADR-0025: six services in the owner's order and names; ADR-0021: three services, Supplements & Skin Care and a minimal app home page (services superseded by 0025); ADR-0020: phone test apps find the test server by themselves; ADR-0018: Groceries, Pharmacy and Market Shopping (back as Shop & Groceries, Pharmacy and Buy Foodstuff); ADR-0019: receipts and the receipt printer; ADR-0012: one order pipeline for food, beauty and parcels; ADR-0013: gateway failover (its wallet and cash parts ended with ADR-0038); ADR-0014: Google Maps Platform behind the API; ADR-0015: interstate waybill; ADR-0016: Plus, rewards and group orders; ADR-0017: Yummy on WhatsApp), roadmap with the owner's product decisions |
+| Architecture | System/data/security/AI docs, 46 ADRs (ADR-0040 to 0046: reliable orders; ADR-0038: every order is paid in the app; ADR-0023: the name Yummy Chops and the yummy247.com domain; ADR-0022: the brand's logo, icons and colours; ADR-0025: six services in the owner's order and names; ADR-0021: three services, Supplements & Skin Care and a minimal app home page (services superseded by 0025); ADR-0020: phone test apps find the test server by themselves; ADR-0018: Groceries, Pharmacy and Market Shopping (back as Shop & Groceries, Pharmacy and Buy Foodstuff); ADR-0019: receipts and the receipt printer; ADR-0012: one order pipeline for food, beauty and parcels; ADR-0013: gateway failover (its wallet and cash parts ended with ADR-0038); ADR-0014: Google Maps Platform behind the API; ADR-0015: interstate waybill; ADR-0016: Plus, rewards and group orders; ADR-0017: Yummy on WhatsApp), roadmap with the owner's product decisions |
 | `services/api` | Catalog & search, deterministic pricing (fees, VAT, vouchers, ₦50 fee rounding), quotes, orders with a 17-state machine, Paystack/Flutterwave/sandbox payments, signed webhooks, refunds with finance approval, double-entry append-only ledger, settlements, rider payouts, dispatch scoring with offer timeouts and manual dispatch, OTP delivery & pickup codes, reviews, support tickets, onboarding approvals that set Firebase custom claims, admin analytics/forecast, audit log, outbox, Alembic migration; **multi-service**: merchant verticals (food, beauty) and cities (Lagos, Enugu), browse categories and promotions, Package Delivery (parcel quotes and orders, scheduled pickups released by a task, cancel-until-rider refunds, no-merchant settlement), customer order totals, Lagos/Enugu neighbourhood lookup, support contacts; **money (phase 2)**: gateway failover with a circuit breaker, automatic refund of duplicate payments, money guard on order status, migration 0002; **logistics (phase 3)**: interstate waybill (network of cities, hubs, carriers and lanes in configuration; deterministic line-haul pricing and expected dates; quotes and bookings; first- and last-mile rider jobs dispatched like packages; hub receive/depart/arrive/hand-over with compare-and-set milestones; public tracking numbers without personal data; carrier balances and payouts in the ledger; full refund until the package is with a rider or at a hub); **growth (phase 4)**: Yummy Chops Plus (member pricing in the engine, a daily job that reminds members before their time is over), Yummy points (earned on completion, reversed on refunds, redeemed for personal vouchers), referral codes with welcome and thank-you vouchers (monthly cap), group orders (shared cart, join codes, one order, split bill paid per member, the host can pay the rest, expiry refunds, refunds split between payers), migration 0003; **WhatsApp (phase 5)**: Meta webhook (verification challenge, `X-Hub-Signature-256` signatures), de-duplication by message id and one Cloud Task per message, linking a number by one-time code, customer-only channel tokens for Yummy, Yes/No approval buttons and payment links, shared locations used as the delivery address, `STOP` and disconnect in the app, masked numbers in audit, a sandbox sender and a WhatsApp simulator, an App Check exemption for Yummy Chops' agents service (which still cannot reach internal endpoints); 166 HTTP paths (with the 7 maps endpoints) |
-| `services/agents` | **Yummy**: LangGraph graph (guard → router → specialist ⇄ tools), 8 agents, 43 typed tools (services, totals, navigation buttons, support contacts, parcel quote and booking, waybill routes and tracking, Plus, rewards and group orders added), replies in English, Pidgin, Igbo, Yoruba or Hausa, rule-based **offline mode** without a Gemini key, `interrupt()` approvals, Postgres/SQLite/memory checkpointers, thread ownership, tool audit, token/cost accounting, Gemini via env-pinned model; **WhatsApp (phase 5)**: accepts the API's channel tokens (customer role only), short plain replies on WhatsApp, a service credential on its API calls, orders and tickets tagged `whatsapp`, approvals that say where the order goes |
+| `services/agents` | **Yummy**: LangGraph graph (guard → router → specialist ⇄ tools), 8 agents, 50 typed tools (services, totals, navigation buttons, support contacts, parcel quote and booking, waybill routes and tracking, Plus, rewards and group orders added), replies in English, Pidgin, Igbo, Yoruba or Hausa, rule-based **offline mode** without a Gemini key, `interrupt()` approvals, Postgres/SQLite/memory checkpointers, thread ownership, tool audit, token/cost accounting, Gemini via env-pinned model; **WhatsApp (phase 5)**: accepts the API's channel tokens (customer role only), short plain replies on WhatsApp, a service credential on its API calls, orders and tickets tagged `whatsapp`, approvals that say where the order goes |
 | Web | Customer site, **redesigned Glovo-style in the Yummy Chops logo's colours** (animated draggable service bubbles, /food, /beauty, /send, /discover with the **dish carousel** (most loved, new kitchens, top-rated kitchens; the app's plates; Order food opens the dish on the menu), /support, Profile-style account, mobile bottom bar, floating Yummy, **interstate waybill** booking with expected dates, a public `/track` page and a printable label, **Yummy Chops Plus**, **Rewards** (points, vouchers, invite friends) and **group orders** (Order with friends, join by code, split bill), **Connect WhatsApp** on the account page) plus SEO pages, JSON-LD, sitemap, checkout, payment callback, tracking, Yummy chat with approvals + voice; Partner dashboard (live board with alerts, menu editor, insights, settlements, hours), Command Centre (overview, order intervention, verification, refunds, payments, finance, **carrier payouts**, **hubs** (scan in, depart with a trip reference, arrive, hand over against the collection code), **growth** (Plus members and revenue, points, referrals, settings), support, AI monitoring, pricing config, flags, audit) |
 | Mobile | `gud_meal_core` (Freezed models, Dio clients, auth port, theme from tokens), customer app **redesigned Glovo-style** (home with animated, finger-draggable bubbles drawn as original illustrations; Food and Beauty pages; Package Delivery; Discover with the **dish carousel**; Orders with spending; Support; Profile; **interstate waybill** booking, tracking history and collection code; **Yummy Chops Plus**, **Rewards** and **group orders** with split bill; **Order on WhatsApp** in Profile; draggable Yummy robot and chat), rider app (online/GPS, offers with countdown, pickup/transit/OTP delivery, package jobs with sender/recipient call buttons, waybill pickup and door-delivery jobs with a hub hand-over card, navigation, earnings, SOS, one ID card to get verified) |
 | Maps | Google Places (New), Geocoding and Routes **only inside the API** (server key; keyless fallback to the neighbourhood table and labelled estimates): `/v1/places/*`, `/v1/delivery/estimates`; delivery fee, rider pay and ETA on the measured road distance (stored on the quote so the order prices the same); rider privacy (no pings while offline, ~1 km areas when idle, precise only on a delivery, cleared at the end); partner kitchen pins checked against the address and audited; operations live-rider map; cost controls (field masks, session tokens, caches, daily cap, traffic-aware switch, 3-minute live ETA refresh). Apps: address picker, nearby map, live delivery map (schematic without a key, Google tiles with restricted keys), rider turn-by-turn links; website checkout search and order map; partner Kitchen location; Command Centre Live riders; Yummy `find_nearby_restaurants` and `compare_delivery_times` |
@@ -231,6 +255,7 @@ screen is still to be confirmed.
 
 | Suite | Result |
 |---|---|
+| **Reliable orders (2026-12-30)** | **5,778 automated tests pass**: server 2,251 (27 more need PostgreSQL or an emulator and run in CI), Yummy 762, customer website 805, shop dashboard 248, Command Centre 432, shared client 58, customer app 673, rider app 325, shared app code 207, release scripts 17; analyzers, type checks and the production builds of the three websites clean. All integration tests of the server also on a real PostgreSQL 16 server with real row locks (1,206), and with PostgreSQL 17 and Google's Firestore emulator together, with migration 0008 up, down and up again. Both Android apps build. **End to end against the running stack: 409 checks over 40 journeys, 0 failed**, with the money books balanced (new journeys: a shop that refuses, nobody answers, a rider who drops out, sold out after ordering, payments that go wrong, missing food, "I did not get it", the team steps in, choosing food, a login for somebody at a shop). 873 random orders and 23 money journeys went through trouble on purpose: the server stopped after every single step, the provider's news came late, twice or never; at the end the books and the refunds were right, and what was not is corrected or named in the report. What each of the 368 points came to: [UPGRADE_REPORT.md](UPGRADE_REPORT.md). Not tried yet: the new pages on a real phone, and everything that needs an account or a key | |
 | **Platform audit (2026-12-25)** | **1,784 automated tests pass**: server 941 (3 more need PostgreSQL and run in CI), Yummy 166, customer website 230, shop dashboard 21, Command Centre 34, shared client 19, customer app 189, rider app 77, shared app code 90, release scripts 17; analyzers, type checks and the production builds of the three websites clean. **End to end against the running stack: 341 checks over 30 journeys, 0 failed**, with the money books balanced (`services/api/scripts/e2e_local.py`; new journeys: promo codes, switches that open and close a service, a rider's emergency). The main screens of the three websites and both apps were walked through in the browser, and both Android apps build (Android 16 target, 16 KB pages). Not tried yet: the new versions on a real phone | |
 | **Where should we deliver? (2026-11-22, owner: "login using GPS/use my address/google map")** | Right after signing in, a customer with no saved address chooses how to set it: **Use my current location** (the phone's GPS, once), **Type my address** (search) or **Choose on the map** (drag the pin on Google Maps; shown when the build has a Maps key). It is saved as Home and its neighbourhood becomes the delivery area; "Not now" skips it. App: `features/location/delivery_location.dart`, the address picker opens on GPS or on the map. Website: `/where-to-deliver` after sign-in, and the map's home pin can be dragged when there is a browser key. Google sign-in switched on for the online test server (`yummy-chops-dev`) with the tester apps' SHA-1. Checked: customer app 76 tests (7 new, one a full sign-in), website 72 (4 new), analyzers and type checks clean, website production build. |
 | **Six services (2026-11-21, [ADR-0025](adr/0025-six-services.md))**: the owner asked for Order Food, Pharmacy, Beauty & Skin Care, Shop & Groceries, Buy Foodstuff and Package Delivery, with everything that goes with them and nothing built twice | Pharmacy, groceries and market shopping came back from commit 1f45da5 (merged onto today's code, not rewritten) under the owner's names: 10 invented demo shops, products by the aisle, the over-the-counter rule, the partner product form, Yummy's words and the journeys. Food is shown as **Order Food**, Supplements & Skin Care as **Beauty & Skin Care** (beauty products again; supplements are in the pharmacies' Vitamins aisle). Home on the app and the website: six bubbles, two rows of three, in the owner's order; one shop of each new kind among the picks. The website's foodstuff page is /foodstuff. "Add your business" (website and app) asks the kind of business; a pharmacy must give its PCN premises licence; the Command Centre shows the kind on each application. Checked: API **686 passed**; agents 57; website **68** (16 files); shared client 11; Flutter shared code 52, customer app **69**, rider app 14; analyzers, lint and type checks clean (website, partner, Command Centre); the running stack passed **243 of 243** journey checks (pharmacy, supermarket and market-shopper orders included). New customer app build for phones (64-bit). Open: the owner's decisions in NEXT_STEPS.md (Plus basket, commission, pharmacy legal review). |
@@ -253,7 +278,7 @@ screen is still to be confirmed.
 | Flutter core / customer / rider | **12 / 35 / 8 passed** (Connect WhatsApp, Plus join, rewards and redeeming, group bill and paying a share, starting a group, bubble drag-and-spring-back, Food page, Yummy button, Orders spending, parcel form, cash on delivery for packages, payment choice, wallet, Discover, interstate waybill booking, rider package job, rider cash confirmation, rider hub hand-over), analyzer clean |
 | Google Maps ([ADR-0014](adr/0014-google-maps-platform.md)), on the code merged with phases 3–5 | API **631 passed**, 3 skipped (21 maps: request shapes, keyless fallback, caching, daily cap, measured pricing, outage fallback, rider privacy, live ETA throttle, kitchen pins, live map); agents **56 passed** (7 location); Flutter core / customer / rider **17 / 41 / 10** (5 / 6 / 2 maps); web **27** and api-client **10** (4 + 3 maps); ruff, analyzers and all type checks clean; Next.js production builds of the three sites passed locally before phase 5 was merged |
 | Discover dish carousel on the website (the app's carousel and plates, ported to the web) | web **45 passed** (18 new: title split, timeline and band, plates for every dish family, arrows, pager, keys and swipes, auto-play pausing on hover, the pause button and reduced motion, switching lists, the feed's retry, Order food opening the dish on the menu); api-client **11 passed**; type check clean; Next.js production build of the website passed; checked in the browser at phone and desktop sizes, light and dark |
-| Firestore & Storage rules tests (Firebase emulators) | **passed in CI** ([run](https://github.com/Hubert24hrs/yummy_chops/actions/runs/43931811599)); not runnable locally without Java |
+| Firestore & Storage rules tests (Firebase emulators) | **passed in CI** ([run](https://github.com/Hubert24hrs/yummy_chops/actions/runs/43931811599)); they run on a computer with Java 21, too |
 | Firestore DocumentStore contract tests against the emulator | **8 passed in CI** (memory + Firestore backends) |
 | Docker images build + API container smoke test | **passed in CI**; not runnable locally without Docker |
 | Full CI (6 jobs) on GitHub Actions | **all green** on the phase 5 push ([run](https://github.com/Hubert24hrs/yummy_chops/actions/runs/43931811599)) |
@@ -278,41 +303,42 @@ screen is still to be confirmed.
 Paystack works in test mode on the online test server: checkouts, payment checks and signed webhooks. Still to see: a
 webhook confirming a payment made on that server. Flutterwave is built as the backup and tested without a real account.
 There is no wallet and no cash ([ADR-0038](adr/0038-everything-paid-in-the-app.md)): refunds go back the way the customer
-paid. Withdrawals of riders, payments to shops and to carriers are recorded by finance by hand.
+paid, by the rules in [ADR-0041](adr/0041-refund-rules-and-daily-check.md). Withdrawals of riders, payments to shops and to carriers
+are recorded by finance by hand.
 
 ## Security status
 
 Implemented: token verification, roles, data isolation, deny-by-default rules, webhook signatures, idempotency,
 append-only ledger and audit log, rate limits, AI guardrails, App Check tokens from the websites once a site key is set.
-Outstanding: App Check in the phone apps (blocks production), an outside security test, distributed rate limiting,
-data protection documents.
+Outstanding: App Check in the phone apps tried with Google Play (needed before production), an outside security test,
+distributed rate limiting, data protection documents.
 
 ## Outstanding issues
 
-1. **App Check blocks production for the phone apps**: the production API refuses apps that do not prove they are
-   genuine, and the apps do not send the proof yet (`firebase_app_check` with Play Integrity and App Attest).
+1. **App Check has not been tried in the phone apps**: the production API refuses apps that do not prove they are genuine. The
+   bundles for Google Play send the proof (Play Integrity); it can only be tried once the apps are in Play's internal testing.
 2. **Notifications on phones** are online ([ADR-0037](adr/0037-phone-notices.md)) but not yet confirmed on a real
    phone's screen: the tests cover both sides and Google accepts the messages; sound, a closed app and phones that save
    battery hard can only be tried on phones.
 3. The apps were tried on the owner's phone (the tester apps), not yet on several phones, cheap and old ones included.
 4. Shops without photos show drawings. Order tracking asks the server every few seconds.
 5. Rate limiting is per Cloud Run instance; refunds via Flutterwave need the transaction id.
-6. Yummy on WhatsApp is **switched off**. It only answers messages (order updates need templates approved by Meta), and
-   voice notes and photos are not supported.
+6. Yummy on WhatsApp is **switched off**. Voice notes and photos are not supported there. Order news by WhatsApp also needs a
+   message template approved by Meta.
 7. No phone or WhatsApp number for customer care yet: shown as "coming soon" until `SUPPORT_PHONE` and
    `SUPPORT_WHATSAPP` are set. The email address is set up; its first test message is still to be sent.
-8. A refund by card or bank transfer takes the bank up to 10 working days, and some bank transfers can only be paid back
-   once finance has the customer's account details from customer care.
-9. Paying the shop and the rider for an order that was called off after they did their work is a step finance takes by
-   hand.
-10. Paystack's own fees are not booked in the ledger.
+8. A refund by card or bank transfer takes the bank up to 10 working days. Some bank transfers can only be paid back once the
+   customer has given an account for it on the page of the order.
+9. The nightly comparison reads Paystack's lists. Days with payments through Flutterwave are marked "not compared": how to read
+   its lists is not known here, and the fees it takes are not on our books.
+10. A stopped order or waybill is not set going again; a new one is made. Meal subscriptions are not built: reliable orders first.
 11. The interstate waybill runs on a sample network and shows "coming soon" on any real server until real hubs and
     carriers are entered ([ADR-0015](adr/0015-interstate-waybill.md)). Its exceptions (failed deliveries, unclaimed or
     damaged packages, returns) are handled by people, and hub agents can scan at any hub.
 12. Plus is renewed by hand after a reminder. Plus fees count as income when paid. Points are reported, not booked.
 13. A refund of a split bill appears as one request per payer; finance should decide them together.
-14. Staff roles, delivery areas, hubs and carriers are set by script or in settings, not on a page of their own; closing
-    a rider's or a shop's account is done by hand.
+14. Delivery areas, hubs and carriers are set by script or in settings, not on a page of their own; closing a rider's or a
+    shop's account is done by hand. The first administrator still comes from a script.
 15. This machine has no Docker and no Android emulator: images are built in CI, and the apps are checked by tests, in
     the browser and on the owner's phone.
 
@@ -329,7 +355,7 @@ $0–80 dev, including the three websites — excluding payment fees and SMS. De
 
 ## Recommended next steps
 
-1. Notifications tried on the owner's phone with the online test server; App Check in both apps.
+1. The reliable-orders upgrade online on the test server, and notifications tried on the owner's phone there.
 2. The owner's facts: company, policy rules, prices, licences; Paystack activation.
 3. A production project with an empty database, backups and alerts, then the first real shops and riders.
 4. Google Play internal testing, a round on several phones, then the review ([PLAY_STORE.md](PLAY_STORE.md)).

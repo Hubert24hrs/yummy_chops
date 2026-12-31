@@ -37,13 +37,20 @@ const sample = Receipt(
 );
 
 class _Api extends GudMealApi {
-  _Api({this.paid = true, this.failSaving = false}) : super(baseUrl: 'http://fake', token: () async => 't');
+  _Api({this.paid = true, this.failSaving}) : super(baseUrl: 'http://fake', token: () async => 't');
   bool paid;
-  final bool failSaving;
+  final ApiException? failSaving;
   final printed = <String>[];
+
+  /// The phone has no connection.
+  bool offline = false;
+  void _needsConnection() {
+    if (offline) throw ApiException(0, 'network_error', "We couldn't reach Yummy Chops. Check your connection and try again.");
+  }
 
   @override
   Future<Receipt> receipt(String orderId) async {
+    _needsConnection();
     if (!paid) throw ApiException(409, 'order_not_paid', 'This order has not been paid for yet, so there is no receipt');
     return receipt_;
   }
@@ -52,13 +59,16 @@ class _Api extends GudMealApi {
 
   @override
   Future<Receipt> printReceipt(String orderId) async {
-    if (failSaving) throw ApiException(503, 'unavailable', 'offline');
+    if (failSaving case final problem?) throw problem;
     printed.add(orderId);
     return receipt_;
   }
 
   @override
-  Future<List<Receipt>> receipts() async => printed.isEmpty ? const [] : [receipt_];
+  Future<List<Receipt>> receipts() async {
+    _needsConnection();
+    return printed.isEmpty ? const [] : [receipt_];
+  }
 
   @override
   Future<Order> order(String id) async => Order(
@@ -67,7 +77,17 @@ class _Api extends GudMealApi {
         status: paid ? 'submitted_to_restaurant' : 'pending_payment',
         restaurantName: 'Jollof Junction',
         payment: OrderPayment(provider: 'paystack', status: paid ? 'paid' : 'unpaid'),
+        actions: OrderActions(pay: !paid),
       );
+
+  @override
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
+  @override
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) async => const [];
+  @override
+  Future<List<MyTicket>> myTickets({String? role}) async => const [];
 
   @override
   Future<CheckoutResult> checkout(String orderId, String idempotencyKey) async => CheckoutResult(
@@ -200,6 +220,19 @@ void main() {
     expect(find.textContaining('Ref '), findsNothing);
   });
 
+  testWidgets('a receipt fits with large letters, and the number of the order stays in one piece', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final letters in [1.0, 1.6, 2.0]) {
+      tester.platformDispatcher.textScaleFactorTestValue = letters;
+      final receipt = sample.copyWith(serviceName: 'Beauty & Skin Care');
+      await _pump(tester, Scaffold(body: SingleChildScrollView(child: ReceiptPaper(receipt: receipt))));
+      expect(find.text('Beauty & Skin Care'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'letters of $letters');
+      if (letters == 2) continue; // as wide as they are in a test, the number alone needs two lines
+      expect(tester.getSize(find.text('Order #7K2M9P')).height, tester.getSize(find.text('Paid with')).height);
+    }
+  });
+
   testWidgets('PRINT keeps the receipt under My receipts', (tester) async {
     final api = _Api();
     await _pump(tester, const ReceiptScreen(orderId: 'o1'), api: api, still: true);
@@ -229,12 +262,18 @@ void main() {
   });
 
   testWidgets('says so when the receipt could not be saved, and has no receipt before payment', (tester) async {
-    await _pump(tester, const ReceiptScreen(orderId: 'o1'), api: _Api(failSaving: true), still: true);
-    await tester.tap(printButton);
-    await tester.pump(const Duration(milliseconds: 250)); // the button is pressed, then the paper starts
-    await tester.pumpAndSettle();
-    expect(find.text('Could not save the receipt. Check your connection, then press PRINT again'), findsOneWidget);
-    expect(find.text('Saved in My receipts'), findsNothing);
+    for (final (problem, words) in [
+      (ApiException(0, 'network_error', "We couldn't reach Yummy Chops."), 'Check your connection, then press PRINT again'),
+      (ApiException(429, 'rate_limited', 'Too many tries. Please wait a minute.'), 'Too many tries. Please wait a minute.'),
+    ]) {
+      await _pump(tester, const ReceiptScreen(orderId: 'o1'), api: _Api(failSaving: problem), still: true);
+      await tester.tap(printButton);
+      await tester.pump(const Duration(milliseconds: 250)); // the button is pressed, then the paper starts
+      await tester.pumpAndSettle();
+      expect(find.text('Could not save the receipt. $words'), findsOneWidget);
+      expect(find.text('Saved in My receipts'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
 
     await _pump(tester, const ReceiptScreen(orderId: 'o2'), api: _Api(paid: false), still: true);
     await tester.pumpAndSettle();
@@ -243,6 +282,57 @@ void main() {
     await tester.tap(find.text('Back to the order'));
     await tester.pumpAndSettle();
     expect(find.text('ORDER o2'), findsOneWidget);
+  });
+
+  testWidgets('without a connection a receipt and My receipts can be read again, and the list stays', (tester) async {
+    final api = _Api()
+      ..printed.add('o1')
+      ..offline = true;
+    final noConnection = find.textContaining("We couldn't reach Yummy Chops.");
+    await _pump(tester, const ReceiptScreen(orderId: 'o1'), api: api, still: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Receipt unavailable'), findsOneWidget);
+    expect(noConnection, findsOneWidget);
+    expect(find.text('Back to the order'), findsOneWidget);
+    api.offline = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(printButton, findsOneWidget);
+
+    await _pump(tester, const ReceiptsScreen(key: ValueKey('list')), api: api, still: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Jollof Junction'), findsOneWidget);
+    api.offline = true;
+    await tester.fling(find.text('Jollof Junction'), const Offset(0, 400), 1000);
+    await tester.pumpAndSettle();
+    expect(noConnection, findsOneWidget);
+    expect(find.textContaining('What you see here is from '), findsOneWidget);
+    expect(find.text('Jollof Junction'), findsOneWidget);
+    api.offline = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(noConnection, findsNothing);
+    expect(find.text('Jollof Junction'), findsOneWidget);
+  });
+
+  testWidgets('the buttons over the printer can be pressed with a finger and by a screen reader', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final api = _Api();
+    await _pump(tester, const ReceiptScreen(orderId: 'o1'), api: api, still: true);
+    Future<void> check() async {
+      for (final label in ['Track my order', 'Read receipt', api.printed.isEmpty ? 'My receipts' : 'Saved in My receipts']) {
+        expect(tester.getSize(find.widgetWithText(ElevatedButton, label)).height, greaterThanOrEqualTo(48), reason: label);
+      }
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    }
+
+    await check();
+    await tester.tap(printButton);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    await check();
+    semantics.dispose();
   });
 
   testWidgets('My receipts starts empty', (tester) async {

@@ -31,7 +31,7 @@ export function BottomNav() {
                 className={cn("flex flex-col items-center gap-1 py-2 text-[11px] font-semibold", active ? "text-text" : "text-muted")}>
                 <span className={cn("grid h-8 w-12 place-items-center rounded-full transition-colors", active && "bg-primary-soft")}>
                   {label === "Profile" && initial ? (
-                    <span className={cn("grid size-6 place-items-center rounded-full text-xs font-extrabold text-white", active ? "bg-primary" : "bg-[#F7B48F]")}>
+                    <span className={cn("grid size-6 place-items-center rounded-full text-xs font-extrabold", active ? "bg-primary text-on-primary" : "bg-primary-soft text-primary-strong")}>
                       {initial}
                     </span>
                   ) : (

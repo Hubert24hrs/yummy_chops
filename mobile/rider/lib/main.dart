@@ -8,6 +8,8 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import 'app.dart';
 import 'providers.dart';
+import 'saved_steps.dart';
+import 'step_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,10 +28,13 @@ Future<void> main() async {
   if (config.useEmulators) {
     await connectAuthEmulator(FirebaseAuth.instance, config.emulatorHost, port: config.emulatorPort);
   }
+  // Before the first request: the servers in production answer only our own apps.
+  await AppCheck.start(config.appCheck);
   final auth = FirebaseAuthRepository(
     FirebaseAuth.instance,
     usingEmulator: config.useEmulators,
     googleWebClientId: config.googleWebClientId,
+    knownAccountsOnly: true, // a new rider signs up with everything we need to know, not by a phone number alone
   );
   final notices = PhoneNotices.of(PhoneApp.rider, auth: auth, config: config);
   unawaited(notices.start());
@@ -41,6 +46,7 @@ Future<void> main() async {
         configProvider.overrideWithValue(config),
         authRepositoryProvider.overrideWithValue(auth),
         phoneNoticesProvider.overrideWithValue(notices),
+        stepStoreProvider.overrideWithValue(phoneStepStore()),
       ],
       child: const RiderApp(),
     ),

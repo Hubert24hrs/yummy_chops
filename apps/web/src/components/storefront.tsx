@@ -3,12 +3,16 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
 import { formatNaira } from "@gudmeal/api-client";
 import { cn } from "@gudmeal/ui";
-import { ChevronDown, Heart, Info, MapPin, ThumbsUp, Bike } from "lucide-react";
+import { ChevronDown, Info, MapPin, ThumbsUp, Bike } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
-import { AREAS, CITY_NAMES, useLocation } from "@/lib/location";
+import type { ReactNode } from "react";
+import { CITY_NAMES, useLocation } from "@/lib/location";
 import { ratingPercent } from "@/lib/ratings";
+import { whyNoOrders } from "@/lib/shop-state";
+import { AreaOptions } from "./area-options";
+import { FavouriteHeart } from "./favourite-heart";
 import { BeautyArt, FoodArt, GroceryArt, MarketArt, PharmacyArt } from "./illustrations";
+import { OfferTag } from "./offer";
 
 /** Delivery-area pill (Home and the service pages). A native select grouped by city keeps it accessible everywhere. */
 export function AddressPill({ onDark = false }: { onDark?: boolean }) {
@@ -16,7 +20,7 @@ export function AddressPill({ onDark = false }: { onDark?: boolean }) {
   return (
     <label
       className={cn(
-        "relative inline-flex items-center gap-1.5 rounded-full py-2 pl-4 pr-9 text-[15px] font-bold shadow-sm",
+        "relative inline-flex min-h-11 items-center gap-1.5 rounded-full py-2 pl-4 pr-9 text-[15px] font-bold shadow-sm has-[select:focus-visible]:ring-2 has-[select:focus-visible]:ring-primary",
         onDark ? "bg-white/90 text-[#3A1A0C]" : "bg-surface-muted text-text",
       )}
     >
@@ -27,14 +31,10 @@ export function AddressPill({ onDark = false }: { onDark?: boolean }) {
       <select
         value={area.name}
         onChange={(e) => setArea(e.target.value)}
-        className="absolute inset-0 cursor-pointer opacity-0"
+        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
         aria-label={`Delivery area: ${area.name}, ${CITY_NAMES[area.city]}`}
       >
-        {(["lagos", "enugu"] as const).map((city) => (
-          <optgroup key={city} label={CITY_NAMES[city]}>
-            {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
-          </optgroup>
-        ))}
+        <AreaOptions />
       </select>
     </label>
   );
@@ -42,7 +42,7 @@ export function AddressPill({ onDark = false }: { onDark?: boolean }) {
 
 export function SectionTitle({ children, info, action }: { children: ReactNode; info?: string; action?: ReactNode }) {
   return (
-    <div className="mb-3 mt-7 flex items-center gap-2">
+    <div className="mb-3 mt-7 flex flex-wrap items-center gap-2">
       <h2 className="text-xl font-extrabold tracking-tight sm:text-2xl">{children}</h2>
       {info && (
         <span title={info} className="text-muted">
@@ -103,73 +103,44 @@ export function ServiceNote({ children, className }: { children: ReactNode; clas
   );
 }
 
+/** "₦1,700 delivery": next to a shop, a price alone could be the price of anything. Nothing while it is not known. */
 export function deliveryLabel(card: RestaurantCard): string {
   if (card.delivers_to_location === false) return "Pickup only";
   if (card.delivery_fee_kobo === null) return "";
-  return card.delivery_fee_kobo === 0 ? "Free delivery" : formatNaira(card.delivery_fee_kobo);
-}
-
-export function PromoTag({ children }: { children: ReactNode }) {
-  return <span className="inline-block max-w-[240px] truncate rounded-md bg-[#E0040B] px-2 py-1 text-xs font-bold text-white">{children}</span>;
+  return card.delivery_fee_kobo === 0 ? "Free delivery" : `${formatNaira(card.delivery_fee_kobo)} delivery`;
 }
 
 /** Square logo tile ("Popular brands", "These are for you"). */
 export function BrandTile({ card }: { card: RestaurantCard }) {
-  const promo = card.promotions?.length > 0;
+  const closed = whyNoOrders(card);
+  const promo = card.promotions?.[0];
+  const fee = deliveryLabel(card);
+  const tag = "mt-1 inline-block max-w-full break-words rounded-md px-1.5 py-0.5 text-[11px] font-bold";
   return (
     <Link href={`/restaurants/${card.id}`} className="block w-[104px] shrink-0 text-center focus-visible:outline-none">
-      <MerchantArt card={card} compact className="size-[104px] rounded-2xl transition-transform hover:-translate-y-0.5" />
-      <p className="mt-1.5 truncate text-sm font-semibold">{card.name}</p>
-      {(promo || card.delivery_fee_kobo !== null) && (
-        <span className={cn("mt-1 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold", promo ? "bg-[#E0040B] text-white" : "bg-secondary-soft text-secondary")}>
-          {promo ? "Promo" : card.delivery_fee_kobo === 0 ? "Free" : formatNaira(card.delivery_fee_kobo)}
-        </span>
-      )}
+      <MerchantArt card={card} compact className={cn("size-[104px] rounded-2xl transition-transform hover:-translate-y-0.5", closed && "opacity-60")} />
+      <p className="mt-1.5 line-clamp-2 break-words text-sm font-semibold leading-snug">{card.name}</p>
+      {closed ? <p className="mt-1 break-words text-xs text-muted">{closed}</p>
+        : promo ? <span className={cn(tag, "bg-primary text-on-primary")}><span className="block">Promo</span>Code: {promo.code}</span>
+          : fee && <span className={cn(tag, "bg-secondary-soft text-secondary")}>{fee}</span>}
     </Link>
   );
 }
 
-const FAV_KEY = "gudmeal.favourites.v1";
-
-function useFavourite(id: string): [boolean, () => void] {
-  const [fav, setFav] = useState(false);
-  useEffect(() => {
-    try {
-      setFav((JSON.parse(window.localStorage.getItem(FAV_KEY) ?? "[]") as string[]).includes(id));
-    } catch {
-      /* storage unavailable */
-    }
-  }, [id]);
-  const toggle = () => {
-    setFav((was) => {
-      try {
-        const list = new Set(JSON.parse(window.localStorage.getItem(FAV_KEY) ?? "[]") as string[]);
-        if (was) list.delete(id); else list.add(id);
-        window.localStorage.setItem(FAV_KEY, JSON.stringify([...list]));
-      } catch {
-        /* storage unavailable */
-      }
-      return !was;
-    });
-  };
-  return [fav, toggle];
-}
-
-/** Large store card: art, promo tag, favourite heart, rating, ETA and delivery fee. */
+/** Large store card: art, promo tag, favourite heart, rating, ETA and delivery fee, and why when it takes no orders. */
 export function MerchantCard({ card }: { card: RestaurantCard }) {
-  const [fav, toggle] = useFavourite(card.id);
-  const available = card.is_open && card.is_accepting_orders;
+  const closed = whyNoOrders(card);
   const promo = card.promotions?.[0];
   const fee = deliveryLabel(card);
   return (
     <article className="relative">
-      <Link href={`/restaurants/${card.id}`} className="group block focus-visible:outline-none">
+      <Link href={`/restaurants/${card.id}`} className="group block rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <div className="relative overflow-hidden rounded-3xl">
-          <MerchantArt card={card} className={cn("aspect-[16/8] w-full transition-transform group-hover:scale-[1.01]", !available && "opacity-60")} />
-          {promo && <span className="absolute left-3 top-3"><PromoTag>{promo.label}</PromoTag></span>}
-          {!available && (
-            <span className="absolute inset-0 grid place-items-center">
-              <span className="rounded-full bg-black/55 px-4 py-1.5 text-sm font-bold text-white">{card.is_open ? "Not taking orders" : "Closed now"}</span>
+          <MerchantArt card={card} className={cn("aspect-[16/8] w-full transition-transform group-hover:scale-[1.01]", closed && "opacity-60")} />
+          {promo && <span className="absolute left-3 right-16 top-3"><OfferTag offer={promo} /></span>}
+          {closed && (
+            <span className={cn("absolute inset-0 grid justify-items-center p-3", promo ? "items-end" : "items-center")}>
+              <span className="rounded-2xl bg-black/70 px-4 py-1.5 text-center text-sm font-bold text-white">{closed}</span>
             </span>
           )}
         </div>
@@ -184,15 +155,7 @@ export function MerchantCard({ card }: { card: RestaurantCard }) {
           {card.cuisines.length > 0 && <span>· {card.cuisines.slice(0, 2).join(", ")}</span>}
         </p>
       </Link>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-pressed={fav}
-        aria-label={fav ? `Remove ${card.name} from favourites` : `Add ${card.name} to favourites`}
-        className="absolute right-3 top-3 grid size-10 place-items-center rounded-full bg-white text-[#2A0D06] shadow"
-      >
-        <Heart className={cn("size-5", fav && "fill-[#E0040B] text-[#E0040B]")} aria-hidden="true" />
-      </button>
+      <FavouriteHeart shop={card} className="absolute right-3 top-3" />
     </article>
   );
 }
@@ -208,13 +171,28 @@ export function CategoryBubble({ label, emoji, selected, onClick }: { label: str
   );
 }
 
-export function FilterPill({ children, selected = false, onClick, dropdown = false }: { children: ReactNode; selected?: boolean; onClick: () => void; dropdown?: boolean }) {
+/** `relative`: words for screen readers in a pill stay with it. Without that they stand beside the row that slides, and the
+ * whole page becomes wider than the phone. */
+const PILL = "relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-semibold";
+const PILL_ON = "border-primary bg-primary-soft", PILL_OFF = "border-transparent bg-surface-muted";
+
+export function FilterPill({ children, selected = false, onClick }: { children: ReactNode; selected?: boolean; onClick: () => void }) {
+  return <button type="button" onClick={onClick} aria-pressed={selected} className={cn(PILL, selected ? PILL_ON : PILL_OFF)}>{children}</button>;
+}
+
+/** A pill that opens the device's own list. `options`: what can be chosen, by value; the first one is "nothing chosen". */
+export function SelectPill({ label, value, options, onChange }: {
+  label: string; value: string; options: [value: string, words: string][]; onChange: (value: string) => void;
+}) {
+  const chosen = value !== options[0]?.[0];
   return (
-    <button type="button" onClick={onClick} aria-pressed={selected}
-      className={cn("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-semibold", selected ? "border-primary bg-primary-soft" : "border-transparent bg-surface-muted")}>
-      {children}
-      {dropdown && <ChevronDown className="size-4" aria-hidden="true" />}
-    </button>
+    <label className={cn(PILL, chosen ? PILL_ON : PILL_OFF, "has-[select:focus-visible]:ring-2 has-[select:focus-visible]:ring-primary")}>
+      <span aria-hidden="true">{(chosen && options.find(([v]) => v === value)?.[1]) || label}</span>
+      <ChevronDown className="size-4" aria-hidden="true" />
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0">
+        {options.map(([v, words]) => <option key={v} value={v}>{words}</option>)}
+      </select>
+    </label>
   );
 }
 

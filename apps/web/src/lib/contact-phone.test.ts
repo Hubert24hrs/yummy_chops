@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INVALID_PHONE, MISSING_PHONE, normaliseNigerianPhone, phoneProblem } from "./contact-phone";
+import { keepTyped, typedBefore } from "./address";
+import { forgetPhone, INVALID_PHONE, MISSING_PHONE, normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "./contact-phone";
 
 describe("normaliseNigerianPhone", () => {
   it("accepts the usual ways of writing a Nigerian mobile number", () => {
@@ -16,4 +17,12 @@ describe("normaliseNigerianPhone", () => {
     expect(phoneProblem("12345")).toBe(INVALID_PHONE);
     expect(phoneProblem("2348031234567")).toBeNull();
   });
+});
+
+it("the number leaves with the account, and so does the address that was typed at checkout", () => {
+  rememberPhone("+2348031234567", "ada");
+  keepTyped("ada", { line1: "12 Test Street", phone: "0803 123 4567" } as never);
+  forgetPhone();
+  expect(rememberedPhone("ada")).toBeNull();
+  expect(typedBefore("ada")).toEqual({});
 });

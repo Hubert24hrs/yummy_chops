@@ -260,13 +260,17 @@ class MemoryDocumentStore:
         async with self._lock:
             txn = _MemoryTxn(self)
             result = await fn(txn)
-            # Validate all writes before applying any (atomicity).
-            snapshot = copy.deepcopy(self._collections)
+            # All of the writes or none of them.
+            before = {path: self._read(path) for _, path, _, _ in txn._writes}
             try:
                 for kind, path, data, merge in txn._writes:
                     self._apply(kind, path, data, merge)
             except Exception:
-                self._collections = snapshot
+                for path, doc in before.items():
+                    col, doc_id = split_path(path)
+                    self._collections[col].pop(doc_id, None)
+                    if doc is not None:
+                        self._collections[col][doc_id] = doc
                 raise
             return result
 

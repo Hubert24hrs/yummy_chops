@@ -6,11 +6,13 @@ A receipt only repeats figures the order already carries (lines and the price br
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 
 from pydantic import Field
 
 from .models import Model, Order, Vertical
+from .money import format_naira
 
 SERVICE_NAMES = {
     Vertical.FOOD: "Order Food",
@@ -23,7 +25,14 @@ SERVICE_NAMES = {
 }
 #: Payment states in which money has been taken for the order (a refund later does not unmake the receipt).
 PAID_STATES = frozenset({"paid", "partially_refunded", "refunded"})
-PAID_WITH = "Card, bank transfer or USSD"
+PAID_WITH = "Card, bank transfer or USSD"  # when the payment provider did not say which
+PAID_BY = {
+    "card": "Card",
+    "ussd": "USSD",
+    **dict.fromkeys(
+        ("bank", "bank_transfer", "banktransfer", "dedicated_nuban", "eft", "account"), "Bank transfer"
+    ),
+}
 #: The receipt's rows for fees and taxes, in the order they are printed: (breakdown field, label, sign).
 CHARGE_ROWS: tuple[tuple[str, str, int], ...] = (
     ("subtotal_kobo", "Subtotal", 1),
@@ -62,7 +71,8 @@ class Receipt(Model):
     service_name: str
     seller: str
     seller_address: str = ""
-    summary: list[str] = Field(default_factory=list)  # packages: the route, size and tracking code
+    # packages: the route, size and tracking code; shop orders: what was sold out and went back
+    summary: list[str] = Field(default_factory=list)
     lines: list[ReceiptLine] = Field(default_factory=list)
     charges: list[ReceiptCharge] = Field(default_factory=list)
     total_kobo: int
@@ -76,6 +86,12 @@ class Receipt(Model):
     printed_at: datetime | None = None
     print_count: int = 0
     saved: bool = False  # True once it is kept under "My receipts"
+
+
+def paid_by(channels: Iterable[str | None]) -> str:
+    """In what way it was paid, in the provider's words for it; friends who shared a bill can have used several."""
+    ways = [PAID_BY.get(channel or "") for channel in channels]
+    return ", ".join(dict.fromkeys(filter(None, ways))) if ways and all(ways) else PAID_WITH
 
 
 def is_paid(order: Order) -> bool:
@@ -104,7 +120,13 @@ def _summary(order: Order) -> list[str]:
         if w.tracking_code:
             out.append(f"Tracking number {w.tracking_code}")
         return out
-    return []
+    # The bank shows the first amount and what comes back; the total here is what is left of it. Whether it is there yet
+    # is on the order's page.
+    return [
+        f"{c.quantity} × {c.name}: sold out, {format_naira(c.refund_kobo)} goes back to you separately"
+        for c in order.changes
+        if c.refund_kobo
+    ]
 
 
 def _charges(order: Order) -> list[ReceiptCharge]:
@@ -118,7 +140,15 @@ def _charges(order: Order) -> list[ReceiptCharge]:
     return rows if sum(r.amount_kobo for r in rows) == b.total_kobo else []
 
 
-def build_receipt(order: Order, now: datetime) -> Receipt:
+def follow(kept: Receipt, order: Order, paid_with: str | None = None) -> Receipt:
+    """A receipt the customer keeps, for the order as it is now: something may have been sold out since."""
+    fresh = build_receipt(order, kept.issued_at, paid_with or kept.paid_with)
+    return fresh.model_copy(
+        update={"saved": True, "printed_at": kept.printed_at, "print_count": kept.print_count}
+    )
+
+
+def build_receipt(order: Order, now: datetime, paid_with: str = PAID_WITH) -> Receipt:
     """The receipt for a paid order, from the order alone."""
     shop_order = order.parcel is None and order.waybill is None
     return Receipt(
@@ -146,7 +176,7 @@ def build_receipt(order: Order, now: datetime) -> Receipt:
         total_kobo=order.breakdown.total_kobo,
         savings_kobo=order.breakdown.plus_savings_kobo,
         refunded_kobo=order.refund_total_kobo,
-        paid_with=PAID_WITH,
+        paid_with=paid_with,
         payment_reference=order.payment.reference,
         paid_at=order.payment.paid_at,
         ordered_at=order.created_at,

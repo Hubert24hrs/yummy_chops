@@ -103,6 +103,11 @@ async def test_a_new_rider_is_verified_with_one_id_card(client, container):
         photo.status_code == 200 and photo.content == JPEG and photo.headers["content-type"] == "image/jpeg"
     )
     assert photo.headers["cache-control"] == "private, no-store"
+    # Who of us looked at it is on record. The riders themselves are not.
+    assert (await client.get(PHOTO, headers=auth("new_rider"))).status_code == 200
+    log = await client.get("/v1/admin/audit", params={"resource_id": "cust-2"}, headers=auth("admin"))
+    opened = [r for r in log.json() if r["action"] == "rider_kyc.document_opened"]
+    assert [(r["actor_id"], r["details"]) for r in opened] == [("admin-1", {"document": "id_card"})]
 
     r = await client.post(
         "/v1/admin/rider-kyc/cust-2/decision", json={"approve": True}, headers=auth("admin")
@@ -143,7 +148,7 @@ async def test_the_team_can_ask_for_another_photo(client, container):
     r = await client.post(decide, json={"approve": True, "note": "Checked"}, headers=auth("admin"))
     assert r.status_code == 200 and r.json()["status"] == "verified"
     r = await client.post(decide, json={"approve": True}, headers=auth("admin"))
-    assert r.status_code == 409  # answered already
+    assert r.status_code == 409 and r.json()["error"]["message"] == "Somebody has decided about it already"
 
 
 async def test_uploads_are_checked_and_private(client, container):
@@ -192,6 +197,11 @@ async def test_turning_down_a_sign_up_keeps_the_rider_offline(client, container)
     profile = (await client.get("/v1/rider/profile", headers=auth("new_rider"))).json()
     assert profile["status"] == "suspended"
     assert (await client.get("/v1/rider/kyc", headers=auth("new_rider"))).json()["status"] == "rejected"
+    # On our team's list it is no rider who was suspended for something.
+    riders = (await client.get("/v1/admin/riders", headers=auth("ops"))).json()
+    assert {r["uid"]: (r["status"], r["kyc_status"]) for r in riders}["cust-2"] == ("suspended", "rejected")
+    page = (await client.get("/v1/admin/riders/cust-2/record", headers=auth("ops"))).json()
+    assert page["rider"]["kyc_status"] == "rejected"
     r = await client.put("/v1/rider/availability", json={"online": True}, headers=auth("new_rider"))
     assert r.status_code == 403
     r = await client.post(PHOTO, json={"data": b64(JPEG)}, headers=auth("new_rider"))
@@ -228,7 +238,7 @@ async def set_status(client: httpx.AsyncClient, uid: str, status: str) -> httpx.
 async def test_only_the_id_card_lets_a_new_rider_go_online(client, container):
     await sign_up(client, container)
     r = await set_status(client, "cust-2", "active")
-    assert r.status_code == 409 and "under Rider KYC" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "under Riders' ID cards" in r.json()["error"]["message"]
     await send_id_card(client)
     decide = {
         "url": "/v1/admin/rider-kyc/cust-2/decision",
@@ -241,9 +251,33 @@ async def test_only_the_id_card_lets_a_new_rider_go_online(client, container):
     await container.repos.riders.update("cust-2", {"status": "pending"})
     assert (await client.post(**decide)).status_code == 200
     # A verified rider can be suspended and brought back; so can one from before there were checks.
-    for uid in ("cust-2", "demo-rider-1"):
+    for uid, who in (("cust-2", "new_rider"), ("demo-rider-1", "rider1")):
         assert (await set_status(client, uid, "suspended")).status_code == 204
+        assert (await client.get("/v1/rider/kyc", headers=auth(who))).json()["suspended"] is True
         assert (await set_status(client, uid, "active")).status_code == 204
+        assert (await client.get("/v1/rider/kyc", headers=auth(who))).json()["suspended"] is False
+        titles = [n.title for n in container.notifier.sent if n.recipient_uid == uid]
+        assert titles[-2:] == ["Your rider account is suspended", "You can take deliveries again"]
+        assert (await container.repos.riders.get(uid)).status == "active"
+
+
+async def test_a_suspended_rider_reads_so_in_every_answer(client, container):
+    """Suspended before their ID card was accepted: they can still send it, and the app goes on saying what comes first."""
+    await sign_up(client, container)
+    assert (await set_status(client, "cust-2", "suspended")).status_code == 204
+    who = {"headers": auth("new_rider")}
+    for r in (
+        await client.put("/v1/rider/kyc", json={"id_type": "passport"}, **who),
+        await client.post(PHOTO, json={"data": b64(JPEG)}, **who),
+        await client.post("/v1/rider/kyc/submit", **who),
+    ):
+        assert r.status_code == 200 and r.json()["suspended"] is True, r.text
+    # The end of the suspension is no check of the card, also when the suspension was said twice.
+    assert (await set_status(client, "cust-2", "suspended")).status_code == 204
+    assert (await set_status(client, "cust-2", "active")).status_code == 204
+    rider = await container.repos.riders.get("cust-2")
+    assert rider.status == "pending" and rider.suspended_from is None
+    assert container.notifier.sent[-1].title == "Your suspension is over"
 
 
 async def test_a_sign_up_that_stops_half_way_can_simply_be_sent_again(client, container, monkeypatch):

@@ -1,31 +1,38 @@
 "use client";
 
-import { formatNaira, type MenuItem, type RestaurantDetail } from "@gudmeal/api-client";
-import { Button, EmptyState, Price, Skeleton } from "@gudmeal/ui";
+import { formatNaira, type MenuItem, type RestaurantCard, type RestaurantDetail } from "@gudmeal/api-client";
+import { Badge, Button, EmptyState, Price, Skeleton } from "@gudmeal/ui";
 import { useQueries } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Plus, ShoppingBag, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, ShoppingBag, Trash2, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { cartSummary, needsChoice, Stepper, suggestions, Thumb, type Suggestion } from "@/components/cart-parts";
+import { CartRow, cartSummary, needsChoice, NotPaidYet, suggestions, Thumb, type Suggestion } from "@/components/cart-parts";
 import { ItemDialog } from "@/components/item-dialog";
 import { Sheet } from "@/components/sheet";
 import { publicApi } from "@/lib/api";
-import { cartKey, useCart } from "@/lib/cart";
+import { cartKey, lineProblem, roomFor, useCart } from "@/lib/cart";
 import { listPrice, serviceCopy } from "@/lib/services";
+import { whyNoOrders } from "@/lib/shop-state";
+
+/** Why nobody can order there now, as on the shop's own page. Checkout has the times for later. */
+function TakesNone({ shop }: { shop?: RestaurantCard }) {
+  const why = shop && whyNoOrders(shop);
+  return why ? <Badge tone={shop.is_open ? "warning" : "danger"}>{why}</Badge> : null;
+}
 
 export default function CartPage() {
   const router = useRouter();
-  const { cart, shops, setQuantity, remove, clear, add, subtotalKobo, ready } = useCart();
+  const { cart, shops, setQuantity, remove, clear, add, subtotalKobo, ready, notice, tell } = useCart();
   const [confirmClear, setConfirmClear] = useState(false);
   const [choosing, setChoosing] = useState<Suggestion | null>(null);
 
-  // The shops' menus: photos for the cart's lines, and what to suggest next to them.
+  // The shops' menus: photos for the cart's lines, what is sold out by now, and what to suggest next to them.
   const menus = useQueries({
     queries: shops.map((s) => ({
       queryKey: ["restaurant", s.restaurant_id],
       queryFn: () => publicApi.catalog.restaurant(s.restaurant_id),
-      staleTime: 300_000,
+      staleTime: 120_000, refetchOnWindowFocus: true,
     })),
   });
   const details = menus.map((m) => m.data).filter((d): d is RestaurantDetail => Boolean(d));
@@ -67,9 +74,10 @@ export default function CartPage() {
         <div className="space-y-3 py-6" aria-busy="true"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
       ) : shops.length === 0 ? (
         <div className="py-12">
+          <NotPaidYet />
           <EmptyState icon={<ShoppingBag className="size-8" />} title="Your cart is empty"
-            body="Add food, medicines, groceries and more — from as many shops as you like."
-            action={<Link href="/restaurants"><Button>Browse shops</Button></Link>} />
+            body="Add food, groceries, beauty products and more, from as many shops as you like."
+            action={<Link href="/restaurants"><Button className="min-h-11">Browse shops</Button></Link>} />
         </div>
       ) : (
         <>
@@ -84,8 +92,19 @@ export default function CartPage() {
             </button>
           </div>
 
+          {notice && (
+            <div role="status" className="mt-4 flex items-start gap-3 rounded-lg border border-accent bg-accent-soft p-4 text-sm">
+              <TriangleAlert className="size-5 shrink-0 text-warning" aria-hidden="true" />
+              <p className="min-w-0 flex-1 break-words font-semibold">{notice.text}</p>
+              <button type="button" onClick={() => tell(null)} aria-label="Close this message"
+                className="-my-3 -mr-3 grid size-11 shrink-0 place-items-center rounded-full hover:bg-surface-muted">
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <div className="mt-6 space-y-8 border-t border-border pt-6">
-            {shops.map((shop) => (
+            {shops.map((shop, i) => (
               <section key={shop.restaurant_id} aria-label={shop.restaurant_name} className="space-y-4">
                 {several && (
                   <div className="flex items-baseline justify-between gap-3">
@@ -93,19 +112,16 @@ export default function CartPage() {
                     <Price kobo={shop.subtotal_kobo} className="text-sm text-muted" />
                   </div>
                 )}
+                <TakesNone shop={menus[i]?.data?.restaurant} />
                 <ul className="space-y-4">
-                  {shop.items.map((item) => (
-                    <li key={item.key} className="flex items-center gap-4">
-                      <Thumb item={products.get(`${item.restaurant_id}/${item.item_id}`)} className="size-20" />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold leading-snug">{item.name}</p>
-                        {item.selection_labels.length > 0 && <p className="text-xs text-muted">{item.selection_labels.join(" · ")}</p>}
-                        {item.notes && <p className="text-xs italic text-muted">“{item.notes}”</p>}
-                        <Price kobo={item.unit_price_kobo * item.quantity} className="mt-1 block font-semibold" />
-                      </div>
-                      <Stepper item={item} onQuantity={setQuantity} onRemove={remove} />
-                    </li>
-                  ))}
+                  {shop.items.map((item) => {
+                    const product = products.get(`${item.restaurant_id}/${item.item_id}`);
+                    return (
+                      <CartRow key={item.key} item={item} product={product} onQuantity={setQuantity} onRemove={remove}
+                        max={roomFor(cart, item.restaurant_id, product, item.key)}
+                        problem={lineProblem(item, menus[i]?.data, cart) ?? (notice?.keys.includes(item.key) ? "Please check" : null)} />
+                    );
+                  })}
                 </ul>
                 <div className="flex justify-end">
                   <Link href={`/restaurants/${shop.restaurant_id}`}
@@ -128,7 +144,7 @@ export default function CartPage() {
                       <div className="relative">
                         <Thumb item={s.item} className="aspect-square w-full" />
                         <button type="button" onClick={() => addSuggestion(s)} aria-label={`Add ${s.item.name}`}
-                          className="absolute bottom-2 right-2 grid size-10 place-items-center rounded-full bg-surface text-text shadow-raised hover:bg-primary hover:text-on-primary">
+                          className="absolute bottom-2 right-2 grid size-11 place-items-center rounded-full bg-surface text-text shadow-raised hover:bg-primary hover:text-on-primary">
                           <Plus className="size-5" aria-hidden="true" />
                         </button>
                       </div>
@@ -148,7 +164,7 @@ export default function CartPage() {
                 <Price kobo={subtotalKobo} className="block text-xl font-bold" />
                 <span className="text-xs text-muted">Fees at checkout</span>
               </div>
-              <Link href="/checkout"
+              <Link href="/checkout" onClick={() => tell(null)}
                 className="inline-flex h-12 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-primary pl-6 pr-4 font-semibold text-on-primary shadow-sm hover:bg-primary-strong">
                 Go to checkout <ChevronRight className="size-5" aria-hidden="true" />
               </Link>

@@ -71,6 +71,8 @@ void main() {
     await _say(tester, 'first question');
     await _say(tester, 'second question');
     expect(find.text('Report'), findsNWidgets(2));
+    final button = find.ancestor(of: find.text('Report').last, matching: find.bySubtype<TextButton>());
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
 
     await tester.tap(find.text('Report').last);
     await _wait(tester);
@@ -103,6 +105,20 @@ void main() {
     await _wait(tester);
     await tester.tap(find.text('It is wrong'));
     await _wait(tester);
+    expect(api.reports, [('wrong', 'Answer to hello', 'hello')]);
+  });
+
+  testWidgets('a reason that is pressed twice closes the choices, not the chat', (tester) async {
+    final api = _Api();
+    await _open(tester, api, _Agents());
+    await _say(tester, 'hello');
+    await tester.tap(find.text('Report'));
+    await _wait(tester);
+    final press = tester.widget<ListTile>(find.widgetWithText(ListTile, 'It is wrong')).onTap!;
+    press();
+    press();
+    await _wait(tester);
+    expect(find.byType(AssistantScreen), findsOneWidget);
     expect(api.reports, [('wrong', 'Answer to hello', 'hello')]);
   });
 

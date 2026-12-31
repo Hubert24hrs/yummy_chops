@@ -70,7 +70,7 @@ class TestLinePricing:
         assert pl.selection_labels == ["Protein: Turkey"]
 
     def test_required_group_enforced(self):
-        with pytest.raises(ValidationFailed):
+        with pytest.raises(ValidationFailed, match="Jollof: please choose 1 for Protein"):
             price_line(CartLine(item_id="i1", quantity=1), JOLLOF, {"g1": PROTEIN})
 
     def test_unavailable_choice_rejected(self):
@@ -81,8 +81,28 @@ class TestLinePricing:
         bad = CartLine(
             item_id="i1", quantity=1, selections=[OptionSelection(group_id="other", choice_ids=["x"])]
         )
-        with pytest.raises(ValidationFailed):
+        with pytest.raises(ValidationFailed, match="not offered any more"):
             price_line(bad, JOLLOF, {"g1": PROTEIN})
+
+    def test_a_choice_that_is_gone_from_the_menu(self):
+        with pytest.raises(ValidationFailed, match="Something you chose for Jollof is not offered any more"):
+            price_line(line("gone"), JOLLOF, {"g1": PROTEIN})
+
+    @pytest.mark.parametrize(("low", "high", "words"), [(0, 0, "0"), (2, 3, "2 to 3"), (2, 2, "2")])
+    def test_how_many_to_choose(self, low, high, words):
+        group = PROTEIN.model_copy(update={"min_select": low, "max_select": high})
+        with pytest.raises(ValidationFailed, match=f"please choose {words} for Protein"):
+            price_line(line("turkey"), JOLLOF, {"g1": group})
+
+    def test_how_many_to_choose_at_the_most(self):
+        both = CartLine(
+            item_id="i1",
+            quantity=1,
+            selections=[OptionSelection(group_id="g1", choice_ids=["turkey", "chicken"])],
+        )
+        group = PROTEIN.model_copy(update={"min_select": 0, "max_select": 1})
+        with pytest.raises(ValidationFailed, match="please choose up to 1 for Protein"):
+            price_line(both, JOLLOF, {"g1": group})
 
     def test_unavailable_item_rejected(self):
         with pytest.raises(ItemUnavailable):
@@ -216,9 +236,12 @@ class TestComputePrice:
             (Voucher(code="FULL", kind="fixed", value=100, usage_limit=5, used_count=5), "fully redeemed"),
             (
                 Voucher(code="OTHER", kind="fixed", value=100, restaurant_id="r2"),
-                "not valid for this restaurant",
+                "not valid at this shop",
             ),
-            (Voucher(code="MIN", kind="fixed", value=100, min_subtotal_kobo=naira(50_000)), "minimum"),
+            (
+                Voucher(code="MIN", kind="fixed", value=100, min_subtotal_kobo=naira(50_000)),
+                "works on orders of ₦50,000 or more, before delivery and fees. Yours is ₦5,500",
+            ),
         ],
     )
     def test_voucher_rules(self, voucher, msg):

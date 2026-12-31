@@ -6,6 +6,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import '../../providers.dart';
 import '../../ui/components.dart';
 import '../../widgets.dart';
+import '../orders/order_parts.dart' show StaleNote;
 import 'receipt_printer.dart';
 
 /// The receipt printer for one paid order (ADR-0019). The red PRINT button prints the receipt of what was just
@@ -32,11 +33,10 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
         _notice = null;
       });
       ref.invalidate(receiptsProvider);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(
-        () => _notice = 'Could not save the receipt. Check your connection, then press PRINT again',
-      );
+      final why = e is ApiException && e.status != 0 ? e.message : 'Check your connection, then press PRINT again';
+      setState(() => _notice = 'Could not save the receipt. $why');
     }
   }
 
@@ -68,6 +68,10 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) {
           final unpaid = e is ApiException && e.code == 'order_not_paid';
+          final back = FilledButton(
+            onPressed: () => context.go('/orders/${widget.orderId}'),
+            child: const Text('Back to the order'),
+          );
           return SafeArea(
             child: EmptyState(
               icon: Icons.receipt_long_outlined,
@@ -77,10 +81,21 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
                   : (e is ApiException
                         ? e.message
                         : 'Please check your connection and try again.'),
-              action: FilledButton(
-                onPressed: () => context.go('/orders/${widget.orderId}'),
-                child: const Text('Back to the order'),
-              ),
+              action: unpaid
+                  ? back
+                  : Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        TryAgainButton(
+                          () => ref
+                              .refresh(receiptProvider(widget.orderId).future)
+                              .then((_) {}, onError: (_) {}),
+                        ),
+                        back,
+                      ],
+                    ),
             ),
           );
         },
@@ -108,7 +123,6 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
                           child: Wrap(
                             alignment: WrapAlignment.spaceBetween,
                             spacing: 8,
-                            runSpacing: 8,
                             children: [
                               _Pill(
                                 label: 'Track my order',
@@ -117,7 +131,6 @@ class _ReceiptScreenState extends ConsumerState<ReceiptScreen> {
                               ),
                               Wrap(
                                 spacing: 8,
-                                runSpacing: 8,
                                 children: [
                                   _Pill(
                                     label: 'Read receipt',
@@ -158,41 +171,24 @@ class _Pill extends StatelessWidget {
   final bool done;
 
   @override
-  Widget build(BuildContext context) {
-    final ink = done ? Colors.white : const Color(0xFF2B2A27);
-    return Material(
-      color: done ? const Color(0xFF1F7A4D) : const Color(0xE6FFFFFF),
-      shape: const StadiumBorder(side: BorderSide(color: Color(0x0D000000))),
+  Widget build(BuildContext context) => ElevatedButton.icon(
+    onPressed: onTap,
+    // Small to look at, and all of 48 px to press.
+    style: ElevatedButton.styleFrom(
+      backgroundColor: done
+          ? const Color(0xFF1F7A4D)
+          : const Color(0xE6FFFFFF),
+      foregroundColor: done ? Colors.white : const Color(0xFF2B2A27),
       elevation: 1,
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (done) ...[
-                Icon(Icons.check_rounded, size: 16, color: ink),
-                const SizedBox(width: 4),
-              ],
-              Semantics(
-                liveRegion: done,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: ink,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+      minimumSize: const Size(0, 34),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      shape: const StadiumBorder(side: BorderSide(color: Color(0x0D000000))),
+      tapTargetSize: MaterialTapTargetSize.padded,
+      textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+    ),
+    icon: done ? const Icon(Icons.check_rounded, size: 16) : null,
+    label: Semantics(liveRegion: done, child: Text(label)),
+  );
 }
 
 /// My receipts (ADR-0019): every receipt the customer printed after paying, on any device.
@@ -202,14 +198,16 @@ class ReceiptsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final receipts = ref.watch(receiptsProvider);
+    // The page itself shows what went wrong.
+    Future<void> reload() => ref
+        .refresh(receiptsProvider.future)
+        .then((_) {}, onError: (_) {});
     return Scaffold(
       appBar: AppBar(title: const Text('My receipts')),
       body: receipts.when(
+        skipError: true, // what was read stays, with a note about it
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorRetry(
-          error: e,
-          onRetry: () => ref.invalidate(receiptsProvider),
-        ),
+        error: (e, _) => ErrorRetry(error: e, onRetry: reload),
         data: (list) => list.isEmpty
             ? const EmptyState(
                 icon: Icons.receipt_long_outlined,
@@ -217,13 +215,20 @@ class ReceiptsScreen extends ConsumerWidget {
                 body: 'After you pay for an order, press the red PRINT button on the receipt printer. Your receipt is then kept here.',
               )
             : RefreshIndicator(
-                onRefresh: () async => ref.invalidate(receiptsProvider),
+                onRefresh: reload,
                 child: ListView.separated(
                   padding: const EdgeInsets.all(16),
-                  itemCount: list.length,
+                  itemCount: list.length + (receipts.hasError ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, i) {
-                    final r = list[i];
+                    if (receipts.hasError && i == 0) {
+                      return StaleNote(
+                        error: receipts.error!,
+                        readAt: readAt(list),
+                        onRetry: reload,
+                      );
+                    }
+                    final r = list[receipts.hasError ? i - 1 : i];
                     return Card(
                       margin: EdgeInsets.zero,
                       child: ListTile(

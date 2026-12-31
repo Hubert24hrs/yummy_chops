@@ -32,7 +32,7 @@ export default function LoginPage() {
           <Button type="submit" block size="lg" loading={busy}>Sign in</Button>
         </form>
         <ForgotPassword email={email} send={sendPasswordReset} />
-        <p className="text-center text-xs text-muted">Staff accounts are provisioned by a super admin.</p>
+        <p className="text-center text-xs text-muted">For our team only. An administrator gives you access.</p>
       </Card>
     </div>
   );

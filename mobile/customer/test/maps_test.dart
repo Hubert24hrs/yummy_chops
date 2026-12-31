@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/cart/cart_controller.dart';
 import 'package:gud_meal_customer/features/cart/checkout_screen.dart';
@@ -23,8 +27,13 @@ class MapsApi extends GudMealApi {
   final quoted = <DeliveryAddress?>[];
   var trackingCalls = 0;
   bool serviceable = true;
-  late LiveTracking live;
+  LiveTracking? live; // null: the connection is gone
 
+  /// How long the look-up of a spot takes.
+  Duration? slow;
+
+  @override
+  Future<int> unreadNotices(String app) async => 0;
   @override
   Future<List<PlaceSuggestion>> placeSuggestions(String query, {required String session, GeoPoint? near, String? city}) async {
     searches.add((query, session));
@@ -53,6 +62,7 @@ class MapsApi extends GudMealApi {
   @override
   Future<PlaceLookup> reverseGeocode(GeoPoint point) async {
     reversed.add(point);
+    if (slow != null) await Future<void>.delayed(slow!);
     return PlaceLookup(
       place: PlaceResult(formattedAddress: 'Near Yaba, Lagos', location: point, area: 'Yaba', city: 'lagos', precision: 'area', source: 'local'),
       serviceable: true,
@@ -61,11 +71,12 @@ class MapsApi extends GudMealApi {
     );
   }
 
+  List<DeliveryAddress> book = const [];
   @override
-  Future<List<DeliveryAddress>> addresses() async => const [];
+  Future<List<DeliveryAddress>> addresses() async => book;
 
   @override
-  Future<Quote> quote({required String restaurantId, required List<CartLine> lines, required String fulfillment, DeliveryAddress? address, String? voucher, DateTime? scheduledFor}) async {
+  Future<Quote> quote({required String restaurantId, required List<CartLine> lines, required String fulfillment, DeliveryAddress? address, String? voucher, DateTime? scheduledFor, String? ifUnavailable}) async {
     quoted.add(address);
     return Quote(
       id: 'q1', restaurantName: 'Suya Lane', fulfillment: fulfillment, etaMinutes: 35,
@@ -83,7 +94,7 @@ class MapsApi extends GudMealApi {
   @override
   Future<LiveTracking> liveTracking(String orderId) async {
     trackingCalls++;
-    return live;
+    return live ?? (throw ApiException(0, 'network_error', "We couldn't reach Yummy Chops."));
   }
 
   @override
@@ -91,6 +102,14 @@ class MapsApi extends GudMealApi {
         MapPlace(id: 'r-jollof', name: 'Jollof Junction', location: GeoPoint(lat: 6.4490, lng: 3.4730), area: 'Lekki Phase 1', rating: 4.7, isOpen: true, etaMinutes: 28, distanceKm: 0.3),
         MapPlace(id: 'r-suya', name: 'Suya Lane', location: GeoPoint(lat: 6.4310, lng: 3.4210), area: 'Victoria Island', rating: 4.8, isOpen: true, etaMinutes: 41, distanceKm: 5.6),
         MapPlace(id: 'r-amala', name: "Mama Ayo's Kitchen", location: GeoPoint(lat: 6.5090, lng: 3.3710), area: 'Yaba', rating: 4.6, etaMinutes: 55, distanceKm: 12.4),
+      ];
+}
+
+class _WithAPausedPlace extends MapsApi {
+  @override
+  Future<List<MapPlace>> nearbyOnMap({required GeoPoint near, String vertical = 'food', bool openNow = false, int limit = 30}) async => [
+        const MapPlace(id: 'r-buka', name: 'Buka Express', location: GeoPoint(lat: 6.4480, lng: 3.4740), area: 'Lekki Phase 1', isOpen: true, isAcceptingOrders: false),
+        ...await super.nearbyOnMap(near: near, vertical: vertical, openNow: openNow, limit: limit),
       ];
 }
 
@@ -108,6 +127,19 @@ class FakeLocation implements CustomerLocation {
   }
 }
 
+/// A phone that may say where it is, and fails with [problem].
+class _LostPhone extends GeolocatorPlatform {
+  _LostPhone(this.problem);
+  final Object problem;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => true;
+  @override
+  Future<LocationPermission> checkPermission() async => LocationPermission.whileInUse;
+  @override
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) async => throw problem;
+}
+
 ProviderContainer _container(MapsApi api, {CustomerLocation? location}) {
   final c = ProviderContainer(overrides: [
     authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1'))),
@@ -120,6 +152,20 @@ ProviderContainer _container(MapsApi api, {CustomerLocation? location}) {
 
 Widget _app(ProviderContainer c, Widget home) =>
     UncontrolledProviderScope(container: c, child: MaterialApp(theme: buildGudMealTheme(Brightness.light), home: home));
+
+/// The map of an order that Musa has.
+Widget _map(ProviderContainer c, String status, {DateTime? atShop, DateTime? atDoor}) => _app(
+      c,
+      Scaffold(
+        body: LiveDeliveryMap(
+          order: Order(
+            id: 'o1', shortCode: 'MAP123', status: status, restaurantName: 'Suya Lane',
+            rider: const OrderRider(name: 'Musa', phone: '+2348000000200', vehicle: 'motorcycle'),
+            arrivedAtShopAt: atShop, arrivedAtDoorAt: atDoor,
+          ),
+        ),
+      ),
+    );
 
 void main() {
   testWidgets('checkout pins the exact address from search and quotes with that pin', (tester) async {
@@ -177,16 +223,78 @@ void main() {
     await tester.pump();
     expect(find.text('Add your street and house number so the rider can find you'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextField, 'Street and house number'), '12 Herbert Macaulay Way');
-    final landmark = find.widgetWithText(TextField, 'Landmark or directions (optional)');
-    await tester.scrollUntilVisible(landmark, 80, scrollable: find.byType(Scrollable).first);
-    await tester.enterText(landmark, 'Opposite the filling station');
+    Future<void> type(String label, String text) async {
+      final field = find.widgetWithText(TextField, label);
+      await tester.scrollUntilVisible(field, 80, scrollable: find.byType(Scrollable).first);
+      await tester.enterText(field, text);
+    }
+
+    await type('Street and house number', '12 Herbert Macaulay Way');
+    await type('Estate (optional)', ' Sabo Estate ');
+    await type('House, block, floor or flat (optional)', 'Block 4, flat 2');
+    await type('Gate or entrance (optional)', 'Second gate');
+    await type('Landmark or directions (optional)', 'Opposite the filling station');
     await tester.tap(find.text('Use this address'));
     await tester.pumpAndSettle();
-    expect(result!.address.location, yaba); // the device's own fix, never a made-up point
-    expect(result!.address.line1, '12 Herbert Macaulay Way');
-    expect(result!.address.instructions, 'Opposite the filling station');
+    final address = result!.address;
+    expect(address.location, yaba); // the device's own fix, never a made-up point
+    expect(address.line1, '12 Herbert Macaulay Way');
+    expect((address.estate, address.building, address.gate), ('Sabo Estate', 'Block 4, flat 2', 'Second gate'));
+    expect(address.instructions, 'Opposite the filling station');
     expect(result!.precise, isFalse);
+  });
+
+  testWidgets('another place in the search has another door, and a saved address is shown and used as a whole', (tester) async {
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const home = DeliveryAddress(
+      label: 'Home', line1: '5 Admiralty Way', area: 'Lekki Phase 1', location: admiralty,
+      estate: 'Friends Colony Estate', building: 'Block C, flat 4', gate: 'Second gate, by the pharmacy',
+    );
+    const old = DeliveryAddress(line1: '12 Herbert Macaulay Way, Yaba', area: 'Yaba', location: yaba); // from before all this
+    final c = _container(MapsApi()..book = const [home, old], location: FakeLocation(yaba));
+    PickedAddress? result;
+    await tester.pumpWidget(_app(
+      c,
+      Builder(builder: (context) => Scaffold(body: TextButton(onPressed: () async => result = await pickDeliveryAddress(context), child: const Text('open')))),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use my current location'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Gate or entrance (optional)'), 'Second gate');
+    await tester.tap(find.byTooltip('Back to search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use my current location'));
+    await tester.pumpAndSettle();
+    expect(find.text('Second gate'), findsNothing);
+    await tester.tap(find.byTooltip('Back to search'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Block C, flat 4, 5 Admiralty Way, Friends Colony Estate, Lekki Phase 1'), findsOneWidget);
+    expect(find.text('Gate: Second gate, by the pharmacy'), findsOneWidget);
+    expect(find.text('12 Herbert Macaulay Way, Yaba'), findsOneWidget);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(result!.address, home);
+  });
+
+  testWidgets('closed before the answer comes: nothing happens', (tester) async {
+    final c = _container(MapsApi()..slow = const Duration(seconds: 1), location: FakeLocation(yaba));
+    await tester.pumpWidget(_app(
+      c,
+      Builder(builder: (context) => Scaffold(body: TextButton(onPressed: () => pickDeliveryAddress(context), child: const Text('open')))),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use my current location'));
+    await tester.pump();
+    await tester.tap(find.byType(CloseButton));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
   });
 
   testWidgets('location problems are explained and outside-area addresses cannot be used', (tester) async {
@@ -209,11 +317,31 @@ void main() {
     expect(find.text('Choose another address'), findsOneWidget);
   });
 
+  test('whatever goes wrong while the phone looks for its place is told in words', () async {
+    final phone = GeolocatorPlatform.instance;
+    addTearDown(() => GeolocatorPlatform.instance = phone);
+    for (final problem in [
+      TimeoutException('no fix'),
+      const LocationServiceDisabledException(), // switched off meanwhile
+      const PermissionRequestInProgressException('asked already'),
+      const PositionUpdateException('no signal'),
+      PlatformException(code: 'ERROR'),
+    ]) {
+      GeolocatorPlatform.instance = _LostPhone(problem);
+      await expectLater(
+        GeolocatorCustomerLocation().current(),
+        throwsA(isA<LocationUnavailable>().having((e) => e.message, 'what it says', contains('search for your address'))),
+        reason: '$problem',
+      );
+    }
+  });
+
   testWidgets('live delivery map shows the rider and says whether the time is measured', (tester) async {
     final api = MapsApi()
       ..live = const LiveTracking(
         orderId: 'o1',
         status: 'in_transit',
+        phase: 'to_you',
         riderName: 'Musa',
         riderLocation: GeoPoint(lat: 6.4400, lng: 3.4500),
         etaMinutes: 9,
@@ -223,51 +351,146 @@ void main() {
         dropoffLocation: admiralty,
       );
     final c = _container(api);
-    await tester.pumpWidget(_app(c, const Scaffold(body: LiveDeliveryMap(orderId: 'o1', kitchenName: 'Suya Lane'))));
+    await tester.pumpWidget(_map(c, 'in_transit'));
     await tester.pump();
-    expect(find.text('Musa is on the way to you · about 9 min'), findsOneWidget);
-    expect(find.text('Arrival time from live traffic.'), findsOneWidget);
+    expect(find.text('Musa is on the way to you'), findsOneWidget);
+    expect(find.text('Arrives in about 9 min (live traffic)'), findsOneWidget);
+    expect(find.text('Motorcycle · +2348000000200'), findsOneWidget);
     expect(find.byType(SchematicMap), findsOneWidget);
 
+    LiveTracking toShop(String? phase) => LiveTracking(
+          orderId: 'o1',
+          status: 'rider_assigned',
+          phase: phase,
+          riderName: 'Musa',
+          riderLocation: const GeoPoint(lat: 6.4300, lng: 3.4200),
+          etaMinutes: 31,
+          etaSource: 'estimate',
+          pickupLocation: const GeoPoint(lat: 6.4310, lng: 3.4210),
+          dropoffLocation: admiralty,
+        );
+    api.live = toShop('to_shop');
+    await tester.pumpWidget(_map(c, 'rider_assigned')); // asked at once, not only after 10 seconds
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Musa is on the way to Suya Lane'), findsOneWidget);
+    expect(find.text('Arrives in about 31 min (estimate)'), findsOneWidget, reason: 'the server counts to the door also then');
+
+    api.live = toShop('at_shop');
+    await tester.pumpWidget(_map(c, 'rider_assigned', atShop: DateTime.utc(2026, 12, 25, 12)));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(find.text('Musa is at Suya Lane'), findsOneWidget);
+    expect(find.text('Arrives in about 31 min (estimate)'), findsOneWidget);
+
+    api.live = toShop(null);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(find.textContaining('Arrives in'), findsNothing, reason: 'an older server counts to the shop first');
+
+    api.live = const LiveTracking(orderId: 'o1', status: 'in_transit', phase: 'to_you');
+    await tester.pumpWidget(_map(c, 'in_transit'));
+    await tester.pump();
+    await tester.pump();
+    const notYet = 'Musa will show on the map as soon as their phone shares its location.';
+    expect(find.text(notYet), findsOneWidget);
+
+    // Sooner than every 10 seconds until the first position is there, but not for ever.
+    var asked = api.trackingCalls;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(api.trackingCalls, asked + 1);
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+    }
+    asked = api.trackingCalls;
+    await tester.pump(const Duration(seconds: 9));
+    expect(api.trackingCalls, lessThanOrEqualTo(asked + 1), reason: 'after a minute it is every 10 seconds again');
+
+    await tester.pumpWidget(_map(c, 'in_transit', atDoor: DateTime.utc(2026, 12, 25, 13)));
+    await tester.pump();
+    expect(find.text('Musa is outside'), findsOneWidget);
+    expect(find.text(notYet), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    final calls = api.trackingCalls;
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.trackingCalls, calls, reason: 'the page takes the map away once it is delivered: nothing is asked any more');
+  });
+
+  testWidgets('without a connection the rider and their number stay, and the map comes back by itself', (tester) async {
+    final api = MapsApi();
+    final opened = <Uri>[];
+    var works = true;
+    final c = ProviderContainer(overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1'))),
+      apiProvider.overrideWithValue(api),
+      urlOpenerProvider.overrideWithValue((uri) async {
+        opened.add(uri);
+        return works;
+      }),
+    ]);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_map(c, 'in_transit'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'it would turn for ever');
+    expect(find.byType(GmMap), findsNothing);
+    expect(find.text('Musa is on the way to you'), findsOneWidget);
+    await tester.tap(find.text('Call Musa'));
+    await tester.pump();
+    expect(opened, [Uri.parse('tel:+2348000000200')]);
+
     api.live = const LiveTracking(
-      orderId: 'o1',
-      status: 'rider_assigned',
-      riderName: 'Musa',
-      riderLocation: GeoPoint(lat: 6.4300, lng: 3.4200),
-      etaMinutes: 31,
-      etaSource: 'estimate',
-      pickupLocation: GeoPoint(lat: 6.4310, lng: 3.4210),
-      dropoffLocation: admiralty,
+      orderId: 'o1', status: 'in_transit', phase: 'to_you', riderLocation: yaba, etaMinutes: 9, etaSource: 'google', dropoffLocation: admiralty,
     );
     await tester.pump(const Duration(seconds: 10));
     await tester.pump();
-    expect(find.text('Musa is heading to Suya Lane · about 31 min'), findsOneWidget);
-    expect(find.text('Arrival time is an estimate.'), findsOneWidget);
+    expect(find.byType(GmMap), findsOneWidget);
+    expect(find.text('Arrives in about 9 min (live traffic)'), findsOneWidget);
 
-    // Delivered: the API stops sharing the rider and the map stops polling.
-    api.live = const LiveTracking(orderId: 'o1', status: 'delivered');
+    api.live = null;
     await tester.pump(const Duration(seconds: 10));
     await tester.pump();
-    final calls = api.trackingCalls;
-    expect(find.text("Waiting for the rider's location…"), findsOneWidget);
-    await tester.pump(const Duration(seconds: 30));
-    expect(api.trackingCalls, calls);
+    expect(find.byType(GmMap), findsOneWidget, reason: 'the last map stays');
+    expect(find.textContaining('Arrives in'), findsNothing, reason: 'the minutes would be wrong soon');
+
+    works = false; // a tablet that can't call
+    await tester.tap(find.text('Call Musa'));
+    await tester.pump();
+    expect(find.text('Could not open that on this phone'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('nearby map lists places closest first and can show only open ones', (tester) async {
-    final c = _container(MapsApi());
+  testWidgets('nearby map lists places closest first and can show only those that take orders now', (tester) async {
+    final c = _container(_WithAPausedPlace());
     await tester.pumpWidget(_app(c, const NearbyMapScreen()));
     await tester.pumpAndSettle();
     expect(find.text('Restaurants near Lekki Phase 1'), findsOneWidget);
-    expect(find.text('3 restaurants'), findsOneWidget);
+    expect(find.text('4 found'), findsOneWidget);
     expect(find.text('~28 min'), findsOneWidget);
     expect(find.textContaining('Distances and times are estimates'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilterChip, 'Open now'));
     await tester.pumpAndSettle();
-    expect(find.text('2 restaurants'), findsOneWidget);
+    expect(find.text('2 found'), findsOneWidget);
     expect(find.text("Mama Ayo's Kitchen"), findsNothing);
+    expect(find.text('Buka Express'), findsNothing, reason: 'open, but it has paused');
+  });
+
+  testWidgets('a tap on a pin brings that shop to the top of the list, with its own number', (tester) async {
+    final c = _container(_WithAPausedPlace());
+    await tester.pumpWidget(_app(c, const NearbyMapScreen()));
+    await tester.pumpAndSettle();
+    final map = tester.widget<GmMap>(find.byType(GmMap));
+    final shops = [for (final p in map.pins) if (p.id != null) p];
+    await tester.drag(find.byType(ListView), const Offset(0, -300)); // they looked further down
+    await tester.pumpAndSettle();
+    map.onPinTap!(shops.last.id!);
+    await tester.pumpAndSettle();
+    final first = find.byType(ListTile).first;
+    expect(find.descendant(of: first, matching: find.text(shops.last.label!)), findsOneWidget);
+    expect(find.descendant(of: first, matching: find.text('${shops.length}')), findsOneWidget);
   });
 
   test('schematic projection keeps north up and every pin inside the box', () {

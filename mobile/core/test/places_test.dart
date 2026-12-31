@@ -121,4 +121,38 @@ void main() {
     expect(ended.isLive, isFalse);
     expect(ended.route, isEmpty);
   });
+
+  test('a shop on the map says when it takes orders again; an older answer without that is a shop that does', () async {
+    final places = await _api(_Adapter([
+      {
+        'id': 'r1',
+        'name': 'Mama Ayo',
+        'location': {'lat': 6.45, 'lng': 3.47},
+        'is_open': true,
+        'is_accepting_orders': false,
+        'paused_until': '2026-12-26T13:30:00Z',
+      },
+      {
+        'id': 'r2',
+        'name': 'Suya Lane',
+        'location': {'lat': 6.43, 'lng': 3.42},
+        'is_open': false,
+        'next_opening_at': '2026-12-27T07:00:00Z',
+      },
+    ])).nearbyOnMap(near: const GeoPoint(lat: 6.4478, lng: 3.4723));
+    expect((places.first.isOpen, places.first.isAcceptingOrders), (true, false));
+    expect(places.first.pausedUntil, DateTime.utc(2026, 12, 26, 13, 30));
+    expect((places.last.isOpen, places.last.isAcceptingOrders, places.last.pausedUntil), (false, true, null));
+    expect(places.last.nextOpeningAt, DateTime.utc(2026, 12, 27, 7));
+  });
+
+  test('a saved address comes back with its id, which is never sent', () async {
+    final server = _Adapter({'id': 'a7', 'label': 'Home', 'line1': '5 Admiralty Way', 'location': {'lat': 6.4478, 'lng': 3.4723}});
+    final saved = await _api(server).saveAddress(
+      const DeliveryAddress(id: 'old', label: 'Home', line1: '5 Admiralty Way', location: GeoPoint(lat: 6.4478, lng: 3.4723)),
+    );
+    expect((saved.id, saved.label), ('a7', 'Home'));
+    expect(server.requests.single.path, '/v1/me/addresses');
+    expect(server.requests.single.data, isNot(contains('id')));
+  });
 }

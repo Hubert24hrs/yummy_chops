@@ -24,12 +24,37 @@
       { "fieldPath": "rider_id", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
     { "collectionGroup": "delivery_assignments", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "order_id", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
+    { "collectionGroup": "delivery_assignments", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "rider_id", "order": "ASCENDING" }, { "fieldPath": "offered_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "rider_profiles", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "is_online", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
     { "collectionGroup": "reviews", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "restaurant_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "notifications", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "recipient_uid", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "notifications", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "recipient_uid", "order": "ASCENDING" }, { "fieldPath": "kind", "order": "ASCENDING" },
+      { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "notifications", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "queued_at", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "category", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "emergency", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "ASCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "opened_by", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "restaurant_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "rider_id", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "assigned_to", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
+    { "collectionGroup": "support_tickets", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "category", "order": "ASCENDING" }, { "fieldPath": "created_at", "order": "DESCENDING" } ] },
     { "collectionGroup": "applications", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "applicant_uid", "order": "ASCENDING" }, { "fieldPath": "type", "order": "ASCENDING" } ] },
     { "collectionGroup": "applications", "queryScope": "COLLECTION", "fields": [
@@ -37,6 +62,8 @@
   ],
   "fieldOverrides": [
     { "collectionGroup": "quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
+    { "collectionGroup": "parcel_quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
+    { "collectionGroup": "waybill_quotes", "fieldPath": "expires_at", "ttl": true, "indexes": [] },
     { "collectionGroup": "food_items", "fieldPath": "search_keywords", "indexes": [
       { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" } ] },
     { "collectionGroup": "orders", "fieldPath": "lines", "indexes": [] },

@@ -9,6 +9,8 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null, isGuest: false }) }));
+vi.mock("@/components/when-open", () => ({ WhenOpen: () => null })); // asks the server
 const publicConfig = vi.fn(async (): Promise<unknown> => ({ fees_text: "A 4% service fee applies, at least ₦100." }));
 vi.mock("@/lib/server-api", () => ({
   serverApi: { catalog: { publicConfig: () => publicConfig() } },
@@ -130,6 +132,24 @@ describe("the customer policies", () => {
     expect(text()).not.toMatch(/wallet|pay[ -]on[ -]delivery|cash on delivery|in cash|cash collection|auto-renew/i);
   });
 
+  it("a refund may need a bank account, what is sold out is never replaced without a yes, and without a rider one can cancel", async () => {
+    complete();
+    render(await RefundsPage());
+    expect(text()).toContain("If the bank cannot tell which account that was, we ask you for your bank account.");
+    expect(text()).toContain("You see the name the bank has for that account before you say yes.");
+    expect(text()).toContain("If only something in your order is sold out, nothing is replaced without your yes.");
+    expect(text()).toContain("If we find no rider: when we have looked for a long time, we tell you.");
+    cleanup();
+    render(await DeliveryPage());
+    expect(text()).toContain("you can keep waiting, or cancel the order yourself and get back everything you paid.");
+  });
+
+  it("they use the words of the app and the website", async () => {
+    complete();
+    for (const page of [...PAGES.map((p) => p.page()), HelpPage(), <PrivacyPage key="privacy" />, <DeleteAccountPage key="delete" />]) render(await page);
+    expect(text()).not.toMatch(/Report an issue|\btickets?\b|—/);
+  });
+
   it("the terms and the privacy policy say that one ID card is what we check of a rider", async () => {
     complete();
     render(await TermsPage());
@@ -158,7 +178,7 @@ describe("the customer policies", () => {
     render(await RefundsPage());
     const table = screen.getByRole("table");
     for (const [what, until] of [
-      ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it"],
+      ["A paid order from a shop (food, pharmacy, beauty, groceries, foodstuff)", "Until the shop accepts it, and again when we have found no rider for a long time"],
       ["A package within the city", "Until a rider is assigned to it"],
       ["An interstate waybill", "Until a rider is assigned to collect it, or until you drop it off at the hub"],
       ["Yummy Chops Plus", "It ends by itself if you do not renew it"],

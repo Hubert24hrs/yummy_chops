@@ -15,6 +15,7 @@ beforeEach(() => {
   auth.user = { uid: "guest-1" };
   auth.askWhereToDeliver = true;
   path = "/";
+  window.history.replaceState(null, "", "/");
 });
 afterEach(() => {
   cleanup();
@@ -29,11 +30,22 @@ describe("Where should we deliver? prompt", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/where-to-deliver?next=%2Frestaurants"));
   });
 
-  it("waits on pages where it would get in the way", () => {
-    path = "/checkout/callback";
+  it("comes back to what the link was for: the dish and the filters are in the address", async () => {
+    path = "/restaurants/r1";
+    window.history.replaceState(null, "", "/restaurants/r1?item=jollof&sort=top");
     render(<WhereToDeliverPrompt />);
-    expect(auth.askedWhereToDeliver).not.toHaveBeenCalled();
-    expect(addresses).not.toHaveBeenCalled();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/where-to-deliver?next=${encodeURIComponent("/restaurants/r1?item=jollof&sort=top")}`));
+  });
+
+  it("waits on pages where it would get in the way", () => {
+    // An invitation to a group (its code is in the link), a request to our team, and what a store or a policy links to.
+    for (const p of ["/checkout/callback", "/group", "/group/g1", "/support/new", "/delete-account", "/privacy", "/terms", "/refunds", "/delivery"]) {
+      path = p;
+      const view = render(<WhereToDeliverPrompt />);
+      expect(auth.askedWhereToDeliver, p).not.toHaveBeenCalled();
+      expect(addresses, p).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
 
   it("never sends a guest away from the cart or checkout, and still asks later on another page", async () => {

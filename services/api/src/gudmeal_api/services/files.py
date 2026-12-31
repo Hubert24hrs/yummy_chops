@@ -1,20 +1,22 @@
-"""Private files (rider KYC documents and photos): kept by the API, never public.
+"""Private files (riders' ID cards, photos of support requests and of deliveries): kept by the API, never public.
 
 Clients send files through the API, which checks what they are (by their first bytes, not the name the client gives)
 and how big they are, then stores them:
 
 * `memory`: tests;
 * `local`: a git-ignored folder on this computer (the local stack and the phone test);
-* `gcs`: the project's Cloud Storage bucket, under `applications/{uid}/...` (the path storage.rules keeps private to
-  the applicant and staff). The API reaches it with its own service account.
+* `gcs`: the project's Cloud Storage bucket, under `applications/{uid}/`, `support/{ticket}/` and `deliveries/{order}/`,
+  which storage.rules closes to everybody. The API reaches it with its own service account.
 
-Files are read back only through API endpoints that check who is asking (the rider for their own files, the
-reviewing team for anyone's).
+Files are read back only through API endpoints that check who is asking.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import shutil
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -40,6 +42,16 @@ def sniff(data: bytes) -> str | None:
     return None
 
 
+def read_upload(data: str, otherwise: str = "The file could not be read") -> bytes:
+    """The bytes of a file sent as base64, also as the data URL a browser makes."""
+    if data.startswith("data:") and "," in data:
+        data = data.split(",", 1)[1]
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValidationFailed(otherwise) from exc
+
+
 def check_upload(data: bytes, allowed: set[str]) -> str:
     """The upload's content type, after checking its size and that it is one of the allowed kinds."""
     if not data:
@@ -60,6 +72,8 @@ class FileStore(Protocol):
 
     async def delete(self, path: str) -> None: ...  # one that is not there is already deleted
 
+    async def delete_folder(self, folder: str) -> None: ...  # everything in it
+
 
 class MemoryFileStore:
     def __init__(self) -> None:
@@ -75,6 +89,10 @@ class MemoryFileStore:
 
     async def delete(self, path: str) -> None:
         self.files.pop(path, None)
+
+    async def delete_folder(self, folder: str) -> None:
+        for path in [p for p in self.files if p.startswith(f"{folder}/")]:
+            del self.files[path]
 
 
 class LocalFileStore:
@@ -120,6 +138,9 @@ class LocalFileStore:
 
         await asyncio.to_thread(remove)
 
+    async def delete_folder(self, folder: str) -> None:
+        await asyncio.to_thread(shutil.rmtree, self._file(folder), ignore_errors=True)
+
 
 class GcsFileStore:
     """The project's Cloud Storage bucket (Firebase Storage)."""
@@ -151,6 +172,13 @@ class GcsFileStore:
 
         def remove() -> None:
             if blob.exists():
+                blob.delete()
+
+        await asyncio.to_thread(remove)
+
+    async def delete_folder(self, folder: str) -> None:
+        def remove() -> None:
+            for blob in self.bucket.list_blobs(prefix=f"{folder}/"):
                 blob.delete()
 
         await asyncio.to_thread(remove)

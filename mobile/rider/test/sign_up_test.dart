@@ -5,6 +5,7 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_rider/app.dart';
 import 'package:gud_meal_rider/providers.dart';
 
+import 'fake_server.dart' show cutOff;
 import 'rider_test.dart' show FakeLocation;
 
 /// A new rider's first minutes in the real app, routes and all (audit of 24 December 2026).
@@ -62,6 +63,11 @@ class _SlowAuth extends FakeAuthRepository {
   }
 }
 
+class _NoLinks extends FakeAuthRepository {
+  @override
+  Future<void> sendEmailConfirmation() async => throw StateError('no connection');
+}
+
 Future<void> _open(WidgetTester tester, FakeAuthRepository auth, _Api api) async {
   tester.view.physicalSize = const Size(1080, 3200);
   tester.view.devicePixelRatio = 2.6;
@@ -99,12 +105,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('become-a-rider')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Sign up, then send a photo of one valid ID card:'), findsOneWidget);
+    expect(find.text('At least 6 characters'), findsOneWidget);
+    expect(cutOff(tester, find.byKey(const ValueKey('password'))), isEmpty);
     await _fillAndSignUp(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(api.applications.single['full_name'], 'Bayo Rider');
     expect(auth.tokenRefreshes, 1);
+    expect(auth.confirmationsSent, 1, reason: 'the link that confirms the e-mail address');
     expect(find.text('Your KYC'), findsOneWidget);
     expect(find.text('International passport'), findsOneWidget); // the ID card can be sent straight away
     await tester.pageBack(); // or later: the dashboard is one step back
@@ -163,6 +172,20 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sign-up')));
     await tester.pumpAndSettle();
     expect(find.text('Your KYC'), findsOneWidget);
+    expect(auth.confirmationsSent, 1, reason: 'the account is made once');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a link that could not be sent stops nobody', (tester) async {
+    final auth = _NoLinks();
+    final api = _Api();
+    await _open(tester, auth, api);
+    await tester.tap(find.byKey(const ValueKey('become-a-rider')));
+    await tester.pumpAndSettle();
+    await _fillAndSignUp(tester);
+    expect(tester.takeException(), isNull);
+    expect(api.applications, hasLength(1));
+    expect(find.text('Your KYC'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -186,7 +209,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('forgot-password')));
     await tester.pumpAndSettle();
     expect(auth.passwordResets, ['chidi@example.com']);
-    expect(find.textContaining('If chidi@example.com has an account'), findsOneWidget);
+    final note = find.textContaining('If chidi@example.com has an account');
+    expect(note, findsOneWidget);
+    final saidAloud = find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true);
+    expect(find.ancestor(of: note, matching: saidAloud), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

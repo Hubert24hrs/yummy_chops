@@ -116,7 +116,7 @@ class ActionRow extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(subtitle!,
-                      maxLines: 2,
+                      maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(color: subtitleColor ?? theme.colorScheme.onSurfaceVariant)),
                 ),
@@ -145,7 +145,7 @@ class ItemThumb extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(radius)),
       child: emoji == null || emoji!.isEmpty
-          ? Icon(Icons.fastfood_rounded, size: size * 0.42, color: scheme.primary)
+          ? Icon(Icons.shopping_bag_rounded, size: size * 0.42, color: scheme.primary)
           : Text(emoji!, style: TextStyle(fontSize: size * 0.45)),
     );
   }
@@ -167,7 +167,6 @@ class QuantityStepper extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         IconButton(
           tooltip: quantity <= 1 ? 'Remove' : 'Remove one',
-          visualDensity: VisualDensity.compact,
           iconSize: 20,
           onPressed: change == null ? null : () => change(quantity - 1),
           icon: Icon(quantity <= 1 ? Icons.delete_outline_rounded : Icons.remove_rounded),
@@ -175,7 +174,6 @@ class QuantityStepper extends StatelessWidget {
         Text('$quantity', style: const TextStyle(fontWeight: FontWeight.w800)),
         IconButton(
           tooltip: 'Add one',
-          visualDensity: VisualDensity.compact,
           iconSize: 20,
           onPressed: change == null || quantity >= max ? null : () => change(quantity + 1),
           icon: const Icon(Icons.add_rounded),
@@ -187,8 +185,11 @@ class QuantityStepper extends StatelessWidget {
 
 /// A grey pill button ("Add more items", "Edit address").
 class SoftPillButton extends StatelessWidget {
-  const SoftPillButton({super.key, required this.label, required this.onPressed, this.expand = false});
+  const SoftPillButton({super.key, required this.label, required this.onPressed, this.expand = false, this.spoken});
   final String label;
+
+  /// For a screen reader, when the page has several with the same [label].
+  final String? spoken;
   final VoidCallback? onPressed;
   final bool expand;
 
@@ -203,21 +204,29 @@ class SoftPillButton extends StatelessWidget {
         minimumSize: Size(expand ? double.infinity : 64, 48),
         padding: const EdgeInsets.symmetric(horizontal: 20),
       ),
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+      child: Text(label, semanticsLabel: spoken, style: const TextStyle(fontWeight: FontWeight.w800)),
     );
   }
 }
 
 /// Two choices in a grey pill track (Delivery / Pickup).
 class PillToggle<T> extends StatelessWidget {
-  const PillToggle({super.key, required this.options, required this.value, required this.onChanged});
+  const PillToggle({super.key, required this.options, required this.value, required this.onChanged, this.off = const {}});
   final List<(T, String, IconData)> options;
   final T value;
   final ValueChanged<T>? onChanged;
 
+  /// Those that can't be chosen.
+  final Set<T> off;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    Color shade(T v, {required Color chosen}) => off.contains(v)
+        ? scheme.onSurface.withValues(alpha: 0.38)
+        : v == value
+            ? chosen
+            : scheme.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(GmRadius.pill)),
@@ -227,19 +236,23 @@ class PillToggle<T> extends StatelessWidget {
             child: Semantics(
               selected: v == value,
               button: true,
+              enabled: !off.contains(v),
               child: Material(
                 color: v == value ? scheme.surface : Colors.transparent,
                 elevation: v == value ? 1 : 0,
                 shape: const StadiumBorder(),
                 child: InkWell(
                   customBorder: const StadiumBorder(),
-                  onTap: onChanged == null || v == value ? null : () => onChanged!(v),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  onTap: onChanged == null || v == value || off.contains(v) ? null : () => onChanged!(v),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(icon, size: 18, color: v == value ? scheme.primary : scheme.onSurfaceVariant),
+                      Icon(icon, size: 18, color: shade(v, chosen: scheme.primary)),
                       const SizedBox(width: 6),
-                      Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: v == value ? scheme.onSurface : scheme.onSurfaceVariant)),
+                      Flexible(
+                        child: Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: shade(v, chosen: scheme.onSurface))),
+                      ),
                     ]),
                   ),
                 ),
@@ -251,25 +264,40 @@ class PillToggle<T> extends StatelessWidget {
   }
 }
 
-/// A soft coloured box with an icon (Plus offer, savings).
+/// A soft coloured box with an icon (Plus offer, savings, a note about an order).
 class SoftBanner extends StatelessWidget {
-  const SoftBanner({super.key, required this.icon, required this.child, this.color});
+  const SoftBanner({super.key, required this.icon, required this.child, this.color, this.actions = const []});
   final IconData icon;
   final Widget child;
   final Color? color;
+
+  /// Buttons under it, as wide as the box.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final tint = color ?? scheme.primary;
+    final text = Row(children: [
+      Icon(icon, color: tint, size: 28),
+      const SizedBox(width: 12),
+      Expanded(child: child),
+    ]);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(color: tint.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(GmRadius.md)),
-      child: Row(children: [
-        Icon(icon, color: tint, size: 28),
-        const SizedBox(width: 12),
-        Expanded(child: child),
-      ]),
+      child: actions.isEmpty
+          ? text
+          : OutlinedButtonTheme(
+              // On the colour of the page: on the tint their letters are too hard to read.
+              data: OutlinedButtonThemeData(
+                style: (OutlinedButtonTheme.of(context).style ?? const ButtonStyle()).copyWith(backgroundColor: WidgetStatePropertyAll(scheme.surface)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                text,
+                for (final button in actions) Padding(padding: const EdgeInsets.only(top: 10), child: button),
+              ]),
+            ),
     );
   }
 }

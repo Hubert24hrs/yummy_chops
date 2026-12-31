@@ -15,11 +15,12 @@ export function TrackView({ code }: { code: string }) {
     refetchInterval: (q) => (q.state.data && !q.state.data.delivered && q.state.data.label !== "Cancelled" ? 30_000 : false),
   });
   if (tracking.isLoading) return <Skeleton className="h-64" />;
-  if (tracking.error || !tracking.data) {
+  if (!tracking.data) {
     const notFound = tracking.error instanceof ApiError && tracking.error.status === 404;
     return (
       <div className="space-y-4">
-        <ErrorState message={notFound ? `We couldn't find tracking number ${code}. Check it with the sender.` : "Tracking is unavailable right now. Please try again."} />
+        {notFound ? <ErrorState message={`We couldn't find tracking number ${code}. Check it with the sender.`} />
+          : <ErrorState message="Tracking is unavailable right now. Please try again." onRetry={() => tracking.refetch()} />}
         <TrackForm initial={code} />
       </div>
     );

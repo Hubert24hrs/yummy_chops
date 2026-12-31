@@ -4,6 +4,7 @@ import { ApiError, formatTime, type WhatsAppLinkCode, type WhatsAppStatus } from
 import { Badge, Button, Card } from "@gudmeal/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageCircle } from "lucide-react";
+import { useEffect } from "react";
 import { useApi } from "@/lib/api";
 
 /** What the customer sees: not yet available, connected, or a code to send from WhatsApp. */
@@ -40,7 +41,7 @@ export function WhatsAppConnectView({ status, code, onConnect, onDisconnect, bus
         </div>
       ) : (
         <>
-          <p className="text-sm">Order food, groceries, foodstuff, pharmacy items, beauty products and packages, track orders and get help by chatting with Yummy on WhatsApp.</p>
+          <p className="text-sm">Order food, groceries, foodstuff, beauty products and packages, track orders and get help by chatting with Yummy on WhatsApp.</p>
           <Button loading={busy} onClick={onConnect}>Connect WhatsApp</Button>
         </>
       )}
@@ -62,6 +63,16 @@ export function WhatsAppConnect() {
     mutationFn: () => api.whatsapp.disconnect(),
     onSuccess: (s) => { link.reset(); qc.setQueryData(["whatsapp"], s); },
   });
+  // A code that is over connects nobody: it goes, and a new one can be asked for. (A clock that is wrong leaves it a minute.)
+  const { data: code, reset } = link;
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => {
+      reset();
+      void qc.invalidateQueries({ queryKey: ["whatsapp"] });
+    }, Math.max(60_000, Date.parse(code.expires_at) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [code, reset, qc]);
   if (!status.data) return null;
   const error = [link.error, disconnect.error].find(Boolean);
   return (

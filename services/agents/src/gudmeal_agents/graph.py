@@ -255,16 +255,8 @@ def build_graph(
                 messages.append(_tool_message(call, err.payload(), error=True))
                 continue
             if spec.requires_approval and not decisions.get(call["id"]):
-                messages.append(
-                    _tool_message(
-                        call,
-                        {
-                            "declined": True,
-                            "message": "The user did not approve this "
-                            "action. Do not retry unless they ask again.",
-                        },
-                    )
-                )
+                said = f"The user did not approve this action. Do not retry unless they ask again. {spec.if_declined}"
+                messages.append(_tool_message(call, {"declined": True, "message": said.strip()}))
                 continue
             try:
                 out = await registry.run(spec, args, ctx_for(call["id"]), audit)

@@ -189,7 +189,7 @@ export function ReceiptPrinter({ receipt, onPrint, notice, className, children }
           }}
           aria-label={soundOff ? "Turn sound on" : "Turn sound off"}
           aria-pressed={soundOff}
-          className="absolute bottom-4 right-4 z-40 grid size-10 cursor-pointer place-items-center rounded-full bg-white/70 text-[#2b2a27] shadow-[0_1px_2px_rgb(0_0_0/0.08),0_6px_16px_-8px_rgb(0_0_0/0.3)] ring-1 ring-black/5 backdrop-blur transition-[transform,background-color] duration-200 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4231a] active:scale-95"
+          className="absolute bottom-4 right-4 z-40 grid size-11 cursor-pointer place-items-center rounded-full bg-white/70 text-[#2b2a27] shadow-[0_1px_2px_rgb(0_0_0/0.08),0_6px_16px_-8px_rgb(0_0_0/0.3)] ring-1 ring-black/5 backdrop-blur transition-[transform,background-color] duration-200 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4231a] active:scale-95"
         >
           {soundOff ? <VolumeX className="size-[18px]" strokeWidth={2} /> : <Volume2 className="size-[18px]" strokeWidth={2} />}
         </button>
@@ -399,10 +399,11 @@ const ZIGZAG_TOP = "conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #
 const ZIGZAG_TOP_SMALL = "conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(var(--u) * 6) 100%";
 const ZIGZAG_BOTTOM = "conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / calc(var(--u) * 12) 100%";
 
-function Row({ l, r, strong, wrap }: { l: string; r: string; strong?: boolean; wrap?: boolean }) {
+/** Nothing on it is cut off, however narrow the paper is: what is long takes a second line. */
+function Row({ l, r, strong }: { l: string; r: string; strong?: boolean }) {
   return (
     <div className={cn("flex justify-between gap-3", strong && "font-bold")} style={{ fontSize: u(strong ? 14 : 11.5) }}>
-      <span className={wrap ? "min-w-0 break-words" : "truncate"}>{l}</span>
+      <span className="min-w-0 break-words">{l}</span>
       <span className="shrink-0 tabular-nums">{r}</span>
     </div>
   );
@@ -449,7 +450,7 @@ function Segment({ copy, first, receipt }: { copy: Copy; first: boolean; receipt
 /** The whole receipt on paper, not animated: for "My receipts" and for reading a long receipt. */
 export function ReceiptPaper({ receipt, className }: { receipt: Receipt; className?: string }) {
   return (
-    <div className={cn("mx-auto shadow-[0_10px_24px_-6px_rgb(40_35_25/0.35)]", className)} style={{ "--u": "1.12px", width: u(PAPER_W) } as CSSProperties}>
+    <div className={cn("mx-auto max-w-full shadow-[0_10px_24px_-6px_rgb(40_35_25/0.35)]", className)} style={{ "--u": "1.12px", width: u(PAPER_W) } as CSSProperties}>
       <Paper receipt={receipt} />
     </div>
   );
@@ -481,14 +482,15 @@ function Paper({ receipt, first }: { receipt: Receipt; first?: boolean }) {
         </div>
         <Rule />
         <Row l={`Receipt ${receipt.number}`} r="" />
-        <Row l={`Order #${receipt.order_code}`} r={receipt.service_name} />
+        <Row l={`Order #${receipt.order_code}`} r="" />
+        <Row l={receipt.service_name} r="" />
         <Row l={formatDateTime(receipt.paid_at ?? receipt.ordered_at)} r="" />
         {receipt.customer_name && <Row l={receipt.customer_name} r="" />}
-        {receipt.summary.map((line) => <Row key={line} l={line} r="" wrap />)}
+        {receipt.summary.map((line) => <Row key={line} l={line} r="" />)}
         <Rule />
         {receipt.lines.map((line, i) => (
           <div key={`${line.name}-${i}`}>
-            <Row l={`${line.quantity} x ${line.name}`} r={formatNaira(line.amount_kobo)} wrap />
+            <Row l={`${line.quantity} x ${line.name}`} r={formatNaira(line.amount_kobo)} />
             {line.details.map((d) => (
               <div key={d} className="break-words opacity-80" style={{ fontSize: u(10), paddingLeft: u(14) }}>{d}</div>
             ))}
@@ -502,10 +504,10 @@ function Paper({ receipt, first }: { receipt: Receipt; first?: boolean }) {
         <Row l="Total paid" r={formatNaira(receipt.total_kobo)} strong />
         <Rule />
         <Row l="Paid with" r="" />
-        <Row l={receipt.paid_with} r="" wrap />
-        {receipt.payment_reference && <Row l={`Ref ${receipt.payment_reference}`} r="" wrap />}
+        <Row l={receipt.paid_with} r="" />
+        {receipt.payment_reference && <Row l={`Ref ${receipt.payment_reference}`} r="" />}
         {receipt.refunded_kobo > 0 && <Row l="Refunded" r={formatNaira(receipt.refunded_kobo)} />}
-        {receipt.savings_kobo > 0 && <Row l="Saved with Yummy Chops Plus" r={formatNaira(receipt.savings_kobo)} wrap />}
+        {receipt.savings_kobo > 0 && <Row l="Saved with Yummy Chops Plus" r={formatNaira(receipt.savings_kobo)} />}
         <div className="flex items-stretch justify-center" style={{ height: u(46), gap: u(1.5), marginTop: u(14) }}>
           {bars.map((w, i) => (
             <span key={i} className="bg-[#262624]" style={{ width: u(w * 1.4), opacity: i % 5 === 0 ? 0.85 : 1 }} />

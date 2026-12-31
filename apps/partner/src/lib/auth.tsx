@@ -19,6 +19,8 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   getToken: () => Promise<string | null>;
+  /** After the server refused the token: a new one, or null when the sign-in has ended. */
+  renewToken: () => Promise<string | null>;
   /** Fetches a new sign-in token, e.g. after a new branch was added to the shops this account manages. */
   refreshToken: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
@@ -38,6 +40,39 @@ async function sendPasswordReset(email: string): Promise<void> {
     // Whether an address has an account is not for the asker to know.
     if (!((err as { code?: string })?.code ?? "").includes("user-not-found")) throw err;
   }
+}
+
+/** What Firebase answers when a sign-in is over for good. Anything else (no connection, too many tries) says nothing about it. */
+const SESSION_OVER = ["user-token-expired", "invalid-user-token", "user-not-found", "user-disabled"];
+
+async function idToken(fresh: boolean): Promise<string | null> {
+  const auth = firebaseAuth();
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken(fresh);
+  } catch (err) {
+    if (!SESSION_OVER.includes(((err as { code?: string } | null)?.code ?? "").replace("auth/", ""))) throw err;
+    if (auth.currentUser === user) await signOut(auth); // Firebase has usually done it already
+    return null;
+  }
+}
+
+/** How long a renewed token is good enough: when the server refuses a brand-new one, a newer one does not help. */
+const RENEWED_MS = 60_000;
+let renewing: Promise<string | null> | null = null;
+let renewed: { uid: string; at: number } | null = null;
+
+/** One renewal for all the requests that the server refused together: the bell and the pages ask again and again. */
+function renewToken(): Promise<string | null> {
+  renewing ??= (async () => {
+    const uid = firebaseAuth().currentUser?.uid;
+    const recent = renewed !== null && renewed.uid === uid && Date.now() - renewed.at < RENEWED_MS;
+    const token = await idToken(!recent);
+    if (!recent && uid && token) renewed = { uid, at: Date.now() };
+    return token;
+  })().finally(() => { renewing = null; });
+  return renewing;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -61,7 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(() => ({
     user,
     loading,
-    getToken: async () => (firebaseAuth().currentUser ? firebaseAuth().currentUser!.getIdToken() : null),
+    getToken: () => idToken(false),
+    renewToken,
     refreshToken: async () => {
       await firebaseAuth().currentUser?.getIdToken(true);
     },
@@ -89,14 +125,19 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-export function authErrorMessage(err: unknown): string {
+/** `google`: that way has no password which could be wrong. */
+export function authErrorMessage(err: unknown, google = false): string {
   const code = (err as { code?: string })?.code ?? "";
-  if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found")) {
+  if (!google && (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found"))) {
     return "That email and password don't match.";
   }
   if (code.includes("email-already-in-use")) return "An account with this email already exists.";
   if (code.includes("weak-password")) return "Use at least 6 characters for your password.";
-  if (code.includes("network-request-failed")) return "Network error — check your connection.";
-  if (code.includes("popup-closed")) return "Sign-in was cancelled.";
+  if (code.includes("network-request-failed")) return "We couldn't reach the sign-in service. Check your connection and try again.";
+  if (code.includes("popup-closed") || code.includes("cancelled-popup")) return "Sign-in was cancelled.";
+  if (code.includes("popup-blocked")) return "Your browser blocked the sign-in window. Allow pop-ups and try again.";
+  if (code.includes("too-many-requests")) return "Too many tries. Wait a few minutes, then try again.";
+  if (code.includes("user-disabled")) return "This account is switched off. Contact customer care.";
+  if (code.includes("operation-not-allowed") || code.includes("unauthorized-domain")) return "This way to sign in is not available right now. Try the other one.";
   return "We couldn't sign you in. Please try again.";
 }

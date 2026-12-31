@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, get_settings
@@ -82,7 +83,7 @@ class ChatLocation(BaseModel):
 
 
 class ChatAddress(BaseModel):
-    """Same shape and limits as gudmeal-api's DeliveryAddress (it is kept with the conversation)."""
+    """Same shape and limits as gudmeal-api's DeliveryAddress (it is kept with the conversation, and goes with an order)."""
 
     label: str | None = Field(default=None, max_length=40)
     line1: str = Field(min_length=3, max_length=200)
@@ -90,8 +91,12 @@ class ChatAddress(BaseModel):
     city: str = Field(default="Lagos", max_length=60)
     state: str = Field(default="Lagos", max_length=60)
     location: ChatLocation
+    estate: str | None = Field(default=None, max_length=80)
+    building: str | None = Field(default=None, max_length=80)
+    gate: str | None = Field(default=None, max_length=120)
     instructions: str | None = Field(default=None, max_length=300)
     contact_phone: str | None = Field(default=None, max_length=20)
+    place_id: str | None = Field(default=None, max_length=300)
 
 
 class ChatInput(BaseModel):
@@ -208,6 +213,19 @@ def create_app(
         allow_credentials=False,
     )
     app.state.wire = _wire
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        """This answer is sent from outside the layer above, so it says by itself which website may read it: else a browser hides
+        it, and the chat blames the customer's connection."""
+        logger.exception("unhandled error on %s", request.url.path)
+        site = request.headers.get("origin", "")
+        ours = (
+            {"Access-Control-Allow-Origin": site, "Vary": "Origin"} if site in settings.cors_origins else {}
+        )
+        return JSONResponse(
+            {"detail": "Something went wrong. Please try again."}, status_code=500, headers=ours
+        )
 
     def service(request: Request) -> AgentService:
         return request.app.state.service  # type: ignore[no-any-return]

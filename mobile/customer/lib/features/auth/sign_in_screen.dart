@@ -6,20 +6,9 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
 import '../../ui/brand.dart';
+import '../cart/widgets/cart_widgets.dart' show SoftBanner;
 import '../location/delivery_location.dart';
-
-/// Accepts 0803…, 803… or +234803… and returns E.164 (+234…), or null if not a Nigerian mobile number.
-String? normaliseNigerianPhone(String input) {
-  var digits = input.replaceAll(RegExp(r'[^\d+]'), '');
-  // Also written as 234803… (no plus), 002348…, or +234 0803… (the trunk 0 kept after the country code).
-  if (digits.startsWith('00234')) digits = '+${digits.substring(2)}';
-  if (RegExp(r'^234\d{10,11}$').hasMatch(digits)) digits = '+$digits';
-  if (RegExp(r'^\+2340\d{10}$').hasMatch(digits)) digits = '+234${digits.substring(5)}';
-  if (RegExp(r'^\+234[789][01]\d{8}$').hasMatch(digits)) return digits;
-  if (RegExp(r'^0[789][01]\d{8}$').hasMatch(digits)) return '+234${digits.substring(1)}';
-  if (RegExp(r'^[789][01]\d{8}$').hasMatch(digits)) return '+234$digits';
-  return null;
-}
+import '../orders/order_parts.dart' show ProblemText;
 
 /// Phone OTP and email sign-in: Profile → "Other ways to sign in" (staff and testers use email accounts). Customers
 /// never have to sign in: the app uses a guest account until they save it with Google or Apple in Profile. Router
@@ -39,14 +28,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _phone = TextEditingController();
-  final _code = TextEditingController();
-  String? _verificationId;
   String? _error;
+  SignInWay _about = SignInWay.email; // what [_error] belongs to
 
   /// Something that went well, such as "we've sent you a link".
   String? _note;
   bool _busy = false;
+  bool _leaving = false;
 
   /// The email tab creates an account (and asks for a name) instead of signing in.
   bool _creating = false;
@@ -65,7 +53,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   /// a customer with no saved address first chooses where to deliver: GPS, typing it, or the map.
   Future<void> _leaveIfSignedIn() async {
     final user = ref.read(authRepositoryProvider).currentUser;
-    if (!mounted || user == null || user.isAnonymous) return;
+    if (_leaving || !mounted || user == null || user.isAnonymous) return;
+    _leaving = true;
     final next = GoRouterState.of(context).uri.queryParameters['next'];
     await askWhereToDeliverIfNeeded(context, ref);
     if (!mounted) return;
@@ -78,41 +67,54 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _email, _password, _phone, _code]) {
+    for (final c in [_name, _email, _password]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() action) async {
-    final auth = ref.read(authRepositoryProvider);
-    final before = auth.currentUser;
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> _run(Future<void> Function() action, {SignInWay way = SignInWay.email}) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
+      _about = way;
       _error = null;
       _note = null;
     });
     try {
       await action();
-      final after = auth.currentUser;
-      if (before != null && before.isAnonymous && after != null && after.uid != before.uid) {
-        messenger.showSnackBar(const SnackBar(duration: Duration(seconds: 10), content: Text(existingAccountNotice)));
-      }
       if (mounted) _leaveIfSignedIn();
     } catch (e) {
       debugPrint('Sign-in failed: $e');
-      if (mounted) setState(() => _error = signInProblem(e));
+      // Closing Google's list of accounts is no error.
+      if (mounted && !signInCancelled(e)) setState(() => _error = signInProblem(e, way: way));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  Future<void> _create(AuthRepository auth, String name) async {
+    final email = _email.text.trim();
+    final messenger = ScaffoldMessenger.of(context);
+    await auth.signUpWithEmail(name, email, _password.text);
+    try {
+      await auth.sendEmailConfirmation();
+      messenger.showSnackBar(SnackBar(content: Text('We sent an e-mail to $email. Open the link in it to confirm your address.')));
+    } catch (_) {
+      // Profile → Account has "Send the e-mail again".
+    }
+  }
+
+  void _wrong(String words) => setState(() {
+        _about = SignInWay.email;
+        _error = words;
+      });
+
   /// "Forgot password?": Firebase emails a link to choose a new one.
   Future<void> _forgotPassword() async {
     final email = _email.text.trim();
-    if (!email.contains('@')) {
-      setState(() => _error = 'Type your email address first, then tap "Forgot password?" again.');
+    if (!looksLikeEmail(email)) {
+      _wrong('Type your email address first, then tap "Forgot password?" again.');
       return;
     }
     await _run(() async {
@@ -126,75 +128,51 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   Future<void> _google(AuthRepository auth) async {
     String? testEmail;
     if (auth.googleAsksForTestEmail) {
-      testEmail = await showDialog<String>(context: context, builder: (_) => const TestGoogleAccountDialog());
-      if (testEmail == null) return;
+      testEmail = await askTestGoogleAddress(context);
+      if (testEmail == null || !mounted) return;
     }
     // A guest is linked to the Google account, so the orders they placed as a guest stay theirs.
     final guest = auth.currentUser?.isAnonymous ?? false;
-    await _run(() => guest ? auth.linkWithGoogle(testEmail: testEmail) : auth.signInWithGoogle(testEmail: testEmail));
+    await _run(
+      () => guest ? auth.linkWithGoogle(testEmail: testEmail) : auth.signInWithGoogle(testEmail: testEmail),
+      way: SignInWay.google,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authRepositoryProvider);
-    // Android can read the text message by itself while the customer is still typing the code: signed in, so leave.
-    ref.listen(authStateProvider, (_, next) {
-      final user = next.value;
-      if (_verificationId != null && !_busy && user != null && !user.isAnonymous) _leaveIfSignedIn();
+    ref.listen(authStateProvider, (before, now) {
+      final user = now.value;
+      if (user == null || user.isAnonymous) return;
+      if (before?.value case final guest? when guest.isAnonymous && guest.uid != user.uid) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 10), content: Text(existingAccountNotice)));
+      }
+      // Android can read the text message by itself while the customer is still typing the code: signed in, so leave.
+      if (!_busy) _leaveIfSignedIn();
     });
     return DefaultTabController(
       length: 2,
       child: Scaffold(
         appBar: AppBar(title: const Text('Sign in'), bottom: const TabBar(tabs: [Tab(text: 'Phone'), Tab(text: 'Email')])),
         body: TabBarView(children: [
+          _Kept(
+            ListView(padding: const EdgeInsets.all(20), children: [
+              const Center(child: YummyChopsLogo()),
+              const SizedBox(height: 20),
+              const _GuestOrders(),
+              PhoneCodeForm(
+                send: auth.startPhoneSignIn,
+                confirm: auth.confirmPhoneCode,
+                problem: (e) => signInProblem(e, way: SignInWay.phone),
+                onDone: _leaveIfSignedIn,
+              ),
+            ]),
+          ),
           ListView(padding: const EdgeInsets.all(20), children: [
             const Center(child: YummyChopsLogo()),
             const SizedBox(height: 20),
-            if (_verificationId == null) ...[
-              TextField(
-                controller: _phone,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: 'Phone number', hintText: '0803 000 0000', prefixText: '🇳🇬  '),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy
-                    ? null
-                    : () {
-                        final phone = normaliseNigerianPhone(_phone.text);
-                        if (phone == null) {
-                          setState(() => _error = 'Enter a valid Nigerian mobile number');
-                          return;
-                        }
-                        _run(() async {
-                          final id = await auth.startPhoneSignIn(phone);
-                          if (mounted && id.isNotEmpty) setState(() => _verificationId = id);
-                        });
-                      },
-                child: const Text('Send code'),
-              ),
-            ] else ...[
-              TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: '6-digit code')),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: _busy ? null : () => _run(() => auth.confirmPhoneCode(_verificationId!, _code.text.trim())),
-                child: const Text('Verify & continue'),
-              ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                          _verificationId = null;
-                          _code.clear();
-                          _error = null;
-                        }),
-                child: const Text('Send a new code or change the number'),
-              ),
-            ],
-          ]),
-          ListView(padding: const EdgeInsets.all(20), children: [
-            const Center(child: YummyChopsLogo()),
-            const SizedBox(height: 20),
+            const _GuestOrders(),
             if (_creating) ...[
               TextField(
                 controller: _name,
@@ -206,7 +184,12 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
             ],
             TextField(controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], decoration: const InputDecoration(labelText: 'Email')),
             const SizedBox(height: 12),
-            TextField(controller: _password, obscureText: true, autofillHints: const [AutofillHints.password], decoration: const InputDecoration(labelText: 'Password')),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              autofillHints: [_creating ? AutofillHints.newPassword : AutofillHints.password],
+              decoration: InputDecoration(labelText: 'Password', helperText: _creating ? 'At least 6 characters' : null),
+            ),
             const SizedBox(height: 16),
             FilledButton(
               onPressed: _busy
@@ -214,16 +197,19 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                   : () {
                       final name = _name.text.trim();
                       if (_creating && name.length < 2) {
-                        setState(() => _error = 'Enter your name');
+                        _wrong('Enter your name');
                         return;
                       }
-                      _run(() => _creating
-                          ? auth.signUpWithEmail(name, _email.text.trim(), _password.text)
-                          : auth.signInWithEmail(_email.text.trim(), _password.text));
+                      _run(() => _creating ? _create(auth, name) : auth.signInWithEmail(_email.text.trim(), _password.text));
                     },
               child: Text(_creating ? 'Create account' : 'Sign in'),
             ),
-            if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_note!, key: const ValueKey('sign-in-note'))),
+            ProblemText(_about == SignInWay.email ? _error : null),
+            if (_note != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Semantics(liveRegion: true, child: Text(_note!, key: const ValueKey('sign-in-note'))),
+              ),
             if (!_creating)
               TextButton(
                 key: const ValueKey('forgot-password'),
@@ -247,8 +233,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_error != null)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+              ProblemText(_about == SignInWay.google ? _error : null),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 key: const ValueKey('google-sign-in'),
                 onPressed: _busy ? null : () => _google(auth),
@@ -263,52 +249,50 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 }
 
-/// Test server only: the Google account to sign in with (also Profile → Continue with Google). The live app opens Google's own account chooser.
-class TestGoogleAccountDialog extends StatefulWidget {
-  const TestGoogleAccountDialog({super.key});
+/// For a guest whose order is still on its way, before they sign in: it does not come along to an account they already have
+/// (ADR-0032), nor does the code for the rider.
+class _GuestOrders extends ConsumerWidget {
+  const _GuestOrders();
 
   @override
-  State<TestGoogleAccountDialog> createState() => _TestGoogleAccountDialogState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(authStateProvider).value?.isAnonymous != true) return const SizedBox.shrink();
+    final codes = [
+      for (final o in ref.watch(myOrdersProvider).value ?? const <Order>[])
+        if (activeOrderStatuses.contains(o.status)) '#${o.shortCode}',
+    ];
+    if (codes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: SoftBanner(
+        icon: Icons.receipt_long_outlined,
+        actions: [OutlinedButton(onPressed: () => context.go('/profile'), child: const Text('Save your account'))],
+        child: Text(codes.length == 1
+            ? "You have an order as a guest: ${codes.single}. If you sign in to another account, you won't see it or its code there. "
+                'Save your account instead to keep it.'
+            : "You have orders as a guest: ${codes.join(', ')}. If you sign in to another account, you won't see them or their codes "
+                'there. Save your account instead to keep them.'),
+      ),
+    );
+  }
 }
 
-class _TestGoogleAccountDialogState extends State<TestGoogleAccountDialog> {
-  final _email = TextEditingController();
-  String? _error;
+/// A tab that stays as it is while the other one shows: the code they wait for can still be typed.
+class _Kept extends StatefulWidget {
+  const _Kept(this.child);
+  final Widget child;
 
   @override
-  void dispose() {
-    _email.dispose();
-    super.dispose();
-  }
+  State<_Kept> createState() => _KeptState();
+}
 
-  void _continue() {
-    final email = _email.text.trim().toLowerCase();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      setState(() => _error = 'Enter a Google address, e.g. ada@gmail.com');
-      return;
-    }
-    Navigator.of(context).pop(email);
-  }
+class _KeptState extends State<_Kept> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Continue with Google'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('This is the test server, so there is no Google account chooser. Type the Google address to sign in with.'),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _email,
-          autofocus: true,
-          keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(labelText: 'Google address', errorText: _error),
-          onSubmitted: (_) => _continue(),
-        ),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(onPressed: _continue, child: const Text('Continue')),
-      ],
-    );
+    super.build(context);
+    return widget.child;
   }
 }

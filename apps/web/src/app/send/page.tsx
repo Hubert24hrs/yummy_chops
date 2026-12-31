@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 export default async function SendPage({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
   const interstate = (await searchParams).mode === "interstate";
   const tab = (active: boolean) =>
-    cn("flex-1 rounded-full px-4 py-2 text-center text-sm font-bold", active ? "bg-background shadow" : "text-muted");
+    cn("grid min-h-11 flex-1 place-items-center rounded-full px-4 py-2 text-center text-sm font-bold", active ? "bg-background shadow" : "text-muted");
   return (
     <RequireAuth>
       <div className="container-page max-w-3xl pt-4">

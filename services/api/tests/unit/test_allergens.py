@@ -5,7 +5,7 @@ nothing was always fine, whatever its name."""
 
 import pytest
 
-from gudmeal_api.domain.allergens import found_in, suits
+from gudmeal_api.domain.allergens import found_in, suits, told_in
 from gudmeal_api.domain.models import MenuItem
 
 
@@ -65,6 +65,32 @@ def test_says_when_a_dish_has_it(customer, item):
 )
 def test_and_does_not_cry_wolf(customer, item):
     assert found_in([customer], item) == []
+
+
+@pytest.mark.parametrize(
+    ("note", "told"),
+    [
+        ("Allergies: peanuts · less pepper", ["peanuts"]),
+        ("less pepper · Allergies: peanuts, egg", ["peanuts, egg"]),
+        ("I am allergic to peanuts", ["I am allergic to peanuts"]),
+        ("No crayfish please, I have an ALLERGY", ["No crayfish please, I have an ALLERGY"]),
+        ("allergy : milk", ["milk"]),
+        ("Allergies: ", []),
+        ("Allergies: None", []),
+        ("Allergies: no. · less pepper", []),
+        ("Allergies: N/A", []),
+        ("No allergies", []),
+        ("I have no known allergies at all!", []),
+        ("not allergic to anything", []),
+        ("Allergies: no nuts", ["no nuts"]),
+        ("No allergies except peanuts", ["No allergies except peanuts"]),
+        ("Not allergic to fish, only to crayfish", ["Not allergic to fish, only to crayfish"]),
+        ("less pepper, no onions", []),
+        (None, []),
+    ],
+)
+def test_what_a_customer_says_about_their_allergies(note, told):
+    assert told_in(note) == told
 
 
 def test_names_what_it_found_in_the_customers_own_words():

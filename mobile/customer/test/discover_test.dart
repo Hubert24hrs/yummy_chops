@@ -142,7 +142,7 @@ void main() {
     expect(find.text('JOLLOF RICE'), findsOneWidget);
     expect(find.text('Jollof Junction'), findsOneWidget);
     expect(find.text('Lekki Phase 1 · 24 min · ₦600 delivery'), findsOneWidget);
-    expect(find.text('4.7'), findsOneWidget);
+    expect(find.text('94%'), findsOneWidget, reason: 'as the lists of shops say it');
     expect(find.text('980 orders'), findsOneWidget);
 
     await tester.tap(find.text('Order food · ₦5,500'));
@@ -150,13 +150,15 @@ void main() {
     await tester.tap(find.text('Ask Yummy'));
     expect(asked, jollofRice);
 
-    // Ingredients tab lists what's in it; liking bumps the count.
+    // Ingredients tab lists what's in it; a like is no order.
     await tester.tap(find.text('Ingredients'));
     await tester.pump();
     expect(find.text('contains celery'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_rounded), findsNothing);
     await tester.tap(find.text('980 orders'));
     await tester.pump();
-    expect(find.text('981 orders'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_rounded), findsOneWidget);
+    expect(find.text('980 orders'), findsOneWidget);
   });
 
   testWidgets('swiping swings the next plate in on the orbit; the pager jumps', (tester) async {
@@ -197,7 +199,7 @@ void main() {
       home: const Scaffold(body: SingleChildScrollView(child: DishOrbitCarousel(dishes: [jollofRice, beefSuya], autoPlay: null))),
     ));
     await tester.pumpAndSettle();
-    final numbers = tester.widgetList<Text>(find.text('4.7')).toList();
+    final numbers = tester.widgetList<Text>(find.text('94%')).toList();
     expect(numbers, hasLength(2), reason: 'light ink over the card, dark ink clipped to the badge');
     expect(numbers.map((t) => t.style!.color).toSet(), hasLength(2));
   });
@@ -249,7 +251,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         authRepositoryProvider.overrideWithValue(FakeAuthRepository(const GmUser(uid: 'u1'))),
-        discoverFeedProvider.overrideWith((ref) async => feed),
+        discoverFeedProvider.overrideWith((ref, _) async => feed),
         merchantsProvider.overrideWith((ref, q) async => const <RestaurantCard>[]),
       ],
       child: MaterialApp.router(theme: buildGudMealTheme(Brightness.light), routerConfig: router),

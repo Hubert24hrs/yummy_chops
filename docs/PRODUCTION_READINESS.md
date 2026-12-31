@@ -10,7 +10,9 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ Alembic migration verified: upgrade → `alembic check` (no drift) → downgrade → upgrade
 - ✅ Transactional outbox, idempotent event handlers, sweeper job for lost events
 - ✅ Firestore adapter (contract tests pass against the Firestore emulator in CI)
-- 🟡 Pub/Sub event bus, Cloud Tasks timers (code paths exist; need a GCP project)
+- ✅ Pub/Sub event bus and Cloud Tasks timers, in use on the online test server
+- ✅ An order, a payment or a refund that stands still opens an alert in the Command Centre, which comes back until the
+  matter is settled ([ADR-0040](adr/0040-reliable-orders.md))
 - ⬜ Load testing (target: 50 orders/min, p95 < 500 ms on quote/checkout)
 
 ## Payments
@@ -23,29 +25,34 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
 - ✅ A live key (`sk_live_`) is refused anywhere but production, and a test key in production (`config.py`,
   `tests/unit/test_unsafe_settings.py`); the local launcher refuses live keys
 - 👤 Confirm merchant settlement terms, refund API access and fund-holding compliance with Paystack / counsel
-- ⬜ Provider fee reconciliation from settlement reports
+- ✅ Every night our books are compared with Paystack's lists of payments, refunds and fees
+  ([ADR-0041](adr/0041-refund-rules-and-daily-check.md)). Days with payments through Flutterwave are marked "not compared"
+- ⬜ What Paystack transfers to the company's bank account, and VAT paid to the tax office, are not on the books yet:
+  agree with the accountant how to keep them
 
 ## Security
 - ✅ Firebase ID token verification (revocation check), RBAC with 10 roles, restaurant/rider data isolation
 - ✅ Deny-by-default Firestore & Storage rules (emulator tests pass in CI)
 - ✅ Rate limits, input validation, audit log, security headers, CORS allow-list, internal OIDC auth
-- ✅ AI safety: tool allow-lists per agent and role, approval interrupts, prompt-injection guard, card redaction,
-  tokens never checkpointed, thread isolation (tested)
+- ✅ AI safety: tool allow-lists per agent and role, approval interrupts, prompt-injection guard, redaction of card and
+  bank account numbers and delivery codes, tokens never checkpointed, thread isolation (tested)
 - ✅ WhatsApp channel: signed webhooks, number linking by one-time code, customer-only channel tokens, an
   App Check exemption limited to the agents service account (which cannot call `/internal/*`)
 - 👤 Enable App Check enforcement in production (`APP_CHECK_ENFORCED=true`) after registering apps
 - 🟡 Websites send App Check tokens (reCAPTCHA Enterprise) once `APP_CHECK_SITE_KEY` is set; verify with a real
   key
-- ⬜ Mobile apps: add Firebase App Check (Play Integrity, App Attest). Without it they cannot use the production
-  API
+- 🟡 Mobile apps send App Check tokens (Play Integrity) in the bundles for Google Play; verify with an app from
+  internal testing ([DEPLOYMENT.md](DEPLOYMENT.md), section 6)
 - ✅ Audit of the whole platform on 24–25 Dec 2026, with tests for what was corrected ([PROGRESS.md](PROGRESS.md))
 - ⬜ External penetration test / OWASP ASVS L2 review; SAST in CI (Dependabot alerts are on)
 - ⬜ Distributed rate limiting (current limiter is per instance)
 
 ## AI
-- ✅ LangGraph orchestrator, 8 agents, 43 tools, approvals, Postgres/SQLite checkpointers, cost tracking
+- ✅ LangGraph orchestrator, 8 agents, 50 tools, approvals, Postgres/SQLite checkpointers, cost tracking
 - ✅ Tool schemas convert to Gemini function declarations (offline test)
-- 👤 Provide `GOOGLE_API_KEY`; pin a stable Gemini Flash model id; run the live test (`pytest -m live_gemini`)
+- 👤 Online Yummy runs Gemini on Vertex AI with its own identity, so it needs no key: put a fixed Gemini Flash model into the
+  secret `gemini-model` ([DEPLOYMENT.md](DEPLOYMENT.md) section 1), then try a conversation with every kind of request on the
+  test server. `pytest -m live_gemini` does one with a key of Google AI Studio
 - 👤 Yummy on WhatsApp: Meta account, number, keys and templates, and approval of Meta's messaging charges
   ([DEPLOYMENT.md](DEPLOYMENT.md) section 4a)
 - ⬜ Evaluation set (routing accuracy, tool-call accuracy, refusal quality) before each model change
@@ -86,8 +93,11 @@ Legend: ✅ done and verified · 🟡 implemented, needs cloud/credentials to ve
   on 25 Nov 2026)
 - ✅ The first day rehearsed from an empty database: a real shop from application to first delivered order
   (`tests/integration/test_empty_start.py`; [DEPLOYMENT.md](DEPLOYMENT.md), "The first day of production")
-- ⬜ Monitoring dashboards & alerts (5xx rate, webhook failures, stuck orders, outbox backlog, AI cost/day), and an alert
-  that wakes someone for the log line `rider emergency` (level CRITICAL)
+- 👤 Alarms that wake somebody: the Command Centre rings for orders, payments and refunds that stand still, but only where it
+  is open. `infra/scripts/alarms.sh` makes the alarms for the rest of the time (urgent alerts, a rider's emergency, jobs that
+  fail, events that were given up, 5xx). To do for each environment: run it with the address of whoever is on call, and add
+  their phone ([DEPLOYMENT.md](DEPLOYMENT.md), section 4c). It has not been run on Google Cloud yet
+- 👤 A budget with an alert for the cost of Yummy's AI model (Billing → Budgets & alerts)
 - ⬜ Backup restore drill; incident runbooks; on-call rota
 - 👤 NDPA: privacy notice (including what Meta processes for WhatsApp chats), DPIA, DPO, data-processing agreements, cookie policy; legal review of terms
 
@@ -110,7 +120,8 @@ this order:
    jobs, a standby database with a quiet maintenance window, backups, monitoring and alerts (5xx, webhook failures,
    stuck orders), App Check enforced, and api.yummy247.com / assistant.yummy247.com mapped. Never put a live key on
    `yummy-chops-dev`: its shops are invented and run by a job every minute.
-4. ⬜ **App Check in the phone apps** (Play Integrity): production enforces it and the apps send none today.
+4. 👤 **App Check in the phone apps** (Play Integrity): built; register both apps in the Firebase console and link the
+   project in Play Console ([PLAY_STORE.md](PLAY_STORE.md), section 4), then check it with an app from internal testing.
 5. 👤 **Real shops and riders** (the pilot), with real menus, prices and bank accounts.
 6. 👤 **Legal and money rules:** terms, refunds, NDPA items, Paystack's settlement and refund terms; the
    courier licence (NIPOST) and the states' rules for delivery bikes; the PCN licence before pharmacies open;

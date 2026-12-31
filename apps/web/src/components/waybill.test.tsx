@@ -47,6 +47,13 @@ describe("waybill tracking", () => {
     expect(screen.getAllByText("On the way to Abuja")).toHaveLength(2); // headline and newest scan
   });
 
+  it("names no days any more once it lies ready, but still where it is collected", () => {
+    render(<WaybillTimeline data={{ ...base, stage: "ready_for_collection", label: "Ready for collection at the hub", step: 3 }} />);
+    expect(screen.queryByText(/Expected/)).toBeNull();
+    expect(screen.getByText(/Collection point/).textContent).toBe(
+      "Collection point: Partner terminal, Utako (sample), Utako District, Abuja (Mon–Sat, 8am–7pm). Bring the collection code.");
+  });
+
   it("hides the expected date and collection point once delivered or cancelled", () => {
     render(<WaybillTimeline data={{ ...base, delivered: true, label: "Delivered", step: 4 }} />);
     expect(screen.queryByText(/Expected/)).toBeNull();

@@ -6,15 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../../providers.dart';
+import '../../shops.dart';
 import '../../ui/components.dart';
 import '../../widgets.dart';
 import 'dish_orbit_carousel.dart';
-
-/// Dish-first feed for the Discover tab near the selected area: most loved, new kitchens, top rated.
-final discoverFeedProvider = FutureProvider<DiscoverFeed>((ref) {
-  final area = ref.watch(areaProvider);
-  return ref.watch(apiProvider).discover(city: area.city, near: area.location);
-});
 
 /// Discover: the dish carousel (most loved dishes, new kitchens, top-rated kitchens), search across
 /// food and beauty, and the stores most in demand near you.
@@ -40,13 +35,21 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final top = MediaQuery.paddingOf(context).top;
-    // Every kind of shop near the customer, as on the website's Discover page.
-    final shops = ref.watch(merchantsProvider((vertical: 'all', category: null, pickup: false, sort: 'rating', query: null, cuisine: null)));
-    final demand = [...?shops.value]
-      ..sort((a, b) => (b.rating * b.ratingCount.clamp(1, 2000)).compareTo(a.rating * a.ratingCount.clamp(1, 2000)));
+    final place = ref.watch(placeProvider);
+    // Every kind of shop near the customer, as on the website's Discover page: first the ones that take orders now.
+    final query = shopsNear(place, 'all', filters: const ShopFilters(sort: 'rating'));
+    final shops = ref.watch(merchantsProvider(query));
+    double demandFor(RestaurantCard shop) => (shop.whyNoOrders == null ? 1e6 : 0) + shop.rating * shop.ratingCount.clamp(1, 2000);
+    final demand = [...?shops.value]..sort((a, b) => demandFor(b).compareTo(demandFor(a)));
 
     return Scaffold(
-      body: CustomScrollView(slivers: [
+      body: RefreshIndicator(
+        onRefresh: () {
+          ref.invalidate(discoverFeedProvider);
+          ref.invalidate(merchantsProvider);
+          return ref.read(merchantsProvider(query).future).then((_) {}, onError: (_) {});
+        },
+        child: CustomScrollView(physics: const AlwaysScrollableScrollPhysics(), slivers: [
         SliverToBoxAdapter(
           child: ClipPath(
             clipper: const WaveClipper(),
@@ -64,81 +67,74 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: TextField(
-              textInputAction: TextInputAction.search,
+            child: SearchBox(
+              hint: 'Search Yummy Chops',
               onChanged: (v) {
                 _debounce?.cancel();
                 _debounce = Timer(const Duration(milliseconds: 350), () => setState(() => _query = v.trim()));
               },
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search_rounded),
-                hintText: 'Search Yummy Chops',
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
-              ),
             ),
           ),
         ),
         if (_query.length >= 2)
-          SliverToBoxAdapter(child: _Results(query: _query))
+          SliverToBoxAdapter(child: _Results((place: place, words: _query, vertical: null)))
         else ...[
-          SliverToBoxAdapter(child: _dishFeed(context)),
-          const SliverToBoxAdapter(child: SectionTitle('Most in demand', info: 'Where everyone is ordering, available now')),
+          SliverToBoxAdapter(child: _dishFeed(context, place)),
+          const SliverToBoxAdapter(child: SectionTitle('Most in demand')),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Where everyone’s ordering, available now', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+              child: Text('Where everyone’s ordering', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
             ),
           ),
-          if (shops.isLoading && demand.isEmpty)
-            const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())))
-          else if (shops.hasError && demand.isEmpty)
-            SliverToBoxAdapter(child: ErrorRetry(error: shops.error!, onRetry: () => ref.invalidate(merchantsProvider)))
-          else
-            SliverList.builder(itemCount: demand.length.clamp(0, 12), itemBuilder: (_, i) => _DemandRow(merchant: demand[i])),
+          switch (shops) {
+            AsyncValue(value: []) => SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: Icons.storefront_outlined,
+                  title: 'No shops near you yet',
+                  body: 'We are adding partners in ${ref.watch(areaProvider).cityName}. Try another area, or check back soon.',
+                ),
+              ),
+            AsyncValue(hasValue: true) =>
+              SliverList.builder(itemCount: demand.length.clamp(0, 12), itemBuilder: (_, i) => _DemandRow(merchant: demand[i])),
+            AsyncValue(:final error?, isLoading: false) =>
+              SliverToBoxAdapter(child: ErrorRetry(error: error, onRetry: () => ref.invalidate(merchantsProvider(query)))),
+            _ => const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))),
+          },
         ],
         const SliverToBoxAdapter(child: SizedBox(height: 96)),
       ]),
+      ),
     );
   }
 
   /// Section chips + the dish orbit carousel. If the feed can't load, the stores below still work.
-  Widget _dishFeed(BuildContext context) {
+  Widget _dishFeed(BuildContext context, Place place) {
     final theme = Theme.of(context);
-    final feed = ref.watch(discoverFeedProvider);
-    return feed.when(
-      loading: () => const _FeedPlaceholder(),
-      error: (e, _) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-        child: ErrorRetry(error: e, onRetry: () => ref.invalidate(discoverFeedProvider)),
-      ),
-      data: (data) {
-        final sections = data.nonEmpty;
+    final provider = discoverFeedProvider((place: place, uid: ref.watch(signedInUidProvider)));
+    switch (ref.watch(provider)) {
+      case AsyncValue(:final value?):
+        final sections = value.nonEmpty;
         if (sections.isEmpty) return const SizedBox.shrink();
         final selected = sections.firstWhere((s) => s.id == _section, orElse: () => sections.first);
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                for (final s in sections)
-                  FilterPill(
-                    label: s.shortTitle,
-                    icon: switch (s.id) {
-                      'most_loved' => Icons.local_fire_department_rounded,
-                      'new_kitchens' => Icons.storefront_rounded,
-                      _ => Icons.star_rounded,
-                    },
-                    selected: s.id == selected.id,
-                    onTap: () => setState(() => _section = s.id),
-                  ),
-              ],
-            ),
+          const SizedBox(height: 8),
+          SideBySide(
+            gap: 8,
+            children: [
+              for (final s in sections)
+                FilterPill(
+                  label: s.shortTitle,
+                  icon: switch (s.id) {
+                    'for_you' => Icons.auto_awesome_rounded,
+                    'most_loved' => Icons.local_fire_department_rounded,
+                    'new_kitchens' => Icons.storefront_rounded,
+                    _ => Icons.star_rounded,
+                  },
+                  selected: s.id == selected.id,
+                  onTap: () => setState(() => _section = s.id),
+                ),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -157,8 +153,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
             ),
           ),
         ]);
-      },
-    );
+      case AsyncValue(:final error?, isLoading: false):
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: ErrorRetry(error: error, onRetry: () => ref.invalidate(provider)),
+        );
+      default:
+        return const _FeedPlaceholder();
+    }
   }
 }
 
@@ -211,20 +213,13 @@ class _DemandRow extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(r.name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
-                  Row(children: [
-                    if (r.rating > 0) ...const [
-                      Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
-                      SizedBox(width: 4),
-                    ],
-                    Text(ratingPercent(r.rating)),
-                    if (deliveryLabel(r).isNotEmpty) ...[
-                      const Text('  ·  '),
-                      const Icon(Icons.delivery_dining_rounded, size: 16),
-                      const SizedBox(width: 4),
-                      Flexible(child: Text(deliveryLabel(r), overflow: TextOverflow.ellipsis)),
-                    ],
-                  ]),
-                  if (r.promotions.isNotEmpty) ...[const SizedBox(height: 6), PromoTag(r.promotions.first.label)],
+                  ShopFacts(r, brief: true),
+                  if (r.whyNoOrders case final why?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(why, style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700)),
+                    ),
+                  if (r.promotions.isNotEmpty) ...[const SizedBox(height: 6), PromoTag(r.promotions.first)],
                   if (r.vertical != 'food')
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -240,38 +235,32 @@ class _DemandRow extends StatelessWidget {
   }
 }
 
+/// What a search finds in every service, near the customer.
 class _Results extends ConsumerWidget {
-  const _Results({required this.query});
-  final String query;
+  const _Results(this.query);
+  final SearchQuery query;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final found = ref.watch(searchProvider((query: query, vertical: null)));
-    return found.when(
-      loading: () => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-      error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.invalidate(searchProvider((query: query, vertical: null)))),
-      data: (res) {
-        if (res.items.isEmpty && res.merchants.isEmpty) {
-          return const EmptyState(icon: Icons.search_off_rounded, title: 'No results', body: 'Try a dish, a product or a store name.');
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (res.merchants.isNotEmpty) ...[
-            const SectionTitle('Stores'),
-            for (final m in res.merchants.take(5)) _DemandRow(merchant: m),
-          ],
-          if (res.items.isNotEmpty) ...[
-            const SectionTitle('Dishes & products'),
-            for (final hit in res.items.take(10))
-              ListTile(
-                leading: Icon(serviceCopy('${hit['vertical'] ?? 'food'}').icon, color: brandRed),
-                title: Text('${(hit['item'] as Map)['name']}'),
-                subtitle: Text('${hit['restaurant_name']}'),
-                trailing: Text(formatNaira((hit['item'] as Map)['price_kobo'] as int), style: const TextStyle(fontWeight: FontWeight.w700)),
-                onTap: () => context.push('/restaurants/${hit['restaurant_id']}'),
-              ),
-          ],
-        ]);
-      },
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => switch (ref.watch(searchProvider(query))) {
+        AsyncValue(value: (items: [], merchants: [])) => Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: EmptyState(
+              icon: Icons.search_off_rounded,
+              title: 'Nothing found for “${query.words}”',
+              body: 'Try a dish, a product or the name of a shop.',
+            ),
+          ),
+        AsyncValue(value: (:final items, :final merchants)?) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (merchants.isNotEmpty) ...[
+              const SectionTitle('Shops'),
+              for (final shop in merchants.take(6)) _DemandRow(merchant: shop),
+            ],
+            if (items.isNotEmpty) ...[
+              const SectionTitle('Dishes and products'),
+              for (final hit in items.take(10)) SearchHit(hit),
+            ],
+          ]),
+        AsyncValue(:final error?, isLoading: false) => ErrorRetry(error: error, onRetry: () => ref.invalidate(searchProvider(query))),
+        _ => const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+      };
 }

@@ -212,7 +212,15 @@ async def test_a_new_riders_first_offer_missed_with_the_app_closed_costs_nothing
     assert (rider.offers_received, rider.acceptance_rate) == (0, 1.0)
 
 
-async def test_two_offers_missed_with_the_app_closed_count_for_nothing(client, container, google):
+async def test_two_offers_missed_with_the_app_closed_count_for_nothing(
+    client, container, google, monkeypatch
+):
+    """One question at a time, but two searches can ask the same rider in the same moment."""
+
+    async def not_seen(now):
+        return {}
+
+    monkeypatch.setattr(container.dispatch, "_being_asked", not_seen)
     await only_online(container, RIDER1)
     await has_phone(client, "rider1")
     await last_heard(container, RIDER1, timedelta(minutes=20))

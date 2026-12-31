@@ -57,7 +57,8 @@ def services_text(verticals: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def benefits_text(plan: PlusConfig) -> list[str]:
+def benefits_text(plan: PlusConfig, *, points: bool = True) -> list[str]:
+    """`points`: whether orders bring points at the moment."""
     services = services_text(plan.verticals)
     out = []
     if plan.free_delivery_min_subtotal_kobo:
@@ -69,7 +70,7 @@ def benefits_text(plan: PlusConfig) -> list[str]:
     if plan.service_fee_discount_bps:
         pct = plan.service_fee_discount_bps / 100
         out.append(f"{pct:g}% off the service fee on {services} orders")
-    if plan.points_multiplier > 1:
+    if points and plan.points_multiplier > 1:
         out.append(f"{plan.points_multiplier}× Yummy points on every completed order")
     return out
 
@@ -110,7 +111,7 @@ class MembershipService:
             "service_fee_discount_bps": plan.service_fee_discount_bps,
             "points_multiplier": plan.points_multiplier,
             "verticals": plan.verticals,
-            "benefits": benefits_text(plan),
+            "benefits": benefits_text(plan, points=(await self.repos.get_growth_config()).points_enabled),
         }
 
     async def overview(self, principal: Principal) -> dict[str, Any]:
@@ -147,6 +148,7 @@ class MembershipService:
         plan = (await self.repos.get_pricing_config()).plus
         if not plan.enabled:
             raise ValidationFailed("Yummy Chops Plus is not available right now")
+        await self.start_paid(principal.uid)
         now = utcnow()
         m = await self.get(principal.uid)
         if m is not None and m.paid_through > now + RENEW_EARLY:
@@ -157,6 +159,15 @@ class MembershipService:
             principal, plan.price_kobo, provider, idempotency_key
         )
         return {"payment": payment, **(await self.overview(principal))}
+
+    async def start_paid(self, uid: str) -> None:
+        """Counts what they have just paid, also when the news of it (`on_paid`) is still on its way. Whoever comes back
+        from the payment page reads their membership at once, and would pay again. Every payment counts once."""
+        paid = await self.payments.last_plus_payment(uid, utcnow() - timedelta(days=1))
+        if paid is not None:
+            await self.activate(
+                uid=uid, payment_id=paid.id, reference=paid.reference, amount_kobo=paid.amount_kobo
+            )
 
     async def on_paid(self, payload: dict[str, Any]) -> None:
         await self.activate(
@@ -227,6 +238,50 @@ class MembershipService:
         return updated
 
     # ------------------------------------------------------------------------------------------- the end
+    async def on_money_back(self, payload: dict[str, Any]) -> None:
+        """The money for a period is with the member again, from us or because their bank took it: what is left of that
+        period ends, and one that comes after it starts earlier. For a part of the money they keep it."""
+        payment_id = payload.get("payment_id")
+        if payload.get("payment_purpose") != "plus" or not payment_id:
+            return
+        if not await self.payments.went_back(str(payment_id)):
+            return
+        uid, now = str(payload["customer_id"]), utcnow()
+        path = self.repos.memberships.path(uid)
+        period_path = f"{path}/periods/{payment_id}"
+
+        async def fn(tx: Transaction) -> Membership | None:
+            period, doc = await tx.get(period_path), await tx.get(path)
+            if (
+                period is None
+            ):  # the news that it was paid is still on its way, and must not start it any more
+                tx.create(period_path, {"payment_id": payment_id, "ended_at": now, "at": now})
+                return None
+            if period.get("ended_at") is not None or doc is None:
+                return None
+            tx.update(period_path, {"ended_at": now})
+            left = period["ends_at"] - max(period["starts_at"], now)
+            if left <= timedelta(0):
+                return None
+            m = Membership.model_validate(doc)
+            m = m.model_copy(update={"paid_through": m.paid_through - left, "updated_at": now})
+            tx.set(path, to_doc(m))
+            return m
+
+        shorter = await self.repos.store.run_transaction(fn)
+        if shorter is None:
+            return
+        words = (
+            "Yummy Chops Plus has ended",
+            "The money for it went back to you, so its benefits have ended.",
+        )
+        if membership_active(shorter, now):
+            words = (
+                "Your Yummy Chops Plus ends earlier",
+                f"The money for one period went back to you. Your membership now runs until {lagos_day(shorter.paid_through)}.",
+            )
+        await self.notifier.notify_user(uid, *words, kind=Notice.PLUS, once=f"plus:{payment_id}:ended")
+
     async def remind_ending(self, now: datetime | None = None) -> int:
         """Daily job: tell members, once, that their membership ends soon. Returns how many were told."""
         plan = (await self.repos.get_pricing_config()).plus

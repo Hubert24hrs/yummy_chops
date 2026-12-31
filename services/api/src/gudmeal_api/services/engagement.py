@@ -1,13 +1,15 @@
-"""Customer profiles & addresses, onboarding applications, reviews, support tickets and the meal planner."""
+"""Customer profiles & addresses, onboarding applications, reviews and the meal planner."""
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.hours import OpeningHours
@@ -16,7 +18,9 @@ from ..domain.models import (
     Application,
     CustomerProfile,
     DeliveryAddress,
+    IfUnavailable,
     MenuCategory,
+    Order,
     PlainText,
     Restaurant,
     RestaurantStatus,
@@ -24,24 +28,32 @@ from ..domain.models import (
     RiderProfile,
     RiderStatus,
     SavedAddress,
-    SupportTicket,
-    TicketCategory,
     VehicleType,
     Vertical,
 )
+from ..domain.money import format_naira
 from ..domain.notices import Notice, PhoneApp
 from ..domain.order_state import ACTIVE_FULFILMENT, ActorType, OrderStatus
+from ..domain.people import first_profile, search_names
+from ..domain.support import without_person
+from ..domain.wording import CARE_EMAIL, OWN_REASONS
 from ..errors import Conflict, InvalidTransition, NotFound, ValidationFailed
 from ..ledger.audit import AuditLog
-from ..logging_setup import log_event
+from ..ledger.idempotency import IdempotencyService
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, Role, require
+from .blocks import Blocks
 from .business import BranchInput, BusinessService
 from .catalog import slugify
-from .infra import IdentityAdmin
+from .infra import Emitter, IdentityAdmin
 from .notices import Notifier
-from .orders import OrderService, refund_meta
+from .orders import OrderService
+from .payments import ENDED_REFUNDS, PaymentService
+from .proofs import Proofs
+from .quotes import QuoteService
 from .rider_kyc import RiderKycService
+from .support import SupportService
+from .whatsapp import WhatsAppService
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +67,13 @@ def utcnow() -> datetime:
 # ================================================================================================
 
 
+class NoticeChoicesUpdate(BaseModel):
+    rewards: bool | None = None
+    email: bool | None = None
+    sms: bool | None = None
+    whatsapp: bool | None = None
+
+
 class ProfileUpdate(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     dietary: list[str] | None = Field(default=None, max_length=10)
@@ -62,9 +81,10 @@ class ProfileUpdate(BaseModel):
     favourite_cuisines: list[str] | None = Field(default=None, max_length=15)
     personalisation_consent: bool | None = None
     marketing_consent: bool | None = None
+    if_unavailable: IfUnavailable | None = None  # when something is sold out after they ordered
+    notices: NoticeChoicesUpdate | None = None  # only the ones that change
 
 
-CARE_EMAIL = "customercare@yummy247.com"
 DELETED_NAME = "Deleted customer"
 REMOVED = "Removed"
 REMOVED_PHONE = "0000000"  # passes the phone pattern of parcel and waybill parties; reaches no one
@@ -78,6 +98,8 @@ UNFINISHED_ORDER_STATUSES: frozenset[OrderStatus] = ACTIVE_FULFILMENT | {
 }
 # A payment started this recently may still go through, so the order counts as unfinished until then.
 PAYMENT_GRACE = timedelta(hours=2)
+#: How a refund ends. Until then we may still have to ask where the money should go.
+NOTHING_OWED = frozenset({"succeeded", *ENDED_REFUNDS})
 
 
 def _round_pin(location: Any) -> dict[str, Any] | None:
@@ -96,11 +118,46 @@ def _scrub_address(address: Any) -> Any:
         "label": None,
         "line1": REMOVED,
         "area": None,
+        "estate": None,
+        "building": None,
+        "gate": None,
         "instructions": None,
         "contact_phone": None,
         "place_id": None,
         "location": _round_pin(address.get("location")),
     }
+
+
+def _scrub_change(change: dict[str, Any]) -> dict[str, Any]:
+    """Something that was sold out, and what came instead (ADR-0046)."""
+    offer = change.get("replacement")
+    return {
+        **change,
+        "allergies": [],
+        "note": None,
+        "replacement": {**offer, "notes": None} if offer else None,
+    }
+
+
+def _who_they_are(
+    principal: Principal,
+    profile: CustomerProfile | None,
+    addresses: Sequence[SavedAddress],
+    orders: Sequence[Order],
+) -> tuple[list[str | None], list[str | None]]:
+    """Every name and door we know of somebody and of the people they sent things to: to look for in what others wrote."""
+    names: list[str | None] = [principal.name, profile.display_name if profile else None]
+    places: list[str | None] = []
+    for home in [*addresses, *(o.delivery_address for o in orders if o.delivery_address)]:
+        places += [home.line1, home.estate, home.building]
+    for order in orders:
+        names.append(order.customer_name)
+        stops = [order.parcel.pickup, order.parcel.dropoff] if order.parcel else []
+        stops += [order.waybill.sender, order.waybill.recipient] if order.waybill else []
+        for stop in stops:
+            names.append(stop.name)
+            places.append(stop.line1)
+    return names, places
 
 
 def _scrub_party(party: Any) -> Any:
@@ -125,25 +182,46 @@ class ProfileService:
         identity: IdentityAdmin | None = None,
         audit: AuditLog | None = None,
         notifier: Notifier | None = None,
+        support: SupportService,
+        proofs: Proofs,
+        payments: PaymentService,
+        blocks: Blocks,
+        whatsapp: WhatsAppService,
+        idempotency: IdempotencyService,
+        emitter: Emitter,
     ) -> None:
         self.repos = repos
         self.identity = identity
         self.audit = audit
         self.notifier = notifier or Notifier(repos)
+        self.support = support
+        self.proofs = proofs
+        self.payments = payments
+        self.blocks = blocks
+        self.whatsapp = whatsapp
+        self.idempotency = idempotency
+        self.emitter = emitter
 
     async def get(self, principal: Principal) -> CustomerProfile:
-        profile = await self.repos.customers.get(principal.uid)
-        if profile is None:
-            profile = CustomerProfile(
-                uid=principal.uid,
-                display_name=principal.name,
-                phone=principal.phone,
-                email=principal.email,
-                created_at=utcnow(),
-                updated_at=utcnow(),
-            )
-            await self.repos.customers.save(profile)
-        return profile
+        doc = await self.repos.store.get(self.repos.customers.path(principal.uid))
+        if doc is None:
+            doc = first_profile(principal.uid, principal.name, principal.phone, principal.email, utcnow())
+            await self.repos.store.set(self.repos.customers.path(principal.uid), to_doc(doc))
+            return self.repos.customers.parse(doc)
+        profile = self.repos.customers.parse(doc)
+        # Our team finds people by these. The number and the address are the ones they sign in with now.
+        now = {k: v for k, v in (("phone", principal.phone), ("email", principal.email)) if v}
+        news = {k: v for k, v in now.items() if v != getattr(profile, k)}
+        missing = {} if "search_names" in doc else {"search_names": search_names(profile.display_name)}
+        if news or missing:
+            await self.repos.customers.update(principal.uid, {**news, **missing})
+        return profile.model_copy(update=news)
+
+    async def _save(self, profile: CustomerProfile) -> None:
+        await self.repos.store.set(
+            self.repos.customers.path(profile.uid),
+            {**to_doc(profile), "search_names": search_names(profile.display_name)},
+        )
 
     async def update(self, principal: Principal, data: ProfileUpdate) -> CustomerProfile:
         profile = await self.get(principal)
@@ -152,8 +230,11 @@ class ProfileService:
             for k, v in data.model_dump(exclude_unset=True).items()
             if v is not None or k == "display_name"  # only the name can be cleared
         }
-        updated = profile.model_copy(update={**changes, "updated_at": utcnow()})
-        await self.repos.customers.save(CustomerProfile.model_validate(updated.model_dump()))
+        if data.notices is not None:
+            chosen = data.notices.model_dump(exclude_none=True)
+            changes["notices"] = profile.notices.model_dump() | chosen
+        updated = CustomerProfile.model_validate({**profile.model_dump(), **changes, "updated_at": utcnow()})
+        await self._save(updated)
         return updated
 
     async def toggle_favourite(
@@ -162,6 +243,8 @@ class ProfileService:
         profile = await self.get(principal)
         favs = [r for r in profile.favourite_restaurant_ids if r != restaurant_id]
         if favourite:
+            if await self.repos.restaurants.get(restaurant_id) is None:
+                raise NotFound("We don't know this shop")
             favs.insert(0, restaurant_id)
         await self.repos.customers.update(principal.uid, {"favourite_restaurant_ids": favs[:100]})
         return profile.model_copy(update={"favourite_restaurant_ids": favs[:100]})
@@ -183,19 +266,31 @@ class ProfileService:
     async def delete_address(self, principal: Principal, address_id: str) -> None:
         await self.repos.delete_address(principal.uid, address_id)
 
-    async def export(self, principal: Principal, orders: OrderService) -> dict[str, Any]:
-        """NDPA data-subject access: everything we hold about the customer in the app database."""
+    async def export(self, principal: Principal) -> dict[str, Any]:
+        """NDPA data-subject access: what we hold about the customer in the app database, as they see it in the app. How we
+        work, and what is about somebody else, is left out. (Orders, refunds and group orders: api/v1/customer.py.)"""
+        uid = principal.uid
+        reviews = await self.repos.reviews.find(where=[("customer_id", "==", uid)])
+        membership, rewards = await self.repos.memberships.get(uid), await self.repos.rewards.get(uid)
+        applications = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
         return {
             "profile": await self.get(principal),
             "addresses": await self.addresses(principal),
             "phones": [
                 p.model_dump(mode="json", exclude={"id", "uid"})
-                for p in await self.notifier.phones(principal.uid, PhoneApp)
+                for p in await self.notifier.phones(uid, PhoneApp)
             ],
-            "orders": await orders.list_for_customer(principal.uid, limit=100),
-            "tickets": [
-                t.model_dump(mode="json", include=OWN_TICKET)
-                for t in await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=100)
+            "tickets": await self.support.mine(principal),
+            "notices": await self.notifier.all_of(uid),
+            "reviews": [r.model_dump(mode="json", exclude={"customer_id", "rider_id"}) for r in reviews],
+            "plus": membership.model_dump(mode="json", include={"member_since", "paid_through", "periods"})
+            if membership
+            else None,
+            "rewards": rewards.model_dump(mode="json", include={"points", "lifetime_points", "referral_code"})
+            if rewards
+            else None,
+            "applications": [
+                a.model_dump(mode="json", exclude={"applicant_uid", "decided_by"}) for a in applications
             ],
             "exported_at": utcnow(),
         }
@@ -207,13 +302,32 @@ class ProfileService:
         contact details, and the sign-in account is removed last."""
         uid = principal.uid
         await self.assert_can_delete(principal)
+        await self.whatsapp.unlink(principal)
 
+        # First what was written about them, while we still know what to look for in it.
         orders = await self.repos.orders.find(where=[("customer_id", "==", uid)])
-        for order in orders:
-            await self._scrub_order(order.id)
-        group_orders = await self._scrub_group_orders(uid)
-
         addresses = await self.repos.list_addresses(uid)
+        profile = await self.repos.customers.get(uid)
+        clean = without_person(*_who_they_are(principal, profile, addresses, orders))
+        tickets = await self.support.forget(uid, [o.id for o in orders], clean)
+        await self.payments.forget(uid, clean)
+        await self.blocks.forget(uid, clean)
+        await self.idempotency.forget(uid, [o.id for o in orders])
+        for order in orders:
+            await self._scrub_history(order.id, clean)
+        for review in await self.repos.reviews.find(where=[("customer_id", "==", uid)]):
+            if review.comment:
+                await self.repos.reviews.update(review.id, {"comment": clean(review.comment)[:1000]})
+
+        for order in orders:
+            await self.proofs.forget(order)
+            await self._scrub_order(order.id, clean)
+        group_orders = await self._scrub_group_orders(uid)
+        await self._scrub_applications(uid)
+        for quotes in (self.repos.quotes, self.repos.parcel_quotes, self.repos.waybill_quotes):
+            for quote in await quotes.find(where=[("customer_id", "==", uid)]):
+                await quotes.delete(quote.id)
+
         for address in addresses:
             await self.repos.delete_address(uid, address.id)
         receipts = await self.repos.store.query(f"customer_profiles/{uid}/receipts")
@@ -234,6 +348,7 @@ class ProfileService:
             "receipts_deleted": len(receipts),
             "notifications_deleted": len(notes),
             "phones_deleted": phones,
+            "tickets_kept_without_what_they_wrote": tickets,
         }
         if self.audit is not None:
             await self.audit.record(
@@ -244,6 +359,7 @@ class ProfileService:
                 resource_id=uid,
                 details=summary,
             )
+        await self.emitter.emit("account.deleted", {"uid": uid})  # their chats with Yummy go too
         if self.identity is not None:
             await self.identity.delete_user(uid)
         return {"deleted": True, **summary}
@@ -256,9 +372,13 @@ class ProfileService:
                 f"deleted from the app. Please contact {CARE_EMAIL} and we will close it for you."
             )
         now = utcnow()
-        for order in await self.repos.orders.find(where=[("customer_id", "==", uid)]):
+
+        def goes_on(order: Order) -> bool:
             paying = order.status == OrderStatus.PENDING_PAYMENT and order.updated_at > now - PAYMENT_GRACE
-            if order.status in UNFINISHED_ORDER_STATUSES or paying:
+            return paying or order.status in UNFINISHED_ORDER_STATUSES
+
+        for order in await self.repos.orders.find(where=[("customer_id", "==", uid)]):
+            if goes_on(order):
                 raise Conflict(
                     f"You have an order that is not finished yet (order {order.short_code}). Please wait until "
                     "it is delivered, completed or cancelled, then delete your account."
@@ -268,12 +388,39 @@ class ProfileService:
             raise Conflict(
                 "You are in a group order that is still open. Leave it or let it finish, then delete your account."
             )
+        shared = await self.repos.orders.get_many([g.order_id for g in groups if g.order_id])
+        if any(map(goes_on, shared.values())):
+            raise Conflict(
+                "You are in a group order that is not finished yet. Please wait until it is delivered, completed or "
+                "cancelled, then delete your account."
+            )
+        if await self.payments.checkout_open(uid, now - PAYMENT_GRACE):
+            raise Conflict(
+                "You opened a payment page a short while ago, and the payment may still arrive. Please try again in two hours."
+            )
+        await self._assert_nothing_owed(uid)
         pending = await self.repos.applications.find(where=[("applicant_uid", "==", uid)])
         if any(a.status in ("submitted", "in_review") for a in pending):
             raise Conflict(
                 "You have an application to ride or sell on Yummy Chops that is still being reviewed. Please "
                 f"contact {CARE_EMAIL} to withdraw it and close your account."
             )
+
+    async def _assert_nothing_owed(self, uid: str) -> None:
+        """Afterwards there is nobody left to ask where the money should go."""
+        waiting = [r for r in await self.payments.refunds_to(uid) if r["status"] not in NOTHING_OWED]
+        if not waiting:
+            return
+        refund = next((r for r in waiting if r["status"] == "needs_attention"), waiting[0])
+        order = await self.repos.orders.get(refund["order_id"]) if refund["order_id"] else None
+        what = f"Your refund of {format_naira(refund['amount_kobo'])}"
+        what += f" for order {order.short_code}" if order else ""
+        how = "add your bank account on the order's page" if order else "tell us your bank account under Help"
+        raise Conflict(
+            f"{what} needs your bank details. Please {how}. Once the money is there you can delete your account."
+            if refund["status"] == "needs_attention"
+            else f"{what} is not finished yet. Once the money is there you can delete your account."
+        )
 
     async def _has_work_role(self, principal: Principal) -> bool:
         uid = principal.uid
@@ -291,13 +438,36 @@ class ProfileService:
             return True
         return bool(await self.repos.businesses.find(where=[("owner_uid", "==", uid)], limit=1))
 
-    async def _scrub_order(self, order_id: str) -> None:
-        """Contact details off a finished order. Status, money, lines and version stay as they are: this is not a
-        status change, and the ledger never sees it."""
+    async def _scrub_history(self, order_id: str, clean: Callable[[str], str]) -> None:
+        """What people wrote along the way: the customer's own words go, the others' lose them."""
+        for event in await self.repos.order_events.find(where=[("order_id", "==", order_id)]):
+            fields: dict[str, Any] = {}
+            if event.reason:
+                words = None if event.actor_type == ActorType.CUSTOMER else clean(event.reason)
+                if words != event.reason:
+                    fields["reason"] = words
+            sure = event.metadata.get("confirmation")  # how our team knew that the order had arrived
+            if isinstance(sure, dict) and sure.get("note"):
+                fields["metadata.confirmation.note"] = clean(sure["note"])
+            if fields:
+                await self.repos.order_events.update(event.id, fields)
+
+    async def _scrub_order(self, order_id: str, clean: Callable[[str], str]) -> None:
+        """Contact details off a finished order, and what they wrote and are allergic to. Status, money, things and
+        version stay as they are: this is not a status change, and the ledger never sees it."""
         doc = await self.repos.store.get(f"orders/{order_id}")
         if doc is None:
             return
         fields: dict[str, Any] = {"customer_name": None, "customer_phone": None}
+        if (why := doc.get("cancellation_reason")) and why not in OWN_REASONS:
+            fields["cancellation_reason"] = None if doc.get("cancelled_by") == "customer" else clean(why)
+        if doc.get("not_counted"):
+            note = doc["not_counted"]
+            fields["not_counted"] = {**note, "reason": clean(note["reason"])[:500]}
+        if doc.get("lines"):
+            fields["lines"] = [{**line, "notes": None} for line in doc["lines"]]
+        if doc.get("changes"):
+            fields["changes"] = [_scrub_change(change) for change in doc["changes"]]
         if doc.get("delivery_address"):
             fields["delivery_address"] = _scrub_address(doc["delivery_address"])
         if isinstance(doc.get("parcel"), dict):
@@ -307,6 +477,15 @@ class ProfileService:
                 "pickup": _scrub_party(parcel.get("pickup")),
                 "dropoff": _scrub_party(parcel.get("dropoff")),
             }
+            if (
+                doc.get("leg_kind") != "last_mile"
+            ):  # it was collected at a door; the last leg starts at our hub
+                fields["restaurant_address"] = ""
+                fields["restaurant_location"] = _round_pin(doc.get("restaurant_location"))
+            if not doc.get("leg_of"):
+                fields["restaurant_name"] = "Package"  # it said whose
+            for job in await self.repos.assignments.find(where=[("order_id", "==", order_id)]):
+                await self.repos.assignments.update(job.id, {"pickup": _round_pin(to_doc(job.pickup))})
         if isinstance(doc.get("waybill"), dict):
             waybill = doc["waybill"]
             fields["waybill"] = {
@@ -316,6 +495,17 @@ class ProfileService:
             }
         await self.repos.orders.update(order_id, fields)
         await self.repos.store.delete(self.repos.codes_path(order_id))
+
+    async def _scrub_applications(self, uid: str) -> None:
+        """To ride or to sell with us. An open one keeps the account, so these were turned down."""
+        for application in await self.repos.applications.find(where=[("applicant_uid", "==", uid)]):
+            kept = {
+                k: v for k, v in application.data.items() if k in ("business_name", "vertical", "vehicle")
+            }
+            name = "full_name" if application.type == "rider" else "contact_name"
+            await self.repos.applications.update(
+                application.id, {"data": {**kept, name: DELETED_NAME}, "document_paths": []}
+            )
 
     async def _scrub_group_orders(self, uid: str) -> int:
         groups = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
@@ -327,12 +517,24 @@ class ProfileService:
                 "shares": [
                     {**to_doc(s), "name": DELETED_NAME} if s.uid == uid else to_doc(s) for s in g.shares
                 ],
+                "lines": [
+                    {**to_doc(ln), "notes": None} if ln.member_uid == uid else to_doc(ln) for ln in g.lines
+                ],
             }
             if g.host_uid == uid:
                 fields["host_name"] = DELETED_NAME
                 if g.delivery_address is not None:
                     fields["delivery_address"] = _scrub_address(to_doc(g.delivery_address))
             await self.repos.group_orders.update(g.id, fields)
+            order = await self.repos.store.get(f"orders/{g.order_id}") if g.order_id else None
+            if order:
+                lines = [
+                    {**ln, "notes": None} if ln.get("member_uid") == uid else ln for ln in order["lines"]
+                ]
+                changes = [
+                    _scrub_change(c) if c.get("member_uid") == uid else c for c in order.get("changes") or []
+                ]
+                await self.repos.orders.update(order["id"], {"lines": lines, "changes": changes})
         return len(groups)
 
 
@@ -398,6 +600,10 @@ class RiderApplicationInput(BaseModel):
     document_paths: list[str] = Field(default_factory=list, max_length=10)
 
 
+#: As long as a decision about an application takes at most. One that is older stopped on the way.
+DECIDING = timedelta(minutes=2)
+
+
 class ApplicationService:
     def __init__(
         self,
@@ -423,6 +629,14 @@ class ApplicationService:
         )
         if any(a.status in ("submitted", "in_review") for a in open_apps):
             raise Conflict("You already have an application under review")
+        if kind == "rider":
+            rider = await self.repos.riders.get(principal.uid)
+            if rider is not None and rider.status == RiderStatus.ACTIVE:
+                raise Conflict("You are a rider already. Sign in to Yummy Chops Rider with this account")
+            if rider is not None and rider.status == RiderStatus.SUSPENDED:
+                kyc = await self.repos.rider_kyc.get(principal.uid)
+                if kyc is None or kyc.status != "rejected":  # who was only turned down may try again
+                    raise Conflict("Your rider account is suspended. Please contact our support team")
         for path in getattr(data, "document_paths", []):
             if not path.startswith(f"applications/{principal.uid}/"):
                 raise ValidationFailed("Documents must be uploaded to your own application folder")
@@ -467,22 +681,12 @@ class ApplicationService:
         self, principal: Principal, application_id: str, *, approve: bool, reason: str | None
     ) -> Application:
         require(principal, Permission.APPLICATIONS_REVIEW)
-        app = await self.repos.applications.get(application_id)
-        if app is None:
-            raise NotFound("Application not found")
-        if app.status not in ("submitted", "in_review"):
-            raise InvalidTransition(f"Application already {app.status}")
-        entity_id: str | None = None
-        if app.type == "rider" and self.kyc is not None:
-            # Riders are verified on their ID card: approving needs it sent; turning down stops them going online.
-            if approve:
-                entity_id = await self.kyc.verify(app.applicant_uid, reviewer_uid=principal.uid, note=reason)
-            else:
-                await self.kyc.reject(app.applicant_uid, reviewer_uid=principal.uid, note=reason)
-        elif approve:
-            entity_id = await (
-                self._approve_restaurant(app) if app.type == "restaurant" else self._approve_rider(app)
-            )
+        app = await self._take(application_id)
+        try:
+            entity_id = await self._carry_out(app, reviewer_uid=principal.uid, approve=approve, reason=reason)
+        except Exception:
+            await self.repos.applications.update(app.id, {"deciding_since": None})
+            raise
         decided = app.model_copy(
             update={
                 "status": "approved" if approve else "rejected",
@@ -501,18 +705,83 @@ class ApplicationService:
             resource_id=app.id,
             details={"type": app.type, "entity_id": entity_id, "reason": reason},
         )
+        title, body = self._news(app, approve=approve)
         await self.notifier.notify_user(
-            app.applicant_uid,
-            "Application update",
-            f"Your {app.type} application was {'approved' if approve else 'not approved'}",
-            {"application_id": app.id},
-            kind=Notice.APPLICATION,
+            app.applicant_uid, title, body, {"application_id": app.id}, kind=Notice.APPLICATION
         )
         return decided
 
+    def _news(self, app: Application, *, approve: bool) -> tuple[str, str]:
+        """What the applicant reads. A shop learns where it goes on, and that a phone number alone does not open it."""
+        if app.type != "restaurant":
+            return "Application update", f"Your rider application was {'' if approve else 'not '}approved"
+        name = app.data.get("business_name") or "Your business"
+        if not approve:
+            return "Application update", f"Your application for {name} was not approved"
+        site = urlsplit(self.notifier.partner_url).netloc
+        return "Your business is approved", (
+            f"Sign in at {site} with the Google account or the email address and password that you use here. "
+            f"Add the menu of {name} there and open for orders."
+        )
+
+    async def _take(self, application_id: str) -> Application:
+        """One decision at a time: two people, or two quick presses, would make two shops out of one application."""
+        now, path = utcnow(), self.repos.applications.path(application_id)
+
+        async def fn(tx: Transaction) -> Application:
+            doc = await tx.get(path)
+            if doc is None:
+                raise NotFound("Application not found")
+            app = Application.model_validate(doc)
+            if app.status not in ("submitted", "in_review"):
+                done = "approved" if app.status == "approved" else "turned down"
+                raise InvalidTransition(f"This application is already {done}")
+            if app.deciding_since is not None and now - app.deciding_since < DECIDING:
+                raise Conflict(
+                    "Somebody is deciding about this application right now. Look again in a moment."
+                )
+            tx.update(path, {"deciding_since": now})
+            return app
+
+        return await self.repos.store.run_transaction(fn)
+
+    async def _carry_out(
+        self, app: Application, *, reviewer_uid: str, approve: bool, reason: str | None
+    ) -> str | None:
+        """Safe to repeat: after a stop on the way, the next press goes on with the same shop. The shop or rider."""
+        if app.type == "rider" and self.kyc is not None:
+            # Riders are verified on their ID card: approving needs it sent; turning down stops them going online.
+            if approve:
+                return await self.kyc.verify(app.applicant_uid, reviewer_uid=reviewer_uid, note=reason)
+            await self.kyc.reject(app.applicant_uid, reviewer_uid=reviewer_uid, note=reason)
+            return None
+        if not approve:
+            return None
+        return await (self._approve_restaurant(app) if app.type == "restaurant" else self._approve_rider(app))
+
     async def _approve_restaurant(self, app: Application) -> str:
+        rid = app.id[:20]
+        restaurant = await self.repos.restaurants.get(rid)
+        if restaurant is None:
+            restaurant = await self._open_shop(app, rid)
         d = app.data
-        rid = uuid.uuid4().hex[:20]
+        if self.businesses is not None:
+            # A business with its unique ID and every branch it signed up with (the owner manages them all).
+            await self.businesses.create(
+                owner_uid=app.applicant_uid,
+                main=restaurant,
+                email=d.get("email"),
+                branches=[BranchInput.model_validate(b) for b in d.get("branches") or []],
+            )
+            return rid
+        claims = await self.identity.get_claims(app.applicant_uid)
+        roles = set(claims.get("roles", [])) | {Role.RESTAURANT_OWNER.value}
+        restaurant_roles = {**claims.get("restaurant_roles", {}), rid: "owner"}
+        await self.identity.set_claims(app.applicant_uid, sorted(roles), restaurant_roles)
+        return rid
+
+    async def _open_shop(self, app: Application, rid: str) -> Restaurant:
+        d = app.data
         location = GeoPoint.model_validate(d["location"])
         vertical = Vertical(d.get("vertical", "food"))
         zone = (await self.repos.get_pricing_config()).zone_for(location)
@@ -534,23 +803,10 @@ class ApplicationService:
             phone=d.get("contact_phone"),
             created_at=utcnow(),
         )
-        await self.repos.restaurants.create(restaurant)
         shelf_id, shelf_name = FIRST_CATEGORY.get(vertical.value, FIRST_CATEGORY["food"])
         await self.repos.set_menu_categories(rid, [MenuCategory(id=shelf_id, name=shelf_name, position=0)])
-        if self.businesses is not None:
-            # A business with its unique ID and every branch it signed up with (the owner manages them all).
-            await self.businesses.create(
-                owner_uid=app.applicant_uid,
-                main=restaurant,
-                email=d.get("email"),
-                branches=[BranchInput.model_validate(b) for b in d.get("branches") or []],
-            )
-            return rid
-        claims = await self.identity.get_claims(app.applicant_uid)
-        roles = set(claims.get("roles", [])) | {Role.RESTAURANT_OWNER.value}
-        restaurant_roles = {**claims.get("restaurant_roles", {}), rid: "owner"}
-        await self.identity.set_claims(app.applicant_uid, sorted(roles), restaurant_roles)
-        return rid
+        await self.repos.restaurants.create(restaurant)  # last: whoever finds the shop finds its menu
+        return restaurant
 
     async def _approve_rider(self, app: Application) -> str:
         d = app.data
@@ -579,6 +835,18 @@ class ReviewInput(BaseModel):
     food_rating: int = Field(ge=1, le=5)
     delivery_rating: int | None = Field(default=None, ge=1, le=5)
     comment: str | None = Field(default=None, max_length=1000)
+
+
+def with_stars(profile: dict[str, Any], stars: int) -> dict[str, Any]:
+    """One more rating. All stars are kept as a sum: worked out from the rounded average, a new rating would change
+    nothing any more once there are many. The sum only counts while it fits the average: a version that does not know
+    it may have added ratings."""
+    count, average = int(profile.get("rating_count") or 0), float(profile.get("rating") or 0)
+    before = profile.get("rating_sum")
+    if before is None or not count or round(int(before) / count, 2) != average:
+        before = round(average * count)
+    total = int(before) + stars
+    return {"rating": round(total / (count + 1), 2), "rating_count": count + 1, "rating_sum": total}
 
 
 class ReviewService:
@@ -610,25 +878,9 @@ class ReviewService:
             tx.create(f"reviews/{order_id}", to_doc(review))
             tx.update(f"orders/{order_id}", {"reviewed": True})
             if rdoc is not None:
-                count = int(rdoc.get("rating_count", 0))
-                avg = float(rdoc.get("rating", 0.0))
-                tx.update(
-                    f"restaurant_profiles/{order.restaurant_id}",
-                    {
-                        "rating": round((avg * count + data.food_rating) / (count + 1), 2),
-                        "rating_count": count + 1,
-                    },
-                )
+                tx.update(f"restaurant_profiles/{order.restaurant_id}", with_stars(rdoc, data.food_rating))
             if rider_doc is not None and data.delivery_rating:
-                count = int(rider_doc.get("rating_count", 0))
-                avg = float(rider_doc.get("rating", 5.0))
-                tx.update(
-                    f"rider_profiles/{order.rider_id}",
-                    {
-                        "rating": round((avg * count + data.delivery_rating) / (count + 1), 2),
-                        "rating_count": count + 1,
-                    },
-                )
+                tx.update(f"rider_profiles/{order.rider_id}", with_stars(rider_doc, data.delivery_rating))
 
         await self.repos.store.run_transaction(fn)
         return review
@@ -643,331 +895,6 @@ class ReviewService:
             r.model_copy(update={"customer_id": "hidden", "order_id": "hidden", "rider_id": None})
             for r in reviews
         ]
-
-
-# ================================================================================================
-# Support
-# ================================================================================================
-
-
-class TicketInput(BaseModel):
-    order_id: str | None = None
-    category: TicketCategory
-    description: str = Field(min_length=5, max_length=2000)
-    missing_item_ids: list[str] = Field(default_factory=list, max_length=20)
-    channel: Literal["app", "web", "ai_agent", "whatsapp"] = "app"
-
-
-class AnswerReport(BaseModel):
-    """A customer flags something Yummy, the AI assistant, wrote, from the chat itself. Google Play asks every app with
-    AI answers for a way to report an offensive one without leaving the app."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-    reason: Literal["offensive", "wrong", "other"]
-    answer: str = Field(min_length=1, max_length=20_000)
-    question: str = Field(default="", max_length=20_000)  # what the customer had asked, if anything
-    channel: Literal["app", "web"] = "app"
-
-
-class TicketResolution(BaseModel):
-    status: Literal["in_progress", "escalated", "resolved", "closed"]
-    resolution: str | None = Field(default=None, max_length=2000)
-    refund_amount_kobo: int | None = Field(default=None, gt=0)
-    refund_liability: Literal["restaurant", "platform"] = "platform"
-
-
-URGENT = {"rider", "payment"}
-
-#: Tickets the team still has to do something about: the Support page opens on these.
-ACTIVE_TICKETS = ("open", "escalated", "in_progress")
-
-
-CLOSE_ACCOUNT = "[CLOSE ACCOUNT]"  # how the ticket of `request_closure` starts
-
-#: Why a customer reports one of Yummy's answers, as the team reads it.
-ANSWER_REASONS = {
-    "offensive": "it is offensive or unsafe",
-    "wrong": "it is wrong",
-    "other": "something else is wrong with it",
-}
-
-# What the person who opened a ticket may see of it. Who handles it and how urgent the team finds it stay inside.
-OWN_TICKET = {
-    "id",
-    "order_id",
-    "category",
-    "description",
-    "status",
-    "resolution",
-    "created_at",
-    "updated_at",
-}
-
-# What the customer (or rider) is told when the team moves their ticket on: title, and the text when staff wrote none.
-TICKET_NEWS = {
-    "in_progress": ("We're looking into your ticket", "Our team is working on it and will answer here."),
-    "escalated": ("We're looking into your ticket", "A senior member of our team has your ticket now."),
-    "resolved": ("Your ticket is resolved", "If something is still wrong, please open a new ticket."),
-    "closed": ("Your ticket is closed", "If something is still wrong, please open a new ticket."),
-}
-
-
-class SupportService:
-    def __init__(
-        self, repos: Repositories, orders: OrderService, audit: AuditLog, notifier: Notifier
-    ) -> None:
-        self.repos = repos
-        self.orders = orders
-        self.audit = audit
-        self.notifier = notifier
-
-    async def open(self, principal: Principal, data: TicketInput) -> SupportTicket:
-        if data.order_id:
-            order = await self.orders.get_for(principal, data.order_id)
-            item_ids = {ln.item_id for ln in order.lines}
-            if any(i not in item_ids for i in data.missing_item_ids):
-                raise ValidationFailed("Missing items must be part of the order")
-        elif data.missing_item_ids:
-            raise ValidationFailed("Missing items require an order")
-        now = utcnow()
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            order_id=data.order_id,
-            category=data.category,
-            description=data.description,
-            missing_item_ids=data.missing_item_ids,
-            channel=data.channel,
-            priority="high" if data.category in URGENT else "normal",
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        return ticket
-
-    async def report_answer(self, principal: Principal, data: AnswerReport) -> dict[str, Any]:
-        """One of Yummy's answers for a person to look at, with the question it answered."""
-
-        def clip(text: str, most: int) -> str:
-            text = " ".join(text.split())
-            return text if len(text) <= most else f"{text[: most - 1]}…"
-
-        asked = f"The customer asked: “{clip(data.question, 500)}”\n" if data.question else ""
-        now = utcnow()
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            category="ai_answer",
-            description=f"Yummy's answer was reported: {ANSWER_REASONS[data.reason]}.\n{asked}"
-            f"Yummy wrote: “{clip(data.answer, 1200)}”",
-            channel=data.channel,
-            priority="high" if data.reason == "offensive" else "normal",
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        return ticket.model_dump(mode="json", include=OWN_TICKET)
-
-    async def request_closure(self, principal: Principal) -> dict[str, Any]:
-        """A rider, a shop or someone on the team asks for their account to be closed. They cannot delete it themselves:
-        earnings, payouts and KYC files have to be settled first (ADR-0035). Asking twice makes one ticket."""
-        uid = principal.uid
-        mine = await self.repos.tickets.find(
-            where=[("opened_by", "==", uid), ("category", "==", "account")], limit=50
-        )
-        asked = next(
-            (t for t in mine if t.status in ACTIVE_TICKETS and t.description.startswith(CLOSE_ACCOUNT)), None
-        )
-        if asked is None:
-            rider = await self.repos.riders.get(uid)
-            work = [
-                *(["rider"] if rider is not None or principal.is_rider else []),
-                *(["shop"] if principal.restaurant_roles else []),
-                *(["team"] if principal.is_staff else []),
-            ]
-            name = (rider.name if rider else None) or principal.name or "Someone"
-            reach = [rider.phone if rider else None, principal.phone, principal.email]
-            contact = ", ".join(dict.fromkeys(c for c in reach if c)) or "no phone or email on the account"
-            now = utcnow()
-            asked = SupportTicket(
-                id=uuid.uuid4().hex,
-                opened_by=uid,
-                category="account",
-                description=f"{CLOSE_ACCOUNT} {name} asks for their {' and '.join(work) or 'customer'} account to be "
-                f"closed and their details erased. Reach them at: {contact}.",
-                priority="high",
-                created_at=now,
-                updated_at=now,
-            )
-            await self.repos.tickets.create(asked)
-            await self.audit.record(
-                actor_id=uid,
-                actor_roles=principal.audit_roles(),
-                action="account.closure_requested",
-                resource_type="user",
-                resource_id=uid,
-                details={"ticket_id": asked.id},
-            )
-        return asked.model_dump(mode="json", include=OWN_TICKET)
-
-    # ------------------------------------------------------------------ a rider's emergency
-    async def emergency(
-        self,
-        principal: Principal,
-        description: str,
-        location: GeoPoint | None,
-        age_seconds: int | None = None,
-    ) -> dict[str, Any]:
-        """A rider in trouble. The alert is kept with where they are and when that was known, and the order they
-        are on; every Command Centre page shows it until it is dealt with, and the log line below is what an alert
-        in Cloud Monitoring listens for (docs/PRODUCTION_READINESS.md)."""
-        now = utcnow()
-        rider = await self.repos.riders.get(principal.uid)
-        located_at = now - timedelta(seconds=age_seconds) if location and age_seconds is not None else None
-        if location is None and rider is not None and rider.last_location is not None:
-            location, located_at = rider.last_location, rider.last_location_at
-        ticket = SupportTicket(
-            id=uuid.uuid4().hex,
-            opened_by=principal.uid,
-            order_id=rider.active_order_ids[0] if rider is not None and rider.active_order_ids else None,
-            category="rider",
-            description=f"[EMERGENCY] {description}",
-            priority="urgent",
-            channel="app",
-            status="escalated",
-            emergency=True,
-            location=location,
-            located_at=located_at,
-            created_at=now,
-            updated_at=now,
-        )
-        await self.repos.tickets.create(ticket)
-        log_event(logger, "rider emergency", logging.CRITICAL, ticket_id=ticket.id, rider_id=principal.uid)
-        return ticket.model_dump(mode="json", include=OWN_TICKET)
-
-    async def emergency_location(self, principal: Principal, ticket_id: str, location: GeoPoint) -> None:
-        """Where the rider is now: the alert goes out at once, and the position follows when the phone has it."""
-        ticket = await self.repos.tickets.get(ticket_id)
-        if ticket is None or not ticket.emergency or ticket.opened_by != principal.uid:
-            raise NotFound("Alert not found")
-        if ticket.status not in ACTIVE_TICKETS:
-            raise InvalidTransition("This alert is closed; send a new one if you still need help")
-        await self.repos.tickets.update(ticket_id, {"location": to_doc(location), "located_at": utcnow()})
-
-    async def emergencies(self, principal: Principal) -> list[dict[str, Any]]:
-        """Alerts still open, newest first, with everything needed to reach the rider."""
-        require(principal, Permission.SUPPORT_MANAGE)
-        tickets = await self.repos.tickets.find(
-            where=[("emergency", "==", True), ("status", "in", list(ACTIVE_TICKETS))], limit=50
-        )
-        now = utcnow()
-        alerts = []
-        for t in sorted(tickets, key=lambda t: t.created_at, reverse=True):
-            rider = await self.repos.riders.get(t.opened_by)
-            alerts.append(
-                {
-                    "id": t.id,
-                    "status": t.status,
-                    "description": t.description.removeprefix("[EMERGENCY] "),
-                    "created_at": t.created_at,
-                    "order_id": t.order_id,
-                    "location": t.location,
-                    "location_age_seconds": max(0, int((now - t.located_at).total_seconds()))
-                    if t.located_at
-                    else None,
-                    "rider": {
-                        "uid": t.opened_by,
-                        "name": rider.name if rider else None,
-                        "phone": rider.phone if rider else None,
-                        "vehicle": rider.vehicle.value if rider else None,
-                    },
-                }
-            )
-        return alerts
-
-    async def mine(self, principal: Principal) -> list[dict[str, Any]]:
-        tickets = await self.repos.tickets.find(where=[("opened_by", "==", principal.uid)], limit=50)
-        newest_first = sorted(tickets, key=lambda t: t.created_at, reverse=True)
-        return [t.model_dump(mode="json", include=OWN_TICKET) for t in newest_first]
-
-    async def _tell_opener(self, before: SupportTicket, ticket: SupportTicket) -> None:
-        news = TICKET_NEWS.get(ticket.status)
-        if news is None or (ticket.status, ticket.resolution) == (before.status, before.resolution):
-            return
-        title, otherwise = news
-        data = {"ticket_id": ticket.id, **({"order_id": ticket.order_id} if ticket.order_id else {})}
-        await self.notifier.notify_user(
-            ticket.opened_by, title, (ticket.resolution or otherwise)[:300], data, kind=Notice.SUPPORT
-        )
-
-    async def list(self, principal: Principal, status: str | None = None) -> list[SupportTicket]:
-        require(principal, Permission.SUPPORT_MANAGE)
-        where: list[Any] = [("status", "==", status)] if status else []
-        if status == "active":
-            where = [("status", "in", list(ACTIVE_TICKETS))]
-        tickets = await self.repos.tickets.find(where=where, limit=300)
-        order = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
-        return sorted(tickets, key=lambda t: (order[t.priority], t.created_at))
-
-    async def resolve(self, principal: Principal, ticket_id: str, data: TicketResolution) -> SupportTicket:
-        require(principal, Permission.SUPPORT_MANAGE)
-        ticket = await self.repos.tickets.get(ticket_id)
-        if ticket is None:
-            raise NotFound("Ticket not found")
-        changes: dict[str, Any] = {
-            "status": data.status,
-            "resolution": data.resolution,
-            "updated_at": utcnow(),
-            "assigned_to": principal.uid,
-        }
-        if data.refund_amount_kobo:
-            if not ticket.order_id:
-                raise ValidationFailed("Refunds need an order")
-            require(principal, Permission.REFUNDS_REQUEST)
-            order = await self.orders.get(ticket.order_id)
-            refundable = order.breakdown.total_kobo - order.refund_total_kobo
-            if data.refund_amount_kobo > refundable:
-                raise ValidationFailed(
-                    "Refund amount exceeds the refundable balance", details={"refundable_kobo": refundable}
-                )
-            if not order.completed_at:
-                # Refunding now stops the order (the kitchen and the rider are told to stop), and in full.
-                require(principal, Permission.ORDERS_INTERVENE)
-                if data.refund_amount_kobo != refundable:
-                    raise ValidationFailed(
-                        "An order that is not finished yet is refunded in full",
-                        details={"refundable_kobo": refundable},
-                    )
-            target = OrderStatus.REFUND_PENDING
-            await self.orders.transition(
-                order.id,
-                target,
-                actor_type=ActorType.STAFF,
-                actor_id=principal.uid,
-                reason=f"Support ticket {ticket.id}: {data.resolution or ticket.category}",
-                metadata={
-                    **refund_meta(
-                        data.refund_amount_kobo,
-                        data.refund_liability,
-                        "after_completion" if order.completed_at else "before_completion",
-                        auto=False,
-                    ),
-                    "ticket_id": ticket.id,
-                },
-            )
-        updated = ticket.model_copy(update=changes)
-        # Only these: what a later version keeps on the request stays there.
-        await self.repos.tickets.update(ticket.id, changes)
-        await self.audit.record(
-            actor_id=principal.uid,
-            actor_roles=principal.audit_roles(),
-            action="ticket.updated",
-            resource_type="support_ticket",
-            resource_id=ticket.id,
-            details={"status": data.status, "refund_amount_kobo": data.refund_amount_kobo},
-        )
-        await self._tell_opener(ticket, updated)
-        return updated
 
 
 # ================================================================================================
@@ -988,8 +915,9 @@ class MealPlanInput(BaseModel):
 
 
 class MealPlanService:
-    def __init__(self, repos: Repositories) -> None:
+    def __init__(self, repos: Repositories, quotes: QuoteService) -> None:
         self.repos = repos
+        self.quotes = quotes
 
     async def plan(self, principal: Principal, data: MealPlanInput) -> PlannerResult:
         profile = await self.repos.customers.get(principal.uid)
@@ -1005,17 +933,19 @@ class MealPlanService:
         )
         catalog = []
         for r in restaurants:
+            if r.vertical != Vertical.FOOD:  # a sack of rice from a store is no dinner for tonight
+                continue
             items = await self.repos.list_items(r.menu_id)
             groups = await self.repos.list_option_groups(r.menu_id)
             catalog.append((r, items, groups))
-        deliver_by = data.deliver_by
+        now, deliver_by = utcnow(), data.deliver_by
         if deliver_by is not None and deliver_by.tzinfo is None:
             deliver_by = deliver_by.replace(tzinfo=UTC)
         req = PlannerRequest(
             budget_kobo=data.budget_kobo,
             party_size=data.party_size,
             location=data.location,
-            now=utcnow(),
+            now=now,
             deliver_by=deliver_by,
             dietary=dietary,
             exclude_allergens=allergens,
@@ -1023,4 +953,6 @@ class MealPlanService:
             include_drinks=data.include_drinks,
             max_options=data.max_options,
         )
-        return plan_meals(req, catalog, await self.repos.get_pricing_config())
+        cfg = await self.repos.get_pricing_config()
+        plus = await self.quotes.plus_for(principal.uid, Vertical.FOOD.value, cfg, now)
+        return plan_meals(req, catalog, cfg, plus=plus)

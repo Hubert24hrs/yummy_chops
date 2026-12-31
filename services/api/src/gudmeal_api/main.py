@@ -31,7 +31,7 @@ from .api.v1 import (
 )
 from .config import Settings, get_settings
 from .container import Container, build_container
-from .errors import DomainError
+from .errors import DomainError, what_is_wrong
 from .logging_setup import configure_logging, log_event, request_id_var
 
 logger = logging.getLogger("gudmeal_api")
@@ -123,15 +123,6 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
     if container is not None:
         app.state.container = container  # tests (ASGI transport does not run lifespan)
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Firebase-AppCheck"],
-        max_age=600,
-    )
-
     @app.middleware("http")
     async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
         rid = (
@@ -139,6 +130,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             or request.headers.get("x-cloud-trace-context", "").split("/")[0]
         )
         rid = rid or uuid.uuid4().hex
+        request.state.request_id = rid
         if _too_large(request.headers.get("content-length"), settings.max_request_bytes):
             # Refused before the body is read: a flood of huge bodies cannot fill the server's memory.
             return JSONResponse(
@@ -178,6 +170,16 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             )
         return response
 
+    # Added last, so it is around the rest: our websites may read every answer, also that something is too large.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Firebase-AppCheck"],
+        max_age=600,
+    )
+
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
         body = {"error": {**exc.to_dict(), "request_id": request_id_var.get()}}
@@ -192,7 +194,7 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
             {
                 "error": {
                     "code": "validation_failed",
-                    "message": "Request validation failed",
+                    "message": what_is_wrong(errors),
                     "details": {"errors": errors},
                 }
             },
@@ -201,16 +203,27 @@ def create_app(settings: Settings | None = None, *, container: Container | None 
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("unhandled error", extra={"extra_fields": {"path": request.url.path}})
+        """This answer comes from outside every layer above, so it has to say by itself which website may read it: else a
+        browser hides it, and the website tells the customer that their connection is bad."""
+        rid = getattr(request.state, "request_id", None)
+        logger.exception(
+            "unhandled error", extra={"extra_fields": {"path": request.url.path, "request_id": rid}}
+        )
+        site = request.headers.get("origin", "")
+        ours = (
+            {"Access-Control-Allow-Origin": site, "Vary": "Origin"} if site in settings.cors_origins else {}
+        )
+        number = f" If it stays like this, tell our team this number: {rid[:8]}" if rid else ""
         return JSONResponse(
             {
                 "error": {
                     "code": "internal_error",
-                    "message": "Something went wrong. Please try again.",
-                    "request_id": request_id_var.get(),
+                    "message": f"Something went wrong. Please try again.{number}",
+                    "request_id": rid,
                 }
             },
             status_code=500,
+            headers={"Cache-Control": "no-store", **ours},
         )
 
     for router in (

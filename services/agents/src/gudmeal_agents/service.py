@@ -21,7 +21,7 @@ from langgraph.types import Command
 from .api_client import GudMealApi, ServiceAuth, current_api
 from .config import Settings
 from .graph import current_caller
-from .guardrails import BLOCKED_REPLIES, CARD_WARNING, GuardResult, check_input
+from .guardrails import BLOCKED_REPLIES, GuardResult, check_input, with_warnings
 from .identity import Caller
 from .llm import offline_turn, text_of
 from .offline import OfflineModels
@@ -48,12 +48,6 @@ class ChatResult:
     cards: list[dict[str, Any]] = field(default_factory=list)
     approval: dict[str, Any] | None = None
     warnings: list[str] = field(default_factory=list)
-
-
-def _with_card_warning(reply: str, warnings: list[str] | None) -> str:
-    if "card_number_removed" in (warnings or []) or "secret_removed" in (warnings or []):
-        return f"{CARD_WARNING}\n\n{reply}".strip()
-    return reply
 
 
 class AgentService:
@@ -141,6 +135,11 @@ class AgentService:
                 interrupts.extend(getattr(task, "interrupts", ()) or ())
         return interrupts[0].value if interrupts else None
 
+    async def _shown(self, thread_id: str) -> int:
+        """How many cards of this turn came with the question that waits for an answer: they don't come again with it."""
+        snapshot = await self.graph.aget_state(self._config(thread_id))
+        return len((snapshot.values or {}).get("turn_cards") or [])
+
     async def _usage(self, thread_id: str) -> dict[str, Any]:
         snapshot = await self.graph.aget_state(self._config(thread_id))
         return dict((snapshot.values or {}).get("usage") or {})
@@ -163,8 +162,16 @@ class AgentService:
         else:
             thread_id = await self.store.create_thread(caller.uid, channel, guard.text[:80])
         async with self._thread_lock(thread_id):
-            if existing and await self._pending(thread_id):
-                raise NoPendingApprovalError("Please approve or decline the pending action first")
+            if existing and (pending := await self._pending(thread_id)):
+                if channel == "whatsapp":  # the API knows what it asked there, and asks again
+                    raise NoPendingApprovalError("Please approve or decline the pending action first")
+                # The question comes again: when its answer got lost, there is nothing on the page to press.
+                return ChatResult(
+                    thread_id=thread_id,
+                    status="approval_required",
+                    reply="Please answer this first:",
+                    approval=pending,
+                )
             if guard.blocked:
                 return await self._blocked(caller, thread_id, guard)
             payload: dict[str, Any] = {
@@ -188,7 +195,7 @@ class AgentService:
         return ChatResult(
             thread_id=thread_id,
             status="blocked",
-            reply=_with_card_warning(reply, guard.warnings),
+            reply=with_warnings(reply, guard.warnings),
             warnings=guard.warnings,
         )
 
@@ -199,15 +206,28 @@ class AgentService:
         async with self._thread_lock(thread_id):
             pending = await self._pending(thread_id)
             if pending is None:
-                raise NoPendingApprovalError("There is no action waiting for approval")
+                raise NoPendingApprovalError(
+                    "Yummy has your answer to this already. Look under Orders, or ask what came of it."
+                )
             if pending.get("tool_call_id") != tool_call_id:
-                raise NoPendingApprovalError("This approval is out of date; please review the latest request")
+                raise NoPendingApprovalError(
+                    "This question is out of date. Write to Yummy to see the latest one."
+                )
             return await self._run(
-                caller, thread_id, Command(resume={"approved": approved, "tool_call_id": tool_call_id})
+                caller,
+                thread_id,
+                Command(resume={"approved": approved, "tool_call_id": tool_call_id}),
+                shown=await self._shown(thread_id),
             )
 
     async def _run(
-        self, caller: Caller, thread_id: str, payload: Any, *, warnings: list[str] | None = None
+        self,
+        caller: Caller,
+        thread_id: str,
+        payload: Any,
+        *,
+        warnings: list[str] | None = None,
+        shown: int = 0,
     ) -> ChatResult:
         config = self._config(thread_id)
         before = await self._usage(thread_id)
@@ -229,27 +249,28 @@ class AgentService:
         pending = await self._pending(thread_id)
         after = dict(result.get("usage") or {})
         agent = result.get("active_agent")
+        cards = (result.get("turn_cards") or [])[shown:]
         if pending is not None:
             status = "approval_required"
             out = ChatResult(
                 thread_id=thread_id,
                 status="approval_required",
                 agent=agent,
-                cards=result.get("turn_cards") or [],
+                cards=cards,
                 approval=pending,
             )
         else:
             last_ai = next(
                 (m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)), None
             )
-            reply = _with_card_warning(text_of(last_ai) if last_ai else "", warnings)
+            reply = with_warnings(text_of(last_ai) if last_ai else "", warnings)
             status = "blocked" if result.get("blocked") else "completed"
             out = ChatResult(
                 thread_id=thread_id,
                 status=status,
                 reply=reply,
                 agent=agent,  # type: ignore[arg-type]
-                cards=result.get("turn_cards") or [],
+                cards=cards,
                 warnings=warnings or [],
             )
         await self._record(caller, thread_id, agent, before, after, started, status, error, model)

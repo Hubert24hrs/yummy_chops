@@ -66,7 +66,7 @@ async def test_a_withdrawal_goes_to_the_bank_account_the_rider_gave(client, cont
     assert r.status_code == 422 and "bank account" in r.json()["error"]["message"], r.text
 
     banks = (await client.get("/v1/rider/banks", headers=auth("rider1"))).json()
-    assert {"code": "058", "name": "Guaranty Trust Bank"} in banks
+    assert "Guaranty Trust Bank" in [b["name"] for b in banks if b["code"] == "058"]
     r = await client.put("/v1/rider/bank", json=GTB, headers=auth("rider1"))
     assert r.status_code == 200, r.text
     assert r.json()["bank_name"] == "Guaranty Trust Bank" and r.json()["account_last4"] == "6789"
@@ -103,6 +103,14 @@ async def test_the_rider_hears_what_became_of_a_withdrawal(client, container):
             f"/v1/admin/payouts/{payout['id']}/decision", json=body, headers=auth("finance")
         )
         assert r.status_code == 200, r.text
+    # Two people had the same list open: the second one is told what the first one did, and with which transfer.
+    for payout, done in ((paid, "paid, with the reference TRF-0001"), (refused, "turned down")):
+        r = await client.post(
+            f"/v1/admin/payouts/{payout['id']}/decision",
+            json={"approve": True, "bank_reference": "TRF-0002"},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 422 and f"already {done}" in r.json()["error"]["message"], r.text
     said = [f"{n.title}: {n.body}" for n in container.notifier.sent if n.recipient_uid == RIDER]
     assert any("₦2,000" in x and "6789" in x and "sent" in x for x in said), said
     assert any("₦3,000" in x and "not" in x for x in said), said
@@ -149,3 +157,33 @@ async def test_the_last_seven_days_are_the_last_seven_days(client, container):
     assert e["balance_kobo"] == 1_050_000
     assert e["earned_last_7_days_kobo"] == 350_000
     assert e["deliveries_completed"] == 640
+
+
+async def test_a_withdrawal_that_the_bank_sent_back(client, container):
+    await earn(container)
+    await client.put("/v1/rider/bank", json=GTB, headers=auth("rider1"))
+    payout = (await withdraw(client, 200_000)).json()["id"]
+
+    async def finance(step: str, body: dict, who: str = "finance"):
+        return await client.post(f"/v1/admin/payouts/{payout}/{step}", json=body, headers=auth(who))
+
+    async def money() -> dict:
+        return (await client.get("/v1/rider/earnings", headers=auth("rider1"))).json()
+
+    r = await finance("returned", {"note": "Account closed"})
+    assert r.status_code == 409 and "No money was sent" in r.json()["error"]["message"], r.text
+    r = await finance("decision", {"approve": True, "bank_reference": "TRF-0001"})
+    assert r.status_code == 200 and (await money())["balance_kobo"] == 800_000, r.text
+    assert (await finance("returned", {"note": "Account closed"}, "support")).status_code == 403
+    for _ in range(2):  # pressed twice: it came back once
+        r = await finance("returned", {"note": "Account closed"})
+        assert (r.status_code, r.json()["status"]) == (200, "failed"), r.text
+        now = await money()
+        assert now["balance_kobo"] == now["available_kobo"] == 1_000_000
+        assert now["earned_last_7_days_kobo"] == 1_000_000  # the same money is not earned twice
+        assert [p["status"] for p in now["payouts"]] == ["failed"]
+    said = [f"{n.title}: {n.body}" for n in container.notifier.sent if n.recipient_uid == RIDER]
+    assert sum("came back" in x and "₦2,000" in x and "6789" in x for x in said) == 1, said
+    r = await finance("decision", {"approve": True, "bank_reference": "TRF-0002"})
+    assert r.status_code == 422, r.text  # they ask for it again, with the right account
+    assert (await withdraw(client, 1_000_000)).status_code == 201

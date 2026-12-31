@@ -233,7 +233,7 @@ async def test_a_payment_from_before_never_stops_the_check_of_the_others(flow, c
     ref = (await checkout(client, order["id"])).json()["reference"]
     container.sandbox.complete(ref, success=True)  # paid, and the message about it was lost
     result = await container.payments.reconcile_stale(older_than=timedelta(seconds=-60))
-    assert result == {"checked": 1, "errors": 1, "abandoned": 0}
+    assert result == {"checked": 1, "errors": 1, "unanswered": 0, "abandoned": 0}
     assert (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
 
 
@@ -250,7 +250,7 @@ async def test_a_refund_of_an_order_paid_in_a_way_we_no_longer_have_is_shown_as_
         [refund] = (
             await s.execute(select(RefundRecord).where(RefundRecord.order_id == order["id"]))
         ).scalars()
-    assert refund.status == "failed" and "wallet" in refund.decision_note
+    assert refund.status == "failed" and "wallet" in refund.provider_note
 
 
 async def test_orders_and_settings_saved_before_can_still_be_read(flow, container):

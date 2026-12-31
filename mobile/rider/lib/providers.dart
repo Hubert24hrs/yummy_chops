@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:geolocator/geolocator.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -26,11 +27,33 @@ final apiProvider = Provider<GudMealApi>((ref) {
   return GudMealApi(baseUrl: ref.watch(configProvider).apiUrl, token: auth.idToken, recheck: auth.recheckSession);
 });
 
+/// What the phone's settings say no to, when a rider can't be followed, or only badly.
+enum LocationTrouble {
+  /// Location is switched off for the whole phone.
+  off,
+
+  /// This app may not use it.
+  refused,
+
+  /// This app may only know roughly where the phone is, which can be some kilometres wrong (Android 12 and later,
+  /// iPhones). The position is shared all the same.
+  rough;
+
+  /// Nothing can be shared.
+  bool get stops => this != rough;
+}
+
 /// Location port: Geolocator on devices, a fixed spot in browser test builds, a fake in tests.
 abstract class LocationSource {
   /// Whether the location may be read already, without asking.
   Future<bool> hasPermission();
   Future<bool> ensurePermission();
+
+  /// What stands in the way now; null when nothing does, or when it can't be known. The rider is asked nothing.
+  Future<LocationTrouble?> trouble() async => null;
+
+  /// Opens the page of the phone's settings where that is put right. False when this can't be done.
+  Future<bool> openSettings(LocationTrouble trouble) async => false;
   Stream<(GeoPoint, double)> positions();
 
   /// One position right now, or null if none can be had quickly.
@@ -88,6 +111,27 @@ class GeolocatorSource implements LocationSource {
   }
 
   @override
+  Future<LocationTrouble?> trouble() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return LocationTrouble.off;
+      if (!await hasPermission()) return LocationTrouble.refused;
+      final accuracy = await Geolocator.getLocationAccuracy();
+      return accuracy == LocationAccuracyStatus.reduced ? LocationTrouble.rough : null;
+    } catch (_) {
+      return null; // a phone that can't say: whether positions come tells soon enough
+    }
+  }
+
+  @override
+  Future<bool> openSettings(LocationTrouble trouble) async {
+    try {
+      return await (trouble == LocationTrouble.off ? Geolocator.openLocationSettings() : Geolocator.openAppSettings());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Stream<(GeoPoint, double)> positions() => Geolocator.getPositionStream(
         locationSettings: onlineLocationSettings(defaultTargetPlatform),
       ).map((p) => (GeoPoint(lat: p.latitude, lng: p.longitude), p.accuracy));
@@ -106,7 +150,7 @@ class GeolocatorSource implements LocationSource {
 }
 
 /// Browser test builds have no GPS: `--dart-define=RIDER_TEST_LOCATION=6.4478,3.4723` pins the rider there.
-class FixedLocationSource implements LocationSource {
+class FixedLocationSource extends LocationSource {
   FixedLocationSource(this.point);
   factory FixedLocationSource.parse(String latLng) {
     final parts = latLng.split(',').map((s) => double.parse(s.trim())).toList();
@@ -146,6 +190,41 @@ final earningsProvider = FutureProvider<Earnings>((ref) => ref.watch(apiProvider
 /// The rider's planned trips (shops in the fastest order, then the customer). A server without trips yet (404) has none.
 final riderTripsProvider = FutureProvider<List<RiderTrip>>((ref) => tripsOrNone(ref.watch(apiProvider)));
 
+/// Somebody is signed in who has not signed up as a rider.
+bool isNoRider(AsyncValue<RiderProfile> profile) => switch (profile.error) {
+      ApiException(status: 403 || 404) => !profile.hasValue,
+      _ => false,
+    };
+
+/// The rider's last jobs, the latest first. An older server has what they are doing now in it too.
+final lastJobsProvider =
+    FutureProvider.autoDispose<List<Order>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).pastDeliveries());
+
+/// How the rider did in the last so many days (docs/adr/0043-shop-and-rider-records.md).
+final recordProvider = FutureProvider.autoDispose
+    .family<RiderRecord, int>(retry: failAtOnce, (ref, days) => ref.watch(apiProvider).riderRecord(days: days));
+
+/// What the rider asked our team (docs/adr/0042-support-requests.md), the latest first, and how to reach us otherwise.
+final myRequestsProvider =
+    FutureProvider<List<MyTicket>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).myTickets(role: 'rider'));
+final supportContactsProvider =
+    FutureProvider<SupportContacts>(retry: failAtOnce, (ref) => ref.watch(apiProvider).supportContacts());
+
+/// One request, with everything that was written in it.
+final requestProvider = FutureProvider.autoDispose
+    .family<MyTicket, String>(retry: failAtOnce, (ref, id) => ref.watch(apiProvider).ticket(id));
+
+/// A photo of a request; [number] counts from 0. Only its owner can load it.
+typedef RequestPhoto = ({String requestId, int number});
+final requestPhotoProvider = FutureProvider.autoDispose.family<Uint8List, RequestPhoto>(
+    retry: failAtOnce, (ref, photo) => ref.watch(apiProvider).ticketPhoto(photo.requestId, photo.number));
+
+/// What the rider was told, the latest first, and how much of it they have not read yet. Job offers are not in it.
+final noticesProvider =
+    FutureProvider<List<PersonalNotice>>(retry: failAtOnce, (ref) => ref.watch(apiProvider).notices('rider'));
+final unreadNoticesProvider =
+    FutureProvider<int>(retry: failAtOnce, (ref) => ref.watch(apiProvider).unreadNotices('rider'));
+
 /// The rider's trips; none from a server without trips yet (404).
 Future<List<RiderTrip>> tripsOrNone(GudMealApi api) async {
   try {
@@ -156,9 +235,26 @@ Future<List<RiderTrip>> tripsOrNone(GudMealApi api) async {
   }
 }
 
-/// Opens a link outside the app (Google Maps, the dialer, WhatsApp). Replaced in tests.
+/// For what its page asks for again every few seconds anyway. Riverpod would first try ten times by itself, and only
+/// then say what is wrong to whoever waits for the answer.
+Duration? failAtOnce(int tries, Object error) => null;
+
+/// Asks the server again, unless its last answer is still on the way: on a slow connection the rider would otherwise
+/// never see one, nor hear that there is no connection.
+void askAgain<T>(WidgetRef ref, FutureProvider<T> provider) {
+  if (!ref.read(provider).isLoading) ref.invalidate(provider);
+}
+
+/// Opens a link outside the app (Google Maps, the dialer, WhatsApp, the mail); false when nothing on this phone can.
+/// Replaced in tests.
 typedef UrlOpener = Future<bool> Function(Uri uri);
-final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) async {
+      try {
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } on PlatformException {
+        return false; // how Android says it
+      }
+    });
 
 /// Streams the rider's GPS position to the API while online. Poor connectivity: failed pings are dropped
 /// (the next position supersedes them) rather than queued, so the server never receives stale bursts.
@@ -171,7 +267,8 @@ final urlOpenerProvider = Provider<UrlOpener>((ref) => (uri) => launchUrl(uri, m
 /// The server takes every position it gets as "now", so an old one is not sent again: past [resendFor], or once the
 /// phone says location is off, the rider is [lost] until the phone finds itself.
 class LocationReporter {
-  LocationReporter(this._api, this._source, {this.heartbeat = const Duration(seconds: 60), this.now = DateTime.now});
+  LocationReporter(this._api, this._source,
+      {this.heartbeat = const Duration(seconds: 60), this.now = DateTime.now, this.onStopped});
   final GudMealApi _api;
   final LocationSource _source;
   final Duration heartbeat;
@@ -210,6 +307,9 @@ class LocationReporter {
   /// True when the server said this rider is offline and sharing stopped.
   bool stoppedByServer = false;
 
+  /// Called then: whoever shows the rider as online has to look again.
+  final void Function()? onStopped;
+
   Future<bool> ensurePermission() => _source.ensurePermission();
 
   Future<bool> start() async {
@@ -232,10 +332,13 @@ class LocationReporter {
     return true;
   }
 
+  /// Looks for the position now and not at the next beat: the phone may find itself again.
+  Future<void> lookAgain() => _heartbeat();
+
   Future<void> _heartbeat() async {
     if (!active) return;
     final sent = lastSentAt;
-    if (sent != null && now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
+    if (!lost && sent != null && now().difference(sent) < heartbeat ~/ 2) return; // a movement ping just went
     final fix = await _source.current();
     if (!active) return;
     if (fix != null) {
@@ -260,6 +363,7 @@ class LocationReporter {
     } on ApiException catch (e) {
       if (e.status == 409) {
         stoppedByServer = true;
+        onStopped?.call();
         await stop();
       }
       // Otherwise offline or rate limited: skip this ping.
@@ -276,12 +380,14 @@ class LocationReporter {
     // Not kept for later: hours from now it would pass for where the rider is (an emergency sends the last position).
     last = lastAt = lastSentAt = null;
     _accuracy = null;
-    await sub?.cancel();
+    sub?.cancel().ignore(); // going offline does not wait for the phone
   }
 }
 
 final locationReporterProvider = Provider<LocationReporter>((ref) {
-  final reporter = LocationReporter(ref.watch(apiProvider), ref.watch(locationSourceProvider));
+  final reporter = LocationReporter(ref.watch(apiProvider), ref.watch(locationSourceProvider), onStopped: () {
+    if (ref.mounted) ref.invalidate(riderProfileProvider);
+  });
   ref.onDispose(reporter.stop);
   return reporter;
 });

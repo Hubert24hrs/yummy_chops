@@ -129,6 +129,8 @@ class PaymentRecord(Base):
     provider_transaction_id: Mapped[str | None] = mapped_column(String(120))
     channel: Mapped[str | None] = mapped_column(String(40))
     failure_reason: Mapped[str | None] = mapped_column(Text)
+    # A flagged payment (migration 0008): what the provider says arrived, when that is not what we asked for.
+    received_kobo: Mapped[int | None] = mapped_column(BigInteger)
     refunded_kobo: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     # Split card payments (migration 0004): the share sent straight to a business's Paystack subaccount.
     split_subaccount: Mapped[str | None] = mapped_column(String(40))
@@ -169,23 +171,52 @@ class PaymentEvent(Base):
     source: Mapped[str] = mapped_column(String(24), nullable=False)  # webhook | verify | reconcile
     payload: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     received_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
-    __table_args__ = (UniqueConstraint("provider", "dedupe_key", name="uq_payment_event_dedupe"),)
+    __table_args__ = (
+        UniqueConstraint("provider", "dedupe_key", name="uq_payment_event_dedupe"),
+        Index("ix_payment_events_payment_id", "payment_id"),
+    )
 
 
 class RefundRecord(Base):
+    """Money that goes back to a customer. Why, which parts of what they paid, and who bears it: domain/refunds.py."""
+
     __tablename__ = "refund_records"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     payment_id: Mapped[str] = mapped_column(ForeignKey("payment_records.id"), nullable=False)
-    order_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String(64), index=True)  # None: a payment without an order
     amount_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(40))  # None on refunds from before migration 0008
+    parts: Mapped[dict[str, int] | None] = mapped_column(JSONType)  # {"food", "delivery", "service", "vat"}
+    lines: Mapped[list[dict[str, int]] | None] = mapped_column(
+        JSONType
+    )  # [{"line", "quantity"}] of the order
+    # What the shop and the rider are paid on top when the order ended early and it was not their fault.
+    shop_kobo: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    rider_kobo: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     liability: Mapped[str] = mapped_column(String(16), nullable=False)  # restaurant | platform
     stage: Mapped[str] = mapped_column(String(24), nullable=False)  # before_completion | after_completion
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="requested")
     requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    requested_by_name: Mapped[str | None] = mapped_column(String(120))
     decided_by: Mapped[str | None] = mapped_column(String(128))
-    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_by_name: Mapped[str | None] = mapped_column(String(120))
+    decision_note: Mapped[str | None] = mapped_column(Text)  # what our team wrote
+    provider_note: Mapped[str | None] = mapped_column(Text)  # what the payment provider said
+    ticket_id: Mapped[str | None] = mapped_column(String(64), index=True)  # the support ticket that led to it
     provider_refund_id: Mapped[str | None] = mapped_column(String(120))
+    # The numbers that earlier attempts had at the provider: what it says about those is not about this one.
+    former_numbers: Mapped[list[str] | None] = mapped_column(JSONType)
+    sent_at: Mapped[datetime | None] = mapped_column(Moment)  # handed to the payment provider, the last time
+    stopped_at: Mapped[datetime | None] = mapped_column(
+        Moment
+    )  # when it failed, or needed attention, the last time
+    asked_at: Mapped[datetime | None] = mapped_column(
+        Moment
+    )  # when the sweep last asked the provider about it
+    sent_to: Mapped[str | None] = mapped_column(
+        String(120)
+    )  # "GTBank ••••1234", when the customer named an account
     # original = back the way it was paid; wallet = into the wallet customers had before ADR-0038
     destination: Mapped[str] = mapped_column(
         String(16), nullable=False, default="original", server_default="original"
@@ -198,11 +229,32 @@ class RefundRecord(Base):
         CheckConstraint("amount_kobo > 0", name="ck_refund_positive"),
         CheckConstraint("destination IN ('original','wallet')", name="ck_refund_destination"),
         CheckConstraint(
-            "status IN ('requested','approved','processing','needs_attention','succeeded','failed','rejected')",
+            "status IN ('requested','approved','processing','needs_attention','succeeded','failed','rejected',"
+            "'called_off')",
             name="ck_refund_status",
         ),
         CheckConstraint("liability IN ('restaurant','platform')", name="ck_refund_liability"),
+        Index("ix_refund_records_payment_id", "payment_id"),
+        Index("ix_refund_records_status_created", "status", "created_at"),
     )
+
+
+class CheckRun(Base):
+    """A comparison of our books with the payment provider's own list (services/money_checks.py)."""
+
+    __tablename__ = "check_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)  # daily
+    period_start: Mapped[datetime] = mapped_column(Moment, nullable=False)
+    period_end: Mapped[datetime] = mapped_column(Moment, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(Moment, default=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(Moment)
+    checked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # payments and refunds compared
+    changed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # put right by the check itself
+    errors: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    differences: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    __table_args__ = (Index("ix_check_runs_kind_started", "kind", "started_at"),)
 
 
 class CommissionRecord(Base):

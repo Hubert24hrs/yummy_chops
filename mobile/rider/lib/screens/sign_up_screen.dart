@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
 import '../account.dart';
+import '../pages.dart' show HelpButton;
 import '../providers.dart';
 import 'kyc_screen.dart';
 
@@ -29,6 +30,9 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
   String _city = _cities.first;
   bool _busy = false;
   String? _error;
+
+  /// What the server says to somebody it has as a rider already, and whether they may ride.
+  ({String words, bool rides})? _known;
 
   @override
   void initState() {
@@ -56,6 +60,7 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
   }
 
   Future<void> _signUp() async {
+    if (_busy) return; // two quick presses: the second can come before this is drawn
     final auth = ref.read(authRepositoryProvider);
     final hasAccount = auth.currentUser != null;
     final problem = _check(!hasAccount);
@@ -65,7 +70,7 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
     }
     setState(() {
       _busy = true;
-      _error = null;
+      _error = _known = null;
     });
     // Read before the first wait: the application must be sent even when this page is gone by then.
     final api = ref.read(apiProvider);
@@ -78,17 +83,27 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
       'city': _city,
     };
     try {
-      if (!hasAccount) await auth.signUpWithEmail(_name.text.trim(), _email.text.trim(), _password.text);
+      if (!hasAccount) {
+        await auth.signUpWithEmail(_name.text.trim(), _email.text.trim(), _password.text);
+        // Nobody waits for it, and "Ways to sign in" can send it again. Without a confirmed address a rider who typed it
+        // wrong finds out when they need a new password.
+        auth.sendEmailConfirmation().ignore();
+      }
+      String? known;
       try {
         await api.applyAsRider(application);
       } on ApiException catch (e) {
-        if (e.status != 409) rethrow; // an earlier try got through and only its answer was lost
+        if (e.status != 409) rethrow;
+        known = e.message;
       }
       await auth.refreshToken(); // the account is now a rider: the next requests must carry that
+      // Waiting to be checked: an earlier try got through and only its answer was lost.
+      final status = known == null ? 'pending' : await _statusNow(api);
       if (!mounted) return;
       ref.invalidate(riderProfileProvider);
       ref.invalidate(riderKycProvider);
-      context.go('/kyc');
+      if (known == null || status == 'pending') return context.go('/kyc');
+      setState(() => _known = (words: known!, rides: status == 'active'));
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -98,9 +113,19 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
     }
   }
 
+  /// Null when it is not to be known now.
+  Future<String?> _statusNow(GudMealApi api) async {
+    try {
+      return (await api.riderProfile()).status;
+    } on ApiException {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hasAccount = ref.watch(authRepositoryProvider).currentUser != null;
+    final user = ref.watch(authRepositoryProvider).currentUser;
+    final hasAccount = user != null;
     // Opened from the sign-in page there is nothing underneath to go back to: back leads there (or to the dashboard
     // once signed in).
     final hasPrevious = Navigator.canPop(context);
@@ -128,11 +153,11 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
                 decoration: const InputDecoration(labelText: 'WhatsApp phone number', hintText: '+234 803 000 0000')),
             const SizedBox(height: 12),
             TextField(key: const ValueKey('email'), controller: _email, keyboardType: TextInputType.emailAddress,
-                enabled: !hasAccount, decoration: const InputDecoration(labelText: 'Email')),
+                enabled: user?.email == null, decoration: const InputDecoration(labelText: 'Email')),
             if (!hasAccount) ...[
               const SizedBox(height: 12),
               TextField(key: const ValueKey('password'), controller: _password, obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password (at least 6 characters)')),
+                  decoration: const InputDecoration(labelText: 'Password', helperText: 'At least 6 characters')),
             ],
             const SizedBox(height: 12),
             TextField(key: const ValueKey('address'), controller: _address,
@@ -165,12 +190,22 @@ class _RiderSignUpScreenState extends ConsumerState<RiderSignUpScreen> {
             const SizedBox(height: 8),
             Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
               const Text('How we use your details:'),
-              TextButton(onPressed: () => openPrivacyPolicy(ref), child: const Text('Privacy policy')),
+              TextButton(onPressed: () => openPrivacyPolicy(context, ref), child: const Text('Privacy policy')),
             ]),
-            if (_error != null)
+            if (_error ?? _known?.words case final words?)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(words, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
+              ),
+            if (_known case final known?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: known.rides
+                    ? FilledButton(onPressed: () => context.go('/'), child: const Text('Go to your jobs'))
+                    : const HelpButton(),
               ),
           ],
         ),

@@ -105,14 +105,20 @@ class _Api extends GudMealApi {
         progress: orderStatus == 'in_transit' ? const OrderProgress(step: 4, label: 'On the way') : null,
         breakdown: const PriceBreakdown(subtotalKobo: 900000, deliveryFeeKobo: 100000, serviceFeeKobo: 46154, vatKobo: 0, totalKobo: 1046154),
         payment: OrderPayment(provider: 'paystack', status: orderStatus == 'in_transit' ? 'paid' : 'pending'),
+        actions: OrderActions(
+          pay: orderStatus == 'pending_payment' && (groupId == null || split == 'host'),
+          review: orderStatus == 'completed' && !reviewed,
+          reportProblem: orderStatus != 'pending_payment',
+        ),
       );
-  final tickets = <({String category, String description, String? orderId})>[];
-  List<MyTicket> answered = const [];
   @override
-  Future<void> openSupportTicket({required String category, required String description, String? orderId}) async =>
-      tickets.add((category: category, description: description, orderId: orderId));
+  Future<List<OrderEvent>> orderEvents(String id) async => const [];
   @override
-  Future<List<MyTicket>> myTickets() async => answered;
+  Future<List<PersonalNotice>> notices(String app) async => const [];
+  @override
+  Future<List<CustomerRefund>> refunds(String orderId) async => const [];
+  @override
+  Future<List<MyTicket>> myTickets({String? role}) async => const [];
   @override
   Future<List<Order>> myOrders() async => const [];
   final reviews = <(String, int, int?, String?)>[];
@@ -147,6 +153,7 @@ Future<ProviderContainer> _open(WidgetTester tester, Widget screen, _Api api, {b
       routerConfig: GoRouter(routes: [
         GoRoute(path: '/', builder: (_, _) => screen),
         GoRoute(path: '/group/:id', builder: (_, s) => Scaffold(body: Text('GROUP ${s.pathParameters['id']}'))),
+        GoRoute(path: '/support/new', builder: (_, s) => Scaffold(body: Text('PROBLEM WITH ${s.uri.queryParameters['order']}'))),
       ]),
     ),
   ));
@@ -182,10 +189,12 @@ void main() {
     testWidgets('changing points for a voucher', (tester) async {
       final api = _Api()..refuses = refused;
       await _open(tester, const RewardsScreen(), api);
-      await tester.tap(find.byKey(const ValueKey('redeem-1000')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('redeem-500')));
-      await tester.pumpAndSettle();
+      for (final points in [1000, 500]) {
+        await tester.tap(find.byKey(ValueKey('redeem-$points')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Yes, get the voucher'));
+        await tester.pumpAndSettle();
+      }
       expect(api.asked.map((a) => a.$1), [1000, 500]);
       expect(api.asked.map((a) => a.$2).toSet(), hasLength(2));
     });
@@ -298,6 +307,16 @@ void main() {
     expect(long, startsWith('Allergies: peanuts, shellfish · less pepper'));
     expect(long.length, 200);
     expect(withAllergies(const [plain], ' '), const [plain]);
+    // "Order again" brings the note of the first time along: once is enough.
+    for (final again in ['Allergies: peanuts', 'Allergies: peanuts · less pepper']) {
+      expect(withAllergies([plain.copyWith(notes: again)], 'peanuts').single.notes, again);
+    }
+    // Nothing they wrote is lost while another line has room for the allergy.
+    final about = 'less pepper, ' * 15;
+    final lines = [plain.copyWith(notes: about), plain.copyWith(notes: 'cold, please'), plain];
+    expect(withAllergies(lines, 'peanuts').map((l) => l.notes), [about, 'Allergies: peanuts · cold, please', null]);
+    final again = [plain.copyWith(notes: about), plain.copyWith(notes: 'Allergies: peanuts · cold, please')];
+    expect(withAllergies(again, 'peanuts'), again);
   });
 
   testWidgets('an optional extra can be taken off again', (tester) async {
@@ -350,25 +369,20 @@ void main() {
       await _open(tester, const OrderScreen(id: 'o1'), api);
       await tester.tap(find.text('Report a problem'));
       await tester.pumpAndSettle();
-      expect(find.text('About order #GM12AB · Jollof Junction'), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, 'What happened?'), 'The plantain was missing');
-      await tester.tap(find.text('Send to support'));
-      await tester.pumpAndSettle();
-      expect(api.tickets.single.orderId, 'o1');
-      expect(api.tickets.single.description, 'The plantain was missing');
-      expect(find.textContaining('answer'), findsOneWidget);
+      expect(find.text('PROBLEM WITH o1'), findsOneWidget); // its steps: requests_test.dart
       await _close(tester);
     });
 
     testWidgets('lets the customer rate a finished order, once', (tester) async {
       final api = _Api()..orderStatus = 'completed';
       await _open(tester, const OrderScreen(id: 'o1'), api);
-      await tester.tap(find.byTooltip('4 stars'));
+      await tester.tap(find.byTooltip('4 stars for Jollof Junction'));
+      await tester.tap(find.byTooltip('5 stars for the delivery'));
       await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, 'Tell others what you loved (optional)'), 'Smoky jollof');
       await tester.tap(find.text('Send rating'));
       await tester.pumpAndSettle();
-      expect(api.reviews, [('o1', 4, 4, 'Smoky jollof')]);
+      expect(api.reviews, [('o1', 4, 5, 'Smoky jollof')]);
       expect(find.text('Send rating'), findsNothing);
       await _close(tester);
     });

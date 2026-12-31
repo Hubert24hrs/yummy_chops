@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import 'pages.dart' show openLink;
 import 'providers.dart';
 
 /// What Google Play asks of an app people sign up in and that follows where they are: the privacy policy, a way to ask
 /// for the account to be closed, and saying why the location is needed before the phone asks for it.
-Future<void> openPrivacyPolicy(WidgetRef ref) => ref.read(urlOpenerProvider)(privacyPolicyUrl);
+Future<void> openPrivacyPolicy(BuildContext context, WidgetRef ref) => openLink(context, ref, privacyPolicyUrl);
 
 /// "Close my account": customer care closes a rider's account by hand, because the earnings and the KYC files have to
 /// be settled first (docs/adr/0035-account-deletion-and-privacy-policy.md). This sends them the request.

@@ -197,6 +197,8 @@ class IdentityAdmin(Protocol):
     async def set_claims(self, uid: str, roles: list[str], restaurant_roles: dict[str, str]) -> None: ...
     async def get_claims(self, uid: str) -> dict[str, Any]: ...
     async def lookup(self, uid: str) -> dict[str, Any]: ...
+    async def person(self, uid: str) -> dict[str, Any] | None: ...
+    async def person_by_email(self, email: str) -> dict[str, Any] | None: ...
     async def delete_user(self, uid: str) -> None: ...
 
 
@@ -245,6 +247,36 @@ class FirebaseIdentityAdmin:
             "disabled": user.disabled,
         }
 
+    async def person(self, uid: str) -> dict[str, Any] | None:
+        """Somebody's account with their roles, for the team's page; None when it is gone."""
+        from firebase_admin import auth
+
+        return await self._person(auth.get_user, uid)
+
+    async def person_by_email(self, email: str) -> dict[str, Any] | None:
+        from firebase_admin import auth
+
+        return await self._person(auth.get_user_by_email, email)
+
+    async def _person(self, look: Callable[..., Any], key: str) -> dict[str, Any] | None:
+        from firebase_admin import auth
+
+        try:
+            user = await asyncio.to_thread(look, key, app=self._app)
+        except (auth.UserNotFoundError, ValueError):  # ValueError: not an address at all
+            return None
+        return person_view(
+            {
+                "uid": user.uid,
+                "email": user.email,
+                "email_verified": user.email_verified,
+                "phone": user.phone_number,
+                "name": user.display_name,
+                "disabled": user.disabled,
+            },
+            user.custom_claims or {},
+        )
+
     async def delete_user(self, uid: str) -> None:
         """Remove the sign-in account (the person deleted their account). Already gone counts as done, so a retry
         after a failure part-way through finishes the job. Works against the Auth emulator too."""
@@ -254,6 +286,21 @@ class FirebaseIdentityAdmin:
             await asyncio.to_thread(auth.delete_user, uid, app=self._app)
         except auth.UserNotFoundError:
             return
+
+
+def person_view(account: dict[str, Any], claims: dict[str, Any]) -> dict[str, Any]:
+    roles, shops = claims.get("roles"), claims.get("restaurant_roles")
+    return {
+        "uid": account["uid"],
+        "name": account.get("name"),
+        "email": account.get("email"),
+        # Until then anybody may have typed the address: such an account must not get a role.
+        "email_verified": bool(account.get("email_verified")),
+        "phone": account.get("phone"),
+        "disabled": bool(account.get("disabled")),
+        "roles": sorted(roles) if isinstance(roles, list) else [],
+        "restaurant_roles": dict(shops) if isinstance(shops, dict) else {},
+    }
 
 
 class MemoryIdentityAdmin:
@@ -270,6 +317,15 @@ class MemoryIdentityAdmin:
 
     async def lookup(self, uid: str) -> dict[str, Any]:
         return self.users.get(uid, {"uid": uid})
+
+    async def person(self, uid: str) -> dict[str, Any] | None:
+        if uid not in self.users and uid not in self.claims:
+            return None
+        return person_view({"uid": uid, **self.users.get(uid, {})}, self.claims.get(uid, {}))
+
+    async def person_by_email(self, email: str) -> dict[str, Any] | None:
+        uid = next((uid for uid, user in self.users.items() if user.get("email") == email), None)
+        return await self.person(uid) if uid else None
 
     async def delete_user(self, uid: str) -> None:
         self.claims.pop(uid, None)

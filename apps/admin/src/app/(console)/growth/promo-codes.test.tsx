@@ -1,4 +1,4 @@
-import type { PromoCode } from "@gudmeal/api-client";
+import { ApiError, type PromoCode } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,11 +23,15 @@ const api = {
 vi.mock("@/lib/api", () => ({ useApi: () => api }));
 
 const { PromoCodes } = await import("./promo-codes");
-const show = () => render(<QueryClientProvider client={new QueryClient()}><PromoCodes /></QueryClientProvider>);
+const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PromoCodes /></QueryClientProvider>);
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("promo codes", () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T09:00:00Z") }));
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T09:00:00Z") });
+  });
   afterEach(() => { vi.useRealTimers(); cleanup(); vi.clearAllMocks(); });
 
   it("says in words what each code gives, how often it was used and which one is over", async () => {
@@ -48,7 +52,7 @@ describe("promo codes", () => {
     type("Discount", "percent");
     type("Percent off", "10");
     type("At most (₦, optional)", "1500");
-    type("For orders from (₦)", "4000");
+    type("For orders from (₦, optional)", "4000");
     type("Last day (optional)", "2027-01-31");
     expect(screen.getByText("10% off the order, at most ₦1,500, on orders from ₦4,000")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create code" }));
@@ -57,6 +61,32 @@ describe("promo codes", () => {
       description: "10% off the order, at most ₦1,500, on orders from ₦4,000", funded_by: "platform", restaurant_id: null,
       starts_at: null, ends_at: "2027-01-31T22:59:59.000Z", usage_limit: null, per_customer_limit: 1, is_active: true,
     }));
+  });
+
+  it("is changed in a dialog, where nothing that is needed can be left empty, and no 0 means “as many as you like”", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Change WELCOME500" }));
+    const box = within(screen.getByRole("dialog", { name: "Change WELCOME500" }));
+    const save = box.getByRole<HTMLButtonElement>("button", { name: "Save WELCOME500" });
+    expect(save.disabled).toBe(false);
+    for (const [label, before, wrong, words] of [
+      ["Uses per customer", "1", "", "Enter a number"], ["Uses per customer", "1", "0", "At least 1"],
+      ["Uses in total (optional)", "100", "0", "At least 1, or nothing"], ["Amount off (₦)", "500", "", "Enter a number"],
+    ] as const) {
+      type(label, wrong);
+      expect([box.getByRole("alert").textContent, save.disabled]).toEqual([words, true]);
+      type(label, before);
+      expect([box.queryByRole("alert"), save.disabled]).toEqual([null, false]);
+    }
+    type("Uses in total (optional)", "");
+    type("Uses per customer", "2");
+    api.admin.savePromoCode.mockRejectedValueOnce(new ApiError(422, "validation_failed", "This code is over already"));
+    fireEvent.submit(document.getElementById("promo-code")!);
+    expect(await box.findByText("This code is over already")).toBeTruthy();
+    fireEvent.submit(document.getElementById("promo-code")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const { code: _c, used_count: _u, ...rest } = code({});
+    expect(api.admin.savePromoCode.mock.calls.at(-1)).toEqual(["WELCOME500", { ...rest, description: "₦500 off the order, on orders from ₦3,000", usage_limit: null, per_customer_limit: 2 }]);
   });
 
   it("does not show for colleagues who may not make codes", async () => {
@@ -69,13 +99,24 @@ describe("promo codes", () => {
     permissions = ["promotions:manage"];
   });
 
+  it("says why the codes can't be read, not that there are none, and can ask for them again", async () => {
+    api.admin.promoCodes.mockRejectedValueOnce(new ApiError(503, "unavailable", "The codes are not there right now"));
+    show();
+    expect(await screen.findByText("The codes are not there right now")).toBeTruthy();
+    expect(screen.queryByText("No promo codes yet")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Change JOLLOF20" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Percent off").value).toBe("20");
+  });
+
   it("never replaces a code by accident, and switching one off changes nothing else", async () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "New code" }));
     type("Code", "welcome500");
     type("Amount off (₦)", "900");
-    expect(await screen.findByText("This code exists already: press Change next to it.")).toBeTruthy();
+    expect(await screen.findByText("This code exists already: press Change beside it in the list.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Create code" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("switch", { name: "WELCOME500 on or off" }));
     const { code: _c, used_count: _u, ...rest } = code({});
     await waitFor(() => expect(api.admin.savePromoCode).toHaveBeenCalledWith("WELCOME500", { ...rest, is_active: false }));

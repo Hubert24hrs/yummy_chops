@@ -23,14 +23,17 @@ it sounds, how long it is worth delivering and which older one it replaces.
 | `order` | customer | Your orders | 2 hours | the order |
 | `group_order` | customer | Your orders | 2 hours | the group order |
 | `plus`, `rewards` | customer | Your account | 1 day | that page |
-| `support` | both | Your account | 1 day | customer: Support; rider: the answer |
+| `support` | where it was asked (`role` in its data): customer, rider or the partner website | Your account | 1 day | the request |
 | `application` | both | Your account | 1 day | the text |
 | `job_offer` | rider | New jobs, with its own ring | until the offer ends | the offers |
 | `job` | rider | Your deliveries | 2 hours | the delivery, or the text when it is over |
 | `rider_bank`, `rider_payout` | rider | Your account | 1 day | Earnings |
 | `rider_kyc` | rider | Your account | 1 day | the checks |
 | `business` | both | Your account | 1 day | the text (a shop's bank account was changed) |
-| `shop` | none: the partner website shows new orders, and rings, by itself | – | – | – |
+| `shop` | the partner website: in the list of everybody who works at the shop, and in browsers that were registered for it ([ADR-0043](0043-shop-and-rider-records.md)); while it is open it shows new orders, and rings, by itself | – | 2 hours; a new order only until it has to be answered | the shop's orders |
+
+Since [ADR-0044](0044-reaching-people.md) some news also goes out by text message, e-mail or WhatsApp where those are set up, and people can
+switch off notices about points and Plus.
 
 **2. A phone belongs to whoever is signed in on it.** The app tells the server its installation ID at every start and
 sign-in (`POST /v1/me/devices`). The server forgets it when that person signs out or deletes their account, when the app

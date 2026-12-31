@@ -3,17 +3,19 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers.dart';
-import '../auth/sign_in_screen.dart' show normaliseNigerianPhone;
 import '../profile/account_section.dart' show homeAddress;
 
 /// Shown at checkout while a delivery order has no phone number: the rider must be able to call the customer.
 const missingPhoneMessage = 'Add a phone number so the rider can call you';
 
+/// What the number of somebody who collects their order is for.
+const collectorsPhoneNote = 'The shop calls it about the order. Most vouchers need it as well.';
+
 /// Shown when the number typed is not a Nigerian phone number.
 const invalidPhoneMessage = 'Enter a Nigerian phone number, like 0803 000 0000 or +234 803 000 0000';
 
 /// The number the rider calls, in E.164 (+234…), or null when [input] is not a Nigerian phone number.
-String? riderContactPhone(String? input) => input == null ? null : normaliseNigerianPhone(input);
+String? riderContactPhone(String? input) => input == null ? null : nigerianMobile(input);
 
 /// The phone number used at the last checkout, kept on this phone so the next checkout is filled in. It belongs to
 /// the customer who used it: after they sign out, the next person on the phone does not get their number (the rider
@@ -22,6 +24,9 @@ abstract class ContactPhoneStore {
   /// The number [uid] used last, or null when the last checkout on this phone was someone else's.
   String? phoneFor(String? uid);
   Future<void> save(String phone, {String? uid});
+
+  /// The account it belonged to is deleted.
+  Future<void> forget();
 }
 
 /// In memory (tests, and when the phone's storage can't be read). A number given without [uid] is anyone's.
@@ -38,6 +43,9 @@ class MemoryContactPhoneStore implements ContactPhoneStore {
     phone = value;
     this.uid = uid;
   }
+
+  @override
+  Future<void> forget() async => phone = uid = null;
 }
 
 /// In the app's shared preferences, read once in `main()`.
@@ -71,6 +79,12 @@ class SharedPrefsContactPhoneStore implements ContactPhoneStore {
       await _prefs.setString(_uidKey, uid);
     }
   }
+
+  @override
+  Future<void> forget() async {
+    await _prefs.remove(_key);
+    await _prefs.remove(_uidKey);
+  }
 }
 
 final contactPhoneStoreProvider = Provider<ContactPhoneStore>((ref) => MemoryContactPhoneStore());
@@ -84,10 +98,11 @@ String? initialContactPhone({DeliveryAddress? address, String? remembered, List<
   return null;
 }
 
-/// Where a delivery goes when the customer has not said: their first saved address (checkout starts there too), else
-/// the delivery area chosen on Home. With the number the rider calls, when one is known.
+/// Where a delivery goes when the customer has not said: the saved address that checkout starts with, too, else the delivery
+/// area chosen on Home. With the number the rider calls, when one is known.
 Future<DeliveryAddress> usualAddress(WidgetRef ref) async {
   final area = ref.read(areaProvider);
+  final here = whereThingsGo(ref);
   final account = ref.read(authRepositoryProvider).currentUser;
   final remembered = ref.read(contactPhoneStoreProvider).phoneFor(account?.uid);
   var saved = const <DeliveryAddress>[];
@@ -96,16 +111,15 @@ Future<DeliveryAddress> usualAddress(WidgetRef ref) async {
   } catch (_) {
     // The address book can't be read right now: the delivery area still works.
   }
-  final address = saved.isNotEmpty
-      ? saved.first
-      : DeliveryAddress(
-          label: area.name,
-          line1: '${area.name}, ${area.cityName}',
-          area: area.name,
-          city: area.cityName,
-          state: area.cityName,
-          location: area.location,
-        );
+  final address = addressToStartWith(saved, here) ??
+      DeliveryAddress(
+        label: area.name,
+        line1: '${area.name}, ${area.cityName}',
+        area: area.name,
+        city: area.cityName,
+        state: area.cityName,
+        location: area.location,
+      );
   final phone = riderContactPhone(
     initialContactPhone(address: saved.isEmpty ? null : address, remembered: remembered, saved: saved, account: account?.phone),
   );

@@ -96,11 +96,23 @@ final appLockStoreProvider = Provider<AppLockStore>((ref) => MemoryAppLockStore(
 /// "Unlock with fingerprint" is on.
 class AppLockController extends Notifier<bool> {
   @override
-  bool build() => ref.watch(appLockStoreProvider).enabled;
+  bool build() {
+    ref.watch(signedInUidProvider); // read again for the next one: signing out turns it off
+    return ref.watch(appLockStoreProvider).enabled;
+  }
 
   Future<void> setEnabled(bool value) async {
     await ref.read(appLockStoreProvider).setEnabled(value);
     state = value;
+  }
+
+  /// Signs out, and turns the lock off only when that is through: it can take some seconds, and whoever closes the app
+  /// meanwhile must find it locked. The app starts afresh then, so nothing is read afterwards.
+  Future<void> signOut() async {
+    final store = ref.read(appLockStoreProvider);
+    await ref.read(authRepositoryProvider).signOut();
+    await store.setEnabled(false);
+    if (ref.mounted) state = false;
   }
 }
 
@@ -159,10 +171,10 @@ class _AppLockGateState extends ConsumerState<AppLockGate> with WidgetsBindingOb
     }
   }
 
+  /// What is under the lock stays hidden until they are signed out.
   Future<void> _signOut() async {
-    await ref.read(appLockProvider.notifier).setEnabled(false);
+    await ref.read(appLockProvider.notifier).signOut();
     if (mounted) setState(() => _locked = false);
-    await ref.read(authRepositoryProvider).signOut();
   }
 
   @override
@@ -197,6 +209,7 @@ class AppLockScreen extends ConsumerStatefulWidget {
 
 class _AppLockScreenState extends ConsumerState<AppLockScreen> {
   bool _busy = false;
+  bool _signingOut = false;
   String? _message;
 
   @override
@@ -218,6 +231,15 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
       if (!ok) _message = "That didn't work. Try again, or use your phone's PIN.";
     });
     if (ok) widget.onUnlocked();
+  }
+
+  Future<void> _signOut() async {
+    setState(() => _busy = _signingOut = true);
+    try {
+      await widget.onSignOut();
+    } finally {
+      if (mounted) setState(() => _busy = _signingOut = false);
+    }
   }
 
   @override
@@ -265,8 +287,8 @@ class _AppLockScreenState extends ConsumerState<AppLockScreen> {
               const SizedBox(height: 8),
               TextButton(
                 key: const ValueKey('app-lock-sign-out'),
-                onPressed: _busy ? null : widget.onSignOut,
-                child: const Text('Sign out'),
+                onPressed: _busy ? null : _signOut,
+                child: Text(_signingOut ? 'Signing out…' : 'Sign out'),
               ),
             ],
           ),

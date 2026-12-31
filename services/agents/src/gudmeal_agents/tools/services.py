@@ -12,7 +12,17 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..api_client import ApiError
-from .customer import EVERYONE, LAGOS, chat_channel, delivery_address, lagos_time, naira
+from .customer import (
+    EVERYONE,
+    LAGOS,
+    arrival,
+    chat_channel,
+    delivery_address,
+    lagos_time,
+    naira,
+    not_open_yet,
+    way_to_the_door,
+)
 from .registry import ToolArgs, ToolContext, ToolError, ToolId, ToolOutput, ToolRegistry, ToolSpec
 
 SERVICE_NAMES = {
@@ -141,9 +151,11 @@ async def list_services(args: NoArgs, ctx: ToolContext) -> ToolOutput:
         }
         for s in services
     ]
+    # A button to each, but not to one that is still coming soon.
+    open_ones = [s for s in data if s["service"] not in s.get("coming_soon", [])]
     return ToolOutput(
         {"services": data, "cities": ["Lagos", "Enugu"]},
-        card={"type": "services", "services": [{"id": s["service"], "name": s["name"]} for s in data]},
+        card={"type": "services", "services": [{"id": s["service"], "name": s["name"]} for s in open_ones]},
     )
 
 
@@ -173,6 +185,8 @@ async def open_screen(args: OpenScreenArgs, ctx: ToolContext) -> ToolOutput:
         raise ToolError("invalid_arguments", "merchant_id is required to open a store")
     if args.screen == "order" and not (args.order_id or ctx.artifacts.get("last_order_id")):
         raise ToolError("invalid_arguments", "order_id is required to open an order")
+    if soon := await not_open_yet(ctx, args.screen):
+        return ToolOutput(soon)
     params = {
         k: v
         for k, v in {
@@ -253,13 +267,14 @@ async def get_waybill_options(args: WaybillOptionsArgs, ctx: ToolContext) -> Too
         {
             "to": d["name"],
             "price_from": naira(d["from_kobo"]),
-            "transit": f"{d['transit_days'][0]} day(s)"
-            if d["transit_days"][0] == d["transit_days"][1]
-            else f"{d['transit_days'][0]}-{d['transit_days'][1]} days",
+            "transit": (
+                "1 day" if first == last == 1 else f"{last} days" if first == last else f"{first}-{last} days"
+            ),
             "door_delivery": d["door_delivery"],
             "collection_points": [h["name"] for h in d["collection_hubs"]],
         }
         for d in routes
+        for first, last in [d["transit_days"]]
     ]
     out = {
         "from": data["origin"]["name"],
@@ -362,7 +377,7 @@ def _pickup_time(text: str | None, now: datetime) -> str | None:
 
 
 def _quote_summary(q: dict[str, Any]) -> dict[str, Any]:
-    d, b = q["details"], q["breakdown"]
+    d, b, later = q["details"], q["breakdown"], lagos_time(q.get("scheduled_for"))
     return {
         "quote_id": q["id"],
         "from": f"{d['pickup']['line1']} ({d['pickup']['name']})",
@@ -373,23 +388,31 @@ def _quote_summary(q: dict[str, Any]) -> dict[str, Any]:
         "service_fee": naira(b["service_fee_kobo"]),
         "vat": naira(b["vat_kobo"]),
         "total": naira(b["total_kobo"]),
-        "pickup": f"Scheduled for {lagos_time(q['scheduled_for'])}"
-        if q.get("scheduled_for")
-        else "As soon as possible",
+        "pickup": f"Scheduled for {later}" if later else "As soon as possible",
+        "pickup_time": later,
         "estimated_delivery": lagos_time(q["estimated_delivery_at"]),
         "valid_until": lagos_time(q["expires_at"]),
     }
 
 
 async def get_parcel_quote(args: ParcelQuoteArgs, ctx: ToolContext) -> ToolOutput:
+    pickup: dict[str, Any]
     if args.pickup_address:
         place = await _place(ctx, args.pickup_address)
-        pickup_loc = {"lat": place["lat"], "lng": place["lng"]}
-        pickup_line, pickup_city = args.pickup_address, place["city"].title()
+        pickup = {
+            "line1": args.pickup_address,
+            "city": place["city"].title(),
+            "location": {"lat": place["lat"], "lng": place["lng"]},
+        }
     else:
         saved = await delivery_address(ctx)
-        pickup_loc, pickup_line = saved["location"], saved["line1"]
-        pickup_city = saved.get("city") or "Lagos"
+        pickup = {
+            "line1": saved["line1"],
+            "area": saved.get("area"),
+            "city": saved.get("city") or "Lagos",
+            "location": saved["location"],
+            "instructions": way_to_the_door(saved),
+        }
     sender_name, sender_phone = args.sender_name, args.sender_phone
     if not sender_name or not sender_phone:
         me = await ctx.api.get("/v1/me")  # the verified account's own name and phone
@@ -399,13 +422,7 @@ async def get_parcel_quote(args: ParcelQuoteArgs, ctx: ToolContext) -> ToolOutpu
         raise ToolError("missing_sender", "Ask for the sender's name and phone number for the rider.")
     drop = await _place(ctx, args.dropoff_address)
     body = {
-        "pickup": {
-            "name": sender_name,
-            "phone": sender_phone,
-            "line1": pickup_line,
-            "city": pickup_city,
-            "location": pickup_loc,
-        },
+        "pickup": {"name": sender_name, "phone": sender_phone, **pickup},
         "dropoff": {
             "name": args.recipient_name,
             "phone": args.recipient_phone,
@@ -435,8 +452,8 @@ async def preview_book_parcel(args: QuoteIdArgs, ctx: ToolContext) -> dict[str, 
     return {
         "title": f"Book a {q['size']} package delivery for {q['total']}?",
         "parcel": q,
-        "message": f"From {q['from']} to {q['to']}. You'll pay {q['total']} securely on the payment page. A rider "
-        "is assigned after payment.",
+        "message": f"From {q['from']} to {q['to']}. You'll pay {q['total']} securely on the payment page. "
+        + (f"Pickup: {q['pickup_time']}." if q["pickup_time"] else "A rider is assigned after payment."),
     }
 
 
@@ -454,8 +471,8 @@ async def book_parcel(args: QuoteIdArgs, ctx: ToolContext) -> ToolOutput:
         "short_code": order["short_code"],
         "amount": naira(res["amount_kobo"]),
         "payment_url": res["authorization_url"],
-        "instruction": "Share the payment link. Yummy Chops finds a rider as soon as the payment is verified. "
-        "The recipient must give the rider the delivery code shown in the order.",
+        "instruction": "Share the payment link. Yummy Chops looks for a rider once the payment is verified, for a later "
+        "pickup shortly before its time. The recipient must give the rider the delivery code shown in the order.",
     }
     return ToolOutput(
         data,
@@ -530,13 +547,21 @@ async def get_rewards(args: NoArgs, ctx: ToolContext) -> ToolOutput:
         "redeemable_points": redeem["redeemable_points"],
         "points_to_next_reward": redeem["points_to_next"],
         "next_reward_worth": naira(redeem["step_value_kobo"]),
-        "referral_code": ref["code"],
-        "friend_gets": naira(ref["friend_gets_kobo"]),
-        "you_get": naira(ref["you_get_kobo"]),
-        "friends_rewarded": ref["friends_rewarded"],
-        "share_text": ref["share_text"],
         "vouchers": vouchers,
         "note": "Yummy cannot redeem points or apply referral codes: open_screen('rewards').",
+    }
+    if not ref.get("enabled", True):  # that card shows the code to invite friends with
+        screen = {"type": "navigate", "screen": "rewards", "params": {}, "label": SCREEN_LABELS["rewards"]}
+        return ToolOutput({**data, "invitation": "Inviting friends brings no reward right now."}, card=screen)
+    data |= {
+        "referral_code": ref["code"],
+        # In the words of the API, which name the limit for a month. An older answer has only the amounts.
+        "invitation": ref["terms"]
+        if "terms" in ref
+        else f"Friends get {naira(ref['friend_gets_kobo'])} off their first order; you get "
+        f"{naira(ref['you_get_kobo'])} off when it's delivered.",
+        "friends_rewarded": ref["friends_rewarded"],
+        "share_text": ref["share_text"],
     }
     card = {
         "type": "rewards",
@@ -548,36 +573,45 @@ async def get_rewards(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     return ToolOutput(data, card=card)
 
 
+def group_row(g: dict[str, Any]) -> dict[str, Any]:
+    """How a group order stands, and who still has to pay (the shares come from the API)."""
+    order = g.get("order") or {}
+    pay_by = g.get("pay_by")  # only while the order waits for its money
+    if g["status"] != "ordered":
+        status = GROUP_STATUS.get(g["status"], g["status"])
+    elif pay_by:
+        each = g.get("split_mode") != "host"
+        status = "waiting for everyone to pay" if each else f"waiting for {g['host_name']} to pay"
+    else:
+        step = order.get("progress") or {}
+        status = step.get("label") or f"order {str(order.get('status', '')).replace('_', ' ')}"
+    row: dict[str, Any] = {
+        "store": g["restaurant"]["name"],
+        "status": status,
+        "people": len(g["members"]),
+        "you_are_host": g["is_host"],
+        "host": g["host_name"],
+    }
+    if order and (when := arrival({**order, "fulfillment": g.get("fulfillment")})):
+        row["estimated_arrival"] = when
+    if g["status"] == "open":
+        row["join_code"] = g["code"]
+    mine = g.get("my_share")
+    if mine:
+        row["your_share"] = naira(mine["amount_kobo"]) + (" (paid)" if mine["status"] == "paid" else "")
+    if pay_by and g.get("remaining_kobo"):
+        row["still_to_pay"] = naira(g["remaining_kobo"])
+        row["pay_by"] = lagos_time(pay_by)
+        row["not_paid_yet"] = [
+            "you" if x["me"] else x["name"] for x in g.get("shares") or [] if x["status"] != "paid"
+        ]
+    row["group_order_id"] = g["id"]
+    return row
+
+
 async def get_group_orders(args: NoArgs, ctx: ToolContext) -> ToolOutput:
     """Read-only: the customer's group orders, who is in them and what they owe (shares come from the API)."""
-    groups = await ctx.api.get("/v1/group-orders")
-    rows = []
-    for g in groups:
-        order = g.get("order") or {}
-        if g["status"] == "ordered":
-            status = (
-                "waiting for everyone to pay"
-                if order.get("status") == "pending_payment"
-                else (f"order {str(order.get('status', '')).replace('_', ' ')}")
-            )
-        else:
-            status = GROUP_STATUS.get(g["status"], g["status"])
-        row: dict[str, Any] = {
-            "store": g["restaurant"]["name"],
-            "status": status,
-            "people": len(g["members"]),
-            "you_are_host": g["is_host"],
-            "host": g["host_name"],
-        }
-        if g["status"] == "open":
-            row["join_code"] = g["code"]
-        mine = g.get("my_share")
-        if mine:
-            row["your_share"] = naira(mine["amount_kobo"]) + (" (paid)" if mine["status"] == "paid" else "")
-        if g.get("remaining_kobo"):
-            row["still_to_pay"] = naira(g["remaining_kobo"])
-        row["group_order_id"] = g["id"]
-        rows.append(row)
+    rows = [group_row(g) for g in await ctx.api.get("/v1/group-orders")]
     data: dict[str, Any] = {"group_orders": rows}
     if not rows:
         data["how_to_start"] = (
@@ -654,7 +688,8 @@ def register(reg: ToolRegistry) -> None:
         ToolSpec(
             "get_rewards",
             "The customer's Yummy points, how to earn and redeem them, their personal vouchers and their referral "
-            "code. Read-only; redeeming and applying codes happen on the Rewards screen.",
+            "code. invitation: what inviting a friend brings; say it in these words, with its limit. Read-only; redeeming "
+            "and applying codes happen on the Rewards screen.",
             NoArgs,
             get_rewards,
             EVERYONE,

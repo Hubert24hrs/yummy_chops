@@ -103,6 +103,44 @@ async def test_an_order_handed_back_is_not_given_straight_back_to_the_same_rider
     assert (await flow.get(meal["id"]))["status"] == "rider_assigned"  # the rest of the trip stays theirs
 
 
+async def test_a_rider_who_breaks_down_hands_the_whole_trip_back(flow, client, container):
+    """One rider brings the whole trip: the next one gets everything that was not collected yet, not half of it."""
+    meal, pills = await paid_trip(flow, client)
+    await accept(client, "r-jollof-junction", meal["id"], "kitchen")
+    await accept(client, PHARMACY, pills["id"], "ops")
+    [offer] = await open_offers(container)
+    rider = rider_name(offer.rider_id)
+    assert (await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))).status_code == 200
+    r = await client.post(
+        f"/v1/rider/deliveries/{pills['id']}/unassign",
+        json={"reason_code": "bike_problem"},
+        headers=auth(rider),
+    )
+    assert r.status_code == 200, r.text
+    assert (await container.repos.riders.get(offer.rider_id)).active_order_ids == []
+    [again] = await open_offers(container)
+    assert again.rider_id != offer.rider_id
+    assert sorted(again.trip_order_ids) == sorted([meal["id"], pills["id"]])
+    assert flow.told("customer").count("Finding another rider") == 1  # one notice for the trip
+
+
+async def test_a_closed_shop_takes_only_its_own_order_out_of_the_trip(flow, client, container):
+    meal, pills = await paid_trip(flow, client)
+    await accept(client, "r-jollof-junction", meal["id"], "kitchen")
+    await accept(client, PHARMACY, pills["id"], "ops")
+    [offer] = await open_offers(container)
+    rider = rider_name(offer.rider_id)
+    assert (await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))).status_code == 200
+    r = await client.post(
+        f"/v1/rider/deliveries/{pills['id']}/unassign",
+        json={"reason_code": "shop_closed"},
+        headers=auth(rider),
+    )
+    assert r.status_code == 200, r.text
+    assert (await container.repos.orders.get(pills["id"])).rider_id is None
+    assert (await container.repos.riders.get(offer.rider_id)).active_order_ids == [meal["id"]]
+
+
 async def test_wrong_codes_count_across_the_whole_trip(flow, client, container):
     meal, pills = await paid_trip(flow, client)
     await accept(client, "r-jollof-junction", meal["id"], "kitchen")
@@ -110,6 +148,8 @@ async def test_wrong_codes_count_across_the_whole_trip(flow, client, container):
     [offer] = await open_offers(container)
     rider = rider_name(offer.rider_id)
     assert (await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))).status_code == 200
+    await flow.ready(meal["id"])
+    await flow.ready(pills["id"], shop=PHARMACY, who="ops")
     for o in (meal, pills):
         r = await client.post(f"/v1/rider/deliveries/{o['id']}/pickup", headers=auth(rider))
         assert r.status_code == 200, r.text
@@ -137,6 +177,8 @@ async def test_a_right_code_does_not_use_up_the_riders_tries(flow, client, conta
     [offer] = await open_offers(container)
     rider = rider_name(offer.rider_id)
     assert (await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))).status_code == 200
+    await flow.ready(meal["id"])
+    await flow.ready(pills["id"], shop=PHARMACY, who="ops")
     for o in (meal, pills):
         assert (
             await client.post(f"/v1/rider/deliveries/{o['id']}/pickup", headers=auth(rider))

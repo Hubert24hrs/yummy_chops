@@ -1,6 +1,7 @@
 import pytest
 
 from gudmeal_api.domain.order_state import (
+    SO_FAR,
     TERMINAL,
     TRANSITIONS,
     ActorType,
@@ -72,3 +73,15 @@ def test_terminal_rejects_everything():
             assert_transition(S.REFUNDED, S.DISPUTED, actor, "x")
         with pytest.raises(InvalidTransition):
             assert_transition(S.CANCELLED, S.PENDING_PAYMENT, actor, "x")
+
+
+@pytest.mark.parametrize("actor", ActorType)
+def test_a_refusal_says_how_far_the_order_is_in_words(actor):
+    """Shops, riders and customers read these: "Cannot move order from refund_pending to preparing" told them nothing."""
+    for src in OrderStatus:
+        for dst in OrderStatus:
+            try:
+                assert_transition(src, dst, actor, "why")
+            except (InvalidTransition, PermissionDenied) as exc:
+                assert SO_FAR[src] in exc.message and "_" not in exc.message
+                assert (exc.details["from"], exc.details["to"]) == (src.value, dst.value)

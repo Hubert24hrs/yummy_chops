@@ -43,7 +43,7 @@ async def business_with_branch(client, container, *, open_branch: bool = True) -
 
 
 async def on_a_delivery(flow, client, container) -> tuple[dict, str, str]:
-    """A paid order accepted by the kitchen and by the rider it was offered to: (order, rider name, rider uid)."""
+    """A paid order that is ready, with the rider it was offered to: (order, rider name, rider uid)."""
     order = await flow.paid_order()
     r = await client.post(
         f"/v1/partner/restaurants/{MAIN}/orders/{order['id']}/accept",
@@ -56,6 +56,7 @@ async def on_a_delivery(flow, client, container) -> tuple[dict, str, str]:
     rider = next(name for name, p in PRINCIPALS.items() if p.uid == offer.rider_id)
     r = await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
     assert r.status_code == 200, r.text
+    await flow.ready(order["id"])
     return order, rider, offer.rider_id
 
 
@@ -308,6 +309,9 @@ async def test_only_the_owner_sets_the_bank_account_and_it_is_audited_and_announ
     )
     notes = await container.repos.notifications.find(where=[("recipient_uid", "==", "demo-owner-1")])
     assert any(n.title == "Bank account changed" and "2223" in n.body for n in notes)
+    # An owner who only uses the shops' site sees it there.
+    r = await client.get("/v1/me/notifications?app=shop", headers=auth("owner"))
+    assert next(n["title"] for n in r.json() if n["kind"] == "business") == "Bank account changed"
 
 
 # ------------------------------------------------------------------------------------------ 8. smaller items
@@ -638,12 +642,12 @@ async def test_the_customer_hears_back_about_a_ticket(client, container):
         ]
 
     await answer(status="in_progress")
-    assert [n.title for n in told()] == ["We're looking into your ticket"]
+    assert [n.title for n in told()] == ["We have your request", "We're looking into your request"]
     await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
-    assert told()[-1].title == "Your ticket is resolved"
+    assert told()[-1].title == "Your request is solved"
     assert told()[-1].body == "Sorry about that. We have spoken to the rider."
     await answer(status="resolved", resolution="Sorry about that. We have spoken to the rider.")
-    assert len(told()) == 2, "saving the same answer again is not news"
+    assert len(told()) == 3, "saving the same answer again is not news"
 
     mine = (await client.get("/v1/support/tickets", headers=auth("customer"))).json()
     assert mine[0]["status"] == "resolved"

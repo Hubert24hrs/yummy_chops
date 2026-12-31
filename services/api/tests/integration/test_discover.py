@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from conftest import LEKKI
+from conftest import LEKKI, auth
 from gudmeal_api.domain.models import MenuItem
 from gudmeal_api.services.discover import NEW_KITCHEN_DAYS, plate_art
 
@@ -132,3 +132,65 @@ async def test_invalid_requests(client, params, status):
 def test_plate_art_families(name, family):
     item = MenuItem(id="i", restaurant_id="r", category_id="c", name=name, price_kobo=100)
     assert plate_art(item) == family
+
+
+# ------------------------------------------------------------------------------ for one customer
+async def _for_me(client, **params) -> list[dict]:
+    r = await client.get("/v1/me/for-you", params=LEKKI | params, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+    assert (r.json()["id"], r.json()["title"]) == ("for_you", "For you")
+    return r.json()["dishes"]
+
+
+async def _know(client, **what) -> None:
+    r = await client.patch("/v1/me/profile", json=what, headers=auth("customer"))
+    assert r.status_code == 200, r.text
+
+
+async def test_for_you_starts_with_what_they_order_again(flow, client, container):
+    assert await _for_me(client) == []  # nothing is known about them yet
+    first, second = await flow.paid_order(), await flow.paid_order()
+    await flow.deliver(first["id"])
+    await client.put("/v1/me/favourites/r-suya-lane", json={"favourite": True}, headers=auth("customer"))
+    dishes = await _for_me(client)
+    assert dishes[0]["item_id"] == "jj-party-jollof" and dishes[0]["eyebrow"] == "You had this before"
+    assert dishes[0]["delivery_fee_kobo"] is not None  # their address counts
+    assert ("r-suya-lane", "From your favourites") in [(d["restaurant_id"], d["eyebrow"]) for d in dishes]
+    kinds = {i.id: i.kind for i in await container.repos.items.find()}
+    assert all(kinds[d["item_id"]] not in ("drink", "extra", "product") for d in dishes)
+    await flow.deliver(second["id"])
+    assert (await _for_me(client))[0]["eyebrow"] == "You ordered this 2 times"
+
+
+async def test_for_you_shows_only_what_they_can_have(flow, client, container):
+    order = await flow.paid_order()
+    await flow.deliver(order["id"])
+
+    async def ids() -> list[str]:
+        return [d["item_id"] for d in await _for_me(client)]
+
+    assert "jj-party-jollof" in await ids()
+    await container.repos.items.update("jj-party-jollof", {"is_available": False})
+    assert "jj-party-jollof" not in await ids()  # sold out
+    await container.repos.items.update("jj-party-jollof", {"is_available": True, "allergens": ["peanuts"]})
+    await _know(client, allergens=["groundnuts"])
+    assert "jj-party-jollof" not in await ids()  # they must not eat it
+    await _know(client, allergens=[])
+    await container.repos.restaurants.update("r-jollof-junction", {"is_accepting_orders": False})
+    assert "jj-party-jollof" not in await ids()  # the shop has paused
+    await container.repos.restaurants.update("r-jollof-junction", {"is_accepting_orders": True})
+    assert "jj-party-jollof" in await ids()
+    assert await _for_me(client, lat=6.4584, lng=7.5464) == []  # Enugu is too far from that kitchen
+
+    await _know(client, personalisation_consent=False)
+    assert await ids() == []
+
+
+async def test_for_you_knows_the_food_they_like(client):
+    await _know(client, favourite_cuisines=["nigerian"])
+    dishes = await _for_me(client, limit=12)
+    assert dishes and {d["eyebrow"] for d in dishes} == {"Because you like Nigerian"}
+    assert (await client.get("/v1/me/for-you")).status_code == 401
+    for bad in ({"lat": 6.4}, {"city": "paris"}, {"limit": 0}):
+        r = await client.get("/v1/me/for-you", params=bad, headers=auth("customer"))
+        assert r.status_code == 422, r.text

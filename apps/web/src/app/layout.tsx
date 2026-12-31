@@ -6,6 +6,7 @@ import { Footer } from "@/components/footer";
 import { GudyFab } from "@/components/gudy-fab";
 import { Header } from "@/components/header";
 import { Providers } from "@/components/providers";
+import { SwitchedNote } from "@/components/switched-note";
 import "./globals.css";
 
 // Headings: a heavy rounded face, like the lettering of the Yummy Chops logo.
@@ -16,9 +17,9 @@ const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site),
-  title: { default: "Yummy Chops: order food, pharmacy, beauty, groceries, foodstuff and package delivery", template: "%s · Yummy Chops" },
+  title: { default: "Yummy Chops: order food, beauty, groceries, foodstuff and package delivery", template: "%s · Yummy Chops" },
   description:
-    "Order food from the best restaurants, pharmacy items, beauty and skin care products, groceries from supermarkets and fresh foodstuff bought for you at the market, and send packages across Lagos and Enugu. Ask Yummy, our AI assistant, in English, Pidgin, Igbo, Yoruba or Hausa.",
+    "Order food from the best restaurants, beauty and skin care products, groceries from supermarkets and fresh foodstuff bought for you at the market, and send packages across Lagos and Enugu. Ask Yummy, our AI assistant, in English, Pidgin, Igbo, Yoruba or Hausa.",
   openGraph: { type: "website", siteName: "Yummy Chops", locale: "en_NG" },
   alternates: { canonical: "/" },
 };
@@ -38,7 +39,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             Skip to content
           </a>
           <Header />
-          <main id="main" className="min-h-[60vh]">{children}</main>
+          <SwitchedNote />
+          <main id="main" tabIndex={-1} className="min-h-[60vh] outline-none">{children}</main>
           <Footer />
           <BottomNav />
           <GudyFab />

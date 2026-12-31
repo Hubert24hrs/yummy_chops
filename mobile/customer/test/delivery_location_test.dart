@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_customer/features/cart/checkout_draft.dart';
 import 'package:gud_meal_customer/features/location/address_picker.dart';
 import 'package:gud_meal_customer/features/location/delivery_location.dart';
 import 'package:gud_meal_customer/providers.dart';
@@ -18,7 +19,10 @@ class _Api extends MapsApi {
   Future<List<DeliveryAddress>> addresses() async => existing;
 
   @override
-  Future<void> saveAddress(DeliveryAddress a) async => saved.add(a);
+  Future<DeliveryAddress> saveAddress(DeliveryAddress a) async {
+    saved.add(a);
+    return a.copyWith(id: 'a${saved.length}');
+  }
 }
 
 ProviderContainer _container(_Api api, AuthRepository auth, {CustomerLocation? location}) {
@@ -39,6 +43,15 @@ void main() {
     final api = _Api();
     final location = FakeLocation(yaba);
     final c = _container(api, FakeAuthRepository(const GmUser(uid: 'u1')), location: location);
+    // At checkout they had typed another one, and went away from there.
+    c.read(checkoutDraftProvider.notifier).keep((
+      wanted: 'delivery',
+      scheduledFor: null,
+      allergies: 'Peanuts',
+      ifSoldOut: null,
+      phone: null,
+      address: (picked: null, line1: '5 Test Close', needsStreet: false, door: null, instructions: null, byHand: true, choseIn: null),
+    ));
     bool? done;
     await tester.pumpWidget(_app(
       c,
@@ -65,15 +78,20 @@ void main() {
     expect(api.reversed.single, yaba);
 
     await tester.enterText(find.widgetWithText(TextField, 'Street and house number'), '12 Herbert Macaulay Way');
+    final gate = find.widgetWithText(TextField, 'Gate or entrance (optional)');
+    await tester.scrollUntilVisible(gate, 80, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(gate, 'Second gate');
     await tester.tap(find.text('Use this address'));
     await tester.pumpAndSettle();
 
     expect(done, isTrue);
     final saved = api.saved.single;
-    expect(saved.label, 'Home');
+    expect((saved.label, saved.gate), ('Home', 'Second gate'));
     expect(saved.location, yaba); // the device's own fix
     expect(saved.line1, '12 Herbert Macaulay Way');
     expect(c.read(areaProvider).name, 'Yaba'); // Home now shows shops for that area
+    final typed = c.read(checkoutDraftProvider)!;
+    expect((typed.address, typed.allergies), (null, 'Peanuts'), reason: 'the next order goes to the new address');
   });
 
   testWidgets('"Not now" skips it, and "Type my address" opens the search', (tester) async {

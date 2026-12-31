@@ -28,7 +28,7 @@ IconData _icon(PinKind k) => switch (k) {
       PinKind.kitchen => Icons.storefront_rounded,
       PinKind.home => Icons.home_rounded,
       PinKind.rider => Icons.delivery_dining_rounded,
-      PinKind.place => Icons.restaurant_rounded,
+      PinKind.place => Icons.storefront_rounded, // restaurants, pharmacies, markets...
       PinKind.you => Icons.my_location_rounded,
     };
 
@@ -110,6 +110,18 @@ class _GoogleMapView extends StatefulWidget {
 
 class _GoogleMapViewState extends State<_GoogleMapView> {
   gm.GoogleMapController? _controller;
+
+  /// The rider's first position often comes after the map is there: then everything is brought into the picture again.
+  /// Not when a pin only moves: that would pull the map from under a finger.
+  @override
+  void didUpdateWidget(_GoogleMapView old) {
+    super.didUpdateWidget(old);
+    if (!listEquals([for (final p in widget.pins) (p.kind, p.id)], [for (final p in old.pins) (p.kind, p.id)])) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fit();
+      });
+    }
+  }
 
   static gm.LatLng _ll(GeoPoint p) => gm.LatLng(p.lat, p.lng);
 

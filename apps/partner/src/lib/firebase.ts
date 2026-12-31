@@ -12,7 +12,7 @@ let appCheck: AppCheck | undefined;
 // App Check token. Locally (emulators, no key) App Check stays off and the API does not ask for it.
 const APP_CHECK_SITE_KEY = process.env.NEXT_PUBLIC_APP_CHECK_SITE_KEY;
 
-function firebaseApp(): FirebaseApp {
+export function firebaseApp(): FirebaseApp {
   if (app) return app;
   app = getApps().length
     ? getApp()
@@ -21,6 +21,7 @@ function firebaseApp(): FirebaseApp {
         authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? "demo-gudmeal.firebaseapp.com",
         projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-gudmeal",
         appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+        messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.split(":")[1], // the project's number, for notices in the browser
       });
   if (APP_CHECK_SITE_KEY && typeof window !== "undefined") {
     appCheck = initializeAppCheck(app, {

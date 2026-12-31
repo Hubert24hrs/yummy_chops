@@ -6,12 +6,12 @@ credits. Postings are idempotent by key, so retries (webhooks, events, jobs) nev
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,6 +57,10 @@ OWNED_ACCOUNTS = {
     ("liability", "rider"),  # owed to a rider (delivery pay)
     ("liability", "carrier"),  # owed to a line-haul carrier for interstate waybills
 }
+
+
+#: What an order brings a shop or a rider in the end, and what is taken back of it. Being paid out is not among it.
+OF_AN_ORDER = ("order_settlement", "compensation", "refund", "chargeback")
 
 
 def rider_account(uid: str) -> str:
@@ -158,16 +162,122 @@ def refund_issued(
     stage: Literal["before_completion", "after_completion"],
     liability: Literal["restaurant", "platform"],
     restaurant_id: str,
+    parts: Mapping[str, int] | None = None,
+    beyond_kobo: int = 0,
+    twice_kobo: int = 0,
+    order: Order | None = None,
 ) -> list[Posting]:
-    """Refund the way the customer paid: the money leaves the provider."""
+    """Refund the way the customer paid: the money leaves the provider. Until an order completes, its money is the
+    customer's own. Afterwards every part is taken from where the completion put it (ADR-0041); `beyond_kobo` of it was
+    never in the order's price, so that is the customer's own still. `twice_kobo` had gone back before, from us or from
+    their bank: that is our loss, at any time. A refund from before the parts were kept takes all of it from whoever bears
+    it."""
+    money = Posting(f"cash:{provider}", "credit", amount_kobo)
+    twice = Posting("expense:refunds", "debit", twice_kobo)
     if stage == "before_completion":
-        debit_account = "liability:customer_funds"
-    elif liability == "restaurant":
-        debit_account = f"liability:restaurant:{restaurant_id}"
-    else:
-        debit_account = "expense:refunds"
+        result = net([Posting("liability:customer_funds", "debit", amount_kobo - twice_kobo), twice, money])
+        validate_postings(result)
+        return result
+    if (
+        parts is not None
+        and order is not None
+        and sum(parts.values()) + beyond_kobo + twice_kobo == amount_kobo
+    ):
+        beyond = Posting("liability:customer_funds", "debit", beyond_kobo)
+        result = net([*_taken_back(order, parts, liability), beyond, twice, money])
+        validate_postings(result)
+        return result
+    account = f"liability:restaurant:{restaurant_id}" if liability == "restaurant" else "expense:refunds"
+    return [Posting(account, "debit", amount_kobo), money]
+
+
+def _taken_back(order: Order, parts: Mapping[str, int], liability: str) -> list[Posting]:
+    """Where the parts of a completed order's refund come from. A shop at fault gives back what it earned on the food:
+    our commission on that food, and our part of a voucher, go back with it. The rest is ours to bear, as the shop never
+    had it."""
+    food, delivery = parts.get("food", 0), parts.get("delivery", 0)
+    service, vat = parts.get("service", 0), parts.get("vat", 0)
+    b, s = order.breakdown, order.settlement
+    postings = [Posting("liability:vat", "debit", vat)]
+    if order.is_waybill:  # its fees are not kept apart in the books
+        return [*postings, Posting("expense:refunds", "debit", food + delivery + service)]
+    postings += [
+        Posting("revenue:service_fee", "debit", service),
+        Posting("expense:refunds", "debit", delivery),
+    ]
+    if liability != "restaurant" or not food:
+        return [*postings, Posting("expense:refunds", "debit", food)]
+    paid = b.subtotal_kobo - (b.discount_kobo - b.delivery_discount_kobo)  # for all of the food
+    ours = s.platform_funded_discount_kobo
+    if b.discount_funded_by == "platform":
+        ours -= b.delivery_discount_kobo
+    voucher = _share(ours, food, paid)
+    commission = min(_share(s.commission_kobo, food, paid), food + voucher)
     return [
-        Posting(debit_account, "debit", amount_kobo),
+        *postings,
+        Posting(f"liability:restaurant:{order.restaurant_id}", "debit", food + voucher - commission),
+        Posting("revenue:commission", "debit", commission),
+        Posting("expense:promotions", "credit", voucher),
+    ]
+
+
+def _share(amount_kobo: int, part: int, whole: int) -> int:
+    """`amount × part / whole`, rounded half-up."""
+    return (2 * amount_kobo * part + whole) // (2 * whole) if whole > 0 else 0
+
+
+def borne_by_us(order: Order, parts: Mapping[str, int]) -> list[Posting]:
+    """The customer's bank took money back while the order was on its way, and the order arrived all the same. The shop and
+    the rider are paid for it as for any other: what is missing among the customers' money is ours to bear, part by part."""
+    missing = Posting("liability:customer_funds", "credit", sum(parts.values()))
+    result = net([*_taken_back(order, parts, "platform"), missing])
+    validate_postings(result)
+    return result
+
+
+def paid_all_the_same(
+    *, restaurant_id: str, shop_kobo: int, rider_id: str | None, rider_kobo: int
+) -> list[Posting]:
+    """An order ended early, and neither the shop that cooked it nor the rider who came was to blame: Yummy Chops pays
+    them, as the order itself earns them nothing."""
+    postings = [
+        Posting("expense:compensation", "debit", shop_kobo + rider_kobo),
+        Posting(f"liability:restaurant:{restaurant_id}", "credit", shop_kobo),
+    ]
+    if rider_id:
+        postings.append(Posting(rider_account(rider_id), "credit", rider_kobo))
+    result = net(postings)
+    validate_postings(result)
+    return result
+
+
+def carrier_paid_all_the_same(carrier_id: str, amount_kobo: int) -> list[Posting]:
+    """A waybill came to nothing after the long haul: the company that drove the package is owed for that all the same."""
+    postings = [
+        Posting("expense:compensation", "debit", amount_kobo),
+        Posting(carrier_account(carrier_id), "credit", amount_kobo),
+    ]
+    validate_postings(postings)
+    return postings
+
+
+def compensation_returned(paid: Mapping[str, int]) -> list[Posting]:
+    """An order that had ended early did arrive: its settlement pays the shop and the rider in full, so what they were paid
+    all the same (`paid`, by account) goes back."""
+    result = net(
+        [
+            *(Posting(account, "debit", kobo) for account, kobo in paid.items()),
+            Posting("expense:compensation", "credit", sum(paid.values())),
+        ]
+    )
+    validate_postings(result)
+    return result
+
+
+def provider_fee(provider: str, amount_kobo: int) -> list[Posting]:
+    """What the payment provider kept of a payment for itself."""
+    return [
+        Posting("expense:provider_fees", "debit", amount_kobo),
         Posting(f"cash:{provider}", "credit", amount_kobo),
     ]
 
@@ -178,6 +288,16 @@ def payout_made(
     return [
         Posting(f"liability:{owner_type}:{owner_id}", "debit", amount_kobo),
         Posting("cash:bank", "credit", amount_kobo),
+    ]
+
+
+def payout_returned(
+    owner_type: Literal["restaurant", "rider"], owner_id: str, amount_kobo: int
+) -> list[Posting]:
+    """The bank sent a transfer back that is on the books as paid: the money is owed again."""
+    return [
+        Posting("cash:bank", "debit", amount_kobo),
+        Posting(f"liability:{owner_type}:{owner_id}", "credit", amount_kobo),
     ]
 
 
@@ -207,6 +327,25 @@ def leg_rider_pay(rider_id: str, amount_kobo: int) -> list[Posting]:
         Posting("expense:waybill_riders", "debit", amount_kobo),
         Posting(rider_account(rider_id), "credit", amount_kobo),
     ]
+
+
+def plus_taken_back(
+    provider: str, amount_kobo: int, *, before_kobo: int, paid_kobo: int, vat_kobo: int, twice_kobo: int = 0
+) -> list[Posting]:
+    """A bank took a payment for Yummy Chops Plus back, or a part of it: out of what the payment put on the books
+    (`vat_kobo` of `paid_kobo` was VAT), `before_kobo` of which went back earlier. `twice_kobo`: more than it still had."""
+    there = amount_kobo - twice_kobo
+    vat = _share(vat_kobo, before_kobo + there, paid_kobo) - _share(vat_kobo, before_kobo, paid_kobo)
+    postings = net(
+        [
+            Posting("revenue:plus", "debit", there - vat),
+            Posting("liability:vat", "debit", vat),
+            Posting("expense:refunds", "debit", twice_kobo),
+            Posting(f"cash:{provider}", "credit", amount_kobo),
+        ]
+    )
+    validate_postings(postings)
+    return postings
 
 
 def plus_paid(provider: str, amount_kobo: int, vat_kobo: int) -> list[Posting]:
@@ -323,6 +462,34 @@ class LedgerService:
             raise
         return txn_id, True
 
+    async def credited(self, session: AsyncSession, idempotency_key: str) -> dict[str, int]:
+        """What a transaction that is on the books put into each account; nothing when there is no such one."""
+        rows = await session.execute(
+            select(FinancialAccount.code, LedgerEntry.amount_kobo)
+            .join(LedgerEntry, LedgerEntry.account_id == FinancialAccount.id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(FinancialTransaction.idempotency_key == idempotency_key, LedgerEntry.direction == "credit")
+        )
+        return {code: int(kobo) for code, kobo in rows}
+
+    async def compensated(self, session: AsyncSession, order_id: str) -> dict[str, int]:
+        """What a shop and a rider have of an order that ended early, by account."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        rows = await session.execute(
+            select(FinancialAccount.code, func.sum(signed))
+            .join(LedgerEntry, LedgerEntry.account_id == FinancialAccount.id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(
+                FinancialTransaction.kind == "compensation",
+                FinancialTransaction.order_id == order_id,
+                FinancialAccount.type == "liability",
+            )
+            .group_by(FinancialAccount.code)
+        )
+        return {code: int(kobo) for code, kobo in rows if kobo}
+
     async def lock_account(self, session: AsyncSession, code: str) -> None:
         """Serialise money movements on one account (row lock on PostgreSQL; SQLite locks the database)."""
         await self._ensure_accounts(session, {code})
@@ -380,14 +547,79 @@ class LedgerService:
         total = int(total or 0)
         return total if acct.type in DEBIT_NORMAL else -total
 
-    async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
-        """Everything added to an account since a moment (a rider's earnings of the last week)."""
-        total = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0))
+    async def earned_on(self, session: AsyncSession, code: str, order_ids: Sequence[str]) -> int:
+        """What an account has of these orders in the end: what they brought, less what refunds took back. Being paid out
+        changes nothing about it."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        total = 0
+        for at in range(0, len(order_ids), 500):
+            total += int(
+                await session.scalar(
+                    select(func.coalesce(func.sum(signed), 0))
+                    .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+                    .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+                    .where(
+                        FinancialAccount.code == code,
+                        FinancialTransaction.kind.in_(OF_AN_ORDER),
+                        FinancialTransaction.order_id.in_(list(order_ids[at : at + 500])),
+                    )
+                )
+                or 0
+            )
+        return total
+
+    async def earned_each(
+        self, session: AsyncSession, code: str, order_ids: Sequence[str], rides: Sequence[str] = ()
+    ) -> dict[str, int]:
+        """The same, one by one; nothing for those that brought nothing. `rides`: a rider's jobs for a waybill. They are
+        booked under the waybill, each with a settlement of its own."""
+        signed = case(
+            (LedgerEntry.direction == "credit", LedgerEntry.amount_kobo), else_=-LedgerEntry.amount_kobo
+        )
+        key, settled = (
+            FinancialTransaction.idempotency_key,
+            {f"order:{ride}:settlement": ride for ride in rides},
+        )
+        rows = await session.execute(
+            select(FinancialTransaction.order_id, key, func.sum(signed))
+            .join(LedgerEntry, LedgerEntry.transaction_id == FinancialTransaction.id)
             .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
             .where(
                 FinancialAccount.code == code,
-                LedgerEntry.direction == "credit",
+                or_(
+                    key.in_(list(settled)),
+                    and_(
+                        FinancialTransaction.kind.in_(OF_AN_ORDER),
+                        FinancialTransaction.order_id.in_(list(order_ids)),
+                    ),
+                ),
+            )
+            .group_by(FinancialTransaction.order_id, key)
+        )
+        each: dict[str, int] = {}
+        for order_id, booked, kobo in rows:
+            job = settled.get(booked, order_id)
+            each[job] = each.get(job, 0) + int(kobo)
+        return each
+
+    async def credited_since(self, session: AsyncSession, code: str, since: datetime) -> int:
+        """Everything earned on an account since a moment (a rider's last week). Pay for an order that ended early, which
+        arrived after all and was settled, counts once, and a withdrawal that the bank sent back is not earned again."""
+        returned = and_(LedgerEntry.direction == "debit", FinancialTransaction.kind == "compensation")
+        total = await session.scalar(
+            select(
+                func.coalesce(
+                    func.sum(case((returned, -LedgerEntry.amount_kobo), else_=LedgerEntry.amount_kobo)), 0
+                )
+            )
+            .join(FinancialAccount, FinancialAccount.id == LedgerEntry.account_id)
+            .join(FinancialTransaction, FinancialTransaction.id == LedgerEntry.transaction_id)
+            .where(
+                FinancialAccount.code == code,
+                or_(LedgerEntry.direction == "credit", returned),
+                FinancialTransaction.kind != "payout_returned",
                 LedgerEntry.created_at >= since,
             )
         )
@@ -412,17 +644,14 @@ class LedgerService:
         return out
 
     async def trial_balance(self, session: AsyncSession) -> dict[str, int]:
-        debit = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0)).where(
-                LedgerEntry.direction == "debit"
-            )
-        )
-        credit = await session.scalar(
-            select(func.coalesce(func.sum(LedgerEntry.amount_kobo), 0)).where(
-                LedgerEntry.direction == "credit"
-            )
-        )
-        return {"debits_kobo": int(debit or 0), "credits_kobo": int(credit or 0)}
+        """Both sides in ONE question: between two, somebody pays, and the books would seem not to balance."""
+
+        def side(direction: str) -> ColumnElement[int]:
+            amount = case((LedgerEntry.direction == direction, LedgerEntry.amount_kobo), else_=0)
+            return func.coalesce(func.sum(amount), 0)
+
+        debit, credit = (await session.execute(select(side("debit"), side("credit")))).one()
+        return {"debits_kobo": int(debit), "credits_kobo": int(credit)}
 
     async def entries_for_order(self, session: AsyncSession, order_id: str) -> list[dict[str, Any]]:
         stmt = (

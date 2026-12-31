@@ -1,4 +1,4 @@
-import type { GroupOrder, PlusOverview, RewardsOverview } from "@gudmeal/api-client";
+import type { GroupOrder, OrderStatus, PlusOverview, RewardsOverview } from "@gudmeal/api-client";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const { GroupBill, GroupItems, groupStatusLabel, PlusSummary, RewardsSummary } = await import("./growth");
+const { GroupBill, GroupItems, groupStatusLabel, groupStatusTone, PlusSummary, RewardsSummary } = await import("./growth");
 const { routeForScreen } = await import("@/app/assistant/chat");
 
 const plan = {
@@ -89,6 +89,46 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(screen.queryByRole("button", { name: /points →/ })).toBeNull();
   });
 
+  it("the history says which order the points came from, and opens it", () => {
+    const line = { ...rewards.history[0]!, order_code: "AB12CD", shop: "Mama Put" };
+    render(<RewardsSummary data={{ ...rewards, history: [
+      { ...line, note: "Plus double points" },
+      { ...line, id: "refund:o1", kind: "reversed", points: -30, note: "Refund" },
+      { ...line, id: "order:o2", order_id: "o2", order_code: "7K2M9P", shop: null }, // a package
+      { ...line, id: "order:o3", order_code: undefined, shop: undefined }, // a server from before
+    ] }} />);
+    const lines = within(screen.getByRole("list", { name: "Points history" })).getAllByRole("listitem");
+    expect(lines.map((l) => l.textContent!.split("15 Nov")[0])).toEqual([ // the day stands below it
+      "Order completed · #AB12CD from Mama Put · Plus double points", "Refund · #AB12CD from Mama Put", "Order completed · #7K2M9P", "Order completed",
+    ]);
+    expect(lines.map((l) => within(l).queryByRole("link")?.getAttribute("href"))).toEqual(["/orders/o1", "/orders/o1", "/orders/o2", undefined]);
+  });
+
+  it("says what an invitation brings in the server's words, and how many friends have ordered with it", () => {
+    const terms = "Friends get ₦1,000 off their first order; you get ₦1,000 off when it's delivered, for up to 10 friends a month.";
+    const invite = (over: object) => render(<RewardsSummary data={{ ...rewards, referral: { ...rewards.referral, ...over } }} />);
+    invite({ terms });
+    expect(screen.getByText(terms)).toBeTruthy();
+    expect(screen.getByText("2 friends have ordered with your code.")).toBeTruthy(); // some of them were over the month's limit
+    expect(document.body.textContent).not.toMatch(/rewarded/);
+    cleanup();
+    invite({ terms: "", friends_rewarded: 1 }); // it brings nothing now: no promise of our own either
+    expect(screen.getByText("1 friend has ordered with your code.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Friends get|you get/i);
+    cleanup();
+    invite({}); // a server from before
+    expect(document.body.textContent).toContain("Friends get ₦1,000 off their first order; you get ₦1,000 when it's delivered.");
+  });
+
+  it("promises nothing for points while our team has switched them off", () => {
+    render(<RewardsSummary data={{ ...rewards, redeem: { ...rewards.redeem, enabled: false } }} onRedeem={vi.fn()} />);
+    expect(screen.getByText("1,240")).toBeTruthy(); // they are still theirs
+    expect(screen.getByText("Yummy points are not available right now.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Worth|per ₦100|Turn points/);
+    expect(screen.queryByRole("button", { name: /points →/ })).toBeNull();
+    expect(screen.getByText("YCP-3K7P9Q")).toBeTruthy(); // a voucher from before still works
+  });
+
   it("shows who has paid their share and what is left", () => {
     render(<GroupBill group={group} />);
     const rows = within(screen.getByRole("list", { name: "Shares" })).getAllByRole("listitem");
@@ -98,10 +138,22 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
       expect.stringContaining("Paid by Ada"),
     ]);
     expect(screen.getByRole("status").textContent).toContain("₦6,769.23 to go");
+    expect(screen.getByText(/^Each person pays for their own items\. Delivery, fees/)).toBeTruthy();
     cleanup();
     render(<GroupBill group={{ ...group, split_mode: "host" }} />);
     expect(screen.getByRole("heading", { name: "Ada is paying" })).toBeTruthy();
     expect(screen.queryByText("Not paid yet")).toBeNull();
+    expect(screen.queryByText(/Each person pays/)).toBeNull(); // one person pays for everybody
+    expect(screen.getByText(/^Delivery, fees, VAT and any discount are shared/)).toBeTruthy();
+  });
+
+  it("shows what the bill is made of, every fee in its own row", () => {
+    const rows = () => screen.getAllByRole("definition").map((d) => d.parentElement!.textContent);
+    render(<GroupBill group={{ ...group, order: { ...group.order!, breakdown: { ...group.order!.breakdown, small_order_fee_kobo: 30_000 } } }} />);
+    expect(rows()).toEqual(["Products₦19,500", "Delivery₦1,500", "Service fee₦975", "Small order fee₦300", "VAT on fees₦185.63"]);
+    cleanup();
+    render(<GroupBill group={{ ...group, fulfillment: "pickup" }} />); // collected: nobody brings it, and no fee of 0
+    expect(rows()).toEqual(["Products₦19,500", "Service fee₦975", "VAT on fees₦185.63"]);
   });
 
   it("lists everyone's items and lets you remove only your own", () => {
@@ -114,11 +166,45 @@ describe("Yummy Chops Plus, rewards and group orders", () => {
     expect(onRemove).toHaveBeenCalledWith("l1");
   });
 
+  it("shows the note for the kitchen under the choices of a dish", () => {
+    const [mine, theirs] = group.lines;
+    render(<GroupItems group={{ ...group, status: "open", lines: [mine!, { ...theirs!, notes: "Little pepper please" }] }} />);
+    expect(screen.getByText("“Little pepper please”").closest("li")!.textContent).toContain("Party Jollof");
+    expect(screen.getAllByText(/“/)).toHaveLength(1);
+  });
+
+  it("warns whoever reads it of what they are allergic to, at their own dish", () => {
+    const [mine, ...others] = group.lines;
+    const show = (allergies?: string[]) => render(<GroupItems group={{ ...group, status: "open", lines: [{ ...mine!, allergies }, ...others] }} />);
+    show(["egg", "milk"]);
+    const warning = screen.getByText("Contains or may contain: egg, milk");
+    expect(warning.closest("li")!.textContent).toContain(mine!.name);
+    expect(warning.parentElement!.textContent).toContain("Your profile says you are allergic to this. Take it out unless you are sure you can have it.");
+    for (const none of [[], undefined]) { // nothing in it, or an older server
+      cleanup();
+      show(none);
+      expect(screen.queryByText(/Contains or may contain|allergic/)).toBeNull();
+    }
+  });
+
   it("labels group order states and routes Yummy's buttons", () => {
     expect(groupStatusLabel({ ...group, status: "open" })).toBe("Collecting orders");
     expect(groupStatusLabel(group)).toBe("Waiting for everyone to pay");
-    expect(groupStatusLabel({ ...group, split_mode: "host", order: { ...group.order!, status: "draft" } })).toBe("Waiting for the host to pay");
+    const at = (status: OrderStatus) => ({ ...group, order: { ...group.order!, status } });
+    for (const status of ["draft", "pending_payment"] as const) {
+      expect(groupStatusLabel({ ...at(status), split_mode: "host" })).toBe("Waiting for the host to pay");
+    }
+    expect(groupStatusLabel(at("submitted_to_restaurant"))).toBe("Sent to Jollof Junction"); // not the shop's "New order"
+    expect(groupStatusLabel(at("preparing"))).toBe("Preparing");
     expect(groupStatusLabel({ ...group, status: "expired" })).toBe("Expired");
+    // In the server's words, which fit the shop, where it sends them. Until it is paid, who has to pay says more.
+    const said = (status: OrderStatus, step: number, label: string) => ({ ...group, order: { ...group.order!, status, progress: { step, total_steps: 5, label } } });
+    expect(groupStatusLabel(said("preparing", 2, "Packing your order"))).toBe("Packing your order");
+    expect(groupStatusLabel(said("pending_payment", 0, "Awaiting payment"))).toBe("Waiting for everyone to pay");
+    expect(groupStatusTone(at("completed"))).toBe("success");
+    expect(groupStatusTone(at("cancelled"))).toBe("danger"); // was green like every other ordered group
+    expect(groupStatusTone(group)).toBe("warning");
+    expect(groupStatusTone({ status: "open", order: null })).toBe("progress");
     expect([routeForScreen("plus"), routeForScreen("rewards"), routeForScreen("group")]).toEqual(["/plus", "/rewards", "/group"]);
   });
 });

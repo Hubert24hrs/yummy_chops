@@ -1,11 +1,13 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../favourites.dart';
 import '../features/location/address_picker.dart' show LocationUnavailable, customerLocationProvider;
 import '../providers.dart';
+import '../shops.dart';
 import 'illustrations.dart';
 
 /// The red of the Yummy Chops logo (design tokens), and the warm orange-red the header gradient starts from.
@@ -50,14 +52,19 @@ class AddressPill extends ConsumerWidget {
           customBorder: const StadiumBorder(),
           onTap: () => showAreaPicker(context, ref),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.location_on_rounded, size: 18, color: brandRed),
               const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 210),
-                child: Text('${area.name}, ${area.cityName}',
-                    overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: fg, fontSize: 15)),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 210),
+                  // Large letters get smaller here rather than cut off: the end of "Lekki Phase 1" says which one it is.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('${area.name}, ${area.cityName}', style: TextStyle(fontWeight: FontWeight.w700, color: fg, fontSize: 15)),
+                  ),
+                ),
               ),
               Icon(Icons.keyboard_arrow_down_rounded, color: fg),
             ]),
@@ -68,33 +75,10 @@ class AddressPill extends ConsumerWidget {
   }
 }
 
-/// The delivery area nearest to [here], or null when even the nearest is more than [withinKm] away
-/// (Yummy Chops does not deliver there).
-Area? nearestArea(GeoPoint here, List<Area> areas, {double withinKm = 25}) {
-  Area? nearest;
-  var best = double.infinity;
-  for (final area in areas) {
-    final km = kmBetween(here, area.location);
-    if (km < best) {
-      best = km;
-      nearest = area;
-    }
-  }
-  return best <= withinKm ? nearest : null;
-}
-
-/// Great-circle distance in kilometres.
-double kmBetween(GeoPoint a, GeoPoint b) {
-  const toRad = math.pi / 180;
-  final dLat = (b.lat - a.lat) * toRad;
-  final dLng = (b.lng - a.lng) * toRad;
-  final h = math.pow(math.sin(dLat / 2), 2) + math.cos(a.lat * toRad) * math.cos(b.lat * toRad) * math.pow(math.sin(dLng / 2), 2);
-  return 2 * 6371 * math.asin(math.min(1, math.sqrt(h)));
-}
-
 Future<void> showAreaPicker(BuildContext context, WidgetRef ref) async {
   final picked = await showModalBottomSheet<Area>(
     context: context,
+    useRootNavigator: true, // above the bar at the bottom and Yummy's button
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => const _AreaPicker(),
@@ -114,6 +98,12 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
   bool _locating = false;
   String? _gpsNote;
 
+  @override
+  void initState() {
+    super.initState();
+    areasWhenOpened(ref);
+  }
+
   /// "Use my current location": the delivery area nearest to the phone's GPS fix.
   Future<void> _useMyLocation(List<Area> all) async {
     setState(() {
@@ -127,7 +117,7 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
       if (nearest == null) {
         setState(() => _gpsNote = 'Yummy Chops does not deliver where you are yet. Choose the area to deliver to.');
       } else {
-        Navigator.of(context).pop(nearest);
+        closeSheet(context, nearest);
       }
     } on LocationUnavailable catch (e) {
       if (mounted) setState(() => _gpsNote = e.message);
@@ -136,10 +126,22 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
     }
   }
 
+  /// The areas that match what was typed, city by city.
+  List<(String, List<Area>)> _byCity(List<Area> all) {
+    final cities = <String, List<Area>>{};
+    for (final a in all) {
+      if (a.name.toLowerCase().contains(_q)) (cities[a.cityName] ??= []).add(a);
+    }
+    return [for (final city in cities.entries) (city.key, city.value)];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final areas = ref.watch(areasProvider);
+    final live = ref.watch(areasProvider);
+    final areas = live.value ?? (live.hasError ? builtInAreas : null); // null: not known yet
     final current = ref.watch(areaProvider);
+    // The list ends above the keyboard, or else above the phone's own bar.
+    final end = MediaQuery.viewInsetsOf(context).bottom + MediaQuery.paddingOf(context).bottom;
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * .75,
       child: Column(children: [
@@ -155,45 +157,55 @@ class _AreaPickerState extends ConsumerState<_AreaPicker> {
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Search your area'),
               onChanged: (v) => setState(() => _q = v.toLowerCase().trim()),
             ),
-            ListTile(
-              key: const ValueKey('area-use-my-location'),
-              contentPadding: EdgeInsets.zero,
-              leading: _locating
-                  ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Icon(Icons.my_location_rounded, color: brandRed),
-              title: const Text('Use my current location', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(_gpsNote ?? 'Finds the delivery area nearest to you'),
-              onTap: _locating ? null : () => _useMyLocation(areas.value ?? const []),
-            ),
           ]),
         ),
         Expanded(
-          child: areas.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => Center(child: Text('$e')),
-            data: (list) {
-              final shown = list.where((a) => _q.isEmpty || a.name.toLowerCase().contains(_q)).toList();
-              final byCity = <String, List<Area>>{};
-              for (final a in shown) {
-                byCity.putIfAbsent(a.cityName, () => []).add(a);
-              }
-              return ListView(children: [
-                for (final entry in byCity.entries) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text(entry.key.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: .8, fontSize: 12)),
-                  ),
-                  for (final a in entry.value)
-                    ListTile(
-                      leading: const Icon(Icons.place_outlined),
-                      title: Text(a.name),
-                      trailing: a == current ? Icon(Icons.check_circle_rounded, color: brandRed) : null,
-                      onTap: () => Navigator.of(context).pop(a),
+          child: ListView(padding: EdgeInsets.only(bottom: end), children: [
+            if (_q.isEmpty) ...[
+              ListTile(
+                key: const ValueKey('area-use-my-location'),
+                leading: _locating
+                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.my_location_rounded, color: brandRed),
+                title: const Text('Use my current location', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Semantics(liveRegion: _gpsNote != null, child: Text(_gpsNote ?? 'Finds the delivery area nearest to you')),
+                onTap: _locating ? null : () => _useMyLocation(areas ?? builtInAreas),
+              ),
+              ListTile(
+                leading: Icon(Icons.bookmark_border_rounded, color: brandRed),
+                title: const Text('Use a saved address', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Or save a new one'),
+                onTap: () {
+                  if (ModalRoute.of(context)?.isCurrent == false) return; // pressed twice
+                  final router = GoRouter.of(context);
+                  Navigator.of(context).pop();
+                  router.push('/addresses');
+                },
+              ),
+            ],
+            ...switch (areas) {
+              null => const [Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))],
+              final list => switch (_byCity(list)) {
+                [] => [Padding(padding: const EdgeInsets.all(24), child: Text('No area matches “$_q”. Try one near it.', textAlign: TextAlign.center))],
+                final cities => [
+                  for (final (city, areas) in cities) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: Text(city.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: .8, fontSize: 12)),
                     ),
+                    for (final a in areas)
+                      ListTile(
+                        leading: const Icon(Icons.place_outlined),
+                        title: Text(a.name),
+                        selected: a == current,
+                        trailing: a == current ? Icon(Icons.check_circle_rounded, color: brandRed) : null,
+                        onTap: () => closeSheet(context, a),
+                      ),
+                  ],
                 ],
-              ]);
+              },
             },
-          ),
+          ]),
         ),
       ]),
     );
@@ -217,7 +229,6 @@ class SectionTitle extends StatelessWidget {
             if (info != null)
               IconButton(
                 tooltip: info,
-                visualDensity: VisualDensity.compact,
                 onPressed: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(info!))),
                 icon: const Icon(Icons.info_outline_rounded, size: 18),
               ),
@@ -263,10 +274,12 @@ class MerchantArt extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
-    if (merchant.coverUrl != null) {
-      return Image.network(merchant.coverUrl!, height: height, width: double.infinity, fit: BoxFit.cover);
-    }
+  Widget build(BuildContext context) => switch (merchant.coverUrl) {
+        final photo? => SizedBox(height: height, width: double.infinity, child: MenuPhoto(url: photo, fallback: _drawn())),
+        null => _drawn(),
+      };
+
+  Widget _drawn() {
     final palette = switch (merchant.vertical) {
       'beauty' => _beauty,
       'grocery' => _grocery,
@@ -301,8 +314,11 @@ class MerchantArt extends StatelessWidget {
         Positioned(
           left: 12,
           bottom: 10,
-          child: Text(initials,
-              style: TextStyle(color: Colors.white, fontSize: compact ? 26 : 34, fontWeight: FontWeight.w800, shadows: const [Shadow(blurRadius: 8, color: Colors.black26)])),
+          // Not read out: the name always stands beside the picture.
+          child: ExcludeSemantics(
+            child: Text(initials,
+                style: TextStyle(color: Colors.white, fontSize: compact ? 26 : 34, fontWeight: FontWeight.w800, shadows: const [Shadow(blurRadius: 8, color: Colors.black26)])),
+          ),
         ),
       ]),
     );
@@ -316,64 +332,98 @@ String ratingPercent(double rating) => rating > 0 ? '${(rating * 20).round()}%' 
 String ratingSummary(double rating, int count) =>
     rating > 0 ? '${ratingPercent(rating)} positive ($count)' : 'New, no ratings yet';
 
+/// "₦1,700 delivery": beside a shop, a price alone could be the price of anything. Empty while it is not known.
 String deliveryLabel(RestaurantCard r) {
   if (r.deliversToLocation == false) return 'Pickup only';
   final fee = r.deliveryFeeKobo;
   if (fee == null) return '';
-  return fee == 0 ? 'Free delivery' : formatNaira(fee);
+  return fee == 0 ? 'Free delivery' : '${formatNaira(fee)} delivery';
+}
+
+/// What somebody compares shops by, with a dot between two of them. A line never starts with the dot.
+class ShopFacts extends StatelessWidget {
+  const ShopFacts(this.shop, {super.key, this.brief = false});
+  final RestaurantCard shop;
+
+  /// Only the rating and the delivery fee.
+  final bool brief;
+
+  @override
+  Widget build(BuildContext context) {
+    final fee = deliveryLabel(shop);
+    final facts = <(Icon?, String)>[
+      (shop.rating > 0 ? const Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)) : null, ratingPercent(shop.rating)),
+      if (shop.etaMinutes case final minutes? when !brief) (null, '$minutes min'),
+      if (fee.isNotEmpty) (const Icon(Icons.delivery_dining_rounded, size: 16), fee),
+      if (shop.cuisines.isNotEmpty && !brief) (null, shop.cuisines.take(2).join(', ')),
+    ];
+    return Wrap(spacing: 6, runSpacing: 2, children: [
+      for (final (i, (icon, words)) in facts.indexed)
+        Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [?icon, Flexible(child: Text(words)), if (i < facts.length - 1) const Text('·')]),
+    ]);
+  }
 }
 
 /// Large store card (image, promo badge, favourite heart, name, rating, ETA, fee).
-class MerchantCard extends ConsumerWidget {
+class MerchantCard extends StatelessWidget {
   const MerchantCard({super.key, required this.merchant, required this.onTap});
   final RestaurantCard merchant;
   final VoidCallback onTap;
 
+  static const _picture = 170.0;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final r = merchant;
     final theme = Theme.of(context);
-    final fav = ref.watch(favouritesProvider).contains(r.id);
-    final available = r.isOpen && r.isAcceptingOrders;
-    final promo = r.promotions.isEmpty ? null : r.promotions.first;
-    return Semantics(
+    final why = r.whyNoOrders;
+    final promo = r.promotions.firstOrNull;
+    final card = Semantics(
+      container: true,
       button: true,
-      label: '${r.name}, ${ratingPercent(r.rating)}${r.rating > 0 ? ' positive' : ''}${available ? '' : ', closed'}',
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-        child: InkWell(
+      excludeSemantics: true,
+      onTap: onTap,
+      label: [
+        r.name,
+        r.rating > 0 ? '${ratingPercent(r.rating)} positive' : 'New',
+        if (r.etaMinutes != null) '${r.etaMinutes} min',
+        if (deliveryLabel(r) case final delivery when delivery.isNotEmpty) delivery,
+        if (promo != null) ...[if (promo.label != promo.code) promo.label, 'code ${promo.code}'],
+        ?why,
+      ].join(', '),
+      child: InkWell(
           borderRadius: BorderRadius.circular(GmRadius.xl),
           onTap: onTap,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(GmRadius.xl),
               child: Stack(children: [
-                Opacity(opacity: available ? 1 : .55, child: MerchantArt(merchant: r, height: 170)),
-                if (promo != null)
-                  Positioned(left: 12, top: 12, child: PromoTag(promo.label)),
-                if (!available)
-                  Positioned.fill(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(999)),
-                        child: Text(r.isOpen ? 'Not taking orders' : 'Closed now',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  ),
-                Positioned(
-                  right: 10,
-                  top: 10,
-                  child: Material(
-                    color: Colors.white,
-                    shape: const CircleBorder(),
-                    elevation: 2,
-                    child: IconButton(
-                      tooltip: fav ? 'Remove from favourites' : 'Add to favourites',
-                      onPressed: () => ref.read(favouritesProvider.notifier).toggle(r.id),
-                      icon: Icon(fav ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: fav ? const Color(0xFFE0040B) : const Color(0xFF2A0D06)),
-                    ),
+                Positioned.fill(child: Opacity(opacity: why == null ? 1 : .55, child: MerchantArt(merchant: r, height: _picture))),
+                // The offer is beside the heart, and why nobody can order in the middle of the rest. Large letters make the picture
+                // higher.
+                Container(
+                  constraints: const BoxConstraints(minHeight: _picture),
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisAlignment: promo == null ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (promo != null)
+                        Padding(padding: const EdgeInsets.only(right: 52), child: Align(alignment: Alignment.topLeft, child: PromoTag(promo))),
+                      if (why != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(48, 8, 48, 0),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(18)),
+                              child: Text(why,
+                                  textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                        ),
+                      if (promo != null) const SizedBox.shrink(),
+                    ],
                   ),
                 ),
               ]),
@@ -383,35 +433,36 @@ class MerchantCard extends ConsumerWidget {
             const SizedBox(height: 3),
             DefaultTextStyle(
               style: theme.textTheme.bodyMedium!.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
-                if (r.rating > 0) const Icon(Icons.thumb_up_alt_outlined, size: 16, color: Color(0xFF2E8B1E)),
-                Text(ratingPercent(r.rating)),
-                if (r.etaMinutes != null) Text('·  ${r.etaMinutes} min'),
-                if (deliveryLabel(r).isNotEmpty) ...[
-                  const Text('·'),
-                  const Icon(Icons.delivery_dining_rounded, size: 16),
-                  Text(deliveryLabel(r)),
-                ],
-                if (r.cuisines.isNotEmpty) Text('·  ${r.cuisines.take(2).join(', ')}'),
-              ]),
+              child: ShopFacts(r),
             ),
           ]),
         ),
-      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      // The heart is a button of its own.
+      child: Stack(children: [card, Positioned(right: 10, top: 10, child: FavouriteHeart(r))]),
     );
   }
 }
 
+/// A shop's offer on its card, with the code that it needs. One without a text of its own has only the code.
 class PromoTag extends StatelessWidget {
-  const PromoTag(this.text, {super.key});
-  final String text;
+  const PromoTag(this.offer, {super.key});
+  final PromoBadge offer;
 
   @override
   Widget build(BuildContext context) => Container(
         constraints: const BoxConstraints(maxWidth: 230),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(color: const Color(0xFFE0040B), borderRadius: BorderRadius.circular(6)),
-        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (offer.label != offer.code) Text(offer.label),
+            Text('Code: ${offer.code}'),
+          ]),
+        ),
       );
 }
 
@@ -425,8 +476,9 @@ class BrandTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = merchant;
-    final promo = r.promotions.isNotEmpty;
-    final fee = r.deliveryFeeKobo;
+    final why = r.whyNoOrders;
+    final promo = r.promotions.firstOrNull;
+    final fee = deliveryLabel(r);
     return SizedBox(
       width: size,
       child: InkWell(
@@ -435,18 +487,28 @@ class BrandTile extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(GmRadius.lg),
-            child: SizedBox(width: size, height: size, child: MerchantArt(merchant: r, height: size, compact: true)),
+            child: Opacity(
+              opacity: why == null ? 1 : .55,
+              child: SizedBox(width: size, height: size, child: MerchantArt(merchant: r, height: size, compact: true)),
+            ),
           ),
           const SizedBox(height: 6),
-          Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (promo || fee != null) ...[
+          Text(r.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (why != null) ...[
+            const SizedBox(height: 4),
+            Text(why, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ] else if (promo != null || fee.isNotEmpty) ...[
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(color: promo ? const Color(0xFFE0040B) : const Color(0xFFF4E8E3), borderRadius: BorderRadius.circular(6)),
-              child: Text(
-                promo ? 'Promo' : (fee == 0 ? 'Free' : formatNaira(fee)),
-                style: TextStyle(color: promo ? Colors.white : const Color(0xFF3A0D05), fontWeight: FontWeight.w700, fontSize: 11),
+              decoration: BoxDecoration(
+                color: promo == null ? const Color(0xFFF4E8E3) : const Color(0xFFE0040B),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: promo == null ? const Color(0xFF3A0D05) : Colors.white, fontWeight: FontWeight.w700, fontSize: 11),
+                textAlign: TextAlign.center,
+                child: promo == null ? Text(fee) : Column(children: [const Text('Promo'), Text('Code: ${promo.code}')]),
               ),
             ),
           ],
@@ -490,7 +552,11 @@ class CategoryBubble extends StatelessWidget {
               child: ExcludeSemantics(child: Text(emoji, style: const TextStyle(fontSize: 32))),
             ),
             const SizedBox(height: 6),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w500, fontSize: 13)),
+            Text(label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w500, fontSize: 13)),
           ]),
         ),
       ),
@@ -500,8 +566,11 @@ class CategoryBubble extends StatelessWidget {
 
 /// Pill-shaped filter button ("Food type ▾", "Pickup", "Sort by ▾").
 class FilterPill extends StatelessWidget {
-  const FilterPill({super.key, required this.label, required this.onTap, this.icon, this.selected = false, this.dropdown = false});
+  const FilterPill({super.key, required this.label, required this.onTap, this.words, this.icon, this.selected = false, this.dropdown = false});
   final String label;
+
+  /// Read out after [label] when that is no word ("₦₦").
+  final String? words;
   final VoidCallback onTap;
   final IconData? icon;
   final bool selected;
@@ -510,23 +579,110 @@ class FilterPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: Material(
-        color: selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-        shape: StadiumBorder(side: BorderSide(color: selected ? brandRed : Colors.transparent)),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-              if (dropdown) const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
-            ]),
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            // The pill looks lower than it can be touched.
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Ink(
+                decoration: ShapeDecoration(
+                  color: selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+                  shape: StadiumBorder(side: BorderSide(color: selected ? brandRed : Colors.transparent)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (selected && !dropdown) ...[const Icon(Icons.check_rounded, size: 18), const SizedBox(width: 6)]
+                    else if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
+                    Text(label, semanticsLabel: words == null ? null : '$label $words', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    if (dropdown) const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                  ]),
+                ),
+              ),
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Things side by side that scroll sideways: as high as the highest of them, so large letters have room.
+class SideBySide extends StatelessWidget {
+  const SideBySide({super.key, required this.children, this.gap = 0, this.padding = const EdgeInsets.symmetric(horizontal: 16)});
+  final List<Widget> children;
+  final double gap;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: padding,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: gap, children: children),
+      );
+}
+
+/// The round search box at the top of a page.
+class SearchBox extends StatelessWidget {
+  const SearchBox({super.key, required this.hint, required this.onChanged, this.controller});
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final TextEditingController? controller;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textInputAction: TextInputAction.search,
+        inputFormatters: [LengthLimitingTextInputFormatter(60)], // the server looks for no more
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search_rounded),
+          hintText: hint,
+          filled: true,
+          fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(999), borderSide: BorderSide.none),
+        ),
+      );
+}
+
+/// A dish or product that a search found ([hit]: one of `items` of the search). A press opens it in the shop that was
+/// named with it; when it is sold out only the shop.
+class SearchHit extends StatelessWidget {
+  const SearchHit(this.hit, {super.key, this.vertical});
+  final Map<String, dynamic> hit;
+
+  /// The service, when all hits are from one. Else the hit says it.
+  final String? vertical;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final item = hit['item'] as Map;
+    final available = item['is_available'] != false;
+    final id = item['id'];
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: scheme.primaryContainer,
+        child: Icon(serviceCopy(vertical ?? '${hit['vertical']}').icon, color: brandRed),
+      ),
+      title: Text([item['name'], ?item['unit_label']].join(' · ')),
+      subtitle: Text('${hit['restaurant_name']}'),
+      trailing: Text(
+        [formatNaira(item['price_kobo'] as int?), if (!available) 'Sold out'].join('\n'),
+        textAlign: TextAlign.end,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: available ? scheme.onSurface : scheme.onSurfaceVariant),
+      ),
+      onTap: () => context.push(
+        '/restaurants/${hit['restaurant_id']}${available && id != null ? '?item=${Uri.encodeQueryComponent('$id')}' : ''}',
       ),
     );
   }

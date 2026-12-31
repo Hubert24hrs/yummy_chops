@@ -563,8 +563,8 @@ class _ReceiptPrinterState extends State<ReceiptPrinter> with TickerProviderStat
             }
           },
           child: SizedBox(
-            width: 40,
-            height: 40,
+            width: 48,
+            height: 48,
             child: Icon(_quiet ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 18, color: const Color(0xFF2B2A27)),
           ),
         ),
@@ -642,7 +642,12 @@ class ReceiptPaper extends StatelessWidget {
               if (r.sellerAddress.isNotEmpty) Text(r.sellerAddress, textAlign: TextAlign.center, style: base.copyWith(fontSize: 10.5 * u)),
               rule,
               row('Receipt ${r.number}'),
-              row('Order #${r.orderCode}', r.serviceName),
+              // One under the other when large letters leave no room for both.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12 * u,
+                children: [Text('Order #${r.orderCode}'), Text(r.serviceName)],
+              ),
               row(formatLagosDateTime(r.paidAt ?? r.orderedAt)),
               if (r.customerName != null) row(r.customerName!),
               for (final line in r.summary) row(line),

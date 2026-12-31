@@ -8,12 +8,14 @@ dug out of Firebase. Each refusal now logs its reason, never the token or the ac
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 from firebase_admin import auth as fb_auth
 
 from gudmeal_api.errors import PermissionDenied, Unauthenticated
 from gudmeal_api.security.auth import FirebaseTokenVerifier
+from gudmeal_api.services.infra import FirebaseIdentityAdmin
 
 
 def _reasons(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -80,3 +82,31 @@ async def test_no_token_and_a_wrong_token_are_logged_too(client, caplog: pytest.
     assert (await client.get("/v1/me")).status_code == 401
     assert (await client.get("/v1/me", headers={"Authorization": "Bearer nope"})).status_code == 401
     assert _reasons(caplog) == ["no_token", "token_invalid"]
+
+
+JOLLOF, MAMA = "r-jollof-junction", "r-mama-basira"
+
+
+@pytest.mark.parametrize(
+    ("roles", "shops", "signed_out"),
+    [
+        (["customer", "restaurant_staff"], {JOLLOF: "staff"}, False),  # nothing changed
+        (["customer", "restaurant_staff", "rider"], {JOLLOF: "staff", MAMA: "manager"}, False),  # only more
+        (["customer"], {}, True),  # they don't work there any more
+        (["customer", "restaurant_staff"], {MAMA: "staff"}, True),  # another shop
+        (["customer", "restaurant_staff"], {JOLLOF: "manager"}, True),  # something else at the same shop
+        (["restaurant_staff"], {JOLLOF: "staff"}, True),
+    ],
+)
+async def test_whoever_loses_a_role_signs_in_again(
+    monkeypatch: pytest.MonkeyPatch, roles: list[str], shops: dict[str, str], signed_out: bool
+) -> None:
+    had = {"roles": ["customer", "restaurant_staff"], "restaurant_roles": {JOLLOF: "staff"}}
+    now: dict[str, object] = {}
+    ended: list[str] = []
+    monkeypatch.setattr(fb_auth, "get_user", lambda uid, app: SimpleNamespace(custom_claims=had))
+    monkeypatch.setattr(fb_auth, "set_custom_user_claims", lambda uid, claims, app: now.update(claims))
+    monkeypatch.setattr(fb_auth, "revoke_refresh_tokens", lambda uid, app: ended.append(uid))
+    await FirebaseIdentityAdmin(object()).set_claims("ada", roles, shops)
+    assert now == {"roles": sorted(roles), "restaurant_roles": shops}
+    assert ended == (["ada"] if signed_out else [])

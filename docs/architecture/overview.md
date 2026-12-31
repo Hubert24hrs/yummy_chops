@@ -3,7 +3,7 @@
 > Status: living document. Decisions are recorded as ADRs in [`docs/adr`](../adr).
 
 Yummy Chops is a set of separately deployable applications that share one identity system
-(Firebase Authentication), one API (`gudmeal-api`), one real-time database (Cloud Firestore),
+(Firebase Authentication), one API (`gudmeal-api`), one database for application data (Cloud Firestore),
 one money database (Cloud SQL PostgreSQL) and one AI service (`gudmeal-agents`).
 
 ## 1. System context
@@ -20,7 +20,7 @@ flowchart LR
 
   subgraph Firebase
     AUTH["Firebase Auth"]
-    FS[("Cloud Firestore<br/>real-time app data")]
+    FS[("Cloud Firestore<br/>application data")]
     STG[("Cloud Storage<br/>images & documents")]
     FCM["Cloud Messaging"]
     AC["App Check"]
@@ -43,7 +43,7 @@ flowchart LR
   CA & RA & WEB & PARTNER & ADMIN -- "sign-in" --> AUTH
   CA & RA & WEB & PARTNER & ADMIN -- "ID token (HTTPS)" --> API
   CA & WEB & PARTNER & ADMIN -- "chat (ID token)" --> AGENTS
-  CA & RA & WEB & PARTNER & ADMIN -- "read-only listeners<br/>(security rules)" --> FS
+  FCM -- "notices" --> CA & RA & PARTNER
   AGENTS -- "tools call API on behalf of user" --> API
   AGENTS --> GEM
   AGENTS --> SQL
@@ -61,10 +61,10 @@ flowchart LR
 
 | Concern | Decision |
 |---|---|
-| Who may change order state? | Only `gudmeal-api`, through the validated order state machine ([ADR-0004](../adr/0004-order-state-machine-in-backend.md)). Firestore rules deny all client writes to `orders`. |
+| Who may change order state? | Only `gudmeal-api`, through the validated order state machine ([ADR-0004](../adr/0004-order-state-machine-in-backend.md)). Firestore refuses everybody but the servers. |
 | Who may touch money? | Only `gudmeal-api` payment and ledger services. Amounts are integer kobo computed by the deterministic pricing engine ([ADR-0005](../adr/0005-integer-kobo-and-server-quotes.md)). |
 | What does the AI do? | Plans and orchestrates. Every action is a typed tool call executed by the API with the end user's identity, permissions and idempotency ([ADR-0003](../adr/0003-langgraph-separate-service.md), [ADR-0008](../adr/0008-agent-tool-registry.md)). |
-| How do clients get live updates? | Firestore listeners on documents the user is allowed to read (order, assignment, tracking). |
+| How do clients get live updates? | They ask the API again: an order's page every 5 seconds while it is under way, lists and requests every 5 to 60 seconds. Notices (Cloud Messaging) tell the phone in between ([ADR-0037](../adr/0037-phone-notices.md)). Nobody reads the database directly: each person gets their own view of an order from the API. |
 | How are side effects made reliable? | Transactional outbox in Postgres → Pub/Sub → push handlers; Cloud Tasks for timers ([ADR-0010](../adr/0010-events-outbox-pubsub-tasks.md)). |
 
 ## 2. Repository layout
@@ -115,7 +115,7 @@ sequenceDiagram
   API->>PSP: GET /transaction/verify/{ref} (never trust the client)
   API->>PG: tx: payment succeeded + ledger entries + outbox event
   API->>FS: order [paid → submitted_to_restaurant]
-  FS-->>R: live order appears
+  API-->>R: the order appears (their page asks every few seconds)
   R->>API: accept (prep 20 min)
   API->>FS: order [restaurant_accepted]
   API->>D: rank eligible riders, create offer (Cloud Task timeout)

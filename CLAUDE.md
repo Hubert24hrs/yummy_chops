@@ -30,7 +30,21 @@
   `mobile/core/lib/src/notices.dart`; `services/api/tests/unit/test_notices.py` compares them and the Android manifests. The rider's
   ring: `python scripts/make-notice-sound.py` (needs numpy). Google's messages only come from the online server, never from the local stack
 
+- Reliable orders, refunds, support, sold-out items (ADR-0040 to 0046): the rules are pure functions in `services/api/.../domain/`
+  (`times.py`, `watch.py`, `refunds.py`, `changes.py`, `order_rules.py`), the words in `domain/wording.py`; the clients show the `actions`
+  the server sends. The 19 scenarios of the brief and their tests: docs/UPGRADE_CHECKLIST.md. Limits the team may change without a release:
+  `/v1/admin/config/operations` (`domain/operations.py`)
+- Every setting of every service is in docs/ENVIRONMENT.md; a test compares the page with the code
+- A release (docs/DEPLOYMENT.md §8): `infra/scripts/firestore-indexes.sh`, the migration, API and Yummy, `infra/scripts/jobs.sh`, then the
+  websites, then the apps
+
 ## Gotchas
+- Events come at least once, late, twice or (when a process dies) never: a handler can be repeated, and a step of the sweep repairs what got
+  lost. A new event handler needs both; `tests/integration/test_what_stopped.py` shows how to test it.
+- A new query that sorts or compares needs its index in `firebase/firestore.indexes.json`; the tests fail on what Firestore would refuse
+  (`tests/firestore_rules.py`).
+- A new word in a stored field with a closed list (`Literal`) cannot be read by the version that runs now. If the release may have to be taken
+  back, teach that version to read it first (docs/DEPLOYMENT.md §7).
 - A phone keeps the sound and importance a notification channel was first made with: changing one needs a new channel id
   (`jobs_v2`), on the server and in the apps.
 - `packages/ui/src/components.tsx` is a `"use client"` module: pure helpers that server components call
@@ -38,7 +52,8 @@
 - On Windows, write files from Python with `encoding="utf-8"` (default cp1252 breaks on ₦).
 - Android builds: `mobile/*/android/gradle.properties` caps the Gradle heap at 3 GB and compiles Kotlin in-process.
   Flutter's default (8 GB) made Windows grow its page file until the owner's disk was full. Build one app at a time.
-- The Firestore emulator needs Java 21; without it, API tests use the in-memory DocumentStore (same contract).
+- The Firestore emulator needs Java 21 (the one inside Android Studio is enough: `JAVA_HOME` = its `jbr` folder, `jbr/bin` on the path);
+  without it, API tests use the in-memory DocumentStore (same contract).
 - Postgres-only tests run when `TEST_DATABASE_URL` points to PostgreSQL (CI does this).
 - Servers that keep running (the local stack, the phone test) start as preview servers from `.claude/launch.json`
   (the app allows five at once, so `phone-test` is four services in one), never in a background shell: a shell

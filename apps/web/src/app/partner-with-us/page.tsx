@@ -6,10 +6,11 @@ import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Plus, X } from "lucide-react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { z } from "zod";
+import { AreaOptions } from "@/components/area-options";
 import { RequireSavedAccount } from "@/components/save-account";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { AREAS } from "@/lib/location";
+import { useLocation } from "@/lib/location";
 
 /** The kinds of business that can sell on Yummy Chops (ADR-0025), with what the form asks them to list. */
 const KINDS = [
@@ -40,8 +41,6 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
-const placeOf = (area: string) => (AREAS.find((a) => a.name === area) ?? AREAS[0]!).location;
-
 export default function PartnerPage() {
   return (
     <div className="container-page grid gap-10 py-10 lg:grid-cols-2">
@@ -64,10 +63,12 @@ export default function PartnerPage() {
 function PartnerForm() {
   const api = useApi();
   const { user } = useAuth();
+  const { area, areas } = useLocation();
+  const placeOf = (name: string) => (areas.find((a) => a.name === name) ?? area).location;
   const { register, handleSubmit, formState, watch, control } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      area: AREAS[0]!.name, vertical: "food", branches: [], email: user?.email ?? "", contact_name: user?.displayName ?? "",
+      area: area.name, vertical: "food", branches: [], email: user?.email ?? "", contact_name: user?.displayName ?? "",
     },
   });
   const branches = useFieldArray({ control, name: "branches" });
@@ -92,7 +93,6 @@ function PartnerForm() {
     );
   }
   const e = formState.errors;
-  const areaOptions = AREAS.map((a) => <option key={`${a.city}-${a.name}`}>{a.name}</option>);
   return (
     <Card className="p-6">
       <form onSubmit={handleSubmit((v) => submit.mutate(v))} className="grid gap-4 sm:grid-cols-2" noValidate>
@@ -106,24 +106,24 @@ function PartnerForm() {
         <Field label="Email" htmlFor="em" error={e.email?.message}><Input id="em" type="email" autoComplete="email" {...register("email")} /></Field>
         <Field label="Your name" htmlFor="cn" error={e.contact_name?.message}><Input id="cn" autoComplete="name" {...register("contact_name")} /></Field>
         <Field label="Address (main branch)" htmlFor="ad" error={e.address?.message}><Input id="ad" {...register("address")} /></Field>
-        <Field label="Area" htmlFor="ar"><Select id="ar" {...register("area")}>{areaOptions}</Select></Field>
+        <Field label="Area" htmlFor="ar"><Select id="ar" {...register("area")}><AreaOptions /></Select></Field>
 
         {branches.fields.map((f, i) => (
-          <div key={f.id} className="grid gap-4 rounded-xl border border-border p-3 sm:col-span-2 sm:grid-cols-[1fr,12rem,auto]">
+          <div key={f.id} className="grid gap-4 rounded-xl border border-border p-3 sm:col-span-2 sm:grid-cols-[1fr_12rem_auto]">
             <Field label={`Branch ${i + 2} address`} htmlFor={`b${i}`} error={e.branches?.[i]?.address?.message}>
               <Input id={`b${i}`} {...register(`branches.${i}.address`)} />
             </Field>
             <Field label={`Branch ${i + 2} area`} htmlFor={`ba${i}`}>
-              <Select id={`ba${i}`} {...register(`branches.${i}.area`)}>{areaOptions}</Select>
+              <Select id={`ba${i}`} {...register(`branches.${i}.area`)}><AreaOptions /></Select>
             </Field>
             <button type="button" onClick={() => branches.remove(i)} aria-label={`Remove branch ${i + 2}`}
-              className="self-end rounded-lg p-2 text-muted hover:bg-surface-muted hover:text-text">
+              className="grid size-11 place-items-center self-end justify-self-end rounded-lg text-muted hover:bg-surface-muted hover:text-text">
               <X className="size-5" aria-hidden="true" />
             </button>
           </div>
         ))}
         <div className="sm:col-span-2">
-          <Button type="button" variant="outline" onClick={() => branches.append({ address: "", area: AREAS[0]!.name })} disabled={branches.fields.length >= 20}>
+          <Button type="button" variant="outline" onClick={() => branches.append({ address: "", area: area.name })} disabled={branches.fields.length >= 20}>
             <Plus className="size-4" aria-hidden="true" /> Add another branch
           </Button>
         </div>

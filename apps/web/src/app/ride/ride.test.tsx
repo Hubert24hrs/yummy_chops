@@ -3,7 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { ApiError } from "@gudmeal/api-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const api = { applications: { rider: vi.fn(async (body: object) => ({ id: "app-1", ...body })) } };
+const api = {
+  applications: {
+    rider: vi.fn(async (body: object) => ({ id: "app-1", ...body })),
+    mine: vi.fn(async (): Promise<object[]> => []),
+  },
+};
 const auth = {
   user: { uid: "u1", email: "bayo@gmail.com", displayName: "Bayo Rider" },
   loading: false,
@@ -27,9 +32,15 @@ function show(page: React.ReactNode) {
   return render(<QueryClientProvider client={qc}>{page}</QueryClientProvider>);
 }
 
+function fillIn(address: string) {
+  fireEvent.change(screen.getByLabelText("WhatsApp phone number"), { target: { value: "+2348033333333" } });
+  fireEvent.change(screen.getByLabelText("Residential address"), { target: { value: address } });
+}
+const signUp = () => fireEvent.click(screen.getByRole("button", { name: "Sign up as a rider" }));
+
 afterEach(() => {
   cleanup();
-  api.applications.rider.mockClear();
+  vi.clearAllMocks();
 });
 
 describe("Become our rider", () => {
@@ -45,9 +56,8 @@ describe("Become our rider", () => {
     expect(screen.getByRole("heading", { name: "Become our rider" })).toBeTruthy();
     expect((screen.getByLabelText("Full name") as HTMLInputElement).value).toBe("Bayo Rider"); // from the account
     expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("bayo@gmail.com");
-    fireEvent.change(screen.getByLabelText("WhatsApp phone number"), { target: { value: "+2348033333333" } });
-    fireEvent.change(screen.getByLabelText("Residential address"), { target: { value: "12 Admiralty Way, Lekki" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign up as a rider" }));
+    fillIn("12 Admiralty Way, Lekki");
+    signUp();
     await waitFor(() =>
       expect(api.applications.rider).toHaveBeenCalledWith({
         full_name: "Bayo Rider",
@@ -65,18 +75,44 @@ describe("Become our rider", () => {
 
   it("sends the city they will ride in, and carries on when an earlier try had got through", async () => {
     api.applications.rider.mockRejectedValueOnce(new ApiError(409, "conflict", "You already have an application under review"));
+    api.applications.mine.mockResolvedValueOnce([{ type: "restaurant", status: "rejected" }, { type: "rider", status: "submitted" }]);
     show(<RidePage />);
-    fireEvent.change(screen.getByLabelText("WhatsApp phone number"), { target: { value: "+2348033333333" } });
-    fireEvent.change(screen.getByLabelText("Residential address"), { target: { value: "4 Ogui Road, Enugu" } });
+    fillIn("4 Ogui Road, Enugu");
     fireEvent.change(screen.getByLabelText("City you will ride in"), { target: { value: "Enugu" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign up as a rider" }));
+    signUp();
     await waitFor(() => expect(api.applications.rider).toHaveBeenCalledWith(expect.objectContaining({ city: "Enugu" })));
+    expect(await screen.findByRole("heading", { name: "You're signed up" })).toBeTruthy();
+  });
+
+  it.each([
+    ["Your rider account is suspended. Please contact our support team", [{ type: "rider", status: "approved" }]],
+    ["You are a rider already. Sign in to Yummy Chops Rider with this account", []],
+  ])("says why somebody cannot sign up, with a way to our team: %s", async (words, earlier) => {
+    api.applications.rider.mockRejectedValueOnce(new ApiError(409, "conflict", words));
+    api.applications.mine.mockResolvedValueOnce(earlier);
+    show(<RidePage />);
+    fillIn("12 Admiralty Way, Lekki");
+    signUp();
+    expect((await screen.findByRole("alert")).textContent).toBe(words);
+    expect(screen.getByRole("link", { name: "Contact support" }).getAttribute("href")).toBe("/support/new");
+    expect(screen.queryByText("You're signed up")).toBeNull();
+    expect(auth.refreshToken).not.toHaveBeenCalled();
+  });
+
+  it("without a connection it says so, and another try goes through", async () => {
+    api.applications.rider.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again."));
+    show(<RidePage />);
+    fillIn("12 Admiralty Way, Lekki");
+    signUp();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^We couldn't reach Yummy Chops/);
+    expect(screen.queryByRole("link", { name: "Contact support" })).toBeNull();
+    signUp();
     expect(await screen.findByRole("heading", { name: "You're signed up" })).toBeTruthy();
   });
 
   it("does not sign up without a WhatsApp number and an address", async () => {
     show(<RidePage />);
-    fireEvent.click(screen.getByRole("button", { name: "Sign up as a rider" }));
+    signUp();
     expect(await screen.findByText("Enter your WhatsApp number")).toBeTruthy();
     expect(screen.getByText("Enter where you live")).toBeTruthy();
     expect(api.applications.rider).not.toHaveBeenCalled();

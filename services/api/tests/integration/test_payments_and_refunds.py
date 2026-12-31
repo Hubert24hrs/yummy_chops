@@ -90,6 +90,9 @@ async def test_failed_payment_allows_retry(flow, client):
     assert ref2 != ref
     await client.post(f"/v1/dev/sandbox-checkout/{ref2}/complete?outcome=success")
     assert (await flow.get(order["id"]))["status"] == "submitted_to_restaurant"
+    # Our team sees when many payments fail.
+    overview = (await client.get("/v1/admin/overview", headers=auth("ops"))).json()
+    assert overview["payments_last_hour"] == {"started": 2, "paid": 1, "failed": 1}
 
 
 async def test_restaurant_rejection_refunds_in_full(flow, client):
@@ -133,7 +136,9 @@ async def test_restaurant_timeout_refunds(flow, client, container):
     ran = await container.tasks.run_all(orders_mod.TASK_RESTAURANT_TIMEOUT)
     assert ran == 1
     final = await flow.get(order["id"])
-    assert final["status"] == "refunded" and final["cancellation_reason"] == "restaurant_timeout"
+    assert final["status"] == "refunded"
+    assert final["cancellation"] == {"by": "system", "text": "Jollof Junction did not answer in time."}
+    assert (await flow.doc(order["id"])).cancellation_reason == "restaurant_timeout"
 
 
 async def test_orphaned_payment_after_expiry_is_refunded(flow, client, container):
@@ -160,6 +165,7 @@ async def _complete_order(flow, client, container) -> dict:
     }
     rider = who[offer.rider_id]
     await client.post(f"/v1/rider/offers/{offer.id}/accept", headers=auth(rider))
+    await flow.ready(order["id"])
     await client.post(f"/v1/rider/deliveries/{order['id']}/pickup", headers=auth(rider))
     code = (await client.get(f"/v1/orders/{order['id']}/codes", headers=auth("customer"))).json()[
         "delivery_code"
@@ -216,7 +222,10 @@ async def test_missing_item_partial_refund_needs_finance_approval(flow, client, 
     assert final["status"] == "partially_refunded" and final["refund_total_kobo"] == item["line_total_kobo"]
     after = await balances(client)
     key = "liability:restaurant:r-jollof-junction"
-    assert before[key] - after[key] == item["line_total_kobo"]  # restaurant bears the missing item
+    # The shop gives back what it earned on the missing item; our commission on it goes back as well.
+    commission = item["line_total_kobo"] * 15 // 100
+    assert before[key] - after[key] == item["line_total_kobo"] - commission
+    assert before["revenue:commission"] - after["revenue:commission"] == commission
 
     audit = (
         await client.get(f"/v1/admin/audit?resource_id={refunds[0]['id']}", headers=auth("admin"))

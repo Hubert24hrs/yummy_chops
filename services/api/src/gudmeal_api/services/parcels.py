@@ -13,7 +13,14 @@ from zoneinfo import ZoneInfo
 
 from ..domain.geo import haversine_km
 from ..domain.models import ParcelDetails, ParcelQuote, ParcelQuoteRequest, ParcelStop
-from ..domain.pricing import PricingConfig, PricingResult, compute_parcel_price, parcel_minutes
+from ..domain.people import international
+from ..domain.pricing import (
+    PricingConfig,
+    PricingResult,
+    compute_parcel_price,
+    parcel_minutes,
+    ride_minutes,
+)
 from ..errors import NotFound, OutOfDeliveryArea, ValidationFailed
 from ..maps import MapsService, RouteEstimate
 from ..repositories import Repositories
@@ -30,6 +37,14 @@ def refuse_cash_on_delivery(amount_kobo: int | None) -> None:
     if amount_kobo:
         raise ValidationFailed(
             "Riders do not collect money from your buyer. Ask your buyer to pay you directly."
+        )
+
+
+def reachable(who: str, phone: str) -> None:
+    """The rider calls this number at the door. One that nobody can call is found now, not then."""
+    if international(phone) is None:
+        raise ValidationFailed(
+            f"Check the {who}'s phone number: write it like 0803 000 0000", details={"field": f"{who}.phone"}
         )
 
 
@@ -81,6 +96,8 @@ class ParcelService:
         a quote on the same kilometres.
         """
         now = now or datetime.now(UTC)
+        reachable("sender", req.pickup.phone)
+        reachable("recipient", req.dropoff.phone)
         cfg = await self.repos.get_pricing_config()
         city, surge = self._city(cfg, req)
         sched = self._check_schedule(req.scheduled_for, now)
@@ -112,8 +129,8 @@ class ParcelService:
         refuse_cash_on_delivery(req.cod_amount_kobo)
         now = datetime.now(UTC)
         result, details, distance, sched, cfg, route = await self.price(req, now=now)
-        measured = route.source == "google"
-        eta = parcel_minutes(distance, cfg, travel_minutes=route.duration_minutes if measured else None)
+        measured = route.duration_minutes if route.source == "google" else None
+        eta = parcel_minutes(distance, cfg, travel_minutes=measured)
         quote = ParcelQuote(
             id=uuid.uuid4().hex,
             customer_id=principal.uid,
@@ -124,6 +141,7 @@ class ParcelService:
             road_distance_km=route.distance_km,
             route_source=route.source,
             eta_minutes=eta,
+            travel_minutes=ride_minutes(distance, cfg, measured=measured),
             estimated_delivery_at=(sched or now) + timedelta(minutes=eta),
             scheduled_for=sched,
             pricing_version=cfg.version,

@@ -19,6 +19,7 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
   String? _error;
   String? _note;
   bool _busy = false;
+  bool _byPhone = false; // its fields are open
 
   @override
   void dispose() {
@@ -27,7 +28,8 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function(AuthRepository auth) action) async {
+  Future<void> _run(Future<void> Function(AuthRepository auth) action, {SignInWay way = SignInWay.email}) async {
+    if (_busy) return; // two quick presses: the second can come before this is drawn
     setState(() {
       _busy = true;
       _error = null;
@@ -36,7 +38,8 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
     try {
       await action(ref.read(authRepositoryProvider));
     } catch (e) {
-      if (mounted) setState(() => _error = signInProblem(e));
+      // Closing Google's list of accounts is no error.
+      if (mounted && !signInCancelled(e)) setState(() => _error = signInProblem(e, way: way));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -46,6 +49,18 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
         await auth.signInWithEmail(_email.text.trim(), _password.text);
         auth.sessionEnded.value = false; // signed in again: the notice has done its job
       });
+
+  Future<void> _signInWithGoogle() async {
+    String? testEmail;
+    if (ref.read(authRepositoryProvider).googleAsksForTestEmail) {
+      testEmail = await askTestGoogleAddress(context);
+      if (testEmail == null || !mounted) return;
+    }
+    await _run((auth) async {
+      await auth.signInWithGoogle(testEmail: testEmail);
+      auth.sessionEnded.value = false;
+    }, way: SignInWay.google);
+  }
 
   Future<void> _forgotPassword() async {
     final email = _email.text.trim();
@@ -61,6 +76,7 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = ref.watch(authRepositoryProvider);
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -73,7 +89,7 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
           const SizedBox(height: 24),
           // Signed out because the session ended elsewhere (the password was changed or the account deleted).
           ValueListenableBuilder<bool>(
-            valueListenable: ref.read(authRepositoryProvider).sessionEnded,
+            valueListenable: auth.sessionEnded,
             builder: (context, ended, _) => !ended
                 ? const SizedBox.shrink()
                 : Container(
@@ -99,14 +115,45 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
             onPressed: _busy ? null : _signIn,
             child: const Text('Sign in'),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-          if (_note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_note!)),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            ),
+          if (_note != null)
+            Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Text(_note!))),
           const SizedBox(height: 12),
           TextButton(
             key: const ValueKey('forgot-password'),
             onPressed: _busy ? null : _forgotPassword,
             child: const Text('Forgot password?'),
           ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _signInWithGoogle,
+            icon: const Icon(Icons.account_circle_rounded),
+            label: const Text('Continue with Google'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => setState(() => _byPhone = !_byPhone),
+            icon: const Icon(Icons.phone_rounded),
+            label: const Text('Sign in with your phone number'),
+          ),
+          if (_byPhone)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: PhoneCodeForm(
+                send: auth.startPhoneSignIn,
+                confirm: auth.confirmPhoneCode,
+                problem: (e) => signInProblem(e, way: SignInWay.phone),
+                onDone: () => auth.sessionEnded.value = false,
+              ),
+            ),
+          const SizedBox(height: 12),
           TextButton(
             key: const ValueKey('become-a-rider'),
             // Not pushed on top of this page: this page goes the moment an account exists, and would take the
@@ -118,4 +165,22 @@ class _RiderSignInScreenState extends ConsumerState<RiderSignInScreen> {
       ),
     );
   }
+}
+
+/// How the rider can sign in, and what they can add, so that a forgotten password or a new number locks nobody out.
+class WaysToSignInScreen extends ConsumerWidget {
+  const WaysToSignInScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+        appBar: AppBar(title: const Text('Ways to sign in')),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('With a second way to sign in you still get into your account when one of them fails.'),
+            const SizedBox(height: 16),
+            WaysToSignIn(auth: ref.watch(authRepositoryProvider)),
+          ]),
+        ),
+      );
 }

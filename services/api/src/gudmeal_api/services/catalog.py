@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import re
 import uuid
-from datetime import UTC, datetime
+from collections.abc import Collection, Iterable
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field, field_validator
 from ..domain.catalog_groups import CATEGORIES_BY_VERTICAL, PROMOTIONS, category_matches, find_category
 from ..domain.cities import CITIES
 from ..domain.geo import GeoPoint, geohash_encode, haversine_km
-from ..domain.hours import OpeningHours, is_open, known_zone, next_opening
+from ..domain.growth import GROUP_SHOPS
+from ..domain.hours import OpeningHours, SoldOutFor, availability, is_open, known_zone, opening
 from ..domain.models import (
     MERCHANT_VERTICALS,
     ItemKind,
@@ -25,41 +26,24 @@ from ..domain.models import (
     Vertical,
     Voucher,
 )
+from ..domain.people import OptionalPhone
 from ..domain.pricing import PricingConfig, delivery_fee, estimate_minutes
+from ..domain.search import WORDS_VERSION, query_tokens, search_keywords, shop_matches, words_of
 from ..errors import NotFound, PermissionDenied, ValidationFailed
+from ..ledger.audit import AuditLog
 from ..maps.models import CITY_RADIUS_KM as CITY_WIDE_KM
 from ..maps.models import shop_delivers_to
-from ..repositories import Repositories
+from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal, require_restaurant
+from .limits import OperationsLimits
 from .switches import PHARMACIES, Switches
 
-_TOKEN = re.compile(r"[a-z0-9]+")
-STOPWORDS = {"and", "with", "the", "of", "in", "a", "an", "&", "for"}
+Sort = Literal["recommended", "distance", "rating", "delivery_fee", "eta"]
 
 
 def slugify(text: str) -> str:
-    slug = "-".join(_TOKEN.findall(text.lower()))
+    slug = "-".join(w for w in words_of(text) if w.isascii())
     return slug[:60] or "restaurant"
-
-
-def search_keywords(*texts: str) -> list[str]:
-    tokens: set[str] = set()
-    for text in texts:
-        for tok in _TOKEN.findall((text or "").lower()):
-            if tok in STOPWORDS or len(tok) < 2:
-                continue
-            tokens.add(tok)
-            for n in range(3, min(len(tok), 8)):
-                tokens.add(tok[:n])  # prefixes for type-ahead
-    return sorted(tokens)[:60]
-
-
-def query_tokens(query: str) -> list[str]:
-    """What to look up for a search: every word as typed, then its beginnings down to half its length, so a word that
-    is half typed or misspelt still finds something ("jolof") but "paracetamol" does not find "party"."""
-    words = [w for w in dict.fromkeys(_TOKEN.findall(query.lower())) if w not in STOPWORDS and len(w) >= 2]
-    starts = [w[:n] for w in words for n in range(min(len(w) - 1, 7), max(3, (len(w) + 1) // 2) - 1, -1)]
-    return list(dict.fromkeys([*words, *starts]))[:30]  # the most Firestore compares in one query
 
 
 #: The merchant services in the order the apps show them: id, name, one-line description.
@@ -84,6 +68,7 @@ MERCHANT_BADGES: dict[Vertical, str] = {Vertical.MARKET: "Shopper"}
 class PromoBadge(BaseModel):
     code: str
     label: str
+    min_subtotal_kobo: int = 0  # what the order has to come to, before delivery and fees
 
 
 class RestaurantCard(BaseModel):
@@ -103,6 +88,7 @@ class RestaurantCard(BaseModel):
     price_level: int
     is_open: bool
     is_accepting_orders: bool
+    paused_until: datetime | None = None
     is_featured: bool
     next_opening_at: datetime | None = None
     distance_km: float | None = None
@@ -130,6 +116,7 @@ class RestaurantDetail(BaseModel):
     avg_prep_minutes: int
     sections: list[MenuSection]
     option_groups: dict[str, OptionGroup]
+    group_orders: bool  # friends can order together here (our team can switch that off)
 
 
 class ItemInput(BaseModel):
@@ -147,6 +134,7 @@ class ItemInput(BaseModel):
     option_group_ids: list[str] = Field(default_factory=list, max_length=10)
     prep_minutes: int | None = Field(default=None, ge=1, le=180)
     is_available: bool = True
+    stock_left: int | None = Field(default=None, ge=0, le=100_000)  # for a shop that counts what it has
     position: int = 0
     # Products (shops, pharmacies, markets): the size or measure, the brand, and a picture placeholder.
     unit_label: str | None = Field(default=None, max_length=30)
@@ -165,6 +153,7 @@ class OptionGroupInput(BaseModel):
 class RestaurantSettingsInput(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     is_accepting_orders: bool | None = None
+    price_level: int | None = Field(default=None, ge=1, le=4)
     avg_prep_minutes: int | None = Field(default=None, ge=1, le=180)
     opening_hours: OpeningHours | None = None
     min_order_kobo: int | None = Field(default=None, ge=0)
@@ -172,7 +161,7 @@ class RestaurantSettingsInput(BaseModel):
     supports_delivery: bool | None = None
     image_url: str | None = Field(default=None, max_length=500)
     cover_url: str | None = Field(default=None, max_length=500)
-    phone: str | None = Field(default=None, max_length=20)
+    phone: OptionalPhone = Field(default=None, max_length=20)
 
     @field_validator("opening_hours")
     @classmethod
@@ -183,9 +172,13 @@ class RestaurantSettingsInput(BaseModel):
 
 
 class CatalogService:
-    def __init__(self, repos: Repositories, switches: Switches) -> None:
+    def __init__(
+        self, repos: Repositories, switches: Switches, limits: OperationsLimits, audit: AuditLog
+    ) -> None:
         self.repos = repos
         self.switches = switches
+        self.limits = limits
+        self.audit = audit
 
     # ---------------------------------------------------------------- discovery ----------------
     async def _active_promotions(
@@ -200,7 +193,7 @@ class CatalogService:
             if not _voucher_live(v, now) or not v.restaurant_id or v.customer_id:
                 continue
             promos.setdefault(v.restaurant_id, []).append(
-                PromoBadge(code=v.code, label=v.description or v.code)
+                PromoBadge(code=v.code, label=v.description or v.code, min_subtotal_kobo=v.min_subtotal_kobo)
             )
         return promos
 
@@ -214,7 +207,6 @@ class CatalogService:
     ) -> RestaurantCard:
         """`promotions` and `cfg` (the pricing configuration) are passed by pages that show many cards, so each
         is read once per request, not once per card."""
-        open_now = is_open(r.opening_hours, now)
         if promotions is None:
             promotions = await self._active_promotions(now, r.id)
         card = RestaurantCard(
@@ -233,10 +225,10 @@ class CatalogService:
             rating=r.rating,
             rating_count=r.rating_count,
             price_level=r.price_level,
-            is_open=open_now,
             is_accepting_orders=r.is_accepting_orders,
+            paused_until=r.paused_until,
             is_featured=r.is_featured,
-            next_opening_at=None if open_now else next_opening(r.opening_hours, now),
+            **opening(r.opening_hours, now),
             min_order_kobo=r.min_order_kobo,
             supports_delivery=r.supports_delivery,
             supports_pickup=r.supports_pickup,
@@ -251,10 +243,18 @@ class CatalogService:
             card.delivers_to_location = r.supports_delivery and shop_delivers_to(
                 r.location, r.delivery_radius_km, location
             )
-            card.eta_minutes = estimate_minutes(r.avg_prep_minutes, distance, cfg)
+            card.eta_minutes = estimate_minutes(r.expected_prep_minutes, distance, cfg)
             if card.delivers_to_location:
                 card.delivery_fee_kobo = delivery_fee(distance, cfg, zone.surge_bps if zone else 10_000)
         return card
+
+    async def _unreliable(self) -> frozenset[str]:
+        """Shops that come after others which are as near. Nobody, unless the team has switched this on."""
+        rules = (await self.limits.get()).reliability
+        if not rules.affects_listing:
+            return frozenset()
+        records = await self.repos.shop_records.find()
+        return frozenset(r.id for r in records if r.score is not None and r.score < rules.low_score)
 
     async def list_restaurants(
         self,
@@ -263,14 +263,20 @@ class CatalogService:
         cuisine: str | None = None,
         query: str | None = None,
         open_now: bool = False,
-        sort: Literal["recommended", "distance", "rating", "delivery_fee"] = "recommended",
+        sort: Sort = "recommended",
         limit: int = 50,
         vertical: str | None = Vertical.FOOD.value,
         city: str | None = None,
         category: str | None = None,
         pickup_only: bool = False,
+        min_rating: float | None = None,
+        price_levels: Collection[int] = (),
+        max_km: float | None = None,
+        max_minutes: int | None = None,
+        ids: Collection[str] | None = None,
     ) -> list[RestaurantCard]:
-        """List merchants. `vertical=None` lists every service; `category` is a browse-category id."""
+        """List merchants. `vertical=None` lists every service; `category` is a browse-category id. `ids`: only these
+        (somebody's favourites). How far and how long are only known, and only asked for, with a location."""
         now = datetime.now(UTC)
         if vertical is not None and vertical not in {v.value for v in Vertical}:
             raise ValidationFailed("Unknown service", details={"vertical": vertical})
@@ -288,9 +294,15 @@ class CatalogService:
         branch_of: dict[str, tuple[str, bool]] = {}  # card id -> (business, is the main branch)
         q = (query or "").lower().strip()
         for r in restaurants:
+            if ids is not None and r.id not in ids:
+                continue
             if vertical is not None and r.vertical.value != vertical:
                 continue
             if city is not None and r.city != city:
+                continue
+            if price_levels and r.price_level not in price_levels:
+                continue
+            if min_rating is not None and (not r.rating_count or r.rating < min_rating):
                 continue
             if browse is not None:
                 if browse.id == PROMOTIONS:
@@ -302,17 +314,21 @@ class CatalogService:
                 continue
             if cuisine and cuisine.lower() not in {c.lower() for c in r.cuisines}:
                 continue
-            if q and q not in r.name.lower() and not any(q in c.lower() for c in r.cuisines + r.tags):
+            if q and q not in r.name.lower() and not shop_matches(q, r.name, r.area, *r.cuisines, *r.tags):
                 continue
             card = await self._card(r, location, now, promotions, cfg)
-            if open_now and not card.is_open:
+            if open_now and not (card.is_open and card.is_accepting_orders):  # open, but it has paused
                 continue
-            if location is not None and card.distance_km is not None and card.distance_km > CITY_WIDE_KM:
-                continue
+            if location is not None and card.distance_km is not None:
+                if card.distance_km > min(max_km or CITY_WIDE_KM, CITY_WIDE_KM):
+                    continue
+                if max_minutes is not None and (card.eta_minutes or 0) > max_minutes:
+                    continue
             cards.append(card)
-            if r.business_id:
+            if r.business_id and ids is None:  # a favourite branch is that branch
                 branch_of[r.id] = (r.business_id, r.menu_restaurant_id is None)
         cards = one_branch_each(cards, branch_of)
+        unreliable = await self._unreliable() if sort == "recommended" else frozenset()
 
         def rec_key(c: RestaurantCard) -> tuple[Any, ...]:
             # Nearest first when the customer's location is known (owner, 2026-11-26): open shops before closed
@@ -321,6 +337,7 @@ class CatalogService:
             return (
                 not (c.is_open and c.is_accepting_orders),
                 near,
+                c.id in unreliable,
                 not c.is_featured,
                 -(c.rating * min(1.0, c.rating_count / 50)),
                 c.distance_km or 0,
@@ -331,6 +348,7 @@ class CatalogService:
             "distance": lambda c: (c.distance_km is None, c.distance_km or 0),
             "rating": lambda c: (-c.rating, -c.rating_count),
             "delivery_fee": lambda c: (c.delivery_fee_kobo is None, c.delivery_fee_kobo or 0),
+            "eta": lambda c: (not (c.is_open and c.is_accepting_orders), c.eta_minutes or 0),
         }
         cards.sort(key=keys[sort])
         return cards[: max(1, min(limit, 100))]
@@ -345,13 +363,13 @@ class CatalogService:
     async def get_restaurant(self, restaurant_id: str, *, include_inactive: bool = False) -> Restaurant:
         r = await self.repos.restaurants.get(restaurant_id)
         if r is None or (r.status != RestaurantStatus.ACTIVE and not include_inactive):
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         if (
             r.vertical == Vertical.PHARMACY
             and not include_inactive
             and not await self.switches.on(PHARMACIES)
         ):
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         return r
 
     async def get_restaurant_detail(
@@ -360,7 +378,7 @@ class CatalogService:
         r = await self.get_restaurant(restaurant_id)
         categories = await self.repos.get_menu_categories(r.menu_id)  # branches sell the main branch's menu
         items = [
-            i
+            _for_customers(i)
             for i in await self.repos.list_items(r.menu_id)
             # Prescription-only medicines are never shown to customers (the partner's own menu lists them).
             if i.is_active and not i.requires_prescription and (include_unavailable or i.is_available)
@@ -378,9 +396,11 @@ class CatalogService:
             address=r.address,
             location=r.location,
             opening_hours=r.opening_hours,
-            avg_prep_minutes=r.avg_prep_minutes,
+            avg_prep_minutes=r.expected_prep_minutes,
             sections=sections,
             option_groups={gid: g for gid, g in groups.items() if gid in used},
+            group_orders=r.vertical in GROUP_SHOPS
+            and (await self.repos.get_growth_config()).group_orders_enabled,
         )
 
     async def search(
@@ -401,8 +421,13 @@ class CatalogService:
         # (the lists' choice, `one_branch_each`), which need not be the main branch.
         sellers: dict[str, list[Restaurant]] = {}
         for r in await self.open_to_customers():
-            if (vertical is None or r.vertical.value == vertical) and (city is None or r.city == city):
-                sellers.setdefault(r.menu_id, []).append(r)
+            if (vertical is not None and r.vertical.value != vertical) or (
+                city is not None and r.city != city
+            ):
+                continue
+            if location is not None and haversine_km(r.location, location) > CITY_WIDE_KM:
+                continue  # another city's shops, as in the lists
+            sellers.setdefault(r.menu_id, []).append(r)
 
         def shop_for(menu_id: str) -> Restaurant:
             return min(
@@ -416,9 +441,9 @@ class CatalogService:
             )
 
         items = await self.repos.items.find(
-            where=[("search_keywords", "array_contains_any", tokens)], limit=200
+            where=[("search_keywords", "array_contains_any", tokens)], limit=400
         )
-        q_tokens = set(_TOKEN.findall(query.lower()))
+        q_tokens = set(words_of(query))
         scored: list[tuple[float, MenuItem]] = []
         for item in items:
             if item.restaurant_id not in sellers or not item.is_active or item.requires_prescription:
@@ -457,6 +482,22 @@ class CatalogService:
             ],
             "restaurants": restaurants,
         }
+
+    async def renew_search_words(self) -> int:
+        """After a change to how items are found (`WORDS_VERSION`): works out the words of every item again, once."""
+        done = await self.repos.store.get(WORDS_DONE) or {}
+        if done.get("version") == WORDS_VERSION:
+            return 0
+        shops = {r.id: r for r in await self.repos.restaurants.find()}
+        changed = 0
+        for item in await self.repos.items.find():
+            shop = shops.get(item.restaurant_id)
+            words = item_words(item, shop.cuisines if shop else [])
+            if words != item.search_keywords:
+                await self.repos.items.update(item.id, {"search_keywords": words})
+                changed += 1
+        await self.repos.store.set(WORDS_DONE, {"version": WORDS_VERSION})
+        return changed
 
     async def browse_categories(self, vertical: str, *, city: str | None = None) -> list[dict[str, Any]]:
         """Categories for a service page, with how many merchants each one has (empty ones are hidden)."""
@@ -526,6 +567,18 @@ class CatalogService:
         ]
 
     # ---------------------------------------------------------------- partner management -------
+    async def on_record(self, principal: Principal, restaurant_id: str, what: str, **facts: Any) -> None:
+        """Prices and opening hours are argued about later: who changed them and when, also when it was one of our own team.
+        What is sold out for today is not kept here, it changes all day long."""
+        await self.audit.record(
+            actor_id=principal.uid,
+            actor_roles=principal.audit_roles(),
+            action=f"restaurant.{what}",
+            resource_type="restaurant",
+            resource_id=restaurant_id,
+            details=facts,
+        )
+
     async def update_settings(
         self, principal: Principal, restaurant_id: str, data: RestaurantSettingsInput
     ) -> Restaurant:
@@ -534,13 +587,24 @@ class CatalogService:
         sent = data.model_dump(exclude_unset=True)
         # An empty value clears the phone number or a picture; for anything else it means "leave it as it is".
         changes = {k: v for k, v in sent.items() if v is not None or k in ("phone", "image_url", "cover_url")}
+        if "is_accepting_orders" in changes:
+            changes["paused_until"] = None  # closed here means until they open again
         updated = Restaurant.model_validate({**r.model_dump(), **changes})
+        ways = changes.keys() & {"supports_delivery", "supports_pickup"}
+        if ways and not (updated.supports_delivery or updated.supports_pickup):
+            raise ValidationFailed(
+                "Keep delivery or pickup on. To stop orders for a while, pause your shop.",
+                details={"field": "supports_delivery"},
+            )
         await self.repos.restaurants.save(updated)
+        if facts := _changed(r, updated, changes.keys() - {"paused_until"}):
+            await self.on_record(principal, restaurant_id, "settings_changed", **facts)
         return updated
 
     async def set_accepting_orders(
-        self, principal: Principal, restaurant_id: str, accepting: bool
+        self, principal: Principal, restaurant_id: str, accepting: bool, minutes: int | None = None
     ) -> Restaurant:
+        """`minutes`: only a pause, which ends by itself."""
         require_restaurant(principal, restaurant_id, "orders")
         restaurant = await self.get_restaurant(restaurant_id, include_inactive=True)
         if accepting and restaurant.vertical == Vertical.PHARMACY and not await self.switches.on(PHARMACIES):
@@ -548,7 +612,14 @@ class CatalogService:
                 "Pharmacies open for orders once Yummy Chops has its licence from the Pharmacy Council of Nigeria. "
                 "You can already set up your products."
             )
-        changes: dict[str, Any] = {"is_accepting_orders": accepting}
+        changes: dict[str, Any] = {"is_accepting_orders": accepting, "paused_until": None}
+        if not accepting and minutes is not None:
+            # Opening for the first time has its own conditions (below): a pause must not go around them.
+            if not restaurant.is_accepting_orders and restaurant.paused_until is None:
+                raise ValidationFailed(
+                    "Your shop is not taking orders at the moment, so there is nothing to pause."
+                )
+            changes["paused_until"] = datetime.now(UTC) + timedelta(minutes=minutes)
         if accepting and restaurant.status == RestaurantStatus.PENDING:
             # A newly approved shop stays hidden from customers until it first opens for orders, and it can only do
             # that with something to sell (ops can also activate it from the Command Centre).
@@ -564,6 +635,11 @@ class CatalogService:
                 )
             changes["status"] = RestaurantStatus.ACTIVE.value
         await self.repos.restaurants.update(restaurant_id, changes)
+        before = restaurant.is_accepting_orders, restaurant.paused_until
+        if before != (accepting, changes["paused_until"]):
+            paused = not accepting and minutes is not None
+            what = "opened_for_orders" if accepting else "paused" if paused else "closed_for_orders"
+            await self.on_record(principal, restaurant_id, what, **({"minutes": minutes} if paused else {}))
         return await self.get_restaurant(restaurant_id, include_inactive=True)
 
     async def set_categories(
@@ -573,7 +649,8 @@ class CatalogService:
         if not 1 <= len(names) <= 40:
             raise ValidationFailed("Provide between 1 and 40 categories")
         menu = await self._menu_of(restaurant_id)
-        existing = {c.name.lower(): c for c in await self.repos.get_menu_categories(menu)}
+        before = await self.repos.get_menu_categories(menu)
+        existing = {c.name.lower(): c for c in before}
         cats = [
             MenuCategory(
                 id=existing[n.lower()].id if n.lower() in existing else uuid.uuid4().hex[:12],
@@ -583,6 +660,8 @@ class CatalogService:
             for i, n in enumerate(names)
         ]
         await self.repos.set_menu_categories(menu, cats)
+        if [c.name for c in before] != names:
+            await self.on_record(principal, restaurant_id, "menu_categories_changed", categories=names)
         return cats
 
     async def _validate_item_refs(self, restaurant_id: str, data: ItemInput) -> None:
@@ -599,6 +678,12 @@ class CatalogService:
 
     async def create_item(self, principal: Principal, restaurant_id: str, data: ItemInput) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu")
+        item = await self.add_item(restaurant_id, data)
+        facts = {"item": item.name, "price_kobo": item.price_kobo}
+        await self.on_record(principal, restaurant_id, "menu_item_added", **facts)
+        return item
+
+    async def add_item(self, restaurant_id: str, data: ItemInput) -> MenuItem:
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         await self._validate_item_refs(r.menu_id, data)
         item = MenuItem(
@@ -606,10 +691,8 @@ class CatalogService:
             restaurant_id=r.menu_id,
             business_id=r.business_id,  # every item a business lists carries its unique ID
             **data.model_dump(),
-            search_keywords=search_keywords(
-                data.name, data.description, " ".join(data.tags), " ".join(r.cuisines)
-            ),
         )
+        item.search_keywords = item_words(item, r.cuisines)
         await self.repos.items.create(item)
         return item
 
@@ -627,60 +710,156 @@ class CatalogService:
         self, principal: Principal, restaurant_id: str, item_id: str, data: ItemInput
     ) -> MenuItem:
         require_restaurant(principal, restaurant_id, "menu")
+        before, item = await self.change_item(restaurant_id, item_id, data)
+        if facts := _changed(before, item, data.model_fields_set):
+            prices = {"price_before_kobo": before.price_kobo, "price_kobo": item.price_kobo}
+            facts |= prices if before.price_kobo != item.price_kobo else {}
+            await self.on_record(principal, restaurant_id, "menu_item_changed", item=item.name, **facts)
+        return item
+
+    async def change_item(
+        self, restaurant_id: str, item_id: str, data: ItemInput
+    ) -> tuple[MenuItem, MenuItem]:
+        """As it was, and as it is now."""
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         current = await self._owned_item(restaurant_id, item_id)
         await self._validate_item_refs(r.menu_id, data)
         # Only what the request sent changes: an edit that leaves out the photo, prep time or position keeps them.
-        item = current.model_copy(update=data.model_dump(exclude_unset=True))
-        item = item.model_copy(
-            update={
-                "search_keywords": search_keywords(
-                    item.name, item.description, " ".join(item.tags), " ".join(r.cuisines)
-                )
-            }
-        )
-        await self.repos.items.save(MenuItem.model_validate(item.model_dump()))
-        return item
+        changes = data.model_dump(exclude_unset=True)
+        if current.stock_left == 0 and changes.get("stock_left", 0) != 0:
+            changes |= availability(True)  # there is more of it now
+        changes["search_keywords"] = item_words(current.model_copy(update=changes), r.cuisines)
+        item = MenuItem.model_validate({**current.model_dump(), **changes})
+        # Not the whole item: an order that comes in meanwhile lowers what is left of it.
+        await self.repos.items.update(item_id, {key: getattr(item, key) for key in changes})
+        return current, item
+
+    async def set_stock(
+        self, principal: Principal, restaurant_id: str, item_id: str, left: int | None
+    ) -> MenuItem:
+        """How many the shop has now, or that it does not count them (None)."""
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
+        item = await self._owned_item(restaurant_id, item_id)
+        changes = {"stock_left": left, **availability(left != 0)}
+        await self.repos.items.update(item_id, changes)
+        return item.model_copy(update=changes)
 
     async def set_item_availability(
-        self, principal: Principal, restaurant_id: str, item_id: str, available: bool
+        self,
+        principal: Principal,
+        restaurant_id: str,
+        item_id: str,
+        available: bool,
+        until: SoldOutFor = "changed",
     ) -> MenuItem:
-        if not (
-            principal.can_on_restaurant(restaurant_id, "menu")
-            or principal.can_on_restaurant(restaurant_id, "menu_availability")
-        ):
-            require_restaurant(principal, restaurant_id, "menu")
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
         item = await self._owned_item(restaurant_id, item_id)
-        await self.repos.items.update(item_id, {"is_available": available})
-        return item.model_copy(update={"is_available": available})
+        changes = availability(available, until)
+        if available and item.stock_left == 0:
+            changes["stock_left"] = None  # there is more of it, and nobody said how many
+        await self.repos.items.update(item_id, changes)
+        return item.model_copy(update=changes)
+
+    async def set_choice_availability(
+        self,
+        principal: Principal,
+        restaurant_id: str,
+        group_id: str,
+        choice_id: str,
+        available: bool,
+        until: SoldOutFor = "changed",
+    ) -> OptionGroup:
+        """One choice of an option group ("no more chicken"), by whoever works in the kitchen."""
+        require_restaurant(principal, restaurant_id, "menu", "menu_availability")
+        menu = await self._menu_of(restaurant_id)
+
+        async def fn(tx: Transaction) -> OptionGroup:
+            path = self.repos.option_groups.path(group_id)
+            doc = await tx.get(path)
+            if doc is None or doc.get("restaurant_id") != menu:
+                raise NotFound("Option group not found")
+            group = OptionGroup.model_validate(doc)
+            if all(choice.id != choice_id for choice in group.choices):
+                raise NotFound("Choice not found")
+            group.choices = [
+                choice.model_copy(update=availability(available, until)) if choice.id == choice_id else choice
+                for choice in group.choices
+            ]
+            tx.set(path, to_doc(group))
+            return group
+
+        return await self.repos.store.run_transaction(fn)
 
     async def delete_item(self, principal: Principal, restaurant_id: str, item_id: str) -> None:
         require_restaurant(principal, restaurant_id, "menu")
-        await self._owned_item(restaurant_id, item_id)
+        item = await self._owned_item(restaurant_id, item_id)
         await self.repos.items.update(item_id, {"is_active": False, "is_available": False})
+        facts = {"item": item.name, "price_kobo": item.price_kobo}
+        await self.on_record(principal, restaurant_id, "menu_item_removed", **facts)
 
     async def upsert_option_group(
         self, principal: Principal, restaurant_id: str, data: OptionGroupInput, group_id: str | None = None
     ) -> OptionGroup:
         require_restaurant(principal, restaurant_id, "menu")
         menu = await self._menu_of(restaurant_id)
-        if group_id:
-            existing = await self.repos.option_groups.get(group_id)
-            if existing is None or existing.restaurant_id != menu:
-                raise NotFound("Option group not found")
+        existing = await self.repos.option_groups.get(group_id) if group_id else None
+        if group_id and (existing is None or existing.restaurant_id != menu):
+            raise NotFound("Option group not found")
         group = OptionGroup(id=group_id or uuid.uuid4().hex, restaurant_id=menu, **data.model_dump())
         await self.repos.option_groups.save(group)
+        if existing is None:
+            now = group.model_dump(mode="json", exclude={"id", "restaurant_id"})
+            await self.on_record(
+                principal, restaurant_id, "menu_choices_added", choices_of=group.name, now=now
+            )
+        elif facts := _changed(existing, group, data.model_dump()):
+            await self.on_record(
+                principal, restaurant_id, "menu_choices_changed", choices_of=group.name, **facts
+            )
         return group
 
     async def menu_for_partner(self, principal: Principal, restaurant_id: str) -> dict[str, Any]:
         require_restaurant(principal, restaurant_id, "orders")
         r = await self.get_restaurant(restaurant_id, include_inactive=True)
         return {
-            "restaurant": r,
+            "restaurant": own_shop(r),
             "categories": await self.repos.get_menu_categories(r.menu_id),
             "items": [i for i in await self.repos.list_items(r.menu_id) if i.is_active],
             "option_groups": list((await self.repos.list_option_groups(r.menu_id)).values()),
         }
+
+
+def own_shop(r: Restaurant) -> dict[str, Any]:
+    """A shop as the people who work there read it: also whether it is open now by its hours. (A pause is something else.)"""
+    return {**r.model_dump(), **opening(r.opening_hours, datetime.now(UTC))}
+
+
+FEW = 10
+WORDS_DONE = "platform_configuration/search_words"
+
+
+def _changed(before: BaseModel, after: BaseModel, fields: Iterable[str]) -> dict[str, Any]:
+    """For the record: which of these are different now, what they were and what they are. Empty when nothing is."""
+    old, new = before.model_dump(mode="json"), after.model_dump(mode="json")
+    names = sorted(name for name in fields if old.get(name) != new.get(name))
+    if not names:
+        return {}
+    return {
+        "changed": [name.removesuffix("_kobo") for name in names],
+        "before": {name: old.get(name) for name in names},
+        "now": {name: new.get(name) for name in names},
+    }
+
+
+def item_words(item: MenuItem, cuisines: list[str]) -> list[str]:
+    return search_keywords(item.name, item.description, " ".join(item.tags), " ".join(cuisines))
+
+
+def _for_customers(item: MenuItem) -> MenuItem:
+    """Customers read "only 3 left"; how much a shop has in store is its own business."""
+    if item.stock_left is None or item.stock_left <= FEW:
+        return item
+    return item.model_copy(update={"stock_left": None})
 
 
 def one_branch_each(

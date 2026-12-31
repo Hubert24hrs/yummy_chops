@@ -22,7 +22,7 @@ export function PlusView() {
   });
 
   if (plus.isLoading) return <div className="container-page max-w-2xl py-8"><Skeleton className="h-80" /></div>;
-  if (plus.error || !plus.data) {
+  if (!plus.data) {
     return <div className="container-page max-w-2xl py-8"><ErrorState message={errorText(plus.error)} onRetry={() => plus.refetch()} /></div>;
   }
   const { plan, member, membership } = plus.data;

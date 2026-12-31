@@ -9,7 +9,7 @@ import 'package:gud_meal_rider/screens/home_screen.dart';
 import 'package:gud_meal_rider/screens/sign_up_screen.dart';
 
 /// What Google Play asks of an app people sign up in and that follows where they are (audit of 24 December 2026).
-class _Phone implements LocationSource {
+class _Phone extends LocationSource {
   _Phone({this.granted = true, this.allows = true});
   bool granted;
   final bool allows; // what the rider answers when the phone asks for the location

@@ -4,6 +4,7 @@ import {
   ApiError,
   formatNaira,
   formatTime,
+  formatWhen,
   idempotentCalls,
   type ParcelCategory,
   type ParcelQuote,
@@ -16,14 +17,18 @@ import { Button, Field, Input, Select } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, MapPin, Package, Timer } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddressFinder, isPrecise } from "@/components/address-finder";
 import { ParcelArt } from "@/components/illustrations";
-import { goToPaymentPage, HowToPay } from "@/components/payment-page";
+import { BookingProblem } from "@/components/pay-problem";
+import { HowToPay } from "@/components/payment-page";
 import { publicApi, useApi } from "@/lib/api";
 import { INTERSTATE_COMING_SOON, useInterstateOpen } from "@/lib/waybills";
 import { useAuth } from "@/lib/auth";
+import { INVALID_PHONE, normaliseNigerianPhone } from "@/lib/contact-phone";
 import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
+import { fromLagosField } from "@/lib/schedule";
+import { usePayForBooking } from "./pay-for-booking";
 
 const SIZES: { id: ParcelSize; label: string; hint: string }[] = [
   { id: "small", label: "Small", hint: "Documents, phone, shoes · up to 5 kg" },
@@ -34,7 +39,7 @@ const CATEGORIES: Record<ParcelCategory, string> = {
   documents: "Documents", clothing: "Clothing", electronics: "Electronics", food: "Food",
   cosmetics: "Cosmetics", household: "Household", other: "Other",
 };
-const PHONE = /^\+?[0-9 ]{7,20}$/;
+type Who = "Sender" | "Recipient";
 
 /** `pin`: the exact place from the address search. Without it the stop is the middle of its area. */
 interface StopState { area: string; line1: string; name: string; phone: string; notes: string; pin: GeoPoint | null }
@@ -52,27 +57,35 @@ export function SendForm() {
   const [what, setWhat] = useState("");
   const [when, setWhen] = useState<string>("");
   const [quote, setQuote] = useState<ParcelQuote | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | string | null>(null);
+  /** Whose phone number can't be one: it is said at the field. */
+  const [wrongPhone, setWrongPhone] = useState<Who | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBooking] = useState(() => idempotentCalls("parcel"));
-  const [sendCheckout] = useState(() => idempotentCalls("checkout"));
+  const payForBooking = usePayForBooking();
   const interstateOpen = useInterstateOpen();
 
   useEffect(() => {
     setPickup((p) => ({ ...p, name: p.name || user?.displayName || "", phone: p.phone || user?.phoneNumber || "" }));
   }, [user]);
 
-  const changed = () => setQuote(null);
+  /** How often something changed that the price depends on: a price that was asked for before that is not shown. */
+  const changes = useRef(0);
+  const changed = () => {
+    changes.current += 1;
+    setQuote(null);
+  };
   const find = (name: string) => list.find((a) => a.name === name);
   const nearest = (point: GeoPoint) =>
     list.reduce<PlaceArea | null>((best, a) => (!best || kmBetween(point, a) < kmBetween(point, best) ? a : best), null);
 
-  function validate(): string | null {
-    for (const [label, s] of [["pickup", pickup], ["drop-off", dropoff]] as const) {
+  /** What is missing first, in words, or whose phone number can't be one. */
+  function validate(): string | { phone: Who } | null {
+    for (const [label, s, who] of [["pickup", pickup, "Sender"], ["drop-off", dropoff, "Recipient"]] as const) {
       if (!find(s.area)) return `Choose the ${label} area`;
       if (s.line1.trim().length < 3) return `Enter the ${label} street address`;
-      if (s.name.trim().length < 2) return `Enter the ${label === "pickup" ? "sender" : "recipient"}’s name`;
-      if (!PHONE.test(s.phone.trim())) return `Enter a valid ${label === "pickup" ? "sender" : "recipient"} phone number`;
+      if (s.name.trim().length < 2) return `Enter the ${who.toLowerCase()}’s name`;
+      if (!normaliseNigerianPhone(s.phone)) return { phone: who };
     }
     if (find(pickup.area)!.city !== find(dropoff.area)!.city) {
       return interstateOpen
@@ -85,7 +98,7 @@ export function SendForm() {
   const stop = (s: StopState): ParcelStop => {
     const a = find(s.area)!;
     return {
-      name: s.name.trim(), phone: s.phone.trim(), line1: s.line1.trim(), area: a.name,
+      name: s.name.trim(), phone: normaliseNigerianPhone(s.phone)!, line1: s.line1.trim(), area: a.name,
       city: CITY_NAMES[a.city as "lagos" | "enugu"] ?? a.city, location: s.pin ?? { lat: a.lat, lng: a.lng },
       instructions: s.notes.trim() || null,
     };
@@ -93,16 +106,24 @@ export function SendForm() {
 
   async function getPrice() {
     const problem = validate();
-    if (problem) return setError(problem);
+    if (typeof problem === "string") return setError(problem);
+    if (problem) {
+      setError(null);
+      setWrongPhone(problem.phone);
+      document.getElementById(`${problem.phone}-phone`)?.focus(); // it can be far above the button
+      return;
+    }
     setBusy(true);
     setError(null);
+    const asked = changes.current;
     try {
-      setQuote(await api.parcels.quote({
+      const price = await api.parcels.quote({
         pickup: stop(pickup), dropoff: stop(dropoff), size, category, description: what.trim(),
-        scheduled_for: when ? new Date(when).toISOString() : null,
-      }));
+        scheduled_for: when ? new Date(fromLagosField(when)).toISOString() : null,
+      });
+      if (asked === changes.current) setQuote(price); // else it would be booked as it was then
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t get a price. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t get a price. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -116,17 +137,16 @@ export function SendForm() {
       // A new price is a new request with a new key, and so is trying again after a refusal; only a request the API
       // may not have answered keeps its key. Booking one quote twice gives the same order.
       const order = await sendBooking({ quote: quote.id }, (key) => api.parcels.book(quote.id, key));
-      // The provider's own page: card details never touch Yummy Chops.
-      goToPaymentPage(await sendCheckout({ order: order.id }, (key) => api.orders.checkout(order.id, key)));
+      await payForBooking(order.id); // on the provider's own page: card details never touch Yummy Chops
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn’t book the delivery. Please try again.");
+      setError(e instanceof ApiError ? e : "Couldn’t book the delivery. Please try again.");
       // This price cannot be booked any more: the button asks for a new one.
       if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) setQuote(null);
       setBusy(false);
     }
   }
 
-  const stopFields = (s: StopState, set: (v: StopState) => void, who: "Sender" | "Recipient") => (
+  const stopFields = (s: StopState, set: (v: StopState) => void, who: Who) => (
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="sm:col-span-2">
         <AddressFinder id={`${who}-find`} onPicked={(found) => {
@@ -154,8 +174,9 @@ export function SendForm() {
       <Field label={`${who} name`} htmlFor={`${who}-name`}>
         <Input id={`${who}-name`} value={s.name} onChange={(e) => { set({ ...s, name: e.target.value }); changed(); }} />
       </Field>
-      <Field label={`${who} phone`} htmlFor={`${who}-phone`}>
-        <Input id={`${who}-phone`} inputMode="tel" value={s.phone} onChange={(e) => { set({ ...s, phone: e.target.value }); changed(); }} />
+      <Field label={`${who} phone`} htmlFor={`${who}-phone`} error={wrongPhone === who ? INVALID_PHONE : undefined}>
+        <Input id={`${who}-phone`} inputMode="tel" value={s.phone} aria-invalid={wrongPhone === who}
+          onChange={(e) => { set({ ...s, phone: e.target.value }); setWrongPhone(null); changed(); }} />
       </Field>
       <div className="sm:col-span-2">
         <Field label="Instructions for the rider (optional)" htmlFor={`${who}-notes`}>
@@ -199,7 +220,7 @@ export function SendForm() {
         <div className="flex flex-wrap gap-2">
           {(Object.keys(CATEGORIES) as ParcelCategory[]).map((c) => (
             <button key={c} type="button" aria-pressed={category === c} onClick={() => { setCategory(c); changed(); }}
-              className={`rounded-full border px-3 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
+              className={`min-h-11 rounded-full border px-4 py-1.5 text-sm font-semibold ${category === c ? "border-primary bg-primary-soft" : "border-border"}`}>
               {CATEGORIES[c]}
             </button>
           ))}
@@ -213,14 +234,14 @@ export function SendForm() {
         <h2 className="flex items-center gap-2 text-lg font-extrabold"><Timer className="size-5 text-primary" aria-hidden="true" /> When?</h2>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" aria-pressed={!when} onClick={() => { setWhen(""); changed(); }}
-            className={`rounded-full border px-4 py-2 font-semibold ${!when ? "border-primary bg-primary-soft" : "border-border"}`}>Now</button>
+            className={`min-h-11 rounded-full border px-4 py-2 font-semibold ${!when ? "border-primary bg-primary-soft" : "border-border"}`}>Now</button>
           <label className="flex items-center gap-2 text-sm">
             <span className="font-semibold">Schedule</span>
             <input type="datetime-local" value={when} onChange={(e) => { setWhen(e.target.value); changed(); }}
-              className="rounded-md border border-border bg-surface px-3 py-2" aria-label="Scheduled pickup time" />
+              className="min-h-11 rounded-md border border-border bg-surface px-3 py-2" aria-label="Scheduled pickup time" />
           </label>
         </div>
-        <p className="text-xs text-muted">Scheduled pickups: 30 minutes to 7 days ahead, between 7am and 9pm.</p>
+        <p className="text-xs text-muted">Scheduled pickups: 30 minutes to 7 days ahead, between 7am and 9pm, Nigerian time.</p>
       </section>
 
       {interstateOpen === false ? (
@@ -243,7 +264,7 @@ export function SendForm() {
           <div className="my-2 border-t border-border" />
           <Row label="Total" value={b.total_kobo} bold />
           <p className="mt-2 text-xs text-muted">
-            {quote.scheduled_for ? "Scheduled pickup" : "Rider assigned after payment"} · delivered around {formatTime(quote.estimated_delivery_at)} · price held until {formatTime(quote.expires_at)}
+            {quote.scheduled_for ? "Scheduled pickup" : "Rider assigned after payment"} · delivered around {formatWhen(quote.estimated_delivery_at)} · price held until {formatTime(quote.expires_at)}
           </p>
         </div>
       )}
@@ -251,7 +272,7 @@ export function SendForm() {
       {quote && <HowToPay className="px-4 text-sm font-semibold" />}
 
       <div className="fixed inset-x-0 bottom-[64px] z-20 border-t border-border bg-background/95 p-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
-        {error && <p role="alert" className="mb-2 text-sm font-semibold text-danger">{error}</p>}
+        {error && <BookingProblem error={error} />}
         <Button size="lg" block loading={busy} onClick={quote ? book : getPrice}>
           {quote ? `Book & pay ${formatNaira(quote.breakdown.total_kobo)}` : "See price"}
         </Button>

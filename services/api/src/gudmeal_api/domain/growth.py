@@ -12,11 +12,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .models import CartLine, DeliveryAddress, Fulfillment, Model
+from .models import CartLine, DeliveryAddress, Fulfillment, Model, Vertical
+from .money import format_naira
 
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # no 0/O or 1/I/L: easy to read out and type
 REFERRAL_PATTERN = r"^[A-Z0-9]{5,12}$"
 GROUP_CODE_PATTERN = r"^[2-9A-HJ-NP-Z]{6}$"
+#: Friends can order together from these.
+GROUP_SHOPS: frozenset[Vertical] = frozenset({Vertical.FOOD, Vertical.BEAUTY})
 
 
 # ------------------------------------------------------------------------------------------- settings
@@ -55,6 +58,11 @@ class GrowthConfig(BaseModel):
     referrer_reward_kobo: int = Field(default=100_000, ge=0, le=10_000_000)  # ₦1,000
     referrer_monthly_cap: int = Field(default=10, ge=0, le=1_000)
     referral_valid_days: int = Field(default=30, ge=1, le=365)
+
+    @property
+    def pays_for_inviting(self) -> bool:
+        return self.referrer_reward_kobo > 0 and self.referrer_monthly_cap > 0
+
     # Group orders
     group_orders_enabled: bool = True
     group_max_members: int = Field(default=10, ge=2, le=30)  # including the host
@@ -126,6 +134,35 @@ def referral_code_for(name: str | None) -> str:
     """Friendly referral code: up to four letters of the customer's name, then four random characters."""
     letters = "".join(ch for ch in (name or "").upper() if "A" <= ch <= "Z")[:4]
     return (letters if len(letters) >= 2 else "YUM") + new_code(4)
+
+
+def invitation_terms(cfg: GrowthConfig) -> str:
+    """What an invitation brings to both, with the limit that goes with it: the clients show this sentence."""
+    theirs = f"Friends get {format_naira(cfg.referee_reward_kobo)} off their first order"
+    yours = f"{format_naira(cfg.referrer_reward_kobo)} off"
+    most = f"for up to {friends_a_month(cfg)} a month"
+    if not cfg.pays_for_inviting:
+        return f"{theirs}." if cfg.referee_reward_kobo else ""
+    if not cfg.referee_reward_kobo:
+        return f"You get {yours} when a friend's first order is delivered, {most}."
+    return f"{theirs}; you get {yours} when it's delivered, {most}."
+
+
+def invitation_to_send(cfg: GrowthConfig, code: str, site: str) -> str:
+    """What a customer sends to a friend: where to order, and where the code goes."""
+    if not cfg.referee_reward_kobo:
+        return f"I order on Yummy Chops: {site}. Enter my code {code} at checkout."
+    least = (
+        f" of {format_naira(cfg.referee_min_subtotal_kobo)} or more" if cfg.referee_min_subtotal_kobo else ""
+    )
+    return (
+        f"Get {format_naira(cfg.referee_reward_kobo)} off your first Yummy Chops order{least}: "
+        f"order on {site} and enter my code {code} at checkout."
+    )
+
+
+def friends_a_month(cfg: GrowthConfig) -> str:
+    return "1 friend" if cfg.referrer_monthly_cap == 1 else f"{cfg.referrer_monthly_cap} friends"
 
 
 def normalise_code(code: str) -> str:

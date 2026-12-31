@@ -43,14 +43,11 @@ class LocalMapsProvider:
         q = text.strip().lower()
         if len(q) < 2:
             return []
-        hits = []
-        for a in places.areas(city):
-            names = [a.name.lower(), *a.aliases]
-            if any(q in n or n in q for n in names) or any(w.startswith(q) for n in names for w in n.split()):
-                hits.append(a)
-        if not hits:
-            found = places.find_area(text, city)
-            hits = [found] if found else []
+        hits = self._called(q, text, city)
+        if not hits and city is not None:
+            hits = self._called(
+                q, text, None
+            )  # they mean the other city: each result says which one it is in
         if near is not None:
             hits.sort(key=lambda a: haversine_km(near, a.location))
         return [
@@ -63,6 +60,17 @@ class LocalMapsProvider:
             )
             for a in hits[:limit]
         ]
+
+    @staticmethod
+    def _called(q: str, text: str, city: str | None) -> list[places.Area]:
+        hits = []
+        for a in places.areas(city):
+            names = [a.name.lower(), *a.aliases]
+            if any(q in n or n in q for n in names) or any(w.startswith(q) for n in names for w in n.split()):
+                hits.append(a)
+        if not hits and (found := places.find_area(text, city)):
+            hits = [found]
+        return hits
 
     def place(self, place_id: str) -> PlaceResult | None:
         if not place_id.startswith(AREA_PREFIX):

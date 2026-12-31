@@ -1,4 +1,4 @@
-import type { MenuItem, MerchantVertical, OptionGroup } from "@gudmeal/api-client";
+import { TRACKING_STEPS, type MenuItem, type MerchantVertical, type OptionGroup } from "@gudmeal/api-client";
 import { Pill, ShoppingBasket, ShoppingCart, Sparkles, UtensilsCrossed, type LucideIcon } from "lucide-react";
 
 /**
@@ -26,6 +26,8 @@ export interface ServiceCopy {
   typeFilter: string;
   /** "ready in", "packed in", "bought in" (before "~12 min"). */
   readyIn: string;
+  /** The five steps of an order's timeline. */
+  steps: readonly string[];
   /** Who reads a note the customer leaves on a product. */
   notesFor: string;
   notesHint: string;
@@ -37,31 +39,34 @@ export interface ServiceCopy {
   retail: boolean;
 }
 
+const PACKING_STEPS = ["Order placed", "Accepted", "Packing", "On the way", "Delivered"] as const;
+
 export const SERVICES: ServiceCopy[] = [
   {
     id: "food", title: "Order Food", href: "/food", icon: UtensilsCrossed, searchIn: "Food", shops: "restaurants", allShops: "All restaurants",
-    popular: "Popular brands", items: "Dishes", typeFilter: "Food type", readyIn: "ready in", notesFor: "the kitchen",
+    popular: "Popular brands", items: "Dishes", typeFilter: "Food type", readyIn: "ready in", steps: TRACKING_STEPS, notesFor: "the kitchen",
     notesHint: "e.g. less pepper, no onions", schemaType: "Restaurant", retail: false,
   },
   {
     id: "pharmacy", title: "Pharmacy", href: "/pharmacy", icon: Pill, searchIn: "Pharmacy", shops: "pharmacies", allShops: "All pharmacies",
-    popular: "Popular pharmacies", items: "Products", typeFilter: "Health need", readyIn: "packed in", notesFor: "the pharmacy",
+    popular: "Popular pharmacies", items: "Products", typeFilter: "Health need", readyIn: "packed in", steps: PACKING_STEPS, notesFor: "the pharmacy",
     notesHint: "e.g. the children's flavour", schemaType: "Pharmacy", retail: true,
     note: "Over-the-counter products only. For prescription medicines, take your prescription to a pharmacy.",
   },
   {
     id: "beauty", title: "Beauty & Skin Care", href: "/beauty", icon: Sparkles, searchIn: "Beauty", shops: "shops", allShops: "All shops",
-    popular: "Popular shops", items: "Products", typeFilter: "Product type", readyIn: "packed in", notesFor: "the shop",
+    popular: "Popular shops", items: "Products", typeFilter: "Product type", readyIn: "packed in", steps: PACKING_STEPS, notesFor: "the shop",
     notesHint: "e.g. the lighter shade", schemaType: "Store", retail: false,
   },
   {
     id: "grocery", title: "Shop & Groceries", href: "/groceries", icon: ShoppingCart, searchIn: "Groceries", shops: "stores", allShops: "All stores",
-    popular: "Popular stores", items: "Products", typeFilter: "Department", readyIn: "packed in", notesFor: "the store",
+    popular: "Popular stores", items: "Products", typeFilter: "Department", readyIn: "packed in", steps: PACKING_STEPS, notesFor: "the store",
     notesHint: "e.g. a far expiry date, the ripest ones", schemaType: "GroceryStore", retail: true,
   },
   {
     id: "market", title: "Buy Foodstuff", href: "/foodstuff", icon: ShoppingBasket, searchIn: "Foodstuff", shops: "markets",
     allShops: "All markets", popular: "Popular markets", items: "Foodstuff", typeFilter: "Foodstuff type", readyIn: "bought in",
+    steps: ["Order placed", "Accepted", "Buying", "On the way", "Delivered"],
     notesFor: "your shopper", notesHint: "e.g. not too ripe, cut the fish into six", schemaType: "GroceryStore", retail: true,
     note: "A shopper buys these fresh for you at the market. Sizes are market measures: derica, paint, bunch.",
   },

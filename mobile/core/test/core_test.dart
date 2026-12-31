@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HttpOverrides, InternetAddress, ServerSocket, Socket;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -72,6 +73,22 @@ void main() {
       expect(formatLagosWhen(DateTime.utc(2026, 12, 24, 23, 10), now: now), '25 Dec, 12:10 AM');
       expect(formatLagosWhen(null), '—');
     });
+    test('by the clock of the phone, a time has its day only when it is not today', () {
+      final now = DateTime(2026, 12, 25, 14); // two in the afternoon, wherever this runs
+      expect(formatLocalWhen(DateTime(2026, 12, 25, 14, 20).toUtc(), now: now), '2:20 PM');
+      expect(formatLocalWhen(DateTime(2026, 12, 25, 0, 5).toUtc(), now: now.toUtc()), '12:05 AM');
+      expect(formatLocalWhen(DateTime(2026, 12, 26, 0, 5).toUtc(), now: now), '26 Dec, 12:05 AM');
+      expect(formatLocalWhen(DateTime(2025, 12, 25, 14, 20).toUtc(), now: now), '25 Dec, 2:20 PM');
+      expect(formatLocalWhen(null), '—');
+    });
+    test('something still to come has its day only when it is a day away or more', () {
+      final now = DateTime(2026, 12, 25, 21); // nine in the evening
+      expect(formatLocalSoon(DateTime(2026, 12, 25, 23, 30).toUtc(), now: now), '11:30 PM');
+      expect(formatLocalSoon(DateTime(2026, 12, 26, 8).toUtc(), now: now.toUtc()), '8:00 AM', reason: 'tomorrow morning');
+      expect(formatLocalSoon(DateTime(2026, 12, 28, 8).toUtc(), now: now), '28 Dec, 8:00 AM');
+      expect(formatLocalSoon(DateTime(2026, 12, 25, 20).toUtc(), now: now), '8:00 PM', reason: 'an answer from a while ago');
+      expect(formatLocalSoon(null), '—');
+    });
     test('naira from kobo', () {
       expect(formatNaira(1000000), '₦10,000');
       expect(formatNaira(150050), '₦1,500.50');
@@ -97,6 +114,17 @@ void main() {
       expect(validateSelections(item, {'p': group}, {}), contains('Choose 1'));
       expect(validateSelections(item, {'p': group}, {'p': ['turkey']}), isNull);
     });
+    test('what is sold out cannot be chosen, also when it was chosen before', () {
+      OptionGroup left(Set<String> names, {int min = 1}) => group.copyWith(minSelect: min, choices: [
+            for (final c in group.choices) c.copyWith(isAvailable: names.contains(c.id)),
+          ]);
+      const turkey = {'p': ['turkey']};
+      expect(validateSelections(item, {'p': left({'chicken'})}, turkey),
+          'Turkey is sold out now. Take it off or choose something else');
+      expect(validateSelections(item, {'p': left({'chicken'})}, {'p': ['chicken']}), isNull);
+      expect(validateSelections(item, {'p': left({})}, {}), 'Nothing is left for “Protein”');
+      expect(validateSelections(item, {'p': left({}, min: 0)}, {}), isNull, reason: 'nobody has to choose there');
+    });
     test('extras price', () {
       expect(optionsPriceKobo(item, {'p': group}, {'p': ['turkey']}), 150000);
     });
@@ -120,6 +148,17 @@ void main() {
         {'group_id': 'p', 'choice_ids': ['chicken']}
       ],
     });
+  });
+
+  test('every service says who reads a note about a thing, and what it can say', () {
+    expect({for (final s in merchantServices) s.id: s.notesFor}, {
+      'food': 'the kitchen',
+      'pharmacy': 'the pharmacy',
+      'beauty': 'the shop',
+      'grocery': 'the store',
+      'market': 'your shopper',
+    });
+    expect(merchantServices.map((s) => s.notesHint), everyElement(startsWith('e.g. ')));
   });
 
   group('GudMealApi', () {
@@ -233,6 +272,36 @@ void main() {
       );
     });
 
+    test('a photo may take its time, but not for ever', () async {
+      final adapter = FakeAdapter(200, {'id': 't1', 'category': 'order', 'status': 'open'});
+      final api = GudMealApi(baseUrl: 'http://api.test', token: () async => 't', dio: Dio()..httpClientAdapter = adapter);
+      final photo = Uint8List.fromList([1, 2, 3]);
+      await api.addTicketPhoto('t1', photo);
+      await api.addDeliveryPhoto('o1', photo);
+      await api.uploadIdCard('AQID');
+      expect(adapter.requests.map((r) => (r.sendTimeout, r.receiveTimeout)),
+          List.filled(3, (const Duration(minutes: 2), const Duration(minutes: 1))));
+
+      // A line that is there and carries nothing: this end takes the call and reads none of it. (A real connection: the
+      // test kit answers all others itself.)
+      final kit = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = kit);
+      final line = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final calls = <Socket>[];
+      line.listen((call) => calls.add(call..listen(null).pause()));
+      addTearDown(() async {
+        for (final call in calls) {
+          call.destroy();
+        }
+        await line.close();
+      });
+      final stuck = Dio().post<Object>('http://127.0.0.1:${line.port}/photo',
+          data: {'data': 'A' * 30000000}, options: Options(sendTimeout: const Duration(milliseconds: 500)));
+      final said = await stuck.then<Object>((_) => 'sent', onError: (Object e) => ApiException.fromDio(e as DioException));
+      expect(said, isA<ApiException>().having((e) => e.isFinalAnswer, 'final', false)
+          .having((e) => e.message, 'words', "We couldn't reach Yummy Chops. Check your connection and try again."));
+    });
     test('idempotency keys are unique', () {
       expect(newIdempotencyKey(), isNot(newIdempotencyKey()));
       expect(newIdempotencyKey('rider').startsWith('rider-'), isTrue);

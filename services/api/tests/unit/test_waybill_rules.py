@@ -242,3 +242,7 @@ def test_stage_labels_and_steps():
         "Ready for collection at Yummy Chops Hub"
     )
     assert stage_step(_details(WaybillStage.DELIVERED)) == 4
+    # Whoever has the tracking number can be the recipient, who drops nothing off.
+    waiting = _details(WaybillStage.AWAITING_DROPOFF)
+    assert stage_label(waiting).startswith("Drop off at Yummy Chops Hub")
+    assert stage_label(waiting, public=True) == "Waiting for the sender to bring it to the hub"

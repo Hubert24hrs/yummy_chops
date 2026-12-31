@@ -2,8 +2,9 @@
 
 import { ApiError, type GeoPoint, type RestaurantLocationUpdate } from "@gudmeal/api-client";
 import { AddressSearch, Badge, Button, Card, ErrorState, Field, Input, MapView, Skeleton } from "@gudmeal/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useAction } from "@/lib/action";
 import { useApi } from "@/lib/api";
 
 const BROWSER_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || undefined;
@@ -19,7 +20,7 @@ export function LocationCard({ rid }: { rid: string }) {
   const [draft, setDraft] = useState<RestaurantLocationUpdate | null>(null);
   const [suggested, setSuggested] = useState<{ location: GeoPoint; distanceKm: number } | null>(null);
 
-  const save = useMutation({
+  const save = useAction({
     mutationFn: (body: RestaurantLocationUpdate) => api.partner.updateLocation(rid, body),
     onSuccess: (saved) => {
       qc.setQueryData(["location", rid], saved);
@@ -33,7 +34,8 @@ export function LocationCard({ rid }: { rid: string }) {
   });
 
   if (current.isLoading) return <Skeleton className="h-64" />;
-  if (current.error || !current.data) return <ErrorState message={(current.error as Error)?.message ?? "Location unavailable"} onRetry={() => current.refetch()} />;
+  // Only while there is nothing to show: a new pin that is not saved yet stays when the page can't be read again.
+  if (!current.data) return <ErrorState message={current.error?.message ?? "Location unavailable"} onRetry={() => current.refetch()} />;
   const loc = current.data;
   const pins = [
     { point: loc.location, kind: "kitchen" as const, label: draft ? "Current pin" : "Your shop" },
@@ -82,21 +84,21 @@ export function LocationCard({ rid }: { rid: string }) {
                 so use the address match, or keep your pin if it marks your entrance.
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" loading={save.isPending} onClick={() => { const next = { ...draft, location: suggested.location }; setDraft(next); save.mutate(next); }}>
+                <Button size="sm" className="min-h-11" loading={save.isPending} onClick={() => { const next = { ...draft, location: suggested.location }; setDraft(next); save.run(next); }}>
                   Use the address match
                 </Button>
-                <Button size="sm" variant="outline" loading={save.isPending} onClick={() => save.mutate({ ...draft, confirm_pin: true })}>Keep my pin</Button>
+                <Button size="sm" variant="outline" className="min-h-11" loading={save.isPending} onClick={() => save.run({ ...draft, confirm_pin: true })}>Keep my pin</Button>
               </div>
             </div>
           ) : (
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" loading={save.isPending} disabled={draft.address.trim().length < 5} onClick={() => save.mutate({ ...draft, address: draft.address.trim() })}>
+              <Button size="sm" className="min-h-11" loading={save.isPending} disabled={draft.address.trim().length < 5} onClick={() => save.run({ ...draft, address: draft.address.trim() })}>
                 Save new location
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => { setDraft(null); save.reset(); }}>Cancel</Button>
+              <Button size="sm" variant="ghost" className="min-h-11" onClick={() => { setDraft(null); save.reset(); }}>Cancel</Button>
             </div>
           )}
-          {save.error && !suggested && <p className="text-danger" role="alert">{(save.error as Error).message}</p>}
+          {save.error && !suggested && <p className="text-danger" role="alert">{save.error.message}</p>}
         </div>
       )}
       <p className="text-xs text-muted">Moves of more than 2 km are checked by Yummy Chops before they go live. Every change is recorded.</p>

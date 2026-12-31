@@ -32,6 +32,10 @@ hundreds of products.
    and size, so sending the same sheet again with new prices updates them instead of adding copies; new categories
    are added after the existing ones. At most 2,000 lines per file and 40 categories per menu. Only the shop's
    owner or managers with the menu permission can import (`require_restaurant(..., "menu")`), as for editing items.
+3. **Who changed it** (26 Dec 2026). Every change of an item, a price, a choice, a photo, the categories, the opening hours and
+   other settings, and opening, closing or pausing the shop, is in the audit log with who did it, what it was before and what
+   it is now, also when one of our own team did it. A sheet is one record, with the prices it changed. Saving without a change
+   leaves none, and neither does "sold out for today".
 
 ## Consequences
 

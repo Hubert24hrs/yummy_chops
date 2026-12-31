@@ -16,13 +16,14 @@ address, and never touches a real Firebase project or payment provider.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ipaddress
 import os
 import re
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -255,10 +256,11 @@ def quote(who: str = "customer", *, restaurant_id: str = JJ, lines: list | None 
     return call("POST", "/v1/quotes", who, body, expect=201)
 
 
-def place(who: str = "customer", **kw: Any) -> tuple[dict, dict]:
+def place(who: str = "customer", *, number: str | None = None, **kw: Any) -> tuple[dict, dict]:
+    """`number`: the phone number of the checkout's first field."""
     q = quote(who, **kw)
-    order = call("POST", "/v1/orders", who, {"quote_id": q["id"], "channel": "web"}, expect=201, idem=True)
-    return order, q
+    body = {"quote_id": q["id"], "channel": "web"} | ({"contact_phone": number} if number else {})
+    return call("POST", "/v1/orders", who, body, expect=201, idem=True), q
 
 
 def pay_by_card(order_id: str, who: str = "customer") -> dict:
@@ -452,6 +454,108 @@ def riders_online() -> None:
             rider,
             {"lat": LEKKI["lat"] + 0.002 * i, "lng": LEKKI["lng"] + 0.002 * i},
         )
+
+
+# The local API's own secret for its timers (scripts/dev.mjs); a server that is really online has another one.
+INTERNAL_SECRET = os.environ.get("E2E_INTERNAL_SECRET", "local-dev-only")
+CHAPMAN, DODO, MOIMOI = f"{JJ}-drink-0", "jj-dodo", "jj-moimoi"
+ONE_DODO = [{"item_id": DODO, "quantity": 1}]
+
+
+def sweep() -> dict:
+    """What the server does by itself every five minutes: look for orders that wait for somebody."""
+    r = client.post(f"{API}/internal/jobs/sweep", headers={"X-Internal-Token": INTERNAL_SECRET})
+    if r.status_code != 200:
+        raise Fail(f"the sweep answered {r.status_code}: {r.text[:300]}")
+    return r.json()
+
+
+@contextlib.contextmanager
+def other_limits(**groups: dict[str, Any]) -> Iterator[None]:
+    """Shorter waiting times for a while, set as the team sets them in the Command Centre, and then back."""
+    path = "/v1/admin/config/operations"
+    before = call("GET", path, "admin")
+    before.pop("defaults", None)
+    call("PUT", path, "admin", before | {g: {**before[g], **fields} for g, fields in groups.items()})
+    try:
+        yield
+    finally:
+        call("PUT", path, "admin", before | {"version": call("GET", path, "admin")["version"]})
+
+
+@contextlib.contextmanager
+def nobody_rides() -> Iterator[None]:
+    """All riders are offline for a while."""
+    for rider in RIDERS:
+        call("PUT", "/v1/rider/availability", rider, {"online": False})
+    try:
+        yield
+    finally:
+        riders_online()
+
+
+def until(what: Callable[[], Any], seconds: float = 20, every: float = 1) -> Any:
+    """Asks again until there is an answer (or gives back the last one that was none)."""
+    deadline = time.time() + seconds
+    while not (found := what()) and time.time() < deadline:
+        time.sleep(every)
+    return found
+
+
+def base_of(order_id: str) -> str:
+    return f"/v1/partner/restaurants/{JJ}/orders/{order_id}"
+
+
+def cooking(who: str = "customer", **kw: Any) -> dict:
+    """An order that the kitchen has accepted (the customer's last choice for sold-out things is kept, so say it)."""
+    o = paid_order(who, **{"if_unavailable": "ask"} | kw)
+    shop_step(base_of(o["id"]), "accept", "kitchen", {"prep_minutes": 10})
+    return o
+
+
+def at_the_shop(order_id: str) -> dict:
+    """The order as the shop sees it."""
+    listed = items_of(call("GET", f"/v1/partner/restaurants/{JJ}/orders", "kitchen", params={"limit": 200}))
+    return next(o for o in listed if o["id"] == order_id)
+
+
+def refunds_of(order_id: str, who: str = "customer") -> list[dict]:
+    return call("GET", f"/v1/orders/{order_id}/refunds", who)
+
+
+def finance_agrees(order_id: str) -> dict:
+    """The refund that waits for finance is approved."""
+    waiting = items_of(call("GET", "/v1/admin/refunds", "finance"))
+    row = next(r for r in waiting if r["order_id"] == order_id and r["status"] == "requested")
+    return call(
+        "POST",
+        f"/v1/admin/refunds/{row['id']}/decision",
+        "finance",
+        {"approve": True, "note": "E2E check"},
+    )
+
+
+def finish(order_id: str, who: str = "customer") -> dict:
+    """Ready, collected and delivered by whoever has it or takes it now."""
+    shop_step(base_of(order_id), "ready", "kitchen")
+    if get_order(order_id, who)["status"] == "rider_assigned":
+        rider = next(
+            r for r in RIDERS if any(d["id"] == order_id for d in call("GET", "/v1/rider/deliveries", r))
+        )
+    else:
+        rider, offer = find_offer(order_id)
+        call("POST", f"/v1/rider/offers/{offer['id']}/accept", rider)
+    job = f"/v1/rider/deliveries/{order_id}"
+    call("POST", f"{job}/pickup", rider, pickup_code(order_id))
+    call("POST", f"{job}/in-transit", rider)
+    code = call("GET", f"/v1/orders/{order_id}/codes", who)["delivery_code"]
+    call("POST", f"{job}/deliver", rider, {"code": code})
+    return until(lambda: (o := get_order(order_id, who))["status"] == "completed" and o, 10, 0.5)
+
+
+def pickup_code(order_id: str) -> dict:
+    """The shop's code for the rider, when the settings ask for one."""
+    return {"code": code} if (code := at_the_shop(order_id).get("pickup_code")) else {}
 
 
 # ---------------------------------------------------------------------------------------------- journeys
@@ -1301,7 +1405,11 @@ def plus_and_rewards() -> None:
     """Yummy Chops Plus and rewards: subscribe, member benefit on a quote, referral code, points"""
     plus = call("GET", "/v1/plus", "customer")
     if not plus.get("member"):
-        complete_sandbox(call("POST", "/v1/plus/subscribe", "customer", {}, idem=True))
+        # A practice stack that was started again still has the payments and none of the documents. Whoever paid today is a
+        # member again with this request, and is not asked for the money a second time.
+        asked = call("POST", "/v1/plus/subscribe", "customer", {}, expect=(200, 201, 422), idem=True)
+        if "error" not in asked:
+            complete_sandbox(asked)
         plus = call("GET", "/v1/plus", "customer")
     check("customer is a Plus member", plus.get("member") and plus.get("membership"), plus.get("membership"))
     b = quote()["breakdown"]
@@ -1460,6 +1568,33 @@ def partner_tools() -> None:
 
 
 @flow
+def a_login_for_the_shop() -> None:
+    """Somebody at a shop gets a login of their own: found by address, staff see orders but no money, and it ends"""
+    shop, everybody = f"/v1/partner/restaurants/{JJ}", f"/v1/admin/restaurants/{JJ}/people"
+    who = call("POST", "/v1/admin/team/find", "admin", {"email": EMAILS["friend"]})
+    check("an administrator finds them by their address", who["email"] == EMAILS["friend"], who)
+    page = f"{everybody}/{who['uid']}"
+    call("GET", f"{shop}/orders", "friend", expect=403)
+    for other in ("support", "owner"):
+        call("PUT", page, other, {"role": "staff"}, expect=403)
+    call("PUT", page, "admin", {"role": "staff"})
+    try:
+        listed = {p["uid"]: p["role"] for p in call("GET", everybody, "admin")}
+        check("they are on the shop's list", listed.get(who["uid"]) == "staff", listed)
+        TOKENS.pop("friend", None)  # a fresh sign-in token carries the new role
+        call("GET", f"{shop}/orders", "friend")
+        for path in ("settlements", "analytics"):
+            call("GET", f"{shop}/{path}", "friend", expect=403)
+        call("PATCH", f"{shop}/settings", "friend", {}, expect=403)
+        check("staff see the orders, but neither the money nor the settings", True)
+    finally:
+        call("PUT", page, "admin", {"role": None})
+        TOKENS.pop("friend", None)
+    call("GET", f"{shop}/orders", "friend", expect=403)
+    check("taken away: they are a customer as before", call("GET", "/v1/me", "friend"))
+
+
+@flow
 def business_and_split_payments() -> None:
     """Businesses (ADR-0028): a business ID, a branch on the same menu, a bank account, a split card payment"""
     mine = call("GET", "/v1/partner/business", "owner")
@@ -1506,13 +1641,18 @@ def business_and_split_payments() -> None:
         connected,
     )
     riders_online()
+    accounts = {
+        a["account"]: a["balance_kobo"] for a in call("GET", "/v1/admin/ledger", "finance")["accounts"]
+    }
     order = paid_order()
     board = items_of(call("GET", f"/v1/partner/restaurants/{JJ}/orders", "owner"))
     seen = next(o for o in board if o["id"] == order["id"])
-    share = seen.get("restaurant_earning_kobo") or 0
+    share, split = seen.get("restaurant_earning_kobo") or 0, seen["payment"].get("split_to_business_kobo")
+    # A shop that owes money back (this check ran here before, and an order was called off) is not paid ahead.
+    owes = accounts.get(f"liability:restaurant:{JJ}", 0) < 0
     check(
         "the card payment is split: the shop's share goes to its bank account",
-        share > 0 and seen["payment"].get("split_to_business_kobo") == share,
+        share > 0 and (split == share or (owes and not split)),
         seen["payment"],
     )
     deliver(order["id"])
@@ -1649,6 +1789,616 @@ def payouts_and_settlements() -> None:
     ledger_balanced()
 
 
+# ------------------------------------------------------------------------------- when something goes wrong
+# Every situation in which somebody would wait without an answer (docs/UPGRADE_CHECKLIST.md names the tests of each).
+@flow
+def shop_refuses() -> None:
+    """The shop can't take an order: the customer reads why and gets everything back; what ran out is off the menu"""
+    o = paid_order()
+    call(
+        "POST",
+        f"{base_of(o['id'])}/reject",
+        "kitchen",
+        {"reason": "The Chapman is finished", "sold_out_item_ids": [CHAPMAN]},
+    )
+    try:
+        o = get_order(o["id"])
+        off = o["cancellation"] or {}
+        check(
+            "the customer reads who called it off, and why",
+            off["by"] == "shop" and "Chapman" in off["text"],
+            off,
+        )
+        [refund] = refunds_of(o["id"])
+        check(
+            "everything goes back without anybody having to ask",
+            refund["status"] == "paid_back" and refund["amount_kobo"] == o["breakdown"]["total_kobo"],
+            refund,
+        )
+        menu = call("GET", f"/v1/restaurants/{JJ}")
+        item = next(i for s in menu["sections"] for i in s["items"] if i["id"] == CHAPMAN)
+        check("nobody else can order what ran out", item["is_available"] is False, item)
+    finally:
+        path = f"/v1/partner/restaurants/{JJ}/items/{CHAPMAN}/availability"
+        call("PATCH", path, "kitchen", {"available": True})
+    ledger_balanced()
+
+
+@flow
+def nobody_answers() -> None:
+    """Nobody answers: a shop, a customer with a question, and no rider. Each order gets an answer all the same"""
+    quick = {
+        "shops": {"accept_seconds": 60},
+        "riders": {"no_rider_minutes": 1},
+        "changes": {"answer_minutes": 2},
+    }
+    with nobody_rides(), other_limits(**quick):
+        silent = paid_order(lines=ONE_DODO)
+        asked = cooking()
+        change = {"line": 1, "item_id": CHAPMAN, "quantity": 2, "sold_out": False}
+        question = call("POST", f"{base_of(asked['id'])}/changes", "kitchen", change)["changes"][0]
+        alone = cooking(lines=ONE_DODO)
+        print("    (waiting two minutes for the clocks of the server)", flush=True)
+
+        def gone() -> dict | None:
+            o = get_order(silent["id"])
+            return o if o["status"] in ("refund_pending", "refunded") or o["accepted_at"] else None
+
+        o = until(gone, 100, 3)
+        check("an order that the shop leaves lying does not stay there", o, get_order(silent["id"]))
+        if o["accepted_at"]:
+            print("    (this stack's demo shops answer by themselves)", flush=True)
+        else:
+            check("the customer reads that the shop did not answer", o["cancellation"]["by"] == "system", o)
+            check(
+                "and has everything back",
+                refunds_of(o["id"])[0]["status"] == "paid_back",
+                refunds_of(o["id"]),
+            )
+
+        def alerted() -> bool:
+            sweep()
+            alerts = call("GET", "/v1/admin/alerts", "support")["items"]
+            return any(a["order_id"] == alone["id"] and a["rule"] == "no_rider" for a in alerts)
+
+        check("the team is alerted that no rider was found", until(alerted, 40, 5), alone["id"])
+        o = get_order(alone["id"])
+        check("the customer knows what the order waits for", (o["waiting"] or {}).get("text"), o["waiting"])
+
+        def decided() -> dict | None:
+            c = get_order(asked["id"])["changes"][0]
+            return c if c["state"] != "waiting" else None
+
+        c = until(decided, 90, 3)
+        check(
+            "a question without an answer is settled by taking the thing off",
+            c and c["state"] == "removed" and c["answered_by"] == "nobody" and c["id"] == question["id"],
+            c,
+        )
+        check(
+            "and what it cost goes back",
+            [r["amount_kobo"] for r in refunds_of(asked["id"])] == [c["refund_kobo"]],
+            refunds_of(asked["id"]),
+        )
+    sweep()
+    rider, offer = find_offer(alone["id"], 60)
+    check("as soon as a rider is there, the order that waited is offered to them", offer, offer)
+    call("POST", f"/v1/rider/offers/{offer['id']}/accept", rider)
+    check("and arrives", finish(alone["id"]), get_order(alone["id"])["status"])
+    left = [a for a in call("GET", "/v1/admin/alerts", "support")["items"] if a["order_id"] == alone["id"]]
+    check("its alert has ended by itself", not [a for a in left if a["rule"] == "no_rider"], left)
+    finish(asked["id"])
+    ledger_balanced()
+
+
+@flow
+def rider_drops_out() -> None:
+    """A rider gives a delivery back: another one gets it by itself, and a bad connection costs nobody anything"""
+    riders_online()
+    o = cooking(lines=ONE_DODO)
+    first, offer = find_offer(o["id"])
+    call("POST", f"/v1/rider/offers/{offer['id']}/accept", first)
+    job = f"/v1/rider/deliveries/{o['id']}"
+    call("POST", f"{job}/arrived", first, {"where": "shop"})
+    call("POST", f"{job}/unassign", first, {"reason_code": "bike_problem"})
+    second, offer = find_offer(o["id"], 40)
+    check("the delivery is offered to somebody else at once", second != first, (first, second))
+    call("POST", f"/v1/rider/offers/{offer['id']}/accept", second)
+    texts = [e["text"] for e in call("GET", f"/v1/orders/{o['id']}/events", "customer")]
+    check("the customer sees who comes now", sum("is your rider" in (t or "") for t in texts) == 2, texts)
+
+    early = call("POST", f"{job}/pickup", second, {}, expect=409)
+    check(
+        "nothing is collected before the shop says it is ready", early["error"]["code"] == "not_ready", early
+    )
+    shop_step(base_of(o["id"]), "ready", "kitchen")
+    # The rider taps "Collected" without a connection; the phone sends it when there is one again, twice to be sure.
+    tapped = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1))
+    time.sleep(4)
+    body = pickup_code(o["id"]) | {"at": tapped}
+    once = call("POST", f"{job}/pickup", second, body)
+    twice = call("POST", f"{job}/pickup", second, body)
+    check(
+        "a step sent late counts from when it was tapped, and only once",
+        once["picked_up_at"][:19] == tapped[:19] and twice["status"] == once["status"] == "picked_up",
+        (tapped, once["picked_up_at"], twice["status"]),
+    )
+    call("POST", f"{job}/in-transit", second)
+    code = call("GET", f"/v1/orders/{o['id']}/codes", "customer")["delivery_code"]
+    r = call("POST", f"{job}/deliver", first, {"code": code}, expect=(403, 404, 409))
+    check("the rider who gave it back can't finish it", r["error"]["code"] == "not_your_delivery", r)
+    call("POST", f"{job}/deliver", second, {"code": code})
+    again = call("POST", f"{job}/deliver", second, {"code": code})
+    check("delivered twice is delivered once", again["status"] in ("delivered", "completed"), again["status"])
+    record = call("GET", "/v1/rider/record", first)
+    check("the rider's record counts what they gave back", record["handed_back"] >= 1, record)
+    ledger_balanced()
+
+
+@flow
+def sold_out_after_ordering() -> None:
+    """Something is sold out after the order: the customer chooses, and gets back what they don't get"""
+    riders_online()
+    o = cooking()
+    before = o["breakdown"]["total_kobo"]
+    path = f"{base_of(o['id'])}/changes"
+    change = {
+        "id": f"e2e-{uuid.uuid4().hex[:12]}",
+        "line": 1,
+        "item_id": CHAPMAN,
+        "quantity": 2,
+        "sold_out": False,
+    }
+    rice = {"item_id": "jj-party-jollof", "selections": JJ_LINES[0]["selections"]}
+    r = call("POST", path, "kitchen", change | {"replacement": rice}, expect=422)
+    check("nobody pays more than they agreed to", r["error"]["details"]["difference_kobo"] > 0, r)
+    call(
+        "POST",
+        path,
+        "kitchen",
+        change | {"replacement": {"item_id": MOIMOI}, "note": "The Chapman is finished"},
+    )
+    r = call("POST", f"{base_of(o['id'])}/ready", "kitchen", expect=409)
+    check("the order is not ready while the customer chooses", "not chosen yet" in r["error"]["message"], r)
+    c = get_order(o["id"])["changes"][0]
+    check("the customer is asked, with what each answer gives back", len(c["choices"]) == 3, c)
+    call("POST", f"/v1/orders/{o['id']}/changes/{c['id']}", "friend", {"answer": "accept"}, expect=(403, 404))
+    after = call("POST", f"/v1/orders/{o['id']}/changes/{c['id']}", "customer", {"answer": "accept"})
+    names = [line["name"] for line in after["lines"]]
+    difference = before - after["breakdown"]["total_kobo"]
+    check("they get the other thing instead", "Moi Moi" in names and "Chapman" not in names, names)
+    check(
+        "and the difference",
+        difference > 0 and [x["amount_kobo"] for x in refunds_of(o["id"])] == [difference],
+        (difference, refunds_of(o["id"])),
+    )
+    late = call(
+        "POST", f"/v1/orders/{o['id']}/changes/{c['id']}", "customer", {"answer": "remove"}, expect=409
+    )
+    check("an answer counts once", late["error"]["code"] == "already_decided", late)
+    check("the changed order arrives", finish(o["id"]), get_order(o["id"])["status"])
+
+    o = cooking()
+    call(
+        "POST",
+        f"{base_of(o['id'])}/changes",
+        "kitchen",
+        change | {"id": uuid.uuid4().hex, "replacement": {"item_id": MOIMOI}},
+    )
+    c = get_order(o["id"])["changes"][0]
+    after = call("POST", f"/v1/orders/{o['id']}/changes/{c['id']}", "customer", {"answer": "remove"})
+    check(
+        "a replacement they don't want is left out and paid back",
+        [line["name"] for line in after["lines"]] == ["Party Jollof Rice"]
+        and refunds_of(o["id"])[0]["amount_kobo"] == before - after["breakdown"]["total_kobo"],
+        (after["lines"], refunds_of(o["id"])),
+    )
+    finish(o["id"])
+
+    o = cooking(if_unavailable="remove")
+    r = call("POST", f"{base_of(o['id'])}/changes", "kitchen", change | {"id": uuid.uuid4().hex})
+    check(
+        "who said so before is not asked",
+        r["changes"][0]["state"] == "removed" and r["changes"][0]["answered_by"] == "rule",
+        r["changes"],
+    )
+    finish(o["id"])
+    ledger_balanced()
+
+
+@flow
+def payments_that_go_wrong() -> None:
+    """Money: the same order or payment sent twice counts once, and money for a cancelled order goes back"""
+    q = quote()
+    key = {"Authorization": f"Bearer {token('customer')}", "Idempotency-Key": uuid.uuid4().hex}
+    body = {"quote_id": q["id"], "channel": "web"}
+    sent = [client.post(f"{API}/v1/orders", json=body, headers=key).json()["id"] for _ in range(2)]
+    check("an order sent twice over a bad connection is one order", sent[0] == sent[1], sent)
+    co = call("POST", f"/v1/orders/{sent[0]}/checkout", "customer", {}, idem=True)
+    for _ in range(3):
+        complete_sandbox(co)  # the provider repeats its message
+        call("POST", "/v1/payments/verify", "customer", {"reference": co["reference"]})
+    paid = [
+        p for p in call("GET", f"/v1/orders/{sent[0]}/payments", "customer") if p["status"] == "succeeded"
+    ]
+    o = get_order(sent[0])
+    check("a payment reported again and again counts once", len(paid) == 1 and not refunds_of(o["id"]), paid)
+    check(
+        "and the order went to the shop once",
+        o["status"] in ("submitted_to_restaurant", *ACCEPTED),
+        o["status"],
+    )
+    call("POST", f"{base_of(o['id'])}/reject", "kitchen", {"reason": "E2E check: closing early"})
+
+    late, _ = place(lines=ONE_DODO)
+    co = call("POST", f"/v1/orders/{late['id']}/checkout", "customer", {}, idem=True)
+    call("POST", f"/v1/orders/{late['id']}/cancel", "customer", {"reason": "E2E check: changed my mind"})
+    complete_sandbox(co)  # the bank was slower than the customer
+    rows = until(lambda: refunds_of(late["id"]), 10)
+    check(
+        "money that arrives for a cancelled order goes back by itself",
+        rows and rows[0]["amount_kobo"] == co["amount_kobo"] and rows[0]["status"] == "paid_back",
+        rows,
+    )
+    check(
+        "and the order stays cancelled",
+        get_order(late["id"])["status"] == "cancelled",
+        get_order(late["id"])["status"],
+    )
+
+    # A bank transfer: the provider can't send the money back until it knows the account.
+    o, _ = place(lines=ONE_DODO)
+    co = call("POST", f"/v1/orders/{o['id']}/checkout", "customer", {}, idem=True)
+    done = f"/v1/dev/sandbox-checkout/{co['reference']}/complete?outcome=success&channel=bank_transfer"
+    call("POST", done, expect=303)
+    call("POST", f"/v1/orders/{o['id']}/cancel", "customer", {}, expect=(200, 409))
+    if get_order(o["id"])["status"] not in ("refund_pending", "refunded"):
+        call("POST", f"{base_of(o['id'])}/reject", "kitchen", {"reason": "E2E check: closing early"})
+    [row] = refunds_of(o["id"])
+    check("a refund that is stuck says what is needed", row["status"] == "needs_details", row)
+    url = f"/v1/orders/{o['id']}/refunds/{row['id']}/bank-details"
+    bank = {"bank_code": call("GET", "/v1/banks", "customer")[0]["code"], "account_number": "0123456789"}
+    look = call("POST", url, "customer", bank)
+    check(
+        "the customer sees whose account it is before it is sent",
+        look["account_name"] and not look["sent"],
+        look,
+    )
+    call("POST", url, "customer", bank | {"confirm": True})
+    check(
+        "then the money is on its way", refunds_of(o["id"])[0]["status"] == "paid_back", refunds_of(o["id"])
+    )
+    ledger_balanced()
+
+
+@flow
+def missing_and_wrong_food() -> None:
+    """Something was missing, something was wrong: the thing itself is refunded, the shop hears it, nothing gets lost"""
+    riders_online()
+    o = cooking()
+    check("an order arrives", finish(o["id"]), get_order(o["id"])["status"])
+    asked = {
+        "order_id": o["id"],
+        "category": "missing_item",
+        "description": "E2E check: only one Chapman came",
+    }
+    t = call(
+        "POST", "/v1/support/tickets", "customer", asked | {"lines": [{"line": 1, "quantity": 1}]}, expect=201
+    )
+    check("the customer gets a number to ask by", t["reference"].startswith("HELP-") and t["answer_text"], t)
+    call("POST", f"/v1/support/tickets/{t['id']}/photos", "customer", {"data": ID_PHOTO}, expect=201)
+    call("GET", f"/v1/support/tickets/{t['id']}", "friend", expect=404)
+    url = f"/v1/admin/support/tickets/{t['id']}"
+    call("PATCH", url, "support", {"assigned_to": "me", "note": "E2E check: looks right"})
+    told = call("GET", f"/v1/partner/restaurants/{JJ}/complaints", "kitchen")
+    heard = next((x for x in told if x["id"] == t["id"]), None)
+    check(
+        "the shop reads the complaint, without the customer's name", heard and "Ada" not in str(heard), heard
+    )
+    call(
+        "POST",
+        f"/v1/partner/restaurants/{JJ}/complaints/{t['id']}/reply",
+        "kitchen",
+        {"text": "We packed two"},
+    )
+    path = f"/v1/admin/orders/{o['id']}/refund-proposal"
+    plan = call("GET", path, "support", params={"reason_code": "missing_item", "lines": "1:1"})["plan"]
+    share = {"reason_code": "missing_item", "lines": [{"line": 1, "quantity": 1}]}
+    call(
+        "PATCH",
+        url,
+        "support",
+        {"status": "resolved", "resolution": "Sorry! The missing Chapman is refunded.", **share},
+    )
+    call("POST", "/v1/admin/refunds/none/decision", "support", {"approve": True}, expect=403)
+    mine = call("GET", f"/v1/support/tickets/{t['id']}", "customer")
+    check(
+        "the customer sees that finance looks at it", mine["refund"]["status"] == "reviewing", mine["refund"]
+    )
+    finance_agrees(o["id"])
+    [row] = refunds_of(o["id"])
+    one = o["lines"][1]["line_total_kobo"] // 2
+    check(
+        "only what was missing goes back",
+        row["status"] == "paid_back" and row["amount_kobo"] == plan["amount_kobo"] >= one,
+        (row, plan),
+    )
+
+    wrong_one = {
+        "order_id": o["id"],
+        "category": "wrong_order",
+        "description": "E2E check: beef and not chicken",
+    }
+    w = call(
+        "POST",
+        "/v1/support/tickets",
+        "customer",
+        wrong_one | {"lines": [{"line": 0, "quantity": 1}]},
+        expect=201,
+    )
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{w['id']}",
+        "support",
+        {"status": "resolved", "resolution": "We told the kitchen"},
+    )
+    r = call(
+        "POST", f"/v1/support/tickets/{w['id']}/reopen", "customer", {"text": "I would like my money back"}
+    )
+    check("not solved for the customer is not solved", r["status"] == "open", r["status"])
+    share = {"reason_code": "wrong_item", "lines": [{"line": 0, "quantity": 1}]}
+    call(
+        "PATCH",
+        f"/v1/admin/support/tickets/{w['id']}",
+        "support",
+        {"status": "resolved", "resolution": "You are right: we refund this plate", **share},
+    )
+    finance_agrees(o["id"])
+    r = call("POST", f"/v1/support/tickets/{w['id']}/rating", "customer", {"stars": 4})
+    check(
+        "in the end it is refunded, and they say how we did",
+        r["refund"]["status"] == "paid_back" and r["rating"] == 4,
+        r,
+    )
+    check("both refunds are on the order", len(refunds_of(o["id"])) == 2, refunds_of(o["id"]))
+    ledger_balanced()
+
+
+@flow
+def delivered_but_not_received() -> None:
+    """'Delivered', but the customer has nothing: the money stays put until our team has looked, then it goes back"""
+    riders_online()
+    o = cooking(lines=ONE_DODO)
+    finish(o["id"])
+    o = call(
+        "POST", f"/v1/orders/{o['id']}/dispute", "customer", {"reason": "E2E check: nobody came to my door"}
+    )
+    check("the order is stopped and looked into", o["status"] == "disputed", o["status"])
+    desk = call("GET", "/v1/admin/support/tickets", "support", params={"status": "active"})
+    mine = [t for t in items_of(desk) if t["order_id"] == o["id"]]
+    check(
+        "our team has it on its list with the customer's words",
+        len(mine) == 1 and "my door" in str(mine),
+        mine,
+    )
+    page = call("GET", f"/v1/admin/orders/{o['id']}", "admin")
+    moves = {m["to"] for m in page["moves"]}
+    check("the team can decide either way", {"completed", "refund_pending"} <= moves, moves)
+    call(
+        "POST",
+        f"/v1/admin/orders/{o['id']}/transition",
+        "admin",
+        {"to": "refund_pending", "reason": "The photo shows another door", "reason_code": "not_delivered"},
+    )
+    finance_agrees(o["id"])
+    o = get_order(o["id"])
+    [row] = refunds_of(o["id"])
+    check(
+        "all of it goes back",
+        o["status"] == "refunded" and row["amount_kobo"] == o["breakdown"]["total_kobo"],
+        (o["status"], row),
+    )
+    ledger_balanced()
+
+
+@flow
+def the_team_steps_in() -> None:
+    """An order that is stuck: the team chooses the rider, delivers only with a confirmation, and all of it is on record"""
+    with nobody_rides():
+        o = cooking(lines=ONE_DODO)
+        page = f"/v1/admin/orders/{o['id']}"
+        can = call("GET", page, "admin")["rider_actions"]
+        check("the team can choose a rider for it", can == {"choose": True, "take_off": False}, can)
+        given = {"rider_uid": RIDERS["rider2"], "reason": "E2E check: they are around the corner"}
+        r = call("POST", f"{page}/assign-rider", "admin", given, expect=409)
+        check("it is told what speaks against a rider", r["error"]["details"]["problems"], r)
+        r = call("POST", f"{page}/assign-rider", "admin", given | {"override": True})
+        check("and can decide all the same", r["rider_id"] == RIDERS["rider2"], r["rider_id"])
+        call(
+            "POST", f"{page}/unassign-rider", "admin", {"reason": "E2E check: they did not answer the phone"}
+        )
+        call(
+            "POST", f"{page}/assign-rider", "admin", given | {"rider_uid": RIDERS["rider3"], "override": True}
+        )
+        shop_step(base_of(o["id"]), "ready", "kitchen")
+        for to in ("picked_up", "in_transit"):
+            call(
+                "POST",
+                f"{page}/transition",
+                "admin",
+                {"to": to, "reason": "E2E check: the rider's phone is dead"},
+            )
+        done = {"to": "delivered", "reason": "E2E check: the rider's phone is dead"}
+        call("POST", f"{page}/transition", "admin", done, expect=422)
+        said = {"kind": "called_customer", "note": "Ada says that she has it"}
+        call("POST", f"{page}/transition", "admin", done | {"confirmation": said})
+        o = until(lambda: (x := get_order(o["id"]))["status"] == "completed" and x, 10, 0.5)
+        check("nothing is delivered without somebody confirming it", o, "not completed")
+        history = [e["actor_type"] for e in call("GET", page, "admin")["events"]]
+        check("the order says who did what", history.count("staff") >= 6, history)
+        audit = {
+            a["action"] for a in items_of(call("GET", "/v1/admin/audit", "admin", params={"limit": 100}))
+        }
+        needed = {"order.moved", "order.rider_assigned", "order.rider_removed"}
+        check("and so does the audit log", needed <= audit, needed - audit)
+    i = {"title": "E2E check: rain in Lekki", "description": "Riders are slower today", "priority": "high"}
+    alert = call("POST", "/v1/admin/incidents", "support", i, expect=201)
+    call(
+        "POST", f"/v1/admin/alerts/{alert['id']}", "support", {"status": "resolved", "note": "It has stopped"}
+    )
+    left = [a["id"] for a in call("GET", "/v1/admin/alerts", "support")["items"]]
+    check("an incident is opened and solved", alert["id"] not in left, left)
+    ledger_balanced()
+
+
+@flow
+def choosing_food() -> None:
+    """Choosing: filters, a misspelt search, favourites, ordering the same again, and a shop that takes a break"""
+    here = {"lat": ADDRESS["location"]["lat"], "lng": ADDRESS["location"]["lng"], "city": "lagos"}
+    near = call(
+        "GET",
+        "/v1/restaurants",
+        params=here | {"max_km": 5, "min_rating": 4, "sort": "distance", "limit": 50},
+    )
+    rows = items_of(near)
+    check(
+        "only shops that fit the filters, the nearest first",
+        rows
+        and all(r["distance_km"] <= 5 and r["rating"] >= 4 for r in rows)
+        and [r["distance_km"] for r in rows] == sorted(r["distance_km"] for r in rows),
+        [(r["name"], r.get("distance_km"), r.get("rating")) for r in rows][:6],
+    )
+    found = call("GET", "/v1/search", params=here | {"q": "jolof"})
+    check("a misspelt search still finds jollof", "Jollof" in str(found), str(found)[:300])
+
+    call("PUT", f"/v1/me/favourites/{JJ}", "customer", {"favourite": True})
+    mine = call("GET", "/v1/me/profile", "customer")["favourite_restaurant_ids"]
+    listed = items_of(call("GET", "/v1/restaurants", params={"vertical": "all", "ids": ",".join(mine)}))
+    check("a favourite is kept with the account", JJ in [r["id"] for r in listed], mine)
+    call("PUT", f"/v1/me/favourites/{JJ}", "customer", {"favourite": False})
+
+    o, _ = place(lines=ONE_DODO)
+    again = call("POST", f"/v1/orders/{o['id']}/reorder", "customer", {"cart_only": True})
+    same = [(x["item_id"], x["quantity"]) for x in again["lines"]]
+    check("the same again is one tap", same == [(DODO, 1)] and again["missing"] == [], again)
+    call("POST", f"/v1/orders/{o['id']}/cancel", "customer", {"reason": "E2E check"})
+
+    url = f"/v1/partner/restaurants/{JJ}/accepting"
+    paused = call("PUT", url, "kitchen", {"accepting": False, "minutes": 15})
+    try:
+        card = call("GET", f"/v1/restaurants/{JJ}")["restaurant"]
+        body = {"restaurant_id": JJ, "lines": ONE_DODO, "delivery_address": ADDRESS}
+        refused = call("POST", "/v1/quotes", "customer", body, expect=409)
+        check(
+            "a shop that takes a break says until when, and takes no orders",
+            paused["paused_until"] and card["paused_until"] and not card["is_accepting_orders"],
+            (card["paused_until"], refused["error"]["message"]),
+        )
+    finally:
+        call("PUT", url, "kitchen", {"accepting": True})
+    notices = call("GET", "/v1/me/notifications", "customer", params={"app": "customer"})
+    check("the customer finds what they were told", notices and notices[0]["title"], notices[:1])
+    left = call("POST", "/v1/me/notifications/read", "customer", {"app": "customer"})
+    check("and it can be read", left["unread"] == 0, left)
+
+
+@flow
+def stock_and_records() -> None:
+    """What the shop has left, how shops and riders are doing, and what the team sees of it"""
+    stock = f"/v1/partner/restaurants/{JJ}/items/{MOIMOI}/stock"
+    call("PUT", stock, "kitchen", {"left": 2})
+    try:
+        body = {
+            "restaurant_id": JJ,
+            "lines": [{"item_id": MOIMOI, "quantity": 3}],
+            "delivery_address": ADDRESS,
+        }
+        r = call("POST", "/v1/quotes", "customer", body, expect=409)
+        check("nobody orders more than there is", r["error"]["details"]["left"] == 2, r)
+        o = cooking(lines=[{"item_id": MOIMOI, "quantity": 2}])
+        menu = call("GET", f"/v1/restaurants/{JJ}")
+        item = next(i for s in menu["sections"] for i in s["items"] if i["id"] == MOIMOI)
+        check("the last one sold takes it off the menu", item["is_available"] is False, item)
+        call(
+            "POST",
+            f"{base_of(o['id'])}/reject",
+            "kitchen",
+            {"reason": "E2E check: closing early"},
+            expect=(200, 409),
+        )
+    finally:
+        call("PUT", stock, "kitchen", {"left": None})
+        path = f"/v1/partner/restaurants/{JJ}/items/{MOIMOI}/availability"
+        call("PATCH", path, "kitchen", {"available": True})
+    figures = call("GET", f"/v1/partner/restaurants/{JJ}/analytics", "owner", params={"days": 30})
+    counted = figures["orders"]
+    check(
+        "the shop sees how it is doing",
+        counted["received"] >= counted["accepted"] > 0 and 0 <= figures["acceptance_rate"] <= 1,
+        counted,
+    )
+    record = call("GET", f"/v1/admin/restaurants/{JJ}/record", "admin", params={"days": 30})
+    check("the team sees why", set(record["reliability"]) >= {"score", "parts"}, record["reliability"])
+    if record["counted"]:
+        path = f"/v1/admin/orders/{record['counted'][0]['order_id']}/score-exclusion"
+        call("PUT", path, "admin", {"excluded": True, "reason": "E2E check: it was not the shop"})
+        less = call("GET", f"/v1/admin/restaurants/{JJ}/record", "admin", params={"days": 30})
+        was, now = record["figures"]["orders"]["not_counted"], less["figures"]["orders"]["not_counted"]
+        check("what was not its fault is left out", now == was + 1, (was, now))
+        call("PUT", path, "admin", {"excluded": False})
+    mine = call("GET", "/v1/rider/record", "rider1", params={"days": 30})
+    theirs = call("GET", f"/v1/admin/riders/{RIDERS['rider1']}/record", "admin", params={"days": 30})
+    check(
+        "a rider and the team see the same figures",
+        (mine["offers"], mine["delivered"]) == (theirs["offers"], theirs["delivered"]),
+        (mine, theirs),
+    )
+
+
+@flow
+def people_and_money() -> None:
+    """The Command Centre: finding a customer, blocking and unblocking, who works here, and a day's money that adds up"""
+    o = paid_order("friend", lines=ONE_DODO)
+    found = call("POST", "/v1/admin/customers/search", "support", {"q": o["short_code"]})
+    check("a customer is found by the code of their order", len(found) == 1, found)
+    page = f"/v1/admin/customers/{found[0]['uid']}"
+    check("with their orders", o["id"] in [x["id"] for x in call("GET", page, "support")["orders"]])
+    call("PUT", f"{page}/blocked", "support", {"blocked": True, "reason": "E2E check"}, expect=403)
+    call("PUT", f"{page}/blocked", "admin", {"blocked": True, "reason": "E2E check: three false claims"})
+    try:
+        q = quote("friend", lines=ONE_DODO)
+        r = call("POST", "/v1/orders", "friend", {"quote_id": q["id"]}, expect=403, idem=True)
+        check(
+            "a blocked customer places no new orders, and reads why",
+            r["error"]["code"] == "account_blocked",
+            r,
+        )
+        check(
+            "the order they paid for goes on",
+            get_order(o["id"], "friend")["status"] == "submitted_to_restaurant",
+        )
+    finally:
+        call("PUT", f"{page}/blocked", "admin", {"blocked": False, "reason": "E2E check: cleared up"})
+    call("POST", f"{base_of(o['id'])}/reject", "kitchen", {"reason": "E2E check: closing early"})
+
+    for who in ("admin", "support"):
+        call("GET", "/v1/me", who)  # they open the Command Centre
+    team = call("GET", "/v1/admin/team", "admin")
+    check("administrators see who works here", any("super_admin" in x["roles"] for x in team), team)
+    call("GET", "/v1/admin/team", "support", expect=403)
+
+    today = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 3600))  # Lagos is an hour ahead
+    day = {"from": today, "to": today}
+    report = call("GET", "/v1/admin/reports/money", "finance", params=day)
+    owed = report["owed_change"]
+    out = report["refunded_kobo"] + report["provider_fees_kobo"] + report["paid_out_kobo"]
+    kept = report["result_kobo"] + report["vat_kobo"] + sum(owed.values())
+    check("what came in is what went out, is owed or is ours", report["received_kobo"] - out == kept, report)
+    checked = call("POST", "/v1/admin/checks", "finance", {"day": today}, expect=(200, 201, 409, 422))
+    check("a day can be compared with the payment provider", checked, checked)
+    ledger_balanced()
+
+
 @flow
 def admin_console() -> None:
     """Command Centre: every admin view loads for the right role"""
@@ -1734,7 +2484,8 @@ def open_or_closed() -> None:
 
 @flow
 def promo_code() -> None:
-    """A promo code: the team makes it, a customer pays less with it, Yummy Chops bears the cost, then it is off"""
+    """A promo code: the team makes it, a customer pays less with it, Yummy Chops bears the cost, then it is off. One that
+    counts once counts once per phone number, whatever account somebody orders with"""
     code = f"E2E{uuid.uuid4().hex[:6].upper()}"
     path = f"/v1/admin/vouchers/{code}"
     rules = {"kind": "fixed", "value": 50_000, "min_subtotal_kobo": 300_000, "per_customer_limit": 5}
@@ -1742,15 +2493,28 @@ def promo_code() -> None:
     call("PUT", path, "support", rules, expect=403)
     call("PUT", path, "admin", rules)
     full = quote(fulfillment="pickup")["breakdown"]
-    o = paid_order(fulfillment="pickup", voucher_code=code)
+    mine = f"+23480{uuid.uuid4().int % 10**8:08d}"  # nobody has ordered with this one
+    o = paid_order(fulfillment="pickup", voucher_code=code, number=mine)
     less = o["breakdown"]
     check(
         "the customer pays exactly N500 less",
         less["discount_kobo"] == 50_000 and full["total_kobo"] - less["total_kobo"] == 50_000,
         less,
     )
-    mine = next(v for v in call("GET", "/v1/admin/vouchers", "admin") if v["code"] == code)
-    check("the Command Centre counts it as used once", mine["used_count"] == 1, mine["used_count"])
+    used = next(v for v in call("GET", "/v1/admin/vouchers", "admin") if v["code"] == code)["used_count"]
+    check("the Command Centre counts it as used once", used == 1, used)
+
+    once = {"fulfillment": "pickup", "voucher_code": f"{code}X"}
+    call("PUT", f"{path}X", "admin", rules | {"per_customer_limit": 1})
+    first, _ = place(number=mine, **once)
+    again = {"quote_id": quote("friend", **once)["id"], "channel": "web"}
+    no = call("POST", "/v1/orders", "friend", again | {"contact_phone": mine}, expect=422, idem=True)
+    check("one that counts once is refused for the same number and another account", "already" in str(no), no)
+    call("POST", f"/v1/orders/{first['id']}/cancel", "customer", {"reason": "E2E check: plans changed"})
+    second, _ = place("friend", number=mine, **once)
+    check("called off, that order gives it back", second["breakdown"]["discount_kobo"] == 50_000, second)
+    call("POST", f"/v1/orders/{second['id']}/cancel", "friend", {"reason": "E2E check: plans changed"})
+    call("PUT", f"{path}X", "admin", rules | {"is_active": False})
     call("PUT", path, "admin", {**rules, "is_active": False})
     body = {
         "restaurant_id": JJ,
@@ -1783,6 +2547,19 @@ def access_control() -> None:
     call("GET", "/v1/admin/ledger", "customer", expect=403)
     call("GET", "/v1/admin/ledger", "kitchen", expect=403)
     call("GET", "/v1/admin/orders", "rider1", expect=403)
+    for path in (
+        "alerts",
+        "refunds",
+        "support/tickets",
+        "checks",
+        "team",
+        "config/operations",
+        "customers/demo-rider-1",
+    ):
+        for who in ("customer", "owner", "rider1"):
+            call("GET", f"/v1/admin/{path}", who, expect=403)
+    call("PUT", "/v1/admin/config/operations", "finance", {}, expect=403)
+    call("POST", "/internal/jobs/sweep", "admin", {}, expect=(401, 403))
     call(
         "POST",
         f"/v1/partner/restaurants/{JJ}/items",

@@ -8,6 +8,8 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 import 'package:gud_meal_customer/features/orders/orders_screen.dart';
 import 'package:gud_meal_customer/providers.dart';
 
+import 'pages.dart' show TestApi, appWith, offline, pumpPage, settle;
+
 /// Returns the next status each time the orders list is read.
 class _MovingOrderApi extends GudMealApi {
   _MovingOrderApi(this.statuses) : super(baseUrl: 'http://fake', token: () async => 'tok');
@@ -36,6 +38,24 @@ class _SlowFirstReadApi extends GudMealApi {
     reads++;
     if (reads == 1) return firstRead.future;
     return Future.value([const Order(id: 'o1', shortCode: 'YWGAZW', status: 'completed', restaurantName: 'Jollof Junction')]);
+  }
+}
+
+/// 23 orders, the last one first.
+class _ManyOrdersApi extends TestApi {
+  static final all = [
+    for (var i = 23; i > 0; i--) Order(id: 'o$i', shortCode: 'YC$i', status: 'completed', restaurantName: 'Order $i'),
+  ];
+  final asked = <int>[];
+
+  @override
+  Future<OrderSummary> orderSummary() async => const OrderSummary();
+  @override
+  Future<List<Order>> myOrders() => answer(() => all.take(20).toList());
+  @override
+  Future<List<Order>> lastOrders(int count) {
+    asked.add(count);
+    return answer(() => all);
   }
 }
 
@@ -100,12 +120,57 @@ void main() {
 
   test('every status of an order still on its way is "In progress" (the OrderStatus of the API)', () {
     expect(activeOrderStatuses, containsAll(<String>[
-      'pending_payment', 'paid', 'submitted_to_restaurant', 'restaurant_accepted', 'preparing', 'ready_for_pickup',
+      'draft', 'pending_payment', 'paid', 'submitted_to_restaurant', 'restaurant_accepted', 'preparing', 'ready_for_pickup',
       'rider_assigned', 'picked_up', 'in_transit',
     ]));
-    for (final finished in ['draft', 'completed', 'cancelled', 'refunded', 'partially_refunded']) {
+    for (final finished in ['completed', 'cancelled', 'refunded', 'partially_refunded']) {
       expect(activeOrderStatuses, isNot(contains(finished)));
     }
+  });
+
+  testWidgets('History goes further back for who wants it', (tester) async {
+    final api = _ManyOrdersApi();
+    final app = appWith(api);
+    await pumpPage(tester, const OrdersScreen(), app, size: const Size(400, 4200));
+    final button = find.text('Show older orders');
+    expect(button, findsNothing, reason: 'nothing that is over is in progress');
+    await tester.tap(find.text('History'));
+    await settle(tester);
+    expect(find.text('Order 23'), findsOneWidget);
+    expect(find.text('Order 4'), findsOneWidget);
+    expect(find.text('Order 3'), findsNothing);
+
+    api.fails = offline;
+    await tester.tap(button);
+    await settle(tester);
+    expect(find.text(offline.message), findsOneWidget);
+    api.fails = null;
+    await tester.tap(button);
+    await tester.pump();
+    expect(find.text('Looking for them…'), findsOneWidget);
+    await settle(tester);
+    expect(api.asked, [100, 100]);
+    expect(button, findsNothing);
+    for (final i in [23, 4, 3, 1]) {
+      expect(find.text('Order $i'), findsOneWidget, reason: 'once');
+    }
+    expect(find.textContaining('your last'), findsNothing, reason: 'there are no more than these');
+
+    // They stay, also after another tab.
+    await tester.tap(find.text('In progress'));
+    await settle(tester);
+    await tester.tap(find.text('History'));
+    await settle(tester);
+    expect(find.text('Order 1'), findsOneWidget);
+    expect(api.asked, hasLength(2));
+  });
+
+  testWidgets('who has few orders has seen them all', (tester) async {
+    await pumpPage(tester, const OrdersScreen(), appWith(_MovingOrderApi(['completed'])));
+    await tester.tap(find.text('History'));
+    await settle(tester);
+    expect(find.text('Jollof Junction'), findsOneWidget);
+    expect(find.text('Show older orders'), findsNothing);
   });
 
   testWidgets('the Orders tab reads the list again when it shows again and when the app comes back', (tester) async {

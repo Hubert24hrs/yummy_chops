@@ -13,14 +13,26 @@ import pytest
 from firebase_admin import _messaging_encoder, exceptions, messaging
 
 from gudmeal_api.domain.dispatch import acceptance_rate
-from gudmeal_api.domain.notices import JOB_SOUND, JOBS_CHANNEL, RULES, Notice, PhoneApp, tag_for
+from gudmeal_api.domain.notices import (
+    JOB_SOUND,
+    JOBS_CHANNEL,
+    RULES,
+    Notice,
+    PhoneApp,
+    apps_for,
+    kinds_in,
+    tag_for,
+)
 from gudmeal_api.services.notices import FcmSender, PushMessage, PushOutcome, phone_key
+
+ON_PHONES = (PhoneApp.CUSTOMER, PhoneApp.RIDER)
 
 
 def test_every_kind_has_a_rule():
     assert set(RULES) == set(Notice)
     for kind, rule in RULES.items():
-        assert bool(rule.apps) is (kind != Notice.SHOP)
+        # What a shop hears: its own news, and its owner that somebody changed the bank account.
+        assert (PhoneApp.SHOP in rule.apps) == (kind in (Notice.SHOP, Notice.BUSINESS))
         assert timedelta(0) < rule.lifetime <= timedelta(days=1)  # never Google's four weeks
 
 
@@ -36,6 +48,16 @@ def test_a_newer_notice_about_the_same_order_takes_the_older_ones_place():
     assert tag_for(Notice.JOB_OFFER, {"assignment_id": "a1"}) == "offer"
     assert tag_for(Notice.PLUS, {"order_id": "o1"}) is None
     assert tag_for(Notice.ORDER, {}) is None
+
+
+def test_our_answer_belongs_to_where_it_was_asked():
+    for app in PhoneApp:
+        assert apps_for(Notice.SUPPORT, {"ticket_id": "t1", "role": app.value}) == (app,)
+        assert Notice.SUPPORT in kinds_in(app)
+    assert apps_for(Notice.SUPPORT, {"ticket_id": "t1"}) == ON_PHONES  # from before it said so
+    assert apps_for(Notice.ORDER, {"role": "rider"}) == (PhoneApp.CUSTOMER,)
+    assert all(Notice.JOB_OFFER not in kinds_in(app) for app in PhoneApp)
+    assert {kind for app in PhoneApp for kind in kinds_in(app)} == {*Notice} - {Notice.JOB_OFFER}
 
 
 def test_a_phones_record_is_named_after_a_fingerprint():
@@ -82,6 +104,25 @@ def test_what_google_gets_for_a_job_offer():
                 "notification_priority": "PRIORITY_HIGH",
             },
         },
+    }
+
+
+def test_what_google_gets_for_a_shops_browser():
+    message = PushMessage(
+        title="Payment received",
+        body="Order YC-ABC123 · ₦4,000 paid. Confirm the order to start.",
+        data={"kind": "shop", "order_id": "o1"},
+        channel="account_v1",
+        urgent=True,
+        lifetime=timedelta(minutes=8),
+        tag="shop-o1",
+        in_browser=True,
+    )
+    got = sent_to_google(message)
+    assert "android" not in got and got["data"] == {"kind": "shop", "order_id": "o1"}
+    assert got["webpush"] == {
+        "headers": {"TTL": "480", "Urgency": "high"},
+        "notification": {"tag": "shop-o1", "renotify": True, "requireInteraction": True},
     }
 
 
@@ -213,12 +254,12 @@ def channels_in(app: PhoneApp) -> dict[str, str | None]:
 def test_the_apps_know_every_kind_and_name_themselves_as_the_server_does():
     [kinds] = re.findall(r"enum NoticeKind \{(.*?);", SHARED, re.S)
     known = set(re.findall(r"^  \w+\('(\w+)'\)", kinds, re.M))
-    assert known == {str(kind) for kind, rule in RULES.items() if rule.apps}
+    assert known == {str(kind) for kind, rule in RULES.items() if set(rule.apps) & set(ON_PHONES)}
     [apps] = re.findall(r"enum PhoneApp \{ ([\w, ]+) \}", SHARED)
-    assert apps.split(", ") == [str(app) for app in PhoneApp]
+    assert apps.split(", ") == [str(app) for app in ON_PHONES]
 
 
-@pytest.mark.parametrize("app", PhoneApp)
+@pytest.mark.parametrize("app", ON_PHONES)
 def test_the_apps_make_the_channels_the_server_sends_to(app):
     channels = channels_in(app)
     assert set(channels) == {rule.channel for rule in RULES.values() if app in rule.apps}
@@ -231,7 +272,7 @@ def test_the_apps_make_the_channels_the_server_sends_to(app):
             assert (resources / f"raw/{ring}.wav").is_file() and f"@raw/{ring}" in kept
 
 
-@pytest.mark.parametrize("app", PhoneApp)
+@pytest.mark.parametrize("app", ON_PHONES)
 def test_what_android_shows_by_itself_looks_the_same(app):
     main = REPO / f"mobile/{app}/android/app/src/main"
     manifest = (main / "AndroidManifest.xml").read_text(encoding="utf-8")

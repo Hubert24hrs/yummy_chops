@@ -17,6 +17,8 @@ class ServiceCopy {
     required this.typeFilter,
     required this.readyIn,
     required this.steps,
+    required this.notesFor,
+    required this.notesHint,
     this.note,
   });
 
@@ -52,6 +54,12 @@ class ServiceCopy {
   /// The five steps of an order's timeline.
   final List<String> steps;
 
+  /// Who reads the customer's note about a thing they buy: "the kitchen", "the pharmacy" ...
+  final String notesFor;
+
+  /// What such a note can say.
+  final String notesHint;
+
   /// Something customers should know before they shop, shown on the shop's page.
   final String? note;
 
@@ -74,6 +82,8 @@ const foodService = ServiceCopy(
   typeFilter: 'Food type',
   readyIn: 'ready in',
   steps: ['Placed', 'Accepted', 'Preparing', 'On the way', 'Delivered'],
+  notesFor: 'the kitchen',
+  notesHint: 'e.g. less pepper, no onions',
 );
 
 const groceryService = ServiceCopy(
@@ -89,6 +99,8 @@ const groceryService = ServiceCopy(
   typeFilter: 'Department',
   readyIn: 'packed in',
   steps: _packing,
+  notesFor: 'the store',
+  notesHint: 'e.g. a far expiry date, the ripest ones',
 );
 
 const pharmacyService = ServiceCopy(
@@ -104,6 +116,8 @@ const pharmacyService = ServiceCopy(
   typeFilter: 'Health need',
   readyIn: 'packed in',
   steps: _packing,
+  notesFor: 'the pharmacy',
+  notesHint: "e.g. the children's flavour",
   note: 'Over-the-counter products only. For prescription medicines, take your prescription to a pharmacy.',
 );
 
@@ -120,6 +134,8 @@ const marketService = ServiceCopy(
   typeFilter: 'Foodstuff type',
   readyIn: 'bought in',
   steps: ['Placed', 'Accepted', 'Buying', 'On the way', 'Delivered'],
+  notesFor: 'your shopper',
+  notesHint: 'e.g. not too ripe, cut the fish into six',
   note: 'A shopper buys these fresh for you at the market. Sizes are market measures: derica, paint, bunch.',
 );
 
@@ -136,6 +152,8 @@ const beautyService = ServiceCopy(
   typeFilter: 'Product type',
   readyIn: 'packed in',
   steps: _packing,
+  notesFor: 'the shop',
+  notesHint: 'e.g. the lighter shade',
 );
 
 /// The merchant services in the order the home screen shows them (Package Delivery is a courier job, not a shop).

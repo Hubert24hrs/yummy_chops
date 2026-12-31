@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from ..domain.geo import GeoPoint, geohash_encode
 from ..domain.models import Business, OptionalPlainText, PlainText, Restaurant, RestaurantStatus
 from ..domain.notices import Notice
+from ..domain.people import OptionalPhone
 from ..errors import Conflict, NotFound, PaymentProviderError, PermissionDenied, ValidationFailed
 from ..ledger.audit import AuditLog
 from ..repositories import Repositories
@@ -52,6 +53,17 @@ SANDBOX_BANKS = [
     {"code": "057", "name": "Zenith Bank"},
     {"code": "999992", "name": "OPay"},
 ]
+#: What people call a bank, by words of the name that Paystack has for it: the lists find it by both.
+SHORT_NAMES: dict[str, list[str]] = {
+    "guaranty trust": ["GTB", "GTBank", "GTCO"],
+    "united bank for africa": ["UBA"],
+    "first city monument": ["FCMB"],
+    "first bank of nigeria": ["FBN", "FirstBank"],
+    "union bank": ["UBN", "UnionBank"],
+    "standard chartered": ["SCB"],
+    "9payment service": ["9PSB"],
+    "vfd microfinance": ["VBank", "V Bank"],
+}
 
 
 def utcnow() -> datetime:
@@ -64,7 +76,7 @@ class BranchInput(BaseModel):
     address: PlainText = Field(min_length=5, max_length=200)
     area: PlainText = Field(default="", max_length=60)
     location: GeoPoint
-    manager_phone: str | None = Field(default=None, max_length=20)
+    manager_phone: OptionalPhone = Field(default=None, max_length=20)
 
 
 class BranchUpdate(BaseModel):
@@ -72,7 +84,7 @@ class BranchUpdate(BaseModel):
     (`PUT /v1/partner/restaurants/{id}/location`), like any shop's."""
 
     branch_name: OptionalPlainText = Field(default=None, max_length=60)
-    manager_phone: str | None = Field(default=None, max_length=20)
+    manager_phone: OptionalPhone = Field(default=None, max_length=20)
 
 
 class BankInput(BaseModel):
@@ -94,7 +106,7 @@ class BusinessService:
         self.audit = audit
         self.paystack = paystack
         self.notifier = notifier
-        self._banks: list[dict[str, str]] | None = None
+        self._banks: list[dict[str, Any]] | None = None
 
     # ------------------------------------------------------------------------------------------------ creating
     async def new_id(self) -> str:
@@ -113,28 +125,41 @@ class BusinessService:
         branches: list[BranchInput] | None = None,
     ) -> Business:
         """A business for `main` (already saved): its ID goes on the main branch and every item, and each extra
-        branch becomes a merchant selling the main branch's menu. The owner manages them all."""
+        branch becomes a merchant selling the main branch's menu. The owner manages them all. What an earlier try had
+        made before it stopped is not made again."""
         await self._check_room(owner_uid, [main.id, *_new_ids(len(branches or []))])
-        business = Business(
-            id=await self.new_id(),
-            name=main.name,
-            owner_uid=owner_uid,
-            vertical=main.vertical,
-            phone=main.phone,
-            email=email,
-            main_restaurant_id=main.id,
-            created_at=utcnow(),
+        before = await self.repos.businesses.find(where=[("main_restaurant_id", "==", main.id)], limit=1)
+        business = (
+            before[0]
+            if before
+            else Business(
+                id=await self.new_id(),
+                name=main.name,
+                owner_uid=owner_uid,
+                vertical=main.vertical,
+                phone=main.phone,
+                email=email,
+                main_restaurant_id=main.id,
+                created_at=utcnow(),
+            )
         )
-        await self.repos.businesses.create(business)
+        if not before:
+            await self.repos.businesses.create(business)
         await self.repos.restaurants.update(
             main.id,
             {"business_id": business.id, "branch_name": main.branch_name or main.area or "Main branch"},
         )
         for item in await self.repos.list_items(main.id):
             await self.repos.items.update(item.id, {"business_id": business.id})
+        there = [
+            r.id
+            for r in await self.repos.restaurants.find(where=[("business_id", "==", business.id)], limit=100)
+            if r.id != main.id
+        ]
         # Branches from the sign-up form were checked by the team with the application.
-        created = [await self._new_branch(business, main, b, strict=False) for b in branches or []]
-        await self._grant(owner_uid, [main.id, *(r.id for r in created)])
+        for branch in (branches or [])[len(there) :]:
+            there.append((await self._new_branch(business, main, branch, strict=False)).id)
+        await self._grant(owner_uid, [main.id, *there])
         return business
 
     async def _new_branch(
@@ -211,7 +236,7 @@ class BusinessService:
         """An owner's existing restaurant gets a business ID (and can then add branches and a bank account)."""
         restaurant = await self._owned_restaurant(principal, restaurant_id)
         if restaurant.business_id:
-            raise Conflict("This restaurant already belongs to a business")
+            raise Conflict("This shop already belongs to a business")
         business = await self.create(owner_uid=principal.uid, main=restaurant)
         await self._audit(principal, "business.created", business.id, {"restaurant_id": restaurant_id})
         return await self.view(business)
@@ -251,11 +276,21 @@ class BusinessService:
         return await self.view(business)
 
     # ------------------------------------------------------------------------------------------------ the bank
-    async def banks(self) -> list[dict[str, str]]:
-        if self.paystack is None:
-            return SANDBOX_BANKS
+    async def banks(self) -> list[dict[str, Any]]:
         if self._banks is None:
-            self._banks = sorted(await self.paystack.list_banks(), key=lambda b: b["name"].lower())
+            banks = await self.paystack.list_banks() if self.paystack else SANDBOX_BANKS
+            self._banks = [
+                {
+                    **bank,
+                    "also": [
+                        s
+                        for words, also in SHORT_NAMES.items()
+                        if words in bank["name"].lower()
+                        for s in also
+                    ],
+                }
+                for bank in sorted(banks, key=lambda b: b["name"].lower())
+            ]
         return self._banks
 
     async def check_account(self, data: BankInput, *, sandbox_name: str) -> tuple[str, str]:
@@ -324,7 +359,7 @@ class BusinessService:
                 "Bank account changed" if changed else "Bank account connected",
                 f"{business.name} is now paid into {bank_name}, account ending {last4} ({account_name}). "
                 "If you did not do this, contact support straight away.",
-                {"business_id": business.id},
+                {"business_id": business.id, "restaurant_id": business.main_restaurant_id},
                 kind=Notice.BUSINESS,
             )
         return await self.view(await self._owned(principal, business_id))
@@ -380,11 +415,17 @@ class BusinessService:
 
     async def follow_roles(self, uid: str, restaurant_roles: dict[str, str]) -> None:
         """After the team changed someone's roles: the owner on record, who gets a shop's order alerts and
-        manages its business, follows them. A shop that still has its owner keeps them."""
+        manages its business, follows them. A shop that still has its owner keeps them. One whose owner goes gets the next
+        one, also when they were an owner there already: or the money would go on to the bank account of who left."""
         owned = {rid for rid, role in restaurant_roles.items() if role == "owner"}
         for shop in await self.repos.restaurants.find(where=[("owner_uid", "==", uid)], limit=500):
             if shop.id not in owned:
                 await self.repos.restaurants.update(shop.id, {"owner_uid": None})
+                for other in await self.notifier.known_at(shop.id) if self.notifier else []:
+                    theirs = (await self.identity.get_claims(other)).get("restaurant_roles") or {}
+                    if other != uid and theirs.get(shop.id) == "owner":
+                        await self.follow_roles(other, theirs)
+                        break
         for shop in (await self.repos.restaurants.get_many(sorted(owned))).values():
             if shop.owner_uid is None:
                 await self.repos.restaurants.update(shop.id, {"owner_uid": uid})
@@ -398,9 +439,9 @@ class BusinessService:
     async def _owned_restaurant(self, principal: Principal, restaurant_id: str) -> Restaurant:
         restaurant = await self.repos.restaurants.get(restaurant_id)
         if restaurant is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         if not await self._still_owns(principal, restaurant_id):
-            raise PermissionDenied("Only the restaurant's owner can do this")
+            raise PermissionDenied("Only the shop's owner can do this")
         return restaurant
 
     async def _audit(

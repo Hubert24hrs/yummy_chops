@@ -82,6 +82,7 @@ class ToolSpec:
     handler: Handler
     roles: frozenset[str]
     requires_approval: bool = False
+    if_declined: str = ""  # what the customer has to know when they say no
     preview: Preview | None = None
     timeout_s: float = 20.0
     rate_per_minute: int = 30
@@ -212,7 +213,7 @@ class ToolRegistry:
                     logger.exception("could not record the audit entry for tool %s", spec.name)
 
 
-_PRIVATE_KEYS = ("phone", "code", "note", "address", "name")
+_PRIVATE_KEYS = ("phone", "code", "note", "address", "instruction", "name", "estate", "building", "gate")
 
 
 def _redact(value: Any) -> Any:

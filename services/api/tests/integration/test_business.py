@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
-from conftest import _p, auth
+from conftest import _p, auth, idem
 from gudmeal_api.ledger.tables import PaymentRecord
 
 IKEJA = {"lat": 6.6018, "lng": 3.3515}
@@ -90,6 +92,83 @@ async def test_signing_up_with_branches_gives_a_business_id_and_every_branch(cli
     listed = (await client.get("/v1/admin/businesses", headers=auth("ops"))).json()
     assert business["id"] in {b["id"] for b in listed}
     assert (await client.get("/v1/admin/businesses", headers=auth("ofada"))).status_code == 403
+
+
+async def test_an_applicant_reads_what_was_decided_and_where_it_goes_on(client, container, flow):
+    container.notifier.partner_url = "https://partner.yummy247.com"
+    for approve in (False, True):
+        assert (
+            await client.post(await sent(client), json={"approve": approve}, headers=auth("ops"))
+        ).is_success
+    no, yes = [(n.title, n.body) for n in container.notifier.sent if n.recipient_uid == "cust-2"]
+    assert no == ("Application update", "Your application for Ofada Hub was not approved")
+    assert yes == (
+        "Your business is approved",
+        "Sign in at partner.yummy247.com with the Google account or the email address and password that you use here. "
+        "Add the menu of Ofada Hub there and open for orders.",
+    )
+
+
+async def one_shop(container) -> None:
+    """One business came of the sign-up, with its two branches, and its owner may open all three."""
+    shops = await container.repos.restaurants.find(where=[("owner_uid", "==", "cust-2")])
+    assert sorted(r.area for r in shops) == ["Enugu", "Ikeja", "Lekki Phase 1"]
+    businesses = await container.repos.businesses.find(where=[("owner_uid", "==", "cust-2")])
+    assert [b.id for b in businesses] * 3 == [r.business_id for r in shops]
+    roles = (await container.identity.get_claims("cust-2"))["restaurant_roles"]
+    assert set(roles) == {r.id for r in shops}
+
+
+async def sent(client) -> str:
+    r = await client.post("/v1/applications/restaurant", json=SIGN_UP, headers=auth("customer2"))
+    return f"/v1/admin/applications/{r.json()['id']}/decision"
+
+
+async def test_two_people_approve_at_the_same_moment(client, container, monkeypatch):
+    url, does = await sent(client), container.businesses.create
+
+    async def slowly(**kwargs):
+        await asyncio.sleep(0.05)  # the other one's request comes in between
+        return await does(**kwargs)
+
+    monkeypatch.setattr(container.businesses, "create", slowly)
+    answers = await asyncio.gather(
+        *(client.post(url, json={"approve": True}, headers=auth(who)) for who in ("ops", "admin"))
+    )
+    assert sorted(r.status_code for r in answers) == [200, 409], [r.text for r in answers]
+    await one_shop(container)
+
+
+@pytest.mark.parametrize("step", ["create", "new_id", "_new_branch", "_grant"])
+async def test_an_approval_that_stopped_on_the_way_goes_on(client, container, monkeypatch, step):
+    url, first = await sent(client), []
+    does = getattr(container.businesses, step)
+
+    async def stops(*args, **kwargs):
+        if not first or (step == "_new_branch" and len(first) == 1):
+            first.append(step)
+            if step != "_new_branch" or len(first) == 2:  # the second branch
+                raise RuntimeError("the server stopped")
+        return await does(*args, **kwargs)
+
+    monkeypatch.setattr(container.businesses, step, stops)
+    with pytest.raises(RuntimeError):
+        await client.post(url, json={"approve": True}, headers=auth("ops"))
+    r = await client.post(url, json={"approve": True}, headers=auth("ops"))
+    assert r.status_code == 200, r.text
+    await one_shop(container)
+
+
+async def test_a_decision_that_nobody_finished_can_be_taken_up_again(client, container):
+    url = await sent(client)
+    app_id = url.split("/")[-2]
+    for ago, status in ((1, 409), (3, 200)):
+        since = datetime.now(UTC) - timedelta(minutes=ago)
+        await container.repos.applications.update(app_id, {"deciding_since": since})
+        r = await client.post(url, json={"approve": True}, headers=auth("ops"))
+        assert r.status_code == status, r.text
+    await one_shop(container)
+    assert (await client.post(url, json={"approve": False}, headers=auth("ops"))).status_code == 409
 
 
 async def test_customers_see_the_nearest_branch_which_sells_the_main_menu(client, container):
@@ -189,10 +268,27 @@ async def test_customers_see_the_nearest_branch_which_sells_the_main_menu(client
     assert changed["location"] == IKEJA
     r = await client.put(
         f"/v1/partner/business/{business['id']}/branches/{branch}",
-        json={"manager_phone": "1"},
+        json={"manager_phone": "0803 000 0001"},
         headers=auth("customer"),
     )
     assert r.status_code == 403
+
+    # Riders call this number, so it has to be one.
+    for typed, kept in (("0803 000 0001", "+2348030000001"), ("01 271 0000", "01 271 0000"), ("", None)):
+        r = await client.put(
+            f"/v1/partner/business/{business['id']}/branches/{branch}",
+            json={"manager_phone": typed, "branch_name": "Ikeja GRA"},
+            headers=auth("owner"),
+        )
+        assert next(b for b in r.json()["branches"] if b["restaurant_id"] == branch)["manager_phone"] == kept
+    for typed in ("call me later", "0803 ask for Tunde", "12"):
+        r = await client.put(
+            f"/v1/partner/business/{business['id']}/branches/{branch}",
+            json={"manager_phone": typed},
+            headers=auth("owner"),
+        )
+        assert r.status_code == 422
+        assert r.json()["error"]["message"] == "Enter a phone number, like 0803 000 0000"
 
 
 async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_books_balanced(
@@ -204,7 +300,8 @@ async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_b
         )
     ).json()
     banks = (await client.get("/v1/partner/banks", headers=auth("owner"))).json()
-    assert {"code": "058", "name": "Guaranty Trust Bank"} in banks
+    assert {"code": "058", "name": "Guaranty Trust Bank", "also": ["GTB", "GTBank", "GTCO"]} in banks
+    assert {"code": "044", "name": "Access Bank", "also": []} in banks
     r = await client.put(
         f"/v1/partner/business/{business['id']}/bank",
         json={"bank_code": "058", "account_number": "0123456789"},
@@ -240,6 +337,36 @@ async def test_split_card_payments_pay_the_business_straight_away_and_keep_the_b
     done = await flow.deliver(order["id"])
     assert done["status"] == "completed"
     assert await restaurant_balance(container, "r-jollof-junction") == 0  # earned exactly what the split paid
+    assert await books_balance(client)
+
+
+@pytest.mark.parametrize("more", [-5_000, 5_000])
+async def test_a_split_payment_that_does_not_fit_goes_back(flow, client, container, more):
+    """The business has its share on its bank account (all but our part), and the customer gets everything back."""
+    shop = {"restaurant_id": "r-jollof-junction"}
+    business = (await client.post("/v1/partner/business", json=shop, headers=auth("owner"))).json()
+    await client.put(
+        f"/v1/partner/business/{business['id']}/bank",
+        json={"bank_code": "044", "account_number": "0001112223"},
+        headers=auth("owner"),
+    )
+    order = await flow.order()
+    r = await client.post(
+        f"/v1/orders/{order['id']}/checkout", json={}, headers={**auth("customer"), **idem()}
+    )
+    ref = r.json()["reference"]
+    container.sandbox.charges[ref].amount_kobo += more
+    await client.post(f"/v1/dev/sandbox-checkout/{ref}/complete?outcome=success")
+    [odd] = (await client.get("/v1/admin/payments?status=flagged", headers=auth("finance"))).json()
+    r = await client.post(
+        f"/v1/admin/payments/{odd['id']}/resolve",
+        json={"action": "refund", "note": "Not what was to be paid"},
+        headers=auth("finance"),
+    )
+    assert r.status_code == 200, r.text
+    share = (await container.repos.orders.get(order["id"])).settlement.restaurant_earning_kobo + more
+    owed = await restaurant_balance(container, "r-jollof-junction")
+    assert owed == -share  # the next statement takes it back
     assert await books_balance(client)
 
 

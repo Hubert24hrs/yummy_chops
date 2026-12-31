@@ -12,6 +12,7 @@ import 'features/cart/contact_phone.dart';
 import 'features/notices/notices.dart';
 import 'features/security/app_lock.dart';
 import 'maps_loader.dart';
+import 'phone_store.dart';
 import 'providers.dart';
 import 'ui/gm_map.dart';
 
@@ -32,6 +33,8 @@ Future<void> main() async {
   if (config.useEmulators) {
     await connectAuthEmulator(FirebaseAuth.instance, config.emulatorHost, port: config.emulatorPort);
   }
+  // Before the first request: the servers in production answer only our own apps.
+  await AppCheck.start(config.appCheck);
   if (mapsEnabled && kIsWeb) {
     googleMapsReady = await loadGoogleMapsScript(const String.fromEnvironment('MAPS_BROWSER_KEY'));
   }
@@ -46,6 +49,8 @@ Future<void> main() async {
   final contactPhone = await SharedPrefsContactPhoneStore.open();
   // The delivery area chosen last: the app opens with the shops around it.
   final area = await SharedPrefsAreaStore.open();
+  // The address in use, and what a guest takes along to an account.
+  final phone = await PhoneStore.open();
   // Whether they were asked for notices before.
   final noticesAsked = await NoticesAskedStore.open();
   final notices = PhoneNotices.of(PhoneApp.customer, auth: auth, config: config);
@@ -60,6 +65,7 @@ Future<void> main() async {
         appLockStoreProvider.overrideWithValue(appLock),
         contactPhoneStoreProvider.overrideWithValue(contactPhone),
         areaStoreProvider.overrideWithValue(area),
+        phoneStoreProvider.overrideWithValue(phone),
         noticesAskedStoreProvider.overrideWithValue(noticesAsked),
         phoneNoticesProvider.overrideWithValue(notices),
       ],

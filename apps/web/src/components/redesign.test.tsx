@@ -1,8 +1,11 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const push = vi.fn();
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, back: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/",
@@ -11,9 +14,9 @@ vi.mock("next/navigation", () => ({
 
 const { ServiceBubbles } = await import("./service-bubbles");
 const { routeForScreen } = await import("@/app/assistant/chat");
-const { deliveryLabel, MerchantCard } = await import("./storefront");
+const { BrandTile, deliveryLabel, MerchantCard } = await import("./storefront");
 const { RestaurantCard: ShopCard } = await import("./restaurant-card");
-const { ratingPercent, ratingStars } = await import("@/lib/ratings");
+const { ratingPercent } = await import("@/lib/ratings");
 
 const card = (over: Partial<RestaurantCard> = {}): RestaurantCard => ({
   id: "r1", vertical: "food", city: "lagos", promotions: [], name: "Jollof Junction", slug: "jj", description: "",
@@ -22,6 +25,8 @@ const card = (over: Partial<RestaurantCard> = {}): RestaurantCard => ({
   eta_minutes: 30, delivery_fee_kobo: 90_000, min_order_kobo: 0, supports_delivery: true, supports_pickup: true,
   delivers_to_location: true, ...over,
 });
+
+const show = (what: ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{what}</QueryClientProvider>);
 
 describe("service bubbles", () => {
   beforeEach(() => push.mockClear());
@@ -92,21 +97,63 @@ describe("Yummy navigation and store labels", () => {
 
   it("formats ratings and delivery fees like the app", () => {
     expect(ratingPercent(4.8)).toBe("96%");
-    expect(deliveryLabel(card())).toBe("₦900");
+    expect(deliveryLabel(card())).toBe("₦900 delivery");
     expect(deliveryLabel(card({ delivery_fee_kobo: 0 }))).toBe("Free delivery");
     expect(deliveryLabel(card({ delivers_to_location: false }))).toBe("Pickup only");
+    expect(deliveryLabel(card({ delivery_fee_kobo: null }))).toBe("");
+  });
+
+  it("the code of an offer stands on every card of the shop, with what the delivery costs", () => {
+    const offer = { promotions: [{ code: "JOLLOF20", label: "20% off, up to ₦2,000" }] };
+    for (const Card of [MerchantCard, ShopCard, BrandTile]) {
+      show(<Card card={card(offer)} />);
+      expect(screen.getByText("Code: JOLLOF20")).toBeTruthy();
+      cleanup();
+      show(<Card card={card()} />);
+      expect(screen.getByRole("link").textContent).toContain("₦900 delivery");
+      expect(screen.queryByText(/^Code/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("every card shows a rating in the same way", () => {
+    for (const Card of [MerchantCard, ShopCard]) {
+      show(<Card card={card()} />);
+      expect(screen.getByRole("link").textContent).toContain("94%");
+      expect(screen.getByRole("link").textContent).not.toContain("4.7");
+      cleanup();
+    }
   });
 
   it("a shop nobody has rated yet is new, not the worst one", () => {
-    expect([ratingPercent(0), ratingStars(0)]).toEqual(["New", "New"]);
-    expect(ratingStars(4.75)).toBe("4.8");
-    render(<MerchantCard card={card({ rating: 0, rating_count: 0 })} />);
+    expect(ratingPercent(0)).toBe("New");
+    show(<MerchantCard card={card({ rating: 0, rating_count: 0 })} />);
     expect(screen.getByRole("link").textContent).toContain("New");
     expect(screen.getByRole("link").textContent).not.toContain("0%");
     cleanup();
-    render(<ShopCard card={card({ rating: 0, rating_count: 0 })} />);
+    show(<ShopCard card={card({ rating: 0, rating_count: 0 })} />);
     expect(screen.getByRole("link").textContent).toContain("New");
     expect(screen.getByRole("link").textContent).not.toContain("0.0");
     cleanup();
+  });
+
+  it("a shop that makes a pause says when it is back, and is never called closed", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-25T12:30:00Z") });
+    const paused = { is_accepting_orders: false, paused_until: "2026-12-25T13:30:00Z" };
+    for (const one of [<MerchantCard key="1" card={card(paused)} />, <ShopCard key="2" card={card(paused)} />, <BrandTile key="3" card={card(paused)} />]) {
+      show(one);
+      expect(screen.getByText("Not taking orders right now, back at 2:30 PM")).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/closed/i);
+      cleanup();
+    }
+    for (const Card of [MerchantCard, BrandTile]) {
+      show(<Card card={card({ is_open: false, next_opening_at: "2026-12-26T07:00:00Z" })} />);
+      expect(screen.getByText("Closed · opens 8:00 AM")).toBeTruthy();
+      cleanup();
+    }
+    show(<BrandTile card={card()} />); // open: what the delivery costs, as before
+    expect(screen.getByRole("link").textContent).toContain("₦900 delivery");
+    cleanup();
+    vi.useRealTimers();
   });
 });

@@ -13,6 +13,7 @@ from ..domain.growth import GroupOrder, GrowthConfig, Membership, RewardsAccount
 from ..domain.logistics import WaybillNetwork, default_network
 from ..domain.models import (
     Application,
+    BlockedCustomer,
     Business,
     CustomerProfile,
     DeliveryAssignment,
@@ -30,11 +31,14 @@ from ..domain.models import (
     RiderBank,
     RiderKyc,
     RiderProfile,
+    RiderRecord,
     SavedAddress,
+    ShopRecord,
     SupportTicket,
     Voucher,
     WaybillQuote,
 )
+from ..domain.operations import OperationsConfig
 from ..domain.pricing import PricingConfig
 from ..errors import NotFound, ValidationFailed
 from .store import DocumentStore, Filter, OrderBy, to_doc
@@ -125,9 +129,12 @@ class Repositories:
         self.riders = TypedCollection(store, "rider_profiles", RiderProfile, key="uid")
         self.assignments = TypedCollection(store, "delivery_assignments", DeliveryAssignment)
         self.customers = TypedCollection(store, "customer_profiles", CustomerProfile, key="uid")
+        self.blocked_customers = TypedCollection(store, "blocked_customers", BlockedCustomer, key="uid")
         self.vouchers = TypedCollection(store, "vouchers", Voucher, key="code")
         self.reviews = TypedCollection(store, "reviews", Review)
         self.tickets = TypedCollection(store, "support_tickets", SupportTicket)
+        self.shop_records = TypedCollection(store, "shop_records", ShopRecord)
+        self.rider_records = TypedCollection(store, "rider_records", RiderRecord)
         self.applications = TypedCollection(store, "applications", Application)
         self.rider_kyc = TypedCollection(store, "rider_kyc", RiderKyc, key="uid")
         self.rider_banks = TypedCollection(store, "rider_banks", RiderBank, key="uid")
@@ -184,11 +191,12 @@ class Repositories:
         await self.store.set(f"users/{uid}", {"uid": uid, **data}, merge=True)
 
     # --- tracking ------------------------------------------------------------------------------
-    async def set_tracking(self, order_id: str, data: dict[str, Any]) -> None:
-        await self.store.set(f"delivery_tracking/{order_id}", {"order_id": order_id, **data})
+    @staticmethod
+    def tracking_path(order_id: str) -> str:
+        return f"delivery_tracking/{order_id}"
 
     async def get_tracking(self, order_id: str) -> dict[str, Any] | None:
-        return await self.store.get(f"delivery_tracking/{order_id}")
+        return await self.store.get(self.tracking_path(order_id))
 
     # --- kitchen pins checked by Yummy Chops (services/locations.py) ---------------------------
     async def get_verified_pin(self, restaurant_id: str) -> GeoPoint | None:
@@ -215,6 +223,11 @@ class Repositories:
 
     async def save_pricing_config(self, cfg: PricingConfig) -> None:
         await self.store.set("platform_configuration/pricing", to_doc(cfg))
+
+    async def get_operations_config(self) -> OperationsConfig:
+        """The limits as the team saved them. What counts, without gaps, comes from services/limits.py."""
+        doc = await self.store.get("platform_configuration/operations")
+        return OperationsConfig.model_validate(doc) if doc else OperationsConfig()
 
     async def get_growth_config(self) -> GrowthConfig:
         doc = await self.store.get("platform_configuration/growth")

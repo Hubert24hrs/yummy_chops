@@ -22,8 +22,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from ..domain.changes import given_back
 from ..domain.growth import (
     GROUP_CODE_PATTERN,
+    GROUP_SHOPS,
     GroupLine,
     GroupMember,
     GroupOrder,
@@ -36,16 +38,20 @@ from ..domain.models import (
     CartLine,
     DeliveryAddress,
     Fulfillment,
+    IfUnavailable,
+    OptionalPlainText,
     Order,
     OrderStatus,
     QuoteRequest,
     RestaurantStatus,
-    Vertical,
 )
 from ..domain.money import format_naira
 from ..domain.notices import Notice
+from ..domain.order_rules import UNDERWAY
 from ..domain.order_state import ActorType
 from ..domain.pricing import price_line, split_bill
+from ..domain.refunds import ReasonCode
+from ..domain.wording import group_called_off, progress
 from ..errors import (
     Conflict,
     InvalidTransition,
@@ -58,8 +64,8 @@ from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Principal
 from .notices import Notifier
 from .orders import OrderService
-from .payments import GatewayName, PaymentService
-from .quotes import QuoteService
+from .payments import GatewayName, PaymentService, Wanted
+from .quotes import QuoteService, ensure_offers
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -68,6 +74,8 @@ MAX_LINES_PER_MEMBER = 20
 MAX_ACTIVE_GROUPS_PER_HOST = 3
 EDITABLE = ("open",)
 BEFORE_ORDER = ("open", "locked")
+#: The order was sent to the shop a moment ago.
+JUST_PAID = (S.PAID, S.SUBMITTED_TO_RESTAURANT, S.RESTAURANT_ACCEPTED, S.PREPARING)
 
 
 def utcnow() -> datetime:
@@ -79,10 +87,19 @@ class GroupCreateInput(BaseModel):
     fulfillment: Fulfillment = Fulfillment.DELIVERY
     delivery_address: DeliveryAddress | None = None
     split_mode: SplitMode = "each"
+    name: OptionalPlainText = Field(default=None, max_length=40)  # see `_called`
 
 
 class GroupJoinInput(BaseModel):
     code: str = Field(min_length=6, max_length=12)
+    name: OptionalPlainText = Field(default=None, max_length=40)
+
+
+def _called(principal: Principal, given: str | None, otherwise: str) -> str:
+    """What the others read. A guest's account has no name: the page asks for one, or everybody would be a "Guest"."""
+    if given and given.strip():
+        return " ".join(given.split())[:40]
+    return (principal.name or otherwise).split(" ")[0][:40]
 
 
 class GroupLinesInput(BaseModel):
@@ -99,6 +116,7 @@ class GroupSettingsInput(BaseModel):
 
 class GroupCheckoutInput(BaseModel):
     voucher_code: str | None = Field(default=None, max_length=40)
+    if_unavailable: IfUnavailable | None = None  # the host decides for everyone; None: as the last time
     contact_phone: str | None = Field(default=None, max_length=20)
     channel: Literal["app", "web"] = "app"
 
@@ -184,7 +202,7 @@ class GroupOrderService:
         shop = await self.repos.restaurants.get(g.restaurant_id)
         return shop.menu_id if shop else g.restaurant_id
 
-    async def _price_lines(self, g: GroupOrder) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    async def _price_lines(self, g: GroupOrder, viewer: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
         """Live menu prices of everyone's lines (estimates: the checkout quote is the price)."""
         menu = await self._menu_of(g)
         items = await self.repos.items.get_many([ln.item_id for ln in g.lines])
@@ -192,6 +210,9 @@ class GroupOrderService:
             sorted({gid for i in items.values() for gid in i.option_group_ids})
         )
         names = {m.uid: m.name for m in g.members}
+        own = [items[ln.item_id] for ln in g.lines if ln.member_uid == viewer and ln.item_id in items]
+        reader = await self.repos.customers.get(viewer) if own else None
+        warned = self.quotes.allergies(reader, own, g.vertical)
         per_member: dict[str, int] = {}
         out: list[dict[str, Any]] = []
         for ln in g.lines:
@@ -220,6 +241,8 @@ class GroupOrderService:
                     "notes": ln.notes,
                     "line_total_kobo": total,
                     "problem": problem,
+                    # What in it the reader told us they are allergic to. The others in the group don't see it.
+                    "allergies": warned.get(ln.item_id, []) if ln.member_uid == viewer else [],
                 }
             )
         return out, per_member
@@ -227,11 +250,12 @@ class GroupOrderService:
     async def view(self, g: GroupOrder, viewer: str) -> dict[str, Any]:
         cfg = await self.repos.get_growth_config()
         now = utcnow()
-        lines, per_member = await self._price_lines(g)
+        lines, per_member = await self._price_lines(g, viewer)
         order = await self.repos.orders.get(g.order_id) if g.order_id else None
         awaiting = order is not None and order.status in (S.DRAFT, S.PENDING_PAYMENT)
         paid = sum(s.amount_kobo for s in g.shares if s.status == "paid")
         mine = g.share(viewer)
+        step, label = progress(order) if order else (0, "")
         return {
             "id": g.id,
             "code": g.code,
@@ -269,6 +293,8 @@ class GroupOrderService:
                 "status": order.status.value,
                 "total_kobo": order.breakdown.total_kobo,
                 "breakdown": order.breakdown.model_dump(),
+                "progress": {"step": step, "total_steps": 5, "label": label},
+                "estimated_delivery_at": order.estimated_delivery_at if order.status in UNDERWAY else None,
             },
             "total_kobo": g.total_kobo,
             "shares": [
@@ -301,6 +327,28 @@ class GroupOrderService:
     async def get(self, principal: Principal, group_id: str) -> dict[str, Any]:
         return await self.view(await self._for_member(principal, group_id), principal.uid)
 
+    async def of_member(self, uid: str) -> list[dict[str, Any]]:
+        """Every group order somebody was in, with their own part of it (for their copy of their data)."""
+        found = await self.repos.group_orders.find(where=[("member_uids", "array_contains", uid)])
+        return [
+            {
+                "id": g.id,
+                "restaurant_name": g.restaurant_name,
+                "status": g.status,
+                "is_host": g.host_uid == uid,
+                "lines": [
+                    ln.model_dump(mode="json", exclude={"member_uid"})
+                    for ln in g.lines
+                    if ln.member_uid == uid
+                ],
+                "share": share.model_dump(mode="json", exclude={"uid", "paid_by"})
+                if (share := g.share(uid))
+                else None,
+                "created_at": g.created_at,
+            }
+            for g in sorted(found, key=lambda g: g.created_at, reverse=True)
+        ]
+
     async def mine(self, principal: Principal) -> list[dict[str, Any]]:
         """Group orders I'm in that are still open, waiting for payment, or placed in the last day."""
         found = await self.repos.group_orders.find(
@@ -324,8 +372,11 @@ class GroupOrderService:
         restaurant = await self.repos.restaurants.get(data.restaurant_id)
         if restaurant is None or restaurant.status != RestaurantStatus.ACTIVE:
             raise NotFound("Store not found")
-        if restaurant.vertical not in (Vertical.FOOD, Vertical.BEAUTY):
+        if restaurant.vertical not in GROUP_SHOPS:
             raise ValidationFailed("Group orders are for restaurants and Beauty & Skin Care shops")
+        ensure_offers(
+            restaurant, data.fulfillment
+        )  # now, before friends join and choose: it can't be changed later
         if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is None:
             raise ValidationFailed("Add the delivery address for the group order")
         if data.fulfillment == Fulfillment.DELIVERY and data.delivery_address is not None:
@@ -339,7 +390,7 @@ class GroupOrderService:
         now = utcnow()
         if sum(1 for g in mine if self._status(g, now) in BEFORE_ORDER) >= MAX_ACTIVE_GROUPS_PER_HOST:
             raise ValidationFailed("You already have open group orders; finish or cancel one first")
-        name = (principal.name or "Host").split(" ")[0][:40]
+        name = _called(principal, data.name, "Host")
         for _ in range(6):
             g = GroupOrder(
                 id=uuid.uuid4().hex,
@@ -370,7 +421,7 @@ class GroupOrderService:
                 return await self.view(g, principal.uid)
         raise Conflict("Could not create a group code, please try again")
 
-    async def join(self, principal: Principal, raw_code: str) -> dict[str, Any]:
+    async def join(self, principal: Principal, raw_code: str, given: str | None = None) -> dict[str, Any]:
         code = normalise_code(raw_code)
         if not re.match(GROUP_CODE_PATTERN, code):
             raise ValidationFailed("Group codes are 6 letters and numbers")
@@ -382,7 +433,7 @@ class GroupOrderService:
             return await self.view(g, principal.uid)
         self._expect(g, EDITABLE)
         cfg = await self.repos.get_growth_config()
-        name = (principal.name or "Guest").split(" ")[0][:40]
+        name = _called(principal, given, "Guest")
 
         def add(current: GroupOrder) -> GroupOrder:
             if current.member(principal.uid) is not None:
@@ -495,23 +546,45 @@ class GroupOrderService:
         self._host_only(g, principal)
         if g.status == "ordered":
             return await self.view(g, principal.uid)
-        self._expect(g, BEFORE_ORDER)
-        if not g.lines:
-            raise ValidationFailed("Add some items before placing the group order")
-        req = QuoteRequest(
-            restaurant_id=g.restaurant_id,
-            lines=[
-                CartLine(item_id=ln.item_id, quantity=ln.quantity, selections=ln.selections, notes=ln.notes)
-                for ln in g.lines
-            ],
-            fulfillment=g.fulfillment,
-            delivery_address=g.delivery_address,
-            voucher_code=data.voucher_code,
-        )
-        quote = await self.quotes.create_quote(principal, req)
-        order = await self.orders.create_from_quote(
-            principal, quote.id, channel=data.channel, contact_phone=data.contact_phone, group_order_id=g.id
-        )
+        was_open = g.status == "open"
+
+        def lock(current: GroupOrder) -> GroupOrder:
+            self._expect(current, BEFORE_ORDER)
+            if not current.lines:
+                raise ValidationFailed("Add some items before placing the group order")
+            return current.model_copy(update={"status": "locked"})
+
+        def let_go(current: GroupOrder) -> GroupOrder:
+            return current.model_copy(update={"status": "open"}) if current.status == "locked" else current
+
+        g = await self._update(g, lock)  # what they have chosen now is ordered: nobody changes it meanwhile
+        try:
+            req = QuoteRequest(
+                restaurant_id=g.restaurant_id,
+                lines=[
+                    CartLine(
+                        item_id=ln.item_id, quantity=ln.quantity, selections=ln.selections, notes=ln.notes
+                    )
+                    for ln in g.lines
+                ],
+                fulfillment=g.fulfillment,
+                delivery_address=g.delivery_address,
+                voucher_code=data.voucher_code,
+                if_unavailable=data.if_unavailable,
+            )
+            quote = await self.quotes.create_quote(principal, req)
+            order = await self.orders.create_from_quote(
+                principal,
+                quote.id,
+                channel=data.channel,
+                contact_phone=data.contact_phone,
+                group_order_id=g.id,
+                members=[line.member_uid for line in g.lines],
+            )
+        except Exception:
+            if was_open:
+                await self._update(g, let_go)
+            raise
         items: dict[str, int] = {}
         for ln, priced in zip(g.lines, quote.lines, strict=True):
             items[ln.member_uid] = items.get(ln.member_uid, 0) + priced.line_total_kobo
@@ -523,7 +596,11 @@ class GroupOrderService:
         ]
         if g.split_mode == "each":
             order = await self.orders.transition(
-                order.id, S.PENDING_PAYMENT, actor_type=A.CUSTOMER, actor_id=principal.uid
+                order.id,
+                S.PENDING_PAYMENT,
+                actor_type=A.CUSTOMER,
+                actor_id=principal.uid,
+                patch={"paid_by_shares": True},
             )
 
         def place(current: GroupOrder) -> GroupOrder:
@@ -536,6 +613,10 @@ class GroupOrderService:
                     "total_kobo": order.breakdown.total_kobo,
                     "shares": shares,
                     "split_mode": g.split_mode,
+                    # Somebody who left in this moment left too late: their food is ordered.
+                    "lines": g.lines,
+                    "members": g.members,
+                    "member_uids": g.member_uids,
                 }
             )
 
@@ -616,7 +697,11 @@ class GroupOrderService:
                     actor_type=A.CUSTOMER,
                     actor_id=principal.uid,
                     reason="Group order cancelled by the host",
-                    patch={"cancelled_at": utcnow(), "cancellation_reason": "group_cancelled"},
+                    patch={
+                        "cancelled_at": utcnow(),
+                        "cancelled_by": "customer",
+                        "cancellation_reason": "group_cancelled",
+                    },
                 )  # → order.cancelled → every paid share is refunded
                 return await self.view(await self._get(g.id), principal.uid)
             raise InvalidTransition("The order is already with the store; cancel it from the order page")
@@ -635,11 +720,14 @@ class GroupOrderService:
         reference = str(payload.get("reference") or payment_id)
         now = utcnow()
 
-        async def fn(tx: Transaction) -> tuple[int, bool, GroupOrder | None]:
+        async def fn(tx: Transaction) -> tuple[int, bool, GroupOrder | None, bool]:
             doc = await tx.get(self._path(order.group_order_id or ""))
             order_doc = await tx.get(f"orders/{order_id}")
+            too_late = (
+                order_doc is None or order_doc.get("status") == S.CANCELLED.value
+            )  # or it was paid already
             if doc is None:
-                return amount, False, None
+                return amount, False, None, too_late
             g = GroupOrder.model_validate(doc)
             live = (
                 g.order_id == order_id
@@ -653,9 +741,9 @@ class GroupOrderService:
                 # Replayed event: nothing new to apply, also when the order is long on its way. What the payment did
                 # not cover is still handed back (the refund is made once, whatever happened to the first delivery of
                 # the event after it was applied).
-                return amount - sum(covered), live and all(s.status == "paid" for s in shares), g
+                return amount - sum(covered), live and all(s.status == "paid" for s in shares), g, too_late
             if not live:
-                return amount, False, g  # cancelled, expired or replaced: give the money back
+                return amount, False, g, too_late  # cancelled, expired or replaced: give the money back
             left = amount
 
             def settle(share: GroupShare) -> None:
@@ -669,16 +757,18 @@ class GroupOrderService:
             own = next((s for s in shares if s.uid == payer), None)
             if own is not None and own.status == "unpaid" and own.amount_kobo <= left:
                 settle(own)
-            if payer == g.host_uid:  # the host paying the rest covers whatever is still unpaid
+            # The host paying the rest covers whatever is still unpaid. (An event from before it said so: every payment of
+            # the host. Now a second one for their own share goes back, like anybody's.)
+            if payer == g.host_uid and payload.get("rest", True):
                 for share in shares:
                     if share.status == "unpaid" and share.amount_kobo <= left:
                         settle(share)
             all_paid = all(s.status == "paid" for s in shares)
             updated = g.model_copy(update={"shares": shares, "updated_at": now})
             tx.set(self._path(g.id), to_doc(updated))
-            return left, all_paid, updated
+            return left, all_paid, updated, too_late
 
-        leftover, all_paid, g = await self.repos.store.run_transaction(fn)
+        leftover, all_paid, g, too_late = await self.repos.store.run_transaction(fn)
         if leftover > 0:
             await self._refund_payment(
                 order_id,
@@ -686,6 +776,7 @@ class GroupOrderService:
                 leftover,
                 key=f"group:{order.group_order_id}:excess:{payment_id}",
                 reason="Group order share was already paid or the order was called off",
+                code="late_payment" if too_late else "duplicate_payment",
             )
         if all_paid and g is not None:
             await self.orders.on_payment_succeeded(
@@ -697,15 +788,24 @@ class GroupOrderService:
                     "paid_at": now.isoformat(),
                 }
             )
-            for m in g.members:
-                if g.share(m.uid) is not None:
-                    await self.notifier.notify_user(
-                        m.uid,
-                        "Everyone has paid",
-                        f"Your group order is on its way to {g.restaurant_name}.",
-                        {"group_order_id": g.id},
-                        kind=Notice.GROUP_ORDER,
-                    )
+        # Not only when this payment was the last one: the server may have stopped after it was taken.
+        if g is not None and g.status == "ordered" and all(s.status == "paid" for s in g.shares):
+            await self._tell_all_paid(g, order_id)
+
+    async def _tell_all_paid(self, g: GroupOrder, order_id: str) -> None:
+        placed = await self.repos.orders.get(order_id)
+        if placed is None or placed.status not in JUST_PAID:
+            return  # it was called off in the same moment, and they hear that; or it is long on its way
+        for m in g.members:
+            if g.share(m.uid) is not None or m.uid == g.host_uid:
+                await self.notifier.notify_user(
+                    m.uid,
+                    "Everyone has paid",
+                    f"We sent your group order to {g.restaurant_name}.",
+                    {"group_order_id": g.id},
+                    kind=Notice.GROUP_ORDER,
+                    once=f"group:{g.id}:paid",
+                )
 
     async def on_order_called_off(self, payload: dict[str, Any]) -> None:
         """The group's order was cancelled before everyone paid: give every paid share back in full."""
@@ -715,27 +815,30 @@ class GroupOrderService:
         g = await self.repos.group_orders.get(order.group_order_id)
         if g is None or g.order_id != order.id:
             return
-        reason = (payload.get("metadata") or {}).get("reason") or "The order was cancelled"
         if g.status != "cancelled":
+            why = group_called_off(order)
             g = await self._update(
-                g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": str(reason)})
+                g, lambda cur: cur.model_copy(update={"status": "cancelled", "cancel_reason": why})
             )
-        for p in await self.payments.group_share_payments(order.id):
-            left = p["amount_kobo"] - p["refunded_kobo"]
-            if left > 0:
+        arrived = await self.payments.group_share_payments(order.id)
+        for p in arrived:
+            if p["left_kobo"] > 0:
                 await self._refund_payment(
                     order.id,
                     p["id"],
-                    left,
+                    p["left_kobo"],
                     key=f"group:{g.id}:cancelled:{p['id']}",
                     reason="Group order cancelled before everyone paid",
+                    code="customer_cancelled",
                 )
+        payers = {p["customer_id"] for p in arrived}
         for share in g.shares:
-            note = (
-                f"Your {format_naira(share.amount_kobo)} is being refunded."
-                if share.status == "paid"
-                else "Nothing was charged to you."
-            )
+            if share.status == "paid":
+                note = f"Your {format_naira(share.amount_kobo)} is being refunded."
+            elif share.uid in payers:  # their money is here, and the group has not heard of it yet
+                note = "Your money is being refunded."
+            else:
+                note = "You had not paid yet. If you paid just now, your money goes back by itself."
             await self.notifier.notify_user(
                 share.paid_by or share.uid,
                 "Group order cancelled",
@@ -761,9 +864,9 @@ class GroupOrderService:
         for share in g.shares:
             if share.uid == g.host_uid:
                 continue
-            money = format_naira(share.amount_kobo)
+            money = format_naira(share.amount_kobo - given_back(order, share.uid))
             if share.status != "paid" or (share.paid_by or share.uid) != share.uid:
-                note = "Nothing was charged to you."  # the host paid for them
+                note = f"{g.host_name} had paid for you."
             elif meta.get("refund_auto_approve"):
                 note = f"Your {money} is being refunded."
             else:
@@ -774,26 +877,28 @@ class GroupOrderService:
                 f"The {g.restaurant_name} group order is not coming. {note}",
                 {"group_order_id": g.id},
                 kind=Notice.GROUP_ORDER,
-                once=f"called-off:{payload.get('event_id') or order.id}",
+                once=f"called-off:{order.id}",  # finance can say no, and our team ask again: nothing new to them
             )
 
     async def _refund_payment(
-        self, order_id: str, payment_id: str, amount: int, *, key: str, reason: str
+        self, order_id: str, payment_id: str, amount: int, *, key: str, reason: str, code: ReasonCode
     ) -> None:
-        try:
-            await self.payments.create_refund(
-                order_id=order_id,
-                amount_kobo=amount,
-                reason=reason,
-                liability="platform",
-                stage="before_completion",
-                requested_by="system",
-                idempotency_key=key,
-                auto_approve=True,
-                payment_id=payment_id,
-            )
-        except ValidationFailed as exc:  # already refunded by another path (cancellation vs late payment)
-            logger.warning("group share refund skipped: %s", exc.message)
+        """So much of a payment goes back, or what is left of it. What nobody needed can go back in the moment in which the
+        order is called off: neither of the two refunds knows of the other, and together they are all of the money."""
+        wanted = Wanted(
+            order_id=order_id,
+            reason=reason,
+            liability="platform",
+            stage="before_completion",
+            requested_by="system",
+            reason_code=code,
+        )
+        for _ in range(3):
+            try:
+                await self.payments.give_back(wanted, amount, key, auto_approve=True, payment_id=payment_id)
+                return
+            except ValidationFailed as exc:  # another refund was written down just now: look again
+                logger.warning("group share refund: %s", exc.message)
 
 
 def is_group_order(order: Order) -> bool:

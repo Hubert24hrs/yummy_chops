@@ -4,7 +4,7 @@
 #   gcloud builds submit --config infra/cloudbuild/cloudbuild.yaml --substitutions \
 #     _REGION=europe-west1,_REPO=gudmeal,_TAG=$SHA,_API_URL=...,_AGENTS_URL=...,_WEB_URL=...,_PARTNER_URL=...,\
 #     _ADMIN_URL=...,_FIREBASE_API_KEY=...,_FIREBASE_AUTH_DOMAIN=...,_FIREBASE_PROJECT_ID=...,_FIREBASE_APP_ID=...,\
-#     _APP_CHECK_SITE_KEY=...,_MAPS_BROWSER_KEY=... .
+#     _APP_CHECK_SITE_KEY=...,_MAPS_BROWSER_KEY=...,_FIREBASE_VAPID_KEY=... .
 #
 # The website settings are public values compiled into the browser code (see infra/docker/web.Dockerfile). The
 # websites build one after another so they share the dependency layer.
@@ -51,6 +51,7 @@ steps:
       - --build-arg=NEXT_PUBLIC_FIREBASE_APP_ID=${_FIREBASE_APP_ID}
       - --build-arg=NEXT_PUBLIC_APP_CHECK_SITE_KEY=${_APP_CHECK_SITE_KEY}
       - --build-arg=NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY=${_MAPS_BROWSER_KEY}
+      - --build-arg=NEXT_PUBLIC_FIREBASE_VAPID_KEY=${_FIREBASE_VAPID_KEY}
       - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/gudmeal-partner:${_TAG}
       - .
   - id: admin
@@ -92,6 +93,7 @@ substitutions:
   _FIREBASE_APP_ID: ""
   _APP_CHECK_SITE_KEY: ""
   _MAPS_BROWSER_KEY: ""
+  _FIREBASE_VAPID_KEY: ""
 timeout: 2400s
 options:
   logging: CLOUD_LOGGING_ONLY

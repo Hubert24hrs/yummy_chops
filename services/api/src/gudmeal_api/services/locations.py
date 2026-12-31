@@ -50,7 +50,7 @@ class RestaurantLocationService:
         require_restaurant(principal, restaurant_id, "settings")
         r = await self.repos.restaurants.get(restaurant_id)
         if r is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         zone = (await self.repos.get_pricing_config()).zone_for(r.location)
         return {
             "restaurant_id": r.id,
@@ -68,7 +68,7 @@ class RestaurantLocationService:
         require_restaurant(principal, restaurant_id, "settings")
         r = await self.repos.restaurants.get(restaurant_id)
         if r is None:
-            raise NotFound("Restaurant not found")
+            raise NotFound("Shop not found")
         staff = principal.can(Permission.RESTAURANTS_MANAGE)
         point = data.location
 

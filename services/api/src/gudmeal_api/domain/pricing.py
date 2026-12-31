@@ -7,7 +7,8 @@ sees is exactly the number charged and settled.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, Literal
@@ -30,6 +31,7 @@ from .models import (
     Voucher,
 )
 from .money import allocate, apply_bps, clamp, format_naira, multiply_decimal
+from .refunds import RefundConfig, check_refund_rules
 
 if TYPE_CHECKING:
     from .logistics import WaybillLane
@@ -118,6 +120,7 @@ class PricingConfig(BaseModel):
     rider_pay: RiderPayConfig = Field(default_factory=RiderPayConfig)
     parcel: ParcelFeeConfig = Field(default_factory=ParcelFeeConfig)
     plus: PlusConfig = Field(default_factory=PlusConfig)  # Yummy Chops Plus plan and member benefits
+    refunds: RefundConfig = Field(default_factory=RefundConfig)  # what goes back for which reason (ADR-0041)
     avg_speed_kmh: Decimal = Field(default=Decimal("18"), gt=0)
     dispatch_buffer_minutes: int = Field(default=8, ge=0)
     zones: list[ZoneConfig] = Field(default_factory=launch_zones)
@@ -154,11 +157,19 @@ def check_prices(cfg: PricingConfig) -> None:
         for size in ParcelSize:
             if by_size.get(size, -1) < 0:
                 raise ValidationFailed(f"Give {name} for {size.value} packages: 0 or more")
+    check_refund_rules(cfg.refunds)
 
 
 # ---------------------------------------------------------------------------------------------
 # Line pricing
 # ---------------------------------------------------------------------------------------------
+
+
+def _how_many(group: OptionGroup) -> str:
+    """ "1", "up to 3", "2 to 4": how many choices of a group there have to be."""
+    if group.min_select == group.max_select:
+        return str(group.min_select)
+    return f"{group.min_select} to {group.max_select}" if group.min_select else f"up to {group.max_select}"
 
 
 def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]) -> PricedLine:
@@ -171,7 +182,8 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
             raise ValidationFailed("Duplicate option group in selection", details={"group_id": sel.group_id})
         if sel.group_id not in item.option_group_ids:
             raise ValidationFailed(
-                f"Option group does not belong to {item.name}", details={"group_id": sel.group_id}
+                f"Something you chose for {item.name} is not offered any more. Please choose again.",
+                details={"group_id": sel.group_id, "item_id": item.id},
             )
         if len(set(sel.choice_ids)) != len(sel.choice_ids):
             raise ValidationFailed("Duplicate option choice", details={"group_id": sel.group_id})
@@ -186,14 +198,17 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
         chosen = selections_by_group.get(group_id, [])
         if not (group.min_select <= len(chosen) <= group.max_select):
             raise ValidationFailed(
-                f"Choose between {group.min_select} and {group.max_select} for '{group.name}'",
+                f"{item.name}: please choose {_how_many(group)} for {group.name}",
                 details={"group_id": group_id, "item_id": item.id},
             )
         by_id = {c.id: c for c in group.choices}
         for choice_id in chosen:
             choice = by_id.get(choice_id)
             if choice is None:
-                raise ValidationFailed("Unknown option choice", details={"choice_id": choice_id})
+                raise ValidationFailed(
+                    f"Something you chose for {item.name} is not offered any more. Please choose again.",
+                    details={"choice_id": choice_id, "item_id": item.id},
+                )
             if not choice.is_available:
                 raise ItemUnavailable(f"{choice.name} is unavailable", details={"choice_id": choice_id})
             options_unit += choice.price_delta_kobo
@@ -212,6 +227,37 @@ def price_line(line: CartLine, item: MenuItem, groups: Mapping[str, OptionGroup]
         selection_labels=labels,
         notes=line.notes,
     )
+
+
+def wanted(lines: Iterable[CartLine | PricedLine]) -> Counter[str]:
+    """How many of each item, over all lines: the same dish can be in there with different sides."""
+    counts: Counter[str] = Counter()
+    for line in lines:
+        counts[line.item_id] += line.quantity
+    return counts
+
+
+def too_few(lines: Iterable[CartLine | PricedLine], items: Mapping[str, MenuItem]) -> list[MenuItem]:
+    """The items the shop counts and has fewer of than somebody wants."""
+    return [
+        item
+        for item_id, number in wanted(lines).items()
+        if (item := items.get(item_id)) is not None
+        and item.stock_left is not None
+        and item.stock_left < number
+    ]
+
+
+def still_sold(line: PricedLine, item: MenuItem | None, groups: Mapping[str, OptionGroup]) -> bool:
+    """Whether the shop still has what an order was made for, with the choices the customer took."""
+    if item is None or not item.is_active or not item.is_available:
+        return False
+    for selection in line.selections:
+        group = groups.get(selection.group_id)
+        on_offer = {c.id for c in group.choices if c.is_available} if group else set()
+        if not on_offer.issuperset(selection.choice_ids):
+            return False
+    return True
 
 
 def menu_fingerprint(lines: list[PricedLine]) -> str:
@@ -312,10 +358,11 @@ def voucher_discount(
     if voucher.usage_limit is not None and voucher.used_count >= voucher.usage_limit:
         raise VoucherInvalid("This voucher has been fully redeemed")
     if voucher.restaurant_id and voucher.restaurant_id != restaurant_id:
-        raise VoucherInvalid("This voucher is not valid for this restaurant")
+        raise VoucherInvalid("This voucher is not valid at this shop")
     if subtotal_kobo < voucher.min_subtotal_kobo:
         raise VoucherInvalid(
-            "Order does not meet the voucher minimum",
+            f"This voucher works on orders of {format_naira(voucher.min_subtotal_kobo)} or more, before delivery and fees. "
+            f"Yours is {format_naira(subtotal_kobo)}.",
             details={"min_subtotal_kobo": voucher.min_subtotal_kobo},
         )
     base = subtotal_kobo if voucher.target == "subtotal" else delivery_fee_kobo
@@ -325,16 +372,22 @@ def voucher_discount(
     return max(0, min(amount, base))
 
 
+def ride_minutes(distance_km: float, cfg: PricingConfig, *, measured: int | None = None) -> int:
+    """The ride alone: as Routes measured it, else estimated."""
+    if measured is not None:
+        return int(measured)
+    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
+    return int(travel.to_integral_value()) + 1
+
+
 def estimate_minutes(
     prep_minutes: int, distance_km: float | None, cfg: PricingConfig, *, travel_minutes: int | None = None
 ) -> int:
     """Minutes to the door: prep + dispatch buffer + travel (measured by Routes when given, else estimated)."""
     if distance_km is None:
         return prep_minutes
-    if travel_minutes is not None:
-        return int(prep_minutes + cfg.dispatch_buffer_minutes + travel_minutes)
-    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
-    return int(prep_minutes + cfg.dispatch_buffer_minutes + int(travel.to_integral_value()) + 1)
+    ride = ride_minutes(distance_km, cfg, measured=travel_minutes)
+    return int(prep_minutes + cfg.dispatch_buffer_minutes + ride)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -367,7 +420,7 @@ def compute_price(
         raise ValidationFailed("Order is empty")
     if subtotal < restaurant.min_order_kobo:
         raise ValidationFailed(
-            "Order is below the restaurant minimum", details={"min_order_kobo": restaurant.min_order_kobo}
+            "This order is below the shop's minimum", details={"min_order_kobo": restaurant.min_order_kobo}
         )
 
     is_delivery = fulfillment == Fulfillment.DELIVERY
@@ -416,7 +469,7 @@ def compute_price(
     platform_funded = discount if funded_by == "platform" else 0
     restaurant_earning = subtotal - commission - restaurant_funded
     if restaurant_earning < 0:
-        raise ValidationFailed("Restaurant-funded discount exceeds restaurant earnings")
+        raise ValidationFailed("The shop's own discount is more than it earns")
 
     breakdown = PriceBreakdown(
         subtotal_kobo=subtotal,
@@ -425,6 +478,7 @@ def compute_price(
         small_order_fee_kobo=small_fee,
         vat_kobo=vat,
         discount_kobo=discount,
+        delivery_discount_kobo=delivery_discount,
         plus_savings_kobo=plus_savings,
         total_kobo=total,
         discount_funded_by=funded_by,
@@ -437,6 +491,63 @@ def compute_price(
         restaurant_funded_discount_kobo=restaurant_funded,
         platform_funded_discount_kobo=platform_funded,
         restaurant_earning_kobo=restaurant_earning,
+    )
+    return PricingResult(breakdown=breakdown, settlement=settlement)
+
+
+def _in_proportion(amount_kobo: int, part: int, whole: int, *, up: bool) -> int:
+    """`amount x part / whole` in whole kobo."""
+    if not whole:
+        return amount_kobo
+    return -(-amount_kobo * part // whole) if up else amount_kobo * part // whole
+
+
+def after_change(
+    before: PriceBreakdown, terms: SettlementTerms, lines: Sequence[PricedLine]
+) -> PricingResult:
+    """The price of an order that became smaller after it was paid: something was sold out, or something cheaper comes
+    instead (ADR-0046). It follows from the price that was agreed, not from today's settings: the fees and a discount on
+    the food shrink with the food, the delivery stays as it is, and nothing goes up. Parts of a kobo stay with the order: a
+    friend in a group never gets back more than they paid."""
+    old, new = before.subtotal_kobo, sum(line.line_total_kobo for line in lines)
+    if new <= 0:
+        raise ValidationFailed("Order is empty")
+    if new > old:
+        raise ValidationFailed("A change never makes an order dearer", details={"most_kobo": old})
+    on_food = before.discount_kobo - before.delivery_discount_kobo
+    discount = _in_proportion(on_food, new, old, up=False) + before.delivery_discount_kobo
+    service = _in_proportion(before.service_fee_kobo, new, old, up=True)
+    small = _in_proportion(before.small_order_fee_kobo, new, old, up=True)
+    delivery = before.delivery_fee_kobo - before.delivery_discount_kobo
+    taxed = before.service_fee_kobo + before.small_order_fee_kobo + delivery
+    vat = _in_proportion(before.vat_kobo, service + small + delivery, taxed, up=True)
+    less = (
+        (old - new)
+        + (before.service_fee_kobo - service)
+        + (before.small_order_fee_kobo - small)
+        + (before.vat_kobo - vat)
+        - (before.discount_kobo - discount)
+    )
+    breakdown = before.model_copy(
+        update={
+            "subtotal_kobo": new,
+            "service_fee_kobo": service,
+            "small_order_fee_kobo": small,
+            "vat_kobo": vat,
+            "discount_kobo": discount,
+            "total_kobo": before.total_kobo - less,
+        }
+    )
+    commission = apply_bps(new, terms.commission_bps)
+    # A shop that gave a discount on the delivery can have promised more than what is left earns it: we bear the rest.
+    from_shop = min(discount, new - commission) if before.discount_funded_by == "restaurant" else 0
+    settlement = terms.model_copy(
+        update={
+            "commission_kobo": commission,
+            "restaurant_funded_discount_kobo": from_shop,
+            "platform_funded_discount_kobo": discount - from_shop,
+            "restaurant_earning_kobo": new - commission - from_shop,
+        }
     )
     return PricingResult(breakdown=breakdown, settlement=settlement)
 
@@ -503,10 +614,7 @@ def compute_parcel_price(
 
 def parcel_minutes(distance_km: float, cfg: PricingConfig, *, travel_minutes: int | None = None) -> int:
     """Minutes from booking to drop-off for an on-demand parcel (rider reaches sender, then rides)."""
-    if travel_minutes is not None:
-        return int(cfg.parcel.pickup_eta_minutes + travel_minutes)
-    travel = road_km(distance_km, cfg) / cfg.avg_speed_kmh * 60
-    return int(cfg.parcel.pickup_eta_minutes + int(travel.to_integral_value()) + 1)
+    return int(cfg.parcel.pickup_eta_minutes + ride_minutes(distance_km, cfg, measured=travel_minutes))
 
 
 # ---------------------------------------------------------------------------------------------

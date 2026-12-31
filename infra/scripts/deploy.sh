@@ -28,6 +28,9 @@ if [[ "${WHATSAPP_ENABLED:-false}" == "true" ]]; then
   : "${WHATSAPP_PHONE_NUMBER_ID:?set WHATSAPP_PHONE_NUMBER_ID}" "${WHATSAPP_BUSINESS_NUMBER:?set WHATSAPP_BUSINESS_NUMBER}"
   WHATSAPP_ENV="WHATSAPP_ENABLED=true,WHATSAPP_PROVIDER=cloud,WHATSAPP_PHONE_NUMBER_ID=$WHATSAPP_PHONE_NUMBER_ID,WHATSAPP_BUSINESS_NUMBER=$WHATSAPP_BUSINESS_NUMBER"
   WHATSAPP_SECRETS=",WHATSAPP_ACCESS_TOKEN=whatsapp-access-token:latest,WHATSAPP_APP_SECRET=whatsapp-app-secret:latest,WHATSAPP_VERIFY_TOKEN=whatsapp-verify-token:latest"
+  # Order news by WhatsApp needs a message template that Meta has approved (docs/DEPLOYMENT.md §4b).
+  [[ -n "${WHATSAPP_NOTICE_TEMPLATE:-}" ]] &&
+    WHATSAPP_ENV+=",WHATSAPP_NOTICE_TEMPLATE=$WHATSAPP_NOTICE_TEMPLATE,WHATSAPP_NOTICE_LANGUAGE=${WHATSAPP_NOTICE_LANGUAGE:-en}"
 fi
 
 # True when a secret has a value. A failed check stops the deploy: going on would deploy without that secret, since
@@ -38,6 +41,29 @@ has_secret() {
     { echo "Could not check the secret $1; stopping so it is not dropped from the services." >&2; exit 1; }
   [[ -n "$found" ]]
 }
+
+# Text messages (Termii), e-mail (any SMTP server) and the number customers and riders call instead of each other's own
+# (ADR-0044, docs/DEPLOYMENT.md §4b). Each costs money with its provider, so each stays off until its settings are given
+# to this script; its secret must have a value by then.
+CHANNEL_ENV=""
+CHANNEL_SECRETS=""
+if [[ -n "${TERMII_BASE_URL:-}" ]]; then
+  : "${SMS_SENDER_ID:?set SMS_SENDER_ID, the sender name Termii approved}"
+  has_secret termii-api-key || { echo "termii-api-key has no value yet." >&2; exit 1; }
+  CHANNEL_ENV+=";SMS_PROVIDER=termii;TERMII_BASE_URL=$TERMII_BASE_URL;SMS_SENDER_ID=$SMS_SENDER_ID"
+  CHANNEL_SECRETS+=",TERMII_API_KEY=termii-api-key:latest"
+fi
+if [[ -n "${SMTP_HOST:-}" ]]; then
+  : "${SMTP_USERNAME:?set SMTP_USERNAME}" "${EMAIL_FROM:?set EMAIL_FROM}"
+  has_secret smtp-password || { echo "smtp-password has no value yet." >&2; exit 1; }
+  CHANNEL_ENV+=";SMTP_HOST=$SMTP_HOST;SMTP_PORT=${SMTP_PORT:-587};SMTP_USERNAME=$SMTP_USERNAME;EMAIL_FROM=$EMAIL_FROM"
+  CHANNEL_SECRETS+=",SMTP_PASSWORD=smtp-password:latest"
+fi
+if [[ -n "${CALL_MASKING_NUMBER:-}" ]]; then
+  has_secret call-masking-secret || { echo "call-masking-secret has no value yet." >&2; exit 1; }
+  CHANNEL_ENV+=";CALL_MASKING_NUMBER=$CALL_MASKING_NUMBER"
+  CHANNEL_SECRETS+=",CALL_MASKING_SECRET=call-masking-secret:latest"
+fi
 
 # Riders' KYC documents live in the project's Firebase Storage bucket (the API refuses to start in the cloud
 # without it; bootstrap-gcp.sh gives gudmeal-api access).
@@ -71,17 +97,18 @@ fi
 # because --set-env-vars replaces every setting on each deploy (the hours have a default in the API's config.py).
 SUPPORT_ENV="SUPPORT_PHONE=${SUPPORT_PHONE:-};SUPPORT_WHATSAPP=${SUPPORT_WHATSAPP:-}${SUPPORT_HOURS:+;SUPPORT_HOURS=$SUPPORT_HOURS}"
 
+# --timeout 300: nobody waits for a page that long, but the job of the night does (jobs.sh gives it as much).
 echo "==> Deploying gudmeal-api ($ENVIRONMENT, min=$MIN max=$MAX)"
 gcloud run deploy gudmeal-api --project "$PROJECT" --region "$REGION" \
   --image "$IMG/gudmeal-api:$TAG" \
   --service-account "gudmeal-api@$PROJECT.iam.gserviceaccount.com" \
-  --cpu 1 --memory 512Mi --concurrency 40 --timeout 60 \
+  --cpu 1 --memory 512Mi --concurrency 40 --timeout 300 \
   --min-instances "$MIN" --max-instances "$MAX" \
   --set-cloudsql-instances "$SQL" \
   --allow-unauthenticated \
-  --set-env-vars "ENVIRONMENT=$ENVIRONMENT,DATA_BACKEND=firestore,FILE_STORE=gcs,STORAGE_BUCKET=$STORAGE_BUCKET,$DEMO_ENV,GCP_PROJECT_ID=$PROJECT,FIREBASE_PROJECT_ID=$PROJECT,EVENT_BUS=pubsub,TASK_QUEUE=cloudtasks,NOTIFIER=fcm,INTERNAL_AUTH_MODE=oidc,CLOUD_TASKS_LOCATION=$REGION,CLOUD_TASKS_SERVICE_ACCOUNT=gudmeal-tasks@$PROJECT.iam.gserviceaccount.com,INTERNAL_OIDC_AUDIENCE=$API_URL,PUBLIC_BASE_URL=$API_URL,APP_CHECK_ENFORCED=$([ "$ENVIRONMENT" = production ] && echo true || echo false),AGENTS_BASE_URL=$AGENTS_URL,PUBLIC_WEB_URL=$WEB_URL,PAYMENT_CALLBACK_URL=$WEB_URL/checkout/callback,$WHATSAPP_ENV" \
-  --set-env-vars "^;^INTERNAL_OIDC_SERVICE_ACCOUNTS=[\"gudmeal-tasks@$PROJECT.iam.gserviceaccount.com\"];TRUSTED_SERVICE_ACCOUNTS=[\"gudmeal-agents@$PROJECT.iam.gserviceaccount.com\"];CORS_ORIGINS=$SITES;$SUPPORT_ENV" \
-  --set-secrets "DATABASE_URL=api-database-url:latest,PAYSTACK_SECRET_KEY=paystack-secret-key:latest,CODE_PEPPER=api-code-pepper:latest,CHANNEL_TOKEN_SECRET=channel-token-secret:latest$WHATSAPP_SECRETS$MAPS_SECRET"
+  --set-env-vars "ENVIRONMENT=$ENVIRONMENT,DATA_BACKEND=firestore,FILE_STORE=gcs,STORAGE_BUCKET=$STORAGE_BUCKET,$DEMO_ENV,GCP_PROJECT_ID=$PROJECT,FIREBASE_PROJECT_ID=$PROJECT,EVENT_BUS=pubsub,TASK_QUEUE=cloudtasks,NOTIFIER=fcm,INTERNAL_AUTH_MODE=oidc,CLOUD_TASKS_LOCATION=$REGION,CLOUD_TASKS_SERVICE_ACCOUNT=gudmeal-tasks@$PROJECT.iam.gserviceaccount.com,INTERNAL_OIDC_AUDIENCE=$API_URL,PUBLIC_BASE_URL=$API_URL,APP_CHECK_ENFORCED=$([ "$ENVIRONMENT" = production ] && echo true || echo false),AGENTS_BASE_URL=$AGENTS_URL,PUBLIC_WEB_URL=$WEB_URL,PUBLIC_PARTNER_URL=$PARTNER_URL,PAYMENT_CALLBACK_URL=$WEB_URL/checkout/callback,$WHATSAPP_ENV" \
+  --set-env-vars "^;^INTERNAL_OIDC_SERVICE_ACCOUNTS=[\"gudmeal-tasks@$PROJECT.iam.gserviceaccount.com\"];TRUSTED_SERVICE_ACCOUNTS=[\"gudmeal-agents@$PROJECT.iam.gserviceaccount.com\"];CORS_ORIGINS=$SITES;$SUPPORT_ENV$CHANNEL_ENV" \
+  --set-secrets "DATABASE_URL=api-database-url:latest,PAYSTACK_SECRET_KEY=paystack-secret-key:latest,CODE_PEPPER=api-code-pepper:latest,CHANNEL_TOKEN_SECRET=channel-token-secret:latest$WHATSAPP_SECRETS$MAPS_SECRET$CHANNEL_SECRETS"
 
 echo "==> Deploying gudmeal-agents"
 gcloud run deploy gudmeal-agents --project "$PROJECT" --region "$REGION" \
@@ -119,5 +146,6 @@ cat <<EOF
   Command Centre    $ADMIN_URL
   API               $API_URL
   Yummy (agents)     $AGENTS_URL
+Next: infra/scripts/jobs.sh $PROJECT $REGION (the events and jobs of this version; safe to run again)
 Roll back a service with: gcloud run services update-traffic <service> --to-revisions=<previous>=100 --region $REGION --project $PROJECT
 EOF

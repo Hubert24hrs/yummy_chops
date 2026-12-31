@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers.dart';
 import '../../ui/payment_picker.dart';
+import '../../widgets.dart' show ErrorRetry;
+import '../orders/payment_watch.dart' show PaymentCheck;
 
 /// Yummy Chops Plus: price and benefits, the customer's membership, joining and renewing.
 class PlusScreen extends ConsumerStatefulWidget {
@@ -16,25 +19,56 @@ class PlusScreen extends ConsumerStatefulWidget {
 
 class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObserver, PaymentReturn<PlusScreen> {
   bool _busy = false;
-  String? _error;
+  ApiException? _problem;
   final _key = IdempotencyKey('plus');
 
+  /// The end of the membership before they paid here. Paid for, it moves on: until then nobody pays twice.
+  DateTime? _until;
+  Timer? _again;
+
+  PlusOverview? get _known => ref.read(plusProvider).only(ref.read(signedInUidProvider)).value;
+  bool _isStarting(PlusOverview? p) => payment == PaymentCheck.succeeded && p?.membership?.paidThrough == _until;
+
   @override
-  void paymentChecked() => ref.invalidate(plusProvider);
+  void initState() {
+    super.initState();
+    againWhenOpened(ref, plusProvider);
+  }
+
+  @override
+  void dispose() {
+    _again?.cancel();
+    super.dispose();
+  }
+
+  /// Paid: the server makes the membership a moment later, so it is looked for some times.
+  @override
+  void paymentChecked() {
+    ref.invalidate(plusProvider);
+    var looks = 0;
+    _again?.cancel();
+    _again = Timer.periodic(const Duration(seconds: 2), (timer) {
+      if (!_isStarting(_known) || ++looks > 15) {
+        timer.cancel();
+      } else if (!ref.read(plusProvider).isLoading) {
+        ref.invalidate(plusProvider);
+      }
+    });
+  }
 
   Future<void> _join() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
-      _error = null;
+      _problem = null;
     });
     try {
       final res = await _key.send('plus', (key) => ref.read(apiProvider).subscribePlus(key));
-      // Provider-hosted page: the membership starts once the payment is verified on the server. That is asked
-      // when the customer comes back to the app (there is nothing to check before they have paid).
-      paymentPageOpened(res.payment.reference);
-      await launchUrl(Uri.parse(res.payment.authorizationUrl), mode: LaunchMode.inAppBrowserView);
+      if (!mounted) return;
+      _until = _known?.membership?.paidThrough;
+      await openPaymentPage(res.payment);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _problem = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -42,13 +76,15 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
-    final plus = ref.watch(plusProvider);
+    final plus = ref.watch(plusProvider).only(ref.watch(signedInUidProvider));
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Yummy Chops Plus')),
       body: plus.when(
+        skipError: true,
+        skipLoadingOnReload: true,
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text(e is ApiException ? e.message : 'Could not load Yummy Chops Plus')),
+        error: (e, _) => ErrorRetry(error: e, onRetry: () => ref.refresh(plusProvider.future).then((_) {}, onError: (_) {})),
         data: (p) {
           final m = p.membership;
           final canJoin = p.plan.enabled && (!p.member || (m?.canRenew ?? false));
@@ -65,7 +101,7 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
                   const Row(children: [
                     Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 18),
                     SizedBox(width: 6),
-                    Text('Yummy Chops Plus', style: TextStyle(fontWeight: FontWeight.w700)),
+                    Flexible(child: Text('Yummy Chops Plus', style: TextStyle(fontWeight: FontWeight.w700))),
                   ]),
                   const SizedBox(height: 4),
                   Text.rich(TextSpan(children: [
@@ -102,7 +138,18 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
             ],
             if (!p.member && m?.status == 'expired')
               const Padding(padding: EdgeInsets.only(top: 12), child: Text('Your membership ended. Join again to get your benefits back.')),
-            if (canJoin) ...[
+            if (_isStarting(p))
+              Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Payment received. Your ${p.member ? 'new days are added' : 'membership starts'} in a moment.',
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              )
+            else if (canJoin) ...[
               const SizedBox(height: 20),
               Text(p.member ? 'Renew early' : 'Join Yummy Chops Plus', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
@@ -113,6 +160,7 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
                 onPressed: _busy ? null : _join,
                 child: Text(_busy ? 'Please wait…' : '${p.member ? 'Renew' : 'Join'} for ${formatNaira(p.plan.priceKobo)}'),
               ),
+              PaymentNote(payment),
               const SizedBox(height: 8),
               Text(
                 '${p.member ? 'Your next ${p.plan.periodDays} days start when the current ones end.' : 'Benefits start once the payment is confirmed and last ${p.plan.periodDays} days.'} '
@@ -120,11 +168,7 @@ class _PlusScreenState extends ConsumerState<PlusScreen> with WidgetsBindingObse
                 style: theme.textTheme.bodySmall,
               ),
             ],
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontWeight: FontWeight.w600)),
-              ),
+            PayProblem(_problem, busy: _busy),
           ]);
         },
       ),

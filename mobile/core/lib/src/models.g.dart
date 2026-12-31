@@ -33,6 +33,13 @@ _RestaurantCard _$RestaurantCardFromJson(Map<String, dynamic> json) =>
       ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
       isOpen: json['is_open'] as bool? ?? false,
       isAcceptingOrders: json['is_accepting_orders'] as bool? ?? true,
+      pausedUntil: json['paused_until'] == null
+          ? null
+          : DateTime.parse(json['paused_until'] as String),
+      nextOpeningAt: json['next_opening_at'] == null
+          ? null
+          : DateTime.parse(json['next_opening_at'] as String),
+      priceLevel: (json['price_level'] as num?)?.toInt() ?? 0,
       isFeatured: json['is_featured'] as bool? ?? false,
       coverUrl: json['cover_url'] as String?,
       distanceKm: (json['distance_km'] as num?)?.toDouble(),
@@ -62,6 +69,9 @@ Map<String, dynamic> _$RestaurantCardToJson(_RestaurantCard instance) =>
       'rating_count': instance.ratingCount,
       'is_open': instance.isOpen,
       'is_accepting_orders': instance.isAcceptingOrders,
+      'paused_until': ?instance.pausedUntil?.toIso8601String(),
+      'next_opening_at': ?instance.nextOpeningAt?.toIso8601String(),
+      'price_level': instance.priceLevel,
       'is_featured': instance.isFeatured,
       'cover_url': ?instance.coverUrl,
       'distance_km': ?instance.distanceKm,
@@ -80,6 +90,9 @@ _OptionChoice _$OptionChoiceFromJson(Map<String, dynamic> json) =>
       name: json['name'] as String,
       priceDeltaKobo: (json['price_delta_kobo'] as num?)?.toInt() ?? 0,
       isAvailable: json['is_available'] as bool? ?? true,
+      soldOutUntil: json['sold_out_until'] == null
+          ? null
+          : DateTime.parse(json['sold_out_until'] as String),
     );
 
 Map<String, dynamic> _$OptionChoiceToJson(_OptionChoice instance) =>
@@ -88,6 +101,7 @@ Map<String, dynamic> _$OptionChoiceToJson(_OptionChoice instance) =>
       'name': instance.name,
       'price_delta_kobo': instance.priceDeltaKobo,
       'is_available': instance.isAvailable,
+      'sold_out_until': ?instance.soldOutUntil?.toIso8601String(),
     };
 
 _OptionGroup _$OptionGroupFromJson(Map<String, dynamic> json) => _OptionGroup(
@@ -127,6 +141,10 @@ _MenuItem _$MenuItemFromJson(Map<String, dynamic> json) => _MenuItem(
   serves: (json['serves'] as num?)?.toInt() ?? 1,
   spiceLevel: (json['spice_level'] as num?)?.toInt() ?? 0,
   isAvailable: json['is_available'] as bool? ?? true,
+  soldOutUntil: json['sold_out_until'] == null
+      ? null
+      : DateTime.parse(json['sold_out_until'] as String),
+  stockLeft: (json['stock_left'] as num?)?.toInt(),
   optionGroupIds:
       (json['option_group_ids'] as List<dynamic>?)
           ?.map((e) => e as String)
@@ -151,6 +169,8 @@ Map<String, dynamic> _$MenuItemToJson(_MenuItem instance) => <String, dynamic>{
   'serves': instance.serves,
   'spice_level': instance.spiceLevel,
   'is_available': instance.isAvailable,
+  'sold_out_until': ?instance.soldOutUntil?.toIso8601String(),
+  'stock_left': ?instance.stockLeft,
   'option_group_ids': instance.optionGroupIds,
   'unit_label': ?instance.unitLabel,
   'brand': ?instance.brand,
@@ -198,6 +218,7 @@ _RestaurantDetail _$RestaurantDetailFromJson(Map<String, dynamic> json) =>
                 MapEntry(k, OptionGroup.fromJson(e as Map<String, dynamic>)),
           ) ??
           const <String, OptionGroup>{},
+      groupOrders: json['group_orders'] as bool? ?? true,
     );
 
 Map<String, dynamic> _$RestaurantDetailToJson(
@@ -208,6 +229,7 @@ Map<String, dynamic> _$RestaurantDetailToJson(
   'avg_prep_minutes': instance.avgPrepMinutes,
   'sections': instance.sections.map((e) => e.toJson()).toList(),
   'option_groups': instance.optionGroups.map((k, e) => MapEntry(k, e.toJson())),
+  'group_orders': instance.groupOrders,
 };
 
 _OptionSelection _$OptionSelectionFromJson(Map<String, dynamic> json) =>
@@ -252,6 +274,9 @@ _DeliveryAddress _$DeliveryAddressFromJson(Map<String, dynamic> json) =>
       city: json['city'] as String? ?? 'Lagos',
       state: json['state'] as String? ?? 'Lagos',
       location: GeoPoint.fromJson(json['location'] as Map<String, dynamic>),
+      estate: json['estate'] as String?,
+      building: json['building'] as String?,
+      gate: json['gate'] as String?,
       instructions: json['instructions'] as String?,
       contactPhone: json['contact_phone'] as String?,
       id: json['id'] as String?,
@@ -265,6 +290,9 @@ Map<String, dynamic> _$DeliveryAddressToJson(_DeliveryAddress instance) =>
       'city': instance.city,
       'state': instance.state,
       'location': instance.location.toJson(),
+      'estate': ?instance.estate,
+      'building': ?instance.building,
+      'gate': ?instance.gate,
       'instructions': ?instance.instructions,
       'contact_phone': ?instance.contactPhone,
     };
@@ -279,6 +307,14 @@ _PricedLine _$PricedLineFromJson(Map<String, dynamic> json) => _PricedLine(
           ?.map((e) => e as String)
           .toList() ??
       const <String>[],
+  unitPriceKobo: (json['unit_price_kobo'] as num?)?.toInt() ?? 0,
+  optionsUnitPriceKobo: (json['options_unit_price_kobo'] as num?)?.toInt() ?? 0,
+  selections:
+      (json['selections'] as List<dynamic>?)
+          ?.map((e) => OptionSelection.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <OptionSelection>[],
+  notes: json['notes'] as String?,
 );
 
 Map<String, dynamic> _$PricedLineToJson(_PricedLine instance) =>
@@ -288,6 +324,10 @@ Map<String, dynamic> _$PricedLineToJson(_PricedLine instance) =>
       'quantity': instance.quantity,
       'line_total_kobo': instance.lineTotalKobo,
       'selection_labels': instance.selectionLabels,
+      'unit_price_kobo': instance.unitPriceKobo,
+      'options_unit_price_kobo': instance.optionsUnitPriceKobo,
+      'selections': instance.selections.map((e) => e.toJson()).toList(),
+      'notes': ?instance.notes,
     };
 
 _OrderItem _$OrderItemFromJson(Map<String, dynamic> json) => _OrderItem(
@@ -346,6 +386,11 @@ _Quote _$QuoteFromJson(Map<String, dynamic> json) => _Quote(
           ?.map((e) => AllergyWarning.fromJson(e as Map<String, dynamic>))
           .toList() ??
       const <AllergyWarning>[],
+  restaurantId: json['restaurant_id'] as String? ?? '',
+  missing:
+      (json['missing'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+  ifUnavailable: json['if_unavailable'] as String? ?? 'ask',
 );
 
 Map<String, dynamic> _$QuoteToJson(_Quote instance) => <String, dynamic>{
@@ -358,6 +403,9 @@ Map<String, dynamic> _$QuoteToJson(_Quote instance) => <String, dynamic>{
   'estimated_delivery_at': instance.estimatedDeliveryAt.toIso8601String(),
   'expires_at': instance.expiresAt.toIso8601String(),
   'allergy_warnings': instance.allergyWarnings.map((e) => e.toJson()).toList(),
+  'restaurant_id': instance.restaurantId,
+  'missing': instance.missing,
+  'if_unavailable': instance.ifUnavailable,
 };
 
 _AllergyWarning _$AllergyWarningFromJson(Map<String, dynamic> json) =>
@@ -390,6 +438,312 @@ Map<String, dynamic> _$OrderProgressToJson(_OrderProgress instance) =>
       'label': instance.label,
       'steps': instance.steps,
     };
+
+_OrderActions _$OrderActionsFromJson(Map<String, dynamic> json) =>
+    _OrderActions(
+      pay: json['pay'] as bool? ?? false,
+      cancel: json['cancel'] as bool? ?? false,
+      editInstructions: json['edit_instructions'] as bool? ?? false,
+      reorder: json['reorder'] as bool? ?? false,
+      review: json['review'] as bool? ?? false,
+      reportProblem: json['report_problem'] as bool? ?? false,
+      notReceived: json['not_received'] as bool? ?? false,
+    );
+
+Map<String, dynamic> _$OrderActionsToJson(_OrderActions instance) =>
+    <String, dynamic>{
+      'pay': instance.pay,
+      'cancel': instance.cancel,
+      'edit_instructions': instance.editInstructions,
+      'reorder': instance.reorder,
+      'review': instance.review,
+      'report_problem': instance.reportProblem,
+      'not_received': instance.notReceived,
+    };
+
+_OrderCancellation _$OrderCancellationFromJson(Map<String, dynamic> json) =>
+    _OrderCancellation(
+      by: json['by'] as String?,
+      text: json['text'] as String? ?? '',
+    );
+
+Map<String, dynamic> _$OrderCancellationToJson(_OrderCancellation instance) =>
+    <String, dynamic>{'by': ?instance.by, 'text': instance.text};
+
+_OrderRider _$OrderRiderFromJson(Map<String, dynamic> json) => _OrderRider(
+  name: json['name'] as String?,
+  phone: json['phone'] as String?,
+  vehicle: json['vehicle'] as String?,
+);
+
+Map<String, dynamic> _$OrderRiderToJson(_OrderRider instance) =>
+    <String, dynamic>{
+      'name': ?instance.name,
+      'phone': ?instance.phone,
+      'vehicle': ?instance.vehicle,
+    };
+
+_OrderWaiting _$OrderWaitingFromJson(Map<String, dynamic> json) =>
+    _OrderWaiting(
+      kind: json['kind'] as String? ?? 'rider',
+      since: json['since'] == null
+          ? null
+          : DateTime.parse(json['since'] as String),
+      text: json['text'] as String? ?? '',
+    );
+
+Map<String, dynamic> _$OrderWaitingToJson(_OrderWaiting instance) =>
+    <String, dynamic>{
+      'kind': instance.kind,
+      'since': ?instance.since?.toIso8601String(),
+      'text': instance.text,
+    };
+
+_OrderEvent _$OrderEventFromJson(Map<String, dynamic> json) => _OrderEvent(
+  id: json['id'] as String? ?? '',
+  toStatus: json['to_status'] as String? ?? '',
+  kind: json['kind'] as String? ?? 'step',
+  at: json['at'] == null ? null : DateTime.parse(json['at'] as String),
+  text: json['text'] as String? ?? '',
+);
+
+Map<String, dynamic> _$OrderEventToJson(_OrderEvent instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'to_status': instance.toStatus,
+      'kind': instance.kind,
+      'at': ?instance.at?.toIso8601String(),
+      'text': instance.text,
+    };
+
+_OrderChange _$OrderChangeFromJson(Map<String, dynamic> json) => _OrderChange(
+  id: json['id'] as String,
+  name: json['name'] as String? ?? '',
+  quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+  options:
+      (json['options'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+  replacement: json['replacement'] == null
+      ? null
+      : ChangeReplacement.fromJson(json['replacement'] as Map<String, dynamic>),
+  allergies:
+      (json['allergies'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+  note: json['note'] as String?,
+  state: json['state'] as String? ?? '',
+  askedAt: json['asked_at'] == null
+      ? null
+      : DateTime.parse(json['asked_at'] as String),
+  answerBy: json['answer_by'] == null
+      ? null
+      : DateTime.parse(json['answer_by'] as String),
+  refundKobo: (json['refund_kobo'] as num?)?.toInt() ?? 0,
+  text: json['text'] as String? ?? '',
+  choices:
+      (json['choices'] as List<dynamic>?)
+          ?.map((e) => ChangeChoice.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <ChangeChoice>[],
+);
+
+Map<String, dynamic> _$OrderChangeToJson(_OrderChange instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'name': instance.name,
+      'quantity': instance.quantity,
+      'options': instance.options,
+      'replacement': ?instance.replacement?.toJson(),
+      'allergies': instance.allergies,
+      'note': ?instance.note,
+      'state': instance.state,
+      'asked_at': ?instance.askedAt?.toIso8601String(),
+      'answer_by': ?instance.answerBy?.toIso8601String(),
+      'refund_kobo': instance.refundKobo,
+      'text': instance.text,
+      'choices': instance.choices.map((e) => e.toJson()).toList(),
+    };
+
+_ChangeReplacement _$ChangeReplacementFromJson(Map<String, dynamic> json) =>
+    _ChangeReplacement(
+      itemId: json['item_id'] as String? ?? '',
+      name: json['name'] as String,
+      quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+      selectionLabels:
+          (json['selection_labels'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          const <String>[],
+      lineTotalKobo: (json['line_total_kobo'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$ChangeReplacementToJson(_ChangeReplacement instance) =>
+    <String, dynamic>{
+      'item_id': instance.itemId,
+      'name': instance.name,
+      'quantity': instance.quantity,
+      'selection_labels': instance.selectionLabels,
+      'line_total_kobo': instance.lineTotalKobo,
+    };
+
+_ChangeChoice _$ChangeChoiceFromJson(Map<String, dynamic> json) =>
+    _ChangeChoice(
+      answer: json['answer'] as String,
+      refundKobo: (json['refund_kobo'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$ChangeChoiceToJson(_ChangeChoice instance) =>
+    <String, dynamic>{
+      'answer': instance.answer,
+      'refund_kobo': instance.refundKobo,
+    };
+
+_CustomerRefund _$CustomerRefundFromJson(Map<String, dynamic> json) =>
+    _CustomerRefund(
+      id: json['id'] as String,
+      amountKobo: (json['amount_kobo'] as num?)?.toInt() ?? 0,
+      status: json['status'] as String? ?? '',
+      text: json['text'] as String? ?? '',
+      destination: json['destination'] as String?,
+      requestedAt: json['requested_at'] == null
+          ? null
+          : DateTime.parse(json['requested_at'] as String),
+      completedAt: json['completed_at'] == null
+          ? null
+          : DateTime.parse(json['completed_at'] as String),
+    );
+
+Map<String, dynamic> _$CustomerRefundToJson(_CustomerRefund instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'amount_kobo': instance.amountKobo,
+      'status': instance.status,
+      'text': instance.text,
+      'destination': ?instance.destination,
+      'requested_at': ?instance.requestedAt?.toIso8601String(),
+      'completed_at': ?instance.completedAt?.toIso8601String(),
+    };
+
+_RefundAccount _$RefundAccountFromJson(Map<String, dynamic> json) =>
+    _RefundAccount(
+      bankName: json['bank_name'] as String? ?? '',
+      accountName: json['account_name'] as String? ?? '',
+      sent: json['sent'] as bool? ?? false,
+      refund: json['refund'] == null
+          ? null
+          : CustomerRefund.fromJson(json['refund'] as Map<String, dynamic>),
+    );
+
+Map<String, dynamic> _$RefundAccountToJson(_RefundAccount instance) =>
+    <String, dynamic>{
+      'bank_name': instance.bankName,
+      'account_name': instance.accountName,
+      'sent': instance.sent,
+      'refund': ?instance.refund?.toJson(),
+    };
+
+_ReorderLines _$ReorderLinesFromJson(Map<String, dynamic> json) =>
+    _ReorderLines(
+      restaurantId: json['restaurant_id'] as String,
+      restaurantName: json['restaurant_name'] as String? ?? '',
+      vertical: json['vertical'] as String? ?? 'food',
+      lines:
+          (json['lines'] as List<dynamic>?)
+              ?.map((e) => CartLine.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const <CartLine>[],
+      missing:
+          (json['missing'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          const <String>[],
+    );
+
+Map<String, dynamic> _$ReorderLinesToJson(_ReorderLines instance) =>
+    <String, dynamic>{
+      'restaurant_id': instance.restaurantId,
+      'restaurant_name': instance.restaurantName,
+      'vertical': instance.vertical,
+      'lines': instance.lines.map((e) => e.toJson()).toList(),
+      'missing': instance.missing,
+    };
+
+_PersonalNotice _$PersonalNoticeFromJson(Map<String, dynamic> json) =>
+    _PersonalNotice(
+      id: json['id'] as String,
+      kind: json['kind'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      body: json['body'] as String? ?? '',
+      data: json['data'] as Map<String, dynamic>? ?? const <String, dynamic>{},
+      createdAt: json['created_at'] == null
+          ? null
+          : DateTime.parse(json['created_at'] as String),
+      readAt: json['read_at'] == null
+          ? null
+          : DateTime.parse(json['read_at'] as String),
+    );
+
+Map<String, dynamic> _$PersonalNoticeToJson(_PersonalNotice instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'kind': instance.kind,
+      'title': instance.title,
+      'body': instance.body,
+      'data': instance.data,
+      'created_at': ?instance.createdAt?.toIso8601String(),
+      'read_at': ?instance.readAt?.toIso8601String(),
+    };
+
+_RiderRecord _$RiderRecordFromJson(Map<String, dynamic> json) => _RiderRecord(
+  days: (json['days'] as num?)?.toInt() ?? 30,
+  offers: (json['offers'] as num?)?.toInt() ?? 0,
+  accepted: (json['accepted'] as num?)?.toInt() ?? 0,
+  declined: (json['declined'] as num?)?.toInt() ?? 0,
+  missed: (json['missed'] as num?)?.toInt() ?? 0,
+  handedBack: (json['handed_back'] as num?)?.toInt() ?? 0,
+  takenAway: (json['taken_away'] as num?)?.toInt() ?? 0,
+  delivered: (json['delivered'] as num?)?.toInt() ?? 0,
+  acceptanceRate: (json['acceptance_rate'] as num?)?.toDouble(),
+  onTimeRate: (json['on_time_rate'] as num?)?.toDouble(),
+  toShopMinutes: (json['to_shop_minutes'] as num?)?.toDouble(),
+  waitAtShopMinutes: (json['wait_at_shop_minutes'] as num?)?.toDouble(),
+  reasons:
+      (json['reasons'] as List<dynamic>?)
+          ?.map((e) => RecordReason.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <RecordReason>[],
+  complaints: (json['complaints'] as num?)?.toInt() ?? 0,
+  rating: (json['rating'] as num?)?.toDouble() ?? 0,
+  ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
+);
+
+Map<String, dynamic> _$RiderRecordToJson(_RiderRecord instance) =>
+    <String, dynamic>{
+      'days': instance.days,
+      'offers': instance.offers,
+      'accepted': instance.accepted,
+      'declined': instance.declined,
+      'missed': instance.missed,
+      'handed_back': instance.handedBack,
+      'taken_away': instance.takenAway,
+      'delivered': instance.delivered,
+      'acceptance_rate': ?instance.acceptanceRate,
+      'on_time_rate': ?instance.onTimeRate,
+      'to_shop_minutes': ?instance.toShopMinutes,
+      'wait_at_shop_minutes': ?instance.waitAtShopMinutes,
+      'reasons': instance.reasons.map((e) => e.toJson()).toList(),
+      'complaints': instance.complaints,
+      'rating': instance.rating,
+      'rating_count': instance.ratingCount,
+    };
+
+_RecordReason _$RecordReasonFromJson(Map<String, dynamic> json) =>
+    _RecordReason(
+      text: json['text'] as String? ?? '',
+      count: (json['count'] as num?)?.toInt() ?? 0,
+    );
+
+Map<String, dynamic> _$RecordReasonToJson(_RecordReason instance) =>
+    <String, dynamic>{'text': instance.text, 'count': instance.count};
 
 _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   id: json['id'] as String,
@@ -454,6 +808,63 @@ _Order _$OrderFromJson(Map<String, dynamic> json) => _Order(
   groupOrderId: json['group_order_id'] as String?,
   restaurantPhone: json['restaurant_phone'] as String?,
   tripId: json['trip_id'] as String?,
+  actions: json['actions'] == null
+      ? null
+      : OrderActions.fromJson(json['actions'] as Map<String, dynamic>),
+  cancelNote: json['cancel_note'] as String?,
+  cancellation: json['cancellation'] == null
+      ? null
+      : OrderCancellation.fromJson(
+          json['cancellation'] as Map<String, dynamic>,
+        ),
+  rider: json['rider'] == null
+      ? null
+      : OrderRider.fromJson(json['rider'] as Map<String, dynamic>),
+  waiting: json['waiting'] == null
+      ? null
+      : OrderWaiting.fromJson(json['waiting'] as Map<String, dynamic>),
+  isLate: json['late'] as bool? ?? false,
+  promisedDeliveryAt: json['promised_delivery_at'] == null
+      ? null
+      : DateTime.parse(json['promised_delivery_at'] as String),
+  acceptBy: json['accept_by'] == null
+      ? null
+      : DateTime.parse(json['accept_by'] as String),
+  disputeUntil: json['dispute_until'] == null
+      ? null
+      : DateTime.parse(json['dispute_until'] as String),
+  arrivedAtShopAt: json['arrived_at_shop_at'] == null
+      ? null
+      : DateTime.parse(json['arrived_at_shop_at'] as String),
+  arrivedAtDoorAt: json['arrived_at_door_at'] == null
+      ? null
+      : DateTime.parse(json['arrived_at_door_at'] as String),
+  ready: json['ready'] as bool?,
+  readyBy: json['ready_by'] == null
+      ? null
+      : DateTime.parse(json['ready_by'] as String),
+  pickedUpAt: json['picked_up_at'] == null
+      ? null
+      : DateTime.parse(json['picked_up_at'] as String),
+  canHandBack: json['can_hand_back'] as bool? ?? false,
+  pickupCodeRequired: json['pickup_code_required'] as bool? ?? false,
+  changes:
+      (json['changes'] as List<dynamic>?)
+          ?.map((e) => OrderChange.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <OrderChange>[],
+  ifUnavailable: json['if_unavailable'] as String?,
+  customerIsChoosing: json['customer_is_choosing'] as bool? ?? false,
+  canCollect: json['can_collect'] as bool?,
+  calledBack: json['called_back'] as bool? ?? false,
+  calledBackText: json['called_back_text'] as String?,
+  photoAt: json['photo_at'] == null
+      ? null
+      : DateTime.parse(json['photo_at'] as String),
+  deliveredAt: json['delivered_at'] == null
+      ? null
+      : DateTime.parse(json['delivered_at'] as String),
+  earnedKobo: (json['earned_kobo'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
@@ -487,6 +898,31 @@ Map<String, dynamic> _$OrderToJson(_Order instance) => <String, dynamic>{
   'group_order_id': ?instance.groupOrderId,
   'restaurant_phone': ?instance.restaurantPhone,
   'trip_id': ?instance.tripId,
+  'actions': ?instance.actions?.toJson(),
+  'cancel_note': ?instance.cancelNote,
+  'cancellation': ?instance.cancellation?.toJson(),
+  'rider': ?instance.rider?.toJson(),
+  'waiting': ?instance.waiting?.toJson(),
+  'late': instance.isLate,
+  'promised_delivery_at': ?instance.promisedDeliveryAt?.toIso8601String(),
+  'accept_by': ?instance.acceptBy?.toIso8601String(),
+  'dispute_until': ?instance.disputeUntil?.toIso8601String(),
+  'arrived_at_shop_at': ?instance.arrivedAtShopAt?.toIso8601String(),
+  'arrived_at_door_at': ?instance.arrivedAtDoorAt?.toIso8601String(),
+  'ready': ?instance.ready,
+  'ready_by': ?instance.readyBy?.toIso8601String(),
+  'picked_up_at': ?instance.pickedUpAt?.toIso8601String(),
+  'can_hand_back': instance.canHandBack,
+  'pickup_code_required': instance.pickupCodeRequired,
+  'changes': instance.changes.map((e) => e.toJson()).toList(),
+  'if_unavailable': ?instance.ifUnavailable,
+  'customer_is_choosing': instance.customerIsChoosing,
+  'can_collect': ?instance.canCollect,
+  'called_back': instance.calledBack,
+  'called_back_text': ?instance.calledBackText,
+  'photo_at': ?instance.photoAt?.toIso8601String(),
+  'delivered_at': ?instance.deliveredAt?.toIso8601String(),
+  'earned_kobo': ?instance.earnedKobo,
 };
 
 _OrderPayment _$OrderPaymentFromJson(Map<String, dynamic> json) =>
@@ -606,6 +1042,8 @@ _WaybillDetails _$WaybillDetailsFromJson(Map<String, dynamic> json) =>
       originHubId: json['origin_hub_id'] as String? ?? '',
       destinationHubId: json['destination_hub_id'] as String? ?? '',
       originHubName: json['origin_hub_name'] as String? ?? '',
+      originHubAddress: json['origin_hub_address'] as String? ?? '',
+      originHubHours: json['origin_hub_hours'] as String? ?? '',
       destinationHubName: json['destination_hub_name'] as String? ?? '',
       destinationHubAddress: json['destination_hub_address'] as String? ?? '',
       destinationHubHours: json['destination_hub_hours'] as String? ?? '',
@@ -635,6 +1073,8 @@ Map<String, dynamic> _$WaybillDetailsToJson(_WaybillDetails instance) =>
       'origin_hub_id': instance.originHubId,
       'destination_hub_id': instance.destinationHubId,
       'origin_hub_name': instance.originHubName,
+      'origin_hub_address': instance.originHubAddress,
+      'origin_hub_hours': instance.originHubHours,
       'destination_hub_name': instance.destinationHubName,
       'destination_hub_address': instance.destinationHubAddress,
       'destination_hub_hours': instance.destinationHubHours,
@@ -678,6 +1118,9 @@ _WaybillHub _$WaybillHubFromJson(Map<String, dynamic> json) => _WaybillHub(
   city: json['city'] as String,
   address: json['address'] as String? ?? '',
   hours: json['hours'] as String? ?? '',
+  location: json['location'] == null
+      ? null
+      : GeoPoint.fromJson(json['location'] as Map<String, dynamic>),
   isSample: json['is_sample'] as bool? ?? true,
 );
 
@@ -688,6 +1131,7 @@ Map<String, dynamic> _$WaybillHubToJson(_WaybillHub instance) =>
       'city': instance.city,
       'address': instance.address,
       'hours': instance.hours,
+      'location': ?instance.location?.toJson(),
       'is_sample': instance.isSample,
     };
 
@@ -905,6 +1349,8 @@ _PointsEntry _$PointsEntryFromJson(Map<String, dynamic> json) => _PointsEntry(
   kind: json['kind'] as String,
   points: (json['points'] as num).toInt(),
   orderId: json['order_id'] as String?,
+  orderCode: json['order_code'] as String?,
+  shop: json['shop'] as String?,
   voucherCode: json['voucher_code'] as String?,
   note: json['note'] as String? ?? '',
   at: DateTime.parse(json['at'] as String),
@@ -916,6 +1362,8 @@ Map<String, dynamic> _$PointsEntryToJson(_PointsEntry instance) =>
       'kind': instance.kind,
       'points': instance.points,
       'order_id': ?instance.orderId,
+      'order_code': ?instance.orderCode,
+      'shop': ?instance.shop,
       'voucher_code': ?instance.voucherCode,
       'note': instance.note,
       'at': instance.at.toIso8601String(),
@@ -954,6 +1402,7 @@ _RewardsReferral _$RewardsReferralFromJson(Map<String, dynamic> json) =>
       applied: json['applied'] as bool? ?? false,
       canApply: json['can_apply'] as bool? ?? false,
       shareText: json['share_text'] as String? ?? '',
+      terms: json['terms'] as String? ?? '',
     );
 
 Map<String, dynamic> _$RewardsReferralToJson(_RewardsReferral instance) =>
@@ -967,6 +1416,7 @@ Map<String, dynamic> _$RewardsReferralToJson(_RewardsReferral instance) =>
       'applied': instance.applied,
       'can_apply': instance.canApply,
       'share_text': instance.shareText,
+      'terms': instance.terms,
     };
 
 _RewardsEarn _$RewardsEarnFromJson(Map<String, dynamic> json) => _RewardsEarn(
@@ -1040,28 +1490,30 @@ Map<String, dynamic> _$GroupMemberViewToJson(_GroupMemberView instance) =>
       'items_kobo': instance.itemsKobo,
     };
 
-_GroupLineView _$GroupLineViewFromJson(Map<String, dynamic> json) =>
-    _GroupLineView(
-      id: json['id'] as String,
-      memberUid: json['member_uid'] as String,
-      member: json['member'] as String? ?? '',
-      itemId: json['item_id'] as String,
-      name: json['name'] as String,
-      quantity: (json['quantity'] as num).toInt(),
-      selections:
-          (json['selections'] as List<dynamic>?)
-              ?.map((e) => OptionSelection.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const <OptionSelection>[],
-      options:
-          (json['options'] as List<dynamic>?)
-              ?.map((e) => e as String)
-              .toList() ??
-          const <String>[],
-      notes: json['notes'] as String?,
-      lineTotalKobo: (json['line_total_kobo'] as num?)?.toInt() ?? 0,
-      problem: json['problem'] as String?,
-    );
+_GroupLineView _$GroupLineViewFromJson(
+  Map<String, dynamic> json,
+) => _GroupLineView(
+  id: json['id'] as String,
+  memberUid: json['member_uid'] as String,
+  member: json['member'] as String? ?? '',
+  itemId: json['item_id'] as String,
+  name: json['name'] as String,
+  quantity: (json['quantity'] as num).toInt(),
+  selections:
+      (json['selections'] as List<dynamic>?)
+          ?.map((e) => OptionSelection.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const <OptionSelection>[],
+  options:
+      (json['options'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+  notes: json['notes'] as String?,
+  lineTotalKobo: (json['line_total_kobo'] as num?)?.toInt() ?? 0,
+  problem: json['problem'] as String?,
+  allergies:
+      (json['allergies'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+);
 
 Map<String, dynamic> _$GroupLineViewToJson(_GroupLineView instance) =>
     <String, dynamic>{
@@ -1076,6 +1528,7 @@ Map<String, dynamic> _$GroupLineViewToJson(_GroupLineView instance) =>
       'notes': ?instance.notes,
       'line_total_kobo': instance.lineTotalKobo,
       'problem': ?instance.problem,
+      'allergies': instance.allergies,
     };
 
 _GroupShareView _$GroupShareViewFromJson(Map<String, dynamic> json) =>
@@ -1106,6 +1559,15 @@ _GroupOrderRef _$GroupOrderRefFromJson(Map<String, dynamic> json) =>
       shortCode: json['short_code'] as String? ?? '',
       status: json['status'] as String,
       totalKobo: (json['total_kobo'] as num?)?.toInt() ?? 0,
+      breakdown: json['breakdown'] == null
+          ? null
+          : PriceBreakdown.fromJson(json['breakdown'] as Map<String, dynamic>),
+      progress: json['progress'] == null
+          ? null
+          : OrderProgress.fromJson(json['progress'] as Map<String, dynamic>),
+      estimatedDeliveryAt: json['estimated_delivery_at'] == null
+          ? null
+          : DateTime.parse(json['estimated_delivery_at'] as String),
     );
 
 Map<String, dynamic> _$GroupOrderRefToJson(_GroupOrderRef instance) =>
@@ -1114,6 +1576,9 @@ Map<String, dynamic> _$GroupOrderRefToJson(_GroupOrderRef instance) =>
       'short_code': instance.shortCode,
       'status': instance.status,
       'total_kobo': instance.totalKobo,
+      'breakdown': ?instance.breakdown?.toJson(),
+      'progress': ?instance.progress?.toJson(),
+      'estimated_delivery_at': ?instance.estimatedDeliveryAt?.toIso8601String(),
     };
 
 _GroupMyShare _$GroupMyShareFromJson(Map<String, dynamic> json) =>
@@ -1146,6 +1611,7 @@ _GroupOrder _$GroupOrderFromJson(Map<String, dynamic> json) => _GroupOrder(
   restaurant: GroupRestaurant.fromJson(
     json['restaurant'] as Map<String, dynamic>,
   ),
+  vertical: json['vertical'] as String? ?? 'food',
   fulfillment: json['fulfillment'] as String? ?? 'delivery',
   deliveryArea: json['delivery_area'] as String?,
   members:
@@ -1194,6 +1660,7 @@ Map<String, dynamic> _$GroupOrderToJson(_GroupOrder instance) =>
       'is_host': instance.isHost,
       'host_name': instance.hostName,
       'restaurant': instance.restaurant.toJson(),
+      'vertical': instance.vertical,
       'fulfillment': instance.fulfillment,
       'delivery_area': ?instance.deliveryArea,
       'members': instance.members.map((e) => e.toJson()).toList(),
@@ -1293,8 +1760,8 @@ _DeliveryOffer _$DeliveryOfferFromJson(Map<String, dynamic> json) =>
       orderId: json['order_id'] as String,
       restaurantName: json['restaurant_name'] as String,
       job: json['job'] as String? ?? '',
-      distanceToRestaurantKm: (json['distance_to_restaurant_km'] as num)
-          .toDouble(),
+      distanceToRestaurantKm: (json['distance_to_restaurant_km'] as num?)
+          ?.toDouble(),
       payoutKobo: (json['payout_kobo'] as num).toInt(),
       expiresAt: DateTime.parse(json['expires_at'] as String),
       pickup: GeoPoint.fromJson(json['pickup'] as Map<String, dynamic>),
@@ -1321,7 +1788,7 @@ Map<String, dynamic> _$DeliveryOfferToJson(_DeliveryOffer instance) =>
       'order_id': instance.orderId,
       'restaurant_name': instance.restaurantName,
       'job': instance.job,
-      'distance_to_restaurant_km': instance.distanceToRestaurantKm,
+      'distance_to_restaurant_km': ?instance.distanceToRestaurantKm,
       'payout_kobo': instance.payoutKobo,
       'expires_at': instance.expiresAt.toIso8601String(),
       'pickup': instance.pickup.toJson(),
@@ -1384,7 +1851,15 @@ _TripStop _$TripStopFromJson(Map<String, dynamic> json) => _TripStop(
       const <TripItem>[],
   status: json['status'] as String?,
   ready: json['ready'] as bool? ?? false,
+  canCollect: json['can_collect'] as bool?,
+  readyBy: json['ready_by'] == null
+      ? null
+      : DateTime.parse(json['ready_by'] as String),
+  arrived: json['arrived'] as bool? ?? false,
   done: json['done'] as bool? ?? false,
+  estate: json['estate'] as String?,
+  building: json['building'] as String?,
+  gate: json['gate'] as String?,
   instructions: json['instructions'] as String?,
   legKm: (json['leg_km'] as num?)?.toDouble(),
   legMinutes: (json['leg_minutes'] as num?)?.toInt(),
@@ -1403,7 +1878,13 @@ Map<String, dynamic> _$TripStopToJson(_TripStop instance) => <String, dynamic>{
   'items': instance.items.map((e) => e.toJson()).toList(),
   'status': ?instance.status,
   'ready': instance.ready,
+  'can_collect': ?instance.canCollect,
+  'ready_by': ?instance.readyBy?.toIso8601String(),
+  'arrived': instance.arrived,
   'done': instance.done,
+  'estate': ?instance.estate,
+  'building': ?instance.building,
+  'gate': ?instance.gate,
   'instructions': ?instance.instructions,
   'leg_km': ?instance.legKm,
   'leg_minutes': ?instance.legMinutes,
@@ -1448,6 +1929,7 @@ _RiderProfile _$RiderProfileFromJson(Map<String, dynamic> json) =>
       status: json['status'] as String? ?? 'pending',
       isOnline: json['is_online'] as bool? ?? false,
       rating: (json['rating'] as num?)?.toDouble() ?? 5,
+      ratingCount: (json['rating_count'] as num?)?.toInt() ?? 0,
       activeOrderIds:
           (json['active_order_ids'] as List<dynamic>?)
               ?.map((e) => e as String)
@@ -1464,6 +1946,7 @@ Map<String, dynamic> _$RiderProfileToJson(_RiderProfile instance) =>
       'status': instance.status,
       'is_online': instance.isOnline,
       'rating': instance.rating,
+      'rating_count': instance.ratingCount,
       'active_order_ids': instance.activeOrderIds,
       'completed_deliveries': instance.completedDeliveries,
     };
@@ -1532,11 +2015,20 @@ Map<String, dynamic> _$RiderPayoutToJson(_RiderPayout instance) =>
       'account_last4': ?instance.accountLast4,
     };
 
-_BankOption _$BankOptionFromJson(Map<String, dynamic> json) =>
-    _BankOption(code: json['code'] as String, name: json['name'] as String);
+_BankOption _$BankOptionFromJson(Map<String, dynamic> json) => _BankOption(
+  code: json['code'] as String,
+  name: json['name'] as String,
+  also:
+      (json['also'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const <String>[],
+);
 
 Map<String, dynamic> _$BankOptionToJson(_BankOption instance) =>
-    <String, dynamic>{'code': instance.code, 'name': instance.name};
+    <String, dynamic>{
+      'code': instance.code,
+      'name': instance.name,
+      'also': instance.also,
+    };
 
 _ChatApproval _$ChatApprovalFromJson(Map<String, dynamic> json) =>
     _ChatApproval(
@@ -1579,11 +2071,18 @@ Map<String, dynamic> _$ChatResponseToJson(_ChatResponse instance) =>
       'approval': ?instance.approval?.toJson(),
     };
 
-_PromoBadge _$PromoBadgeFromJson(Map<String, dynamic> json) =>
-    _PromoBadge(code: json['code'] as String, label: json['label'] as String);
+_PromoBadge _$PromoBadgeFromJson(Map<String, dynamic> json) => _PromoBadge(
+  code: json['code'] as String,
+  label: json['label'] as String,
+  minSubtotalKobo: (json['min_subtotal_kobo'] as num?)?.toInt() ?? 0,
+);
 
 Map<String, dynamic> _$PromoBadgeToJson(_PromoBadge instance) =>
-    <String, dynamic>{'code': instance.code, 'label': instance.label};
+    <String, dynamic>{
+      'code': instance.code,
+      'label': instance.label,
+      'min_subtotal_kobo': instance.minSubtotalKobo,
+    };
 
 _ServiceInfo _$ServiceInfoFromJson(Map<String, dynamic> json) => _ServiceInfo(
   id: json['id'] as String,

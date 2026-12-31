@@ -1,7 +1,8 @@
 # ADR-0016: Yummy Chops Plus, Yummy points and referrals, group orders with split bill
 
 - **Status:** Accepted (product defaults to be confirmed by the owner; legal review of subscription terms pending). Paying
-  and renewing from the wallet ended with [ADR-0038](0038-everything-paid-in-the-app.md): Plus is renewed by paying again
+  and renewing from the wallet ended with [ADR-0038](0038-everything-paid-in-the-app.md): Plus is renewed by paying again.
+  Our team can give the money for a period back, and then the period ends ([ADR-0041](0041-refund-rules-and-daily-check.md), 7c)
 - **Date:** 2026-11-15
 - **Context owner:** owner's product decisions of 2026-11-15 (see [ROADMAP](../ROADMAP.md)), phase 4
 
@@ -81,7 +82,8 @@ reports an unknown code when someone else's personal voucher is used.
   members earn double.
 - **Recording:** points are not money and are kept outside the ledger, in `loyalty_accounts/{uid}`, with an
   append-only `entries` subcollection. Deterministic entry ids (`order:{id}`) make earning idempotent.
-- **Reversal:** a refund after completion removes points in proportion to the refund. The balance may go negative.
+- **Reversal:** a refund after completion removes points in proportion to the refund, and so does money that the customer's bank
+  takes back. The balance may go negative.
 - **Redeeming:** 500 points become a ₦500 personal voucher, valid 90 days on orders of ₦2,000 or more. One
   Firestore transaction deducts the points and creates the voucher.
 
@@ -92,6 +94,11 @@ reports an unknown code when someone else's personal voucher is used.
   ₦1,000 voucher at once, valid 30 days on orders of ₦3,000 or more.
 - When their first order completes, the friend receives a ₦1,000 voucher, up to 10 such rewards per calendar month.
 - Every reward is idempotent per referred customer.
+- **New is meant by phone number too** (30 December 2026, `services/newcomers.py`): whoever signs out is a new guest
+  (ADR-0032), so an account alone does not say it. The gift is refused when another account has ordered with the number
+  that this order is placed with, and then the friend gets no reward either, and hears why. A promo code can be used as
+  often per number as per customer, in the same way, until its order is called off. An order that is collected needs a
+  phone number only when it uses the gift or a promo code. Vouchers for points and for inviting somebody are not meant.
 
 ### 3. Group orders with split bill
 
@@ -110,8 +117,9 @@ Who can do what:
 - Joining is rate-limited per user to stop people guessing codes.
 
 **Checkout.** The host checks out with one normal quote and order, built from everyone's lines with the host's
-address and voucher, and the host's Plus benefits. The order carries `group_order_id`. The host picks one of two
-payment modes:
+address and voucher, and the host's Plus benefits. The order carries `group_order_id`. The cart is locked while the
+order is made, so what everybody sees is what the shop gets; when the order can't be made, the cart is open again.
+The host picks one of two payment modes:
 
 - **The host pays.** The order is paid as usual. Shares are shown so friends know what they owe; no money moves
   between users.
@@ -177,7 +185,7 @@ No Yummy tool subscribes, redeems, joins or pays. Customers do those on the scre
    price under FCCPA), and loyalty and referral terms (expiry, abuse, tax treatment of rewards).
 3. **Revenue recognition.** Plus fees are recognised when paid; deferring them over the 30 days is an accounting
    refinement. The outstanding-points liability is reported, not booked.
-4. **Referral abuse controls** are basic: once per account, before the first paid order, a monthly cap, and a
-   minimum order. Device and phone checks need verified phone numbers.
+4. **Referral abuse controls** are basic: once per account and per phone number, before the first paid order, a monthly
+   cap, and a minimum order. Confirmed phone numbers need phone sign-in (docs/DEPLOYMENT.md, section 0).
 5. **Card auto-renewal** needs stored card authorisations (for example Paystack `authorization_code`) and a
    recurring-charge consent flow. Until then, card members renew by hand after a reminder.

@@ -1,5 +1,6 @@
 import type { RestaurantCard } from "@gudmeal/api-client";
-import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -34,38 +35,79 @@ vi.mock("@/lib/server-api", () => ({
   },
 }));
 
+type Query = { vertical: string; city: string; lat: number; limit: number };
+/** What the browser hears about the chosen address. By itself it is still waiting. */
+const near = vi.fn((_q: Query): Promise<RestaurantCard[]> => new Promise(() => undefined));
+vi.mock("@/lib/api", () => ({ useApi: () => ({}), publicApi: { catalog: { restaurants: near, areas: async () => [] } } }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
+
 const { default: HomePage } = await import("./page");
 const { LocationProvider } = await import("@/lib/location");
+const show = async () => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><LocationProvider>{await HomePage()}</LocationProvider></QueryClientProvider>,
+);
 
 describe("website home", () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); near.mockReset().mockImplementation(() => new Promise(() => undefined)); window.localStorage.clear(); });
 
   it("is minimal like the app: the area, the six services and the picks, nothing else", async () => {
-    render(<LocationProvider>{await HomePage()}</LocationProvider>);
+    await show();
     for (const [name, href] of [["Order Food", "/food"], ["Pharmacy", "/pharmacy"], ["Beauty & Skin Care", "/beauty"],
       ["Shop & Groceries", "/groceries"], ["Buy Foodstuff", "/foodstuff"], ["Package Delivery", "/send"]]) {
       expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
     }
+    // While pharmacies wait for their licence, their page says "coming soon", and the title offers no medicines.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toMatch(/pharmac|medicine/i);
     expect(screen.getByText("These are for you")).toBeTruthy();
     // One shop of each kind among the picks, so people find the newer services from the home page too.
     for (const shop of ["Ivie & Oak Beauty", "Lekki Health Pharmacy", "Admiralty Fresh Mart", "Lekki Market Shopper"]) {
       expect(screen.getByText(shop), shop).toBeTruthy();
     }
     expect(screen.getByText("Promo")).toBeTruthy(); // the deal is a tag on the shop's tile
+    expect(screen.getByText("Code: JOLLOF20")).toBeTruthy(); // nobody gets it without the code
+    expect(screen.getByText("₦1,700 delivery")).toBeTruthy(); // not only an amount: that reads like the price of the food
     for (const gone of ["Ask Yummy", "Send a package", "Yummy plans to your budget", "Transparent, safe payments",
       "Live tracking to your door", "Sell on Yummy Chops. Ride with Yummy Chops.", "Supplements & Skin Care", "Market Shopping"]) {
       expect(screen.queryByText(gone), gone).toBeNull();
     }
   });
 
+  it("shows what is near the chosen address: nobody in Enugu sees shops that can't deliver to them", async () => {
+    window.localStorage.setItem("gudmeal.area.v1", "Independence Layout");
+    let answer = (_shops: RestaurantCard[]) => {};
+    near.mockImplementation(({ vertical }) => (vertical === "food" ? new Promise((done) => { answer = done; }) : Promise.resolve([])));
+    await show();
+    await waitFor(() => expect(near.mock.calls.filter(([q]) => q.city === "enugu").map(([q]) => [q.vertical, q.limit, q.lat])).toEqual([
+      ["food", 6, 6.4473], ["pharmacy", 1, 6.4473], ["grocery", 1, 6.4473], ["market", 1, 6.4473], ["beauty", 3, 6.4473],
+    ]));
+    expect(screen.queryByText("Jollof Junction")).toBeNull(); // Lagos, while the answer is on its way
+    answer([
+      card({ id: "e-1", name: "Closed Kitchen", is_open: false }), card({ id: "e-2", name: "Coal City Kitchen", city: "enugu" }),
+      card({ id: "e-3", name: "Nsukka Pepper", city: "enugu", is_featured: true }),
+    ]);
+    expect((await screen.findByText("Nsukka Pepper")).compareDocumentPosition(screen.getByText("Coal City Kitchen"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByText("Closed Kitchen")).toBeNull();
+    expect(screen.queryByText("Jollof Junction")).toBeNull();
+  });
+
+  it("keeps the shops of Lagos there until it knows better, also when that answer never comes", async () => {
+    near.mockRejectedValue(new Error("no connection"));
+    await show();
+    expect(screen.getByText("Jollof Junction")).toBeTruthy();
+    await waitFor(() => expect(near).toHaveBeenCalledTimes(5));
+    expect(screen.getByText("Jollof Junction")).toBeTruthy();
+  });
+
   it("says why there are no picks: no partners yet, or a server that does not answer", async () => {
     server = "none";
-    render(<LocationProvider>{await HomePage()}</LocationProvider>);
-    expect(screen.getByText(/adding our first partners/)).toBeTruthy();
+    near.mockResolvedValue([]);
+    await show();
+    expect(await screen.findByText("We are adding our first partners in Lagos. Please check back soon.")).toBeTruthy();
     cleanup();
     server = "down";
-    render(<LocationProvider>{await HomePage()}</LocationProvider>);
-    expect(screen.getByText(/loading slowly/)).toBeTruthy();
+    near.mockRejectedValue(new Error("no connection"));
+    await show();
+    expect(await screen.findByText(/loading slowly/)).toBeTruthy();
     server = "shops";
   });
 });

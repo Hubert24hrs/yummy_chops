@@ -27,7 +27,66 @@
 | Client return | `POST /v1/payments/verify` | Same verification path; safe to call any number of times. |
 
 Delayed or missing webhooks are covered by the client-triggered verify call and by the scheduled
-reconciliation job (`/internal/jobs/reconcile-payments`) that re-verifies stale `initialized` payments.
+reconciliation job (`/internal/jobs/reconcile-payments`) that re-verifies stale `initialized` payments, asks again
+about payments that failed during the last day, and carries on refunds that stopped half-way.
+
+## When a payment does not fit
+
+| What happened | What the platform does |
+|---|---|
+| Another amount or currency arrived than we asked for | The payment is `flagged` and finance gets an alert. They take it as paid (only when it is exactly right) or give back what arrived: `POST /v1/admin/payments/{id}/resolve` |
+| Paid after the order was called off, or twice for one order | Found by itself, refunded by itself (`late_payment`, `duplicate_payment`), and the customer is told |
+| The bank takes a payment back (`charge.dispute.*`) | An alert at the start, with the day until which the bank wants an answer. When the customer gets the money, it is written down and booked like a refund, in one step |
+| A shop closed, or an item was taken off the menu, between ordering and paying | Nothing is charged: 409 `no_longer_available` with the names |
+
+## Refunds ([ADR-0041](../adr/0041-refund-rules-and-daily-check.md))
+
+`requested → approved → processing → succeeded`, and on the way `rejected`, `failed` (can be tried again),
+`needs_attention` (the provider waits for the customer's bank details) or `called_off` (the money is not there any more: the
+customer's bank took it back meanwhile).
+
+- The `reason_code` picks the rule: which part of the food, the delivery and the fees goes back, who bears it, and whether a
+  person has to agree. Rules live in the prices document (`refunds.rules`). `domain/refunds.py` is the only place that turns
+  them into amounts.
+- The person who asks for a refund is never the one who agrees to it, as long as somebody else on the team may.
+- `succeeded` is written only after the provider said so: when we ask because of its message, by its answer to the sweep (which asks
+  about a refund an hour after it was sent, and then once an hour), or when finance looks and the provider confirms. A message counts by
+  itself only when nothing else explains it, because it names the payment and the amount, not the refund. The order's status, the ledger
+  and the customer's notice follow from that one step.
+- One refund is one transfer: it is sent under one key. A refund that waits for bank details goes on with them and is never
+  replaced by a new one. A failed one that is tried again gets a new number; the old ones stay in `former_numbers`, and the provider is
+  asked about all of them first.
+- The bank takes a payment back: that is a refund with the reason `chargeback`, booked for what was really left. It counts first for what
+  we owed the customer apart from the order, then for its price. A refund that no longer fits is called off; what is still owed of it
+  becomes a refund of its own. The shop and the rider of an order that arrives are paid all the same.
+- An order with several refunds (a group, a mixed cart, a payment that came twice) goes on when the last of them has ended.
+- **Something was sold out** (`item_removed`, [ADR-0046](../adr/0046-sold-out-after-the-order.md)) is no rule and nobody asks for it: the order became
+  smaller, and the difference goes back. It stands next to the order's other refunds: they start from the smaller order.
+
+## The daily check
+
+`POST /internal/jobs/daily-check`, every night (`services/money_checks.py`), for yesterday in Nigerian time, and for the days of the
+last week whose check could not be finished or never ran:
+
+1. Every payment and refund on the provider's lists is looked up in our books, and the other way round. What the provider
+   finished without us hearing of it is finished here too, also a refund that our books call failed.
+2. The provider's fee is booked, once per payment.
+3. All debits must equal all credits.
+
+The result is a row in `check_runs`. When no check ran for 36 hours, the alert `books_differ` says so. The same alert is opened when the
+provider told us of none of a day's payments by itself (three or more: is the webhook address right?), when it does not answer the question
+how payments went, and for a finished order that is not on the books after an hour. A difference opens it as well, and it ends when the
+day is in order: payments
+`missing_at_provider`, `unknown_payment`, `payment_differs`; refunds `unknown_refund`, `refund_differs`, `refund_missing_at_provider`,
+`refund_of_another_payment` (the number on our books belongs to another payment), `refunded_twice` (an earlier attempt was made after
+all), `refund_by_hand` (made on the provider's own pages); and `books_do_not_balance`, `not_compared`. Finance reads the runs and asks
+for a day again with `GET` and `POST /v1/admin/checks`.
+
+**A refund that somebody made on the provider's own pages** is missing on our books, and an alert says so. To put it there, somebody asks for
+the same refund on the order's page (for Yummy Chops Plus: at the payment, on the Payments page), and whoever approves it gives its number at
+the provider. We ask the provider about that number; it has
+to be about the same payment and amount, and then nothing is sent. When ours was sent already and refused (the money had gone back), the
+number can be given for the failed refund as well.
 
 ## Ledger
 
@@ -43,7 +102,7 @@ Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [d
 | Code | Type | Meaning |
 |---|---|---|
 | `cash:paystack`, `cash:flutterwave` | asset | Funds held at the payment provider |
-| `cash:bank` | asset | Settlement bank account |
+| `cash:bank` | asset | Settlement bank account. Payouts leave it; what the provider transfers into it is not booked yet, nor is VAT that was paid to the tax office |
 | `liability:customer_funds` | liability | Paid by customers for orders not yet completed |
 | `liability:restaurant:{id}` | liability | Owed to a restaurant |
 | `liability:rider:{id}` | liability | Owed to a rider |
@@ -54,6 +113,7 @@ Tables: `financial_accounts`, `financial_transactions`, `ledger_entries` (see [d
 | `expense:promotions` | expense | Platform-funded discounts |
 | `expense:delivery_subsidy` | expense | Rider pay exceeding the delivery fee |
 | `expense:refunds` | expense | Refunds absorbed by the platform |
+| `expense:compensation` | expense | What a shop, a rider or a carrier is paid for an order that came to nothing through no fault of theirs |
 | `expense:provider_fees` | expense | Payment processing fees |
 | `liability:carrier:{id}` | liability | Owed to a line-haul carrier for interstate waybills |
 | `revenue:waybill` | revenue | Waybill line haul, pickup, door delivery and booking fees (net of VAT) |
@@ -85,9 +145,33 @@ discount `Dp`, delivery fee `F`, rider pay `P`, service + small-order fees `V`, 
 
 Balanced because `T = S + F + V + X − Dr − Dp`.
 
-**Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`.
-**Refund after completion**: Dr `liability:restaurant:{id}` (restaurant at fault) or `expense:refunds`
-(platform absorbs) / Cr `cash:<provider>`.
+**Refund before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`. The refund for something that was sold out after the order
+is always booked like this, also when it is made after the delivery: the completion only ever settled the smaller order.
+Whatever had gone back before, from us or from the customer's bank, is our loss at any time: Dr `expense:refunds` / Cr `cash:<provider>`.
+
+**Refund after completion**: Cr `cash:<provider>`, and each part is taken from where the completion put it:
+
+| Part of the refund | Borne by the shop | Borne by Yummy Chops |
+|---|---|---|
+| Food `f` (its share of the commission `k`, and of a voucher that we paid for `v`) | Dr `liability:restaurant:{id}` f + v − k · Dr `revenue:commission` k · Cr `expense:promotions` v | Dr `expense:refunds` f |
+| Delivery | Dr `expense:refunds` | Dr `expense:refunds` |
+| Service and small-order fee | Dr `revenue:service_fee` | Dr `revenue:service_fee` |
+| VAT | Dr `liability:vat` | Dr `liability:vat` |
+
+So a shop gives back what it earned on the food, not our commission on top. Refunds from before the parts were kept (migration
+0008) are one amount: Dr `liability:restaurant:{id}` or `expense:refunds`.
+
+**Paid all the same** (an order that ended early, not through the shop's or the rider's fault): Dr `expense:compensation` / Cr
+`liability:restaurant:{id}`, `liability:rider:{id}`, when the refund is agreed to, once for an order. With this entry, and never before it,
+the shop and the rider hear how much they are paid. When the order arrives after all, the same entries go back, and the completion pays the
+shop and the rider in full. The carrier of a waybill (`liability:carrier:{id}`) is owed the long haul in the same way when the waybill
+ends early after the package had reached the other city's hub.
+
+**Chargeback before completion**: Dr `liability:customer_funds` / Cr `cash:<provider>`, like any refund. When the order arrives all the same, its
+completion takes the whole price from `liability:customer_funds`, so what the bank had taken of it is put back there by us, part by part as in
+the table above (borne by Yummy Chops): Dr `expense:refunds`, `revenue:service_fee`, `liability:vat` / Cr `liability:customer_funds`.
+
+**Provider's fee**: Dr `expense:provider_fees` / Cr `cash:<provider>`.
 **Payout**: Dr `liability:restaurant:{id}`, `liability:rider:{id}` or `liability:carrier:{id}` / Cr `cash:bank`.
 
 Settlement refuses any order without a succeeded payment record.

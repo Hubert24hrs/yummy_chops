@@ -10,9 +10,15 @@ const scheduled = {
   payment: { provider: "paystack", reference: "ref", status: "paid", paid_at: "2027-01-05T12:00:00Z" },
   progress: { step: 1, total_steps: 5, label: "Scheduled" }, delivery_address: null, refund_total_kobo: 0, reviewed: false,
   scheduled_for: "2099-01-08T12:00:00Z", estimated_delivery_at: "2099-01-08T12:00:00Z", created_at: "2027-01-05T12:00:00Z", completed_at: null, // never today
+  actions: { pay: false, cancel: true, edit_instructions: true, reorder: false, review: false, report_problem: true, not_received: false },
+  cancel_note: "You get all your money back.",
 };
 const api = {
-  orders: { get: vi.fn(async () => scheduled), codes: vi.fn(async () => ({ delivery_code: "1234", pickup_code: "5678" })), tracking: vi.fn(), cancel: vi.fn() },
+  orders: {
+    get: vi.fn(async () => scheduled), codes: vi.fn(async () => ({ delivery_code: "1234", pickup_code: "5678" })), tracking: vi.fn(), events: vi.fn(async () => []), cancel: vi.fn(),
+    refunds: vi.fn(async () => []),
+  },
+  support: { mine: vi.fn(async () => []) },
 };
 vi.mock("@/lib/api", () => ({ useApi: () => api, publicApi: { catalog: { publicConfig: async () => ({}) } } }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { uid: "u1", isAnonymous: true }, isGuest: true, loading: false }) }));
@@ -38,5 +44,6 @@ describe("a scheduled order that waits for its time", () => {
     expect(screen.getByText(/Ofada Hub gets it in time for that/)).toBeTruthy();
     expect(screen.getByText(/^8 Jan,? 1:00 pm$/i)).toBeTruthy(); // the estimate, with its day
     expect(screen.getByRole("button", { name: /Cancel order/ })).toBeTruthy();
+    expect(screen.getByText("You get all your money back.")).toBeTruthy();
   });
 });

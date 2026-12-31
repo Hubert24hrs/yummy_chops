@@ -1,24 +1,20 @@
 "use client";
 
-import { ApiError, formatDateTime, type MyTicket, type SupportContacts } from "@gudmeal/api-client";
-import { Badge, Button, Card, Field, Select, Textarea } from "@gudmeal/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatWhen, type MyTicket, type SupportContacts } from "@gudmeal/api-client";
+import { Badge, Button, ErrorState, Skeleton, cn } from "@gudmeal/ui";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Headset, Mail, MessageCircle, Phone } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { GudyArt } from "@/components/illustrations";
 import { publicApi, useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-
-const CATEGORIES: Record<string, string> = {
-  missing_item: "Missing item", wrong_order: "Wrong order", late_delivery: "Late delivery", payment: "Payment",
-  quality: "Food or product quality", rider: "Rider", account: "Account", ai_answer: "An answer from Yummy",
-  other: "Something else",
-};
+import { BUSINESS } from "@/lib/legal";
+import { useNotices } from "@/lib/notices";
+import { isAnswered, written } from "@/lib/requests";
 
 const FAQ = [
-  ["How do refunds work?", "If a store rejects your order, or you cancel before it is accepted (or before a rider is assigned to your package), you get a full refund automatically. For anything else, open a ticket and our team reviews it within 24 hours."],
+  ["How do refunds work?", "If the shop turns your order down, or you cancel while the order still shows “Cancel”, everything you paid goes back to you without you asking. When no rider is found we tell you, and you can cancel and get everything back too. For something missing, wrong or damaged, open the order and press “Report a problem”: our team looks into it and refunds what was affected if they agree. The money goes back the way you paid. If the bank can't tell which account that was, we ask for your bank account on the order's page."],
   ["How do I pay?", "By card, bank transfer or USSD on a secure payment page. Yummy Chops never sees your card details."],
   ["What is the delivery code?", "A 4-digit code in your order. Only give it to the rider once you have your order. For packages, share it with the person receiving it."],
   ["Where do you deliver?", "Lagos and Enugu for now. Choose your area at the top of the page; more cities are coming."],
@@ -26,8 +22,6 @@ const FAQ = [
 ];
 
 export default function SupportPage() {
-  const config = useQuery({ queryKey: ["public-config"], queryFn: () => publicApi.catalog.publicConfig() });
-  const support = (config.data?.support ?? null) as SupportContacts | null;
   return (
     <div className="container-page max-w-3xl space-y-5 pb-28 pt-6 md:pb-12">
       <div>
@@ -44,33 +38,58 @@ export default function SupportPage() {
         <ChevronRight className="size-5 text-[#3A0D05]" aria-hidden="true" />
       </Link>
 
-      {/* The order it is about can come in the address (/support?order=...), from the order's page. */}
-      <Suspense><TicketCard /></Suspense>
-      <MyTickets />
+      <Link href="/support/new" className="flex items-center gap-3 rounded-2xl border border-border p-4 hover:bg-surface-muted">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary-soft text-primary"><Headset className="size-5" aria-hidden="true" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-bold">Talk to a person</span>
+          <span className="block text-sm text-muted">Tell our team what is wrong, with photos if you like</span>
+        </span>
+        <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
+      </Link>
 
-      {/* A contact that is not set up yet comes back empty and shows as "coming soon". */}
-      <div className="divide-y divide-border rounded-2xl border border-border">
-        <Contact icon={<MessageCircle className="size-5" />} title="WhatsApp" value={support?.whatsapp}
-          href={support?.whatsapp ? `https://wa.me/${support.whatsapp.replace(/[^0-9]/g, "")}` : undefined} />
-        <Contact icon={<Phone className="size-5" />} title="Call us" value={support?.phone}
-          href={support?.phone ? `tel:${support.phone.replace(/\s/g, "")}` : undefined} />
-        <Contact icon={<Mail className="size-5" />} title="Email" value={support?.email}
-          href={support?.email ? `mailto:${support.email}` : undefined} />
-        {support?.hours && <p className="px-4 py-2 text-xs text-muted">{support.hours}</p>}
-      </div>
+      <YourRequests />
+
+      <Contacts />
 
       <section>
         <h2 className="mb-2 text-xl font-extrabold">Frequently asked</h2>
         <div className="divide-y divide-border rounded-2xl border border-border">
           {FAQ.map(([q, a]) => (
-            <details key={q} className="p-4">
-              <summary className="cursor-pointer font-semibold">{q}</summary>
-              <p className="mt-2 text-sm text-muted">{a}</p>
+            <details key={q}>
+              <summary className="cursor-pointer p-4 font-semibold">{q}</summary>
+              <p className="-mt-2 px-4 pb-4 text-sm text-muted">{a}</p>
             </details>
           ))}
         </div>
-        <p className="mt-3 text-sm"><Link href="/help" className="font-semibold text-primary">Fees, privacy and terms →</Link></p>
+        <p className="mt-1 text-sm"><Link href="/help" className="inline-flex min-h-11 items-center font-semibold text-primary">Fees, privacy and terms →</Link></p>
       </section>
+    </div>
+  );
+}
+
+/** The other ways to reach us. One that is not set up yet comes back empty and shows as "coming soon". */
+function Contacts() {
+  const config = useQuery({ queryKey: ["public-config"], queryFn: () => publicApi.catalog.publicConfig() });
+  if (config.isPending) return <Skeleton className="h-56" />;
+  const support = (config.data?.support ?? null) as SupportContacts | null;
+  const email = support ? support.email : BUSINESS.email; // the website knows this one by itself
+  return (
+    <div className="space-y-3">
+      {!config.data && (
+        <ErrorState message={`Our phone number and WhatsApp are not here yet. ${config.error.message}`} onRetry={() => config.refetch()} />
+      )}
+      <div className="divide-y divide-border rounded-2xl border border-border">
+        {config.data && (
+          <>
+            <Contact icon={<MessageCircle className="size-5" />} title="WhatsApp" value={support?.whatsapp}
+              href={support?.whatsapp ? `https://wa.me/${support.whatsapp.replace(/[^0-9]/g, "")}` : undefined} />
+            <Contact icon={<Phone className="size-5" />} title="Call us" value={support?.phone}
+              href={support?.phone ? `tel:${support.phone.replace(/\s/g, "")}` : undefined} />
+          </>
+        )}
+        <Contact icon={<Mail className="size-5" />} title="Email" value={email} href={email ? `mailto:${email}` : undefined} />
+        {support?.hours && <p className="px-4 py-2 text-xs text-muted">{support.hours}</p>}
+      </div>
     </div>
   );
 }
@@ -82,7 +101,7 @@ function Contact({ icon, title, value, href }: { icon: React.ReactNode; title: s
       <span className="grid size-10 place-items-center rounded-full bg-surface-muted" aria-hidden="true">{icon}</span>
       <span className="flex-1">
         <span className="block font-bold">{title}</span>
-        <span className="text-sm text-muted">{live ? value : "Coming soon. Use Yummy or open a ticket for now."}</span>
+        <span className="text-sm text-muted">{live ? value : "Coming soon. Write to our team here for now."}</span>
       </span>
     </>
   );
@@ -93,97 +112,60 @@ function Contact({ icon, title, value, href }: { icon: React.ReactNode; title: s
   );
 }
 
-const TICKET_STATUS: Record<MyTicket["status"], string> = {
-  open: "Waiting for our team", in_progress: "Being looked into", escalated: "Being looked into", resolved: "Resolved", closed: "Closed",
-};
-
-/** The customer's tickets and what the team answered. */
-function MyTickets() {
-  const { user } = useAuth();
+/** What the customer asked our team, the newest first. E-mails about our answers lead here. */
+function YourRequests() {
+  const { user, guestError, retryGuest, sessionEnded } = useAuth();
   const api = useApi();
   const [all, setAll] = useState(false);
-  const tickets = useQuery({ queryKey: ["my-tickets"], queryFn: () => api.support.mine(), enabled: !!user, refetchInterval: 60_000 });
-  const list = tickets.data ?? [];
-  if (list.length === 0) return null;
+  const requests = useQuery({
+    queryKey: ["my-tickets"], queryFn: () => api.support.mine("customer"), enabled: Boolean(user), networkMode: "always",
+    refetchOnMount: "always", refetchInterval: 60_000,
+  });
+  const news = new Set(useNotices(60_000).data?.filter((n) => n.kind === "support" && !n.read_at).map((n) => n.data.ticket_id));
+  const list = requests.data;
+  const isNew = (t: MyTicket) => news.has(t.id) && isAnswered(t);
+  const shown = (list ?? []).filter((t, i) => all || i < 5 || isNew(t)); // an answer that waits is never hidden
   return (
     <section className="space-y-3">
-      <h2 className="text-xl font-extrabold">Your tickets</h2>
-      {(all ? list : list.slice(0, 3)).map((t) => (
-        <Card key={t.id} className="space-y-2 p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold">{CATEGORIES[t.category] ?? "Support"}</span>
-            <Badge tone={t.status === "resolved" || t.status === "closed" ? "success" : "info"}>{TICKET_STATUS[t.status]}</Badge>
-            <span className="ml-auto text-xs text-muted">{formatDateTime(t.created_at)}</span>
-          </div>
-          <p className="text-sm">{t.description}</p>
-          {t.resolution && <p className="rounded-lg bg-surface-muted p-3 text-sm">{t.resolution}</p>}
-        </Card>
-      ))}
-      {!all && list.length > 3 && <Button variant="ghost" onClick={() => setAll(true)}>Show all {list.length}</Button>}
+      <h2 className="text-xl font-extrabold">Your requests</h2>
+      {!user && sessionEnded ? (
+        <p className="rounded-2xl border border-border p-4 text-sm">
+          Your sign-in has ended. <Link href="/login?next=%2Fsupport" className="inline-flex min-h-11 items-center font-bold text-primary underline">Sign in again</Link> to see your requests.
+        </p>
+      ) : !user && guestError ? (
+        <ErrorState message="Check your internet connection and try again." onRetry={retryGuest} />
+      ) : list ? (
+        list.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-border p-4 text-sm text-muted">Nothing yet. What you ask our team, and our answers, show up here.</p>
+        ) : (
+          <>
+            <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+              {shown.map((t) => <li key={t.id}><RequestLink request={t} isNew={isNew(t)} /></li>)}
+            </ul>
+            {shown.length < list.length && <Button variant="ghost" className="min-h-11" onClick={() => setAll(true)}>Show all {list.length}</Button>}
+          </>
+        )
+      ) : requests.error ? (
+        <ErrorState message={requests.error.message} onRetry={() => requests.refetch()} />
+      ) : <Skeleton className="h-24" />}
     </section>
   );
 }
 
-function TicketCard() {
-  const { user } = useAuth();
-  const api = useApi();
-  const qc = useQueryClient();
-  const about = useSearchParams().get("order") ?? "";
-  const [open, setOpen] = useState(Boolean(about));
-  const [category, setCategory] = useState("other");
-  const [orderId, setOrderId] = useState(about);
-  const [text, setText] = useState("");
-  const orders = useQuery({ queryKey: ["orders"], queryFn: () => api.orders.list(10), enabled: !!user && open });
-  const aboutOrder = useQuery({ queryKey: ["order", about], queryFn: () => api.orders.get(about), enabled: !!user && !!about });
-  // The last ten, and the order the customer came from when it is an older one.
-  const choices = [
-    ...(aboutOrder.data && !orders.data?.some((o) => o.id === about) ? [aboutOrder.data] : []),
-    ...(orders.data ?? []),
-  ];
-  const send = useMutation({
-    mutationFn: () => api.support.open({ category, description: text.trim(), order_id: orderId || undefined }),
-    onSuccess: () => { setText(""); setOpen(false); qc.invalidateQueries({ queryKey: ["my-tickets"] }); },
-  });
-
-  if (!user) {
-    return (
-      // The guest is still being signed in (ADR-0032): the ticket form opens in a moment.
-      <div className="flex items-center gap-3 rounded-2xl border border-border p-4 opacity-70" aria-busy="true">
-        <span className="grid size-10 place-items-center rounded-full bg-primary-soft text-primary"><Headset className="size-5" aria-hidden="true" /></span>
-        <span className="flex-1"><span className="block font-bold">Talk to a person</span><span className="text-sm text-muted">Getting ready…</span></span>
-      </div>
-    );
-  }
+/** One request with the last thing that was written. `isNew`: we answered, and it was not read yet. */
+function RequestLink({ request: t, isNew }: { request: MyTicket; isNew: boolean }) {
+  const last = written(t).at(-1);
   return (
-    <div className="rounded-2xl border border-border p-4">
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 text-left" aria-expanded={open}>
-        <span className="grid size-10 place-items-center rounded-full bg-primary-soft text-primary"><Headset className="size-5" aria-hidden="true" /></span>
-        <span className="flex-1"><span className="block font-bold">Talk to a person</span><span className="text-sm text-muted">Open a ticket; our team&apos;s answer shows here</span></span>
-        <ChevronRight className={`size-5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
-      </button>
-      {send.isSuccess && !open && <p role="status" className="mt-3 text-sm font-semibold text-secondary">Sent to our team. Their answer will show here, under Your tickets.</p>}
-      {open && (
-        <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 5) send.mutate(); }}>
-          <Field label="What is it about?" htmlFor="cat">
-            <Select id="cat" value={category} onChange={(e) => setCategory(e.target.value)}>
-              {Object.entries(CATEGORIES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </Select>
-          </Field>
-          {choices.length > 0 && (
-            <Field label="Which order? (optional)" htmlFor="ord">
-              <Select id="ord" value={orderId} onChange={(e) => setOrderId(e.target.value)}>
-                <option value="">Not about an order</option>
-                {choices.map((o) => <option key={o.id} value={o.id}>#{o.short_code} · {o.restaurant_name}</option>)}
-              </Select>
-            </Field>
-          )}
-          <Field label="What happened?" htmlFor="what" hint="At least 5 characters">
-            <Textarea id="what" rows={4} maxLength={1500} value={text} onChange={(e) => setText(e.target.value)} />
-          </Field>
-          {send.error && <p role="alert" className="text-sm text-danger">{send.error instanceof ApiError ? send.error.message : "Couldn’t send. Please try again."}</p>}
-          <Button type="submit" loading={send.isPending} disabled={text.trim().length < 5}>Send to support</Button>
-        </form>
-      )}
-    </div>
+    <Link href={`/support/${t.id}`} className={cn("block space-y-1 p-4 text-sm hover:bg-surface-muted", isNew && "bg-primary-soft font-bold")}>
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-base font-bold">{t.category_label ?? "Your request"}</span>
+        {t.status_label && <Badge tone={t.can?.reply === false ? "neutral" : "info"}>{t.status_label}</Badge>}
+        {isNew && <Badge tone="danger">New answer</Badge>}
+      </span>
+      <span className="line-clamp-2 break-words">{last ? `${last.from === "customer" ? "You" : "Our team"}: ${last.text}` : t.description}</span>
+      <span className="block text-xs font-normal text-muted">
+        {[t.reference, t.order_code && `Order #${t.order_code}`, formatWhen(t.updated_at)].filter(Boolean).join(" · ")}
+      </span>
+    </Link>
   );
 }

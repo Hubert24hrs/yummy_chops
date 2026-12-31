@@ -1,6 +1,6 @@
 # Yummy Chops: what to do next so we can start
 
-Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 25 Dec 2026 after the platform audit.
+Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 30 Dec 2026 with the reliable-orders upgrade.
 **Everything before the apps can be in Google Play, in order: [PLAY_STORE.md](PLAY_STORE.md).** What live payments still
 need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments".
 
@@ -80,7 +80,18 @@ need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with 
   red chef's-hat icon and the Yummy247 logo (24 Nov, [ADR-0029](adr/0029-new-logo-and-app-icon.md)); the icon
   picture is 1190 pixels, big enough for both stores' listings.
 - [ ] **WhatsApp ordering is still off.** When you're ready, it needs a Meta business account, verification and
-  approval of Meta's message charges.
+  approval of Meta's message charges. With one more approved message template it also brings order news.
+- [ ] **Choose how people hear from us outside the apps** (reliable-orders upgrade). Each one is built, switched off, and needs an
+  account of yours with a provider and its price ([DEPLOYMENT.md](DEPLOYMENT.md), section 4b): text messages for customers
+  without our app (Termii), e-mail, and one phone number that connects customer and rider, so neither sees the other's.
+- [ ] **Let the shops' browser ring while the page is closed:** Firebase console → Project settings → Cloud Messaging → "Web Push
+  certificates" → Generate key pair, and give me the public key ([DEPLOYMENT.md](DEPLOYMENT.md), section 5a). It costs nothing. Until
+  then the bell rings only while the shop's page is open.
+- [ ] **Look at the new limits and refund rules** in the Command Centre → Configuration, best with the people who will work with
+  them: how long a shop may take to answer, when another rider is called, how soon customer care answers, what goes back for which
+  reason and who bears it. They start with sensible values and change without a release.
+- [ ] **Say who gets the alarms** when somebody is needed and the Command Centre is open nowhere: an e-mail address, and a phone
+  that wakes them at night. Setting it up is one command ([DEPLOYMENT.md](DEPLOYMENT.md) §4c).
 - [x] **Plus minimum basket** for supermarkets and market shoppers: **₦3,000**, the same as food (decided 22 Nov).
 - [ ] **Two more things for Pharmacy, Shop & Groceries and Buy Foodstuff** ([ADR-0025](adr/0025-six-services.md)): the
   commission for these shops (now the platform default; it can be set per shop in the Command Centre), and before real

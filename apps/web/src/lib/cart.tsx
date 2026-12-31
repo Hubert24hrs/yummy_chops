@@ -1,6 +1,6 @@
 "use client";
 
-import type { CartLine, OptionSelection } from "@gudmeal/api-client";
+import type { ApiError, CartLine, MenuItem, OptionSelection, RestaurantDetail } from "@gudmeal/api-client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 
 /**
@@ -129,21 +129,94 @@ export function cartShops(state: CartState): CartShop[] {
   return [...shops.values()];
 }
 
+/**
+ * How many of a thing may still go into this cart. Shops that count tell us when there are only a few left ("Only 3 left"),
+ * and that counts for all its lines together, whatever was chosen for them. `except`: the line that is being changed.
+ */
+export function roomFor(cart: CartState, restaurantId: string, item: Pick<MenuItem, "id" | "stock_left"> | undefined, except?: string): number {
+  const left = item?.stock_left ?? null;
+  if (left === null) return Infinity;
+  const taken = cart.items.filter((l) => l.restaurant_id === restaurantId && l.item_id === item!.id && l.key !== except);
+  return Math.max(0, left - taken.reduce((n, l) => n + l.quantity, 0));
+}
+
+/**
+ * Why a line can't be ordered as it is, by the shop's menu. Null when nothing is wrong with it, or while the menu is not
+ * there. It is only a mark in the cart: whether something is sold is up to the server, when it is ordered. `cart`: its other
+ * lines of the same thing need some of what is left, too.
+ */
+export function lineProblem(line: CartItem, menu: RestaurantDetail | undefined, cart: CartState = { items: [line] }): string | null {
+  if (!menu) return null;
+  const item = menu.sections.flatMap((s) => s.items).find((i) => i.id === line.item_id);
+  if (!item) return "Not sold any more";
+  if (!item.is_available) return "Sold out";
+  if (line.quantity > roomFor(cart, line.restaurant_id, item, line.key)) return `Only ${item.stock_left} left`;
+  const there = line.selections.every((s) => s.choice_ids.every((id) => menu.option_groups[s.group_id]?.choices.some((c) => c.id === id && c.is_available)));
+  return there ? null : "What you chose for it is sold out";
+}
+
+/**
+ * The lines that the server means when something can't be ordered any more: it names them by an id or only by their names.
+ * Without either, the shop itself takes no orders now, and its name is in the message.
+ */
+export function linesMeant(problem: ApiError, shops: CartShop[]): string[] {
+  const { items, item_id, group_id, choice_id } = problem.details as { items?: string[]; item_id?: string; group_id?: string; choice_id?: string };
+  const means = (i: CartItem) => i.item_id === item_id || Boolean(items?.includes(i.name))
+    || i.selections.some((s) => s.group_id === group_id || s.choice_ids.some((id) => id === choice_id));
+  const all = shops.flatMap((s) => s.items);
+  const meant = all.filter(means);
+  return (meant.length > 0 ? meant : all.filter((i) => problem.message.includes(i.restaurant_name))).map((i) => i.key);
+}
+
+/** A line of an old order as an item for the cart, with today's name and price. Null when the menu doesn't have it. */
+export function cartItemFrom(line: CartLine, menu: RestaurantDetail): NewCartItem | null {
+  const item = menu.sections.flatMap((s) => s.items).find((i) => i.id === line.item_id);
+  if (!item) return null;
+  const chosen = line.selections.flatMap((s) => {
+    const group = menu.option_groups[s.group_id];
+    return s.choice_ids.map((id) => ({ group: group?.name, choice: group?.choices.find((c) => c.id === id) }));
+  });
+  if (chosen.some((c) => !c.choice)) return null;
+  const notes = line.notes ?? undefined;
+  return {
+    key: cartKey(menu.restaurant.id, line.item_id, line.selections, notes), item_id: line.item_id, name: item.name,
+    unit_price_kobo: chosen.reduce((sum, c) => sum + c.choice!.price_delta_kobo, item.price_kobo), quantity: line.quantity,
+    selections: line.selections, selection_labels: chosen.map((c) => `${c.group}: ${c.choice!.name}`), notes,
+  };
+}
+
 export function toCartLines(items: CartItem[]): CartLine[] {
   return items.map((i) => ({ item_id: i.item_id, quantity: i.quantity, selections: i.selections, notes: i.notes || null }));
 }
 
+/** A line's note holds at most 200 characters (API); the allergy note leaves room for "Allergies: ". */
+export const ALLERGIES_MAX = 180;
+
+/** What was said about allergies with one of these lines, as `withAllergies` wrote it. */
+export function allergiesSaid(lines: CartLine[]): string {
+  return lines.map((l) => /^Allergies: (.+?)(?: · |$)/.exec(l.notes ?? "")?.[1]).find(Boolean) ?? "";
+}
+
 /**
- * The allergy note rides on each shop's first line, so every shop sees it with the order. It comes before the
- * customer's own note about that line: a note holds 200 characters, and what is cut must never be the allergy.
+ * The allergy note rides on one line of each shop, so every shop sees it with the order: the first one that has room for it
+ * and for the customer's own note about that line. When none has, it goes on the first and comes first there: a note holds
+ * 200 characters, and what is cut must never be the allergy.
  */
 export function withAllergies(lines: CartLine[], allergies: string): CartLine[] {
   const note = allergies.trim();
   if (!note || !lines.length) return lines;
-  const [first, ...rest] = lines;
-  const text = first!.notes ? `Allergies: ${note} · ${first!.notes}` : `Allergies: ${note}`;
-  return [{ ...first!, notes: text.slice(0, 200) }, ...rest];
+  const told = `Allergies: ${note}`;
+  if (lines.some((l) => l.notes === told || l.notes?.startsWith(`${told} · `))) return lines; // it came back with "Order again"
+  const both = lines.map((l) => (l.notes ? `${told} · ${l.notes}` : told));
+  const at = Math.max(0, both.findIndex((text) => text.length <= 200));
+  return lines.map((l, i) => (i === at ? { ...l, notes: both[i]!.slice(0, 200) } : l));
 }
+
+/**
+ * Something to read in the cart: what "Order again" left out, or why the shop can't make the order. `keys`: the lines that
+ * it is about. It is not saved, and it goes when those lines were changed or the cart is empty.
+ */
+export interface CartNotice { text: string; keys: string[] }
 
 interface CartContextValue {
   cart: CartState;
@@ -156,6 +229,8 @@ interface CartContextValue {
   setQuantity: (key: string, quantity: number) => void;
   remove: (key: string) => void;
   clear: () => void;
+  notice: CartNotice | null;
+  tell: (notice: CartNotice | null) => void;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -175,6 +250,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [cart, dispatch] = useReducer(cartReducer, EMPTY);
   // Persist only after the saved cart has been loaded; otherwise the first (empty) render would overwrite it.
   const [hydrated, setHydrated] = useState(false);
+  const [notice, tell] = useState<CartNotice | null>(null);
 
   useEffect(() => {
     try {
@@ -195,9 +271,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [cart, hydrated]);
 
+  useEffect(() => { if (cart.items.length === 0) tell(null); }, [cart]);
+
   const add = useCallback((rid: string, name: string, item: NewCartItem) => dispatch({ type: "add", restaurant_id: rid, restaurant_name: name, item }), []);
-  const setQuantity = useCallback((key: string, quantity: number) => dispatch({ type: "quantity", key, quantity }), []);
-  const remove = useCallback((key: string) => dispatch({ type: "remove", key }), []);
+  /** The customer did something about this line. */
+  const seenTo = useCallback((key: string) => tell((n) => {
+    if (!n?.keys.includes(key)) return n;
+    return n.keys.length > 1 ? { ...n, keys: n.keys.filter((k) => k !== key) } : null;
+  }), []);
+  const setQuantity = useCallback((key: string, quantity: number) => { dispatch({ type: "quantity", key, quantity }); seenTo(key); }, [seenTo]);
+  const remove = useCallback((key: string) => { dispatch({ type: "remove", key }); seenTo(key); }, [seenTo]);
   const clear = useCallback(() => {
     // Write synchronously: checkout clears the cart right before redirecting to the payment page.
     try {
@@ -209,11 +292,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(() => ({
-    cart, add, setQuantity, remove, clear, ready: hydrated,
+    cart, add, setQuantity, remove, clear, notice, tell, ready: hydrated,
     shops: cartShops(cart),
     count: cart.items.reduce((n, i) => n + i.quantity, 0),
     subtotalKobo: subtotal(cart.items),
-  }), [cart, add, setQuantity, remove, clear, hydrated]);
+  }), [cart, add, setQuantity, remove, clear, notice, hydrated]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

@@ -7,9 +7,16 @@ import 'package:gud_meal_core/gud_meal_core.dart';
 
 import 'notices.dart';
 import 'providers.dart';
+import 'saved_steps.dart';
 import 'screens/earnings_screen.dart';
+import 'screens/help_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/kyc_screen.dart';
+import 'screens/new_request_screen.dart';
+import 'screens/notices_screen.dart';
+import 'screens/past_deliveries_screen.dart';
+import 'screens/record_screen.dart';
+import 'screens/request_screen.dart';
 import 'screens/sign_in_screen.dart';
 import 'screens/sign_up_screen.dart';
 import 'screens/trip_screen.dart';
@@ -44,6 +51,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (_, _) => const RiderHomeScreen(), routes: [
         // Part of the dashboard: whoever arrives here (after signing up, from a notice) can go back to it.
         GoRoute(path: 'kyc', builder: (_, _) => const KycScreen()),
+        GoRoute(path: 'notices', builder: (_, _) => const NoticesScreen()),
+        GoRoute(path: 'record', builder: (_, _) => const RecordScreen()),
+        GoRoute(path: 'past-deliveries', builder: (_, _) => const PastDeliveriesScreen()),
+        GoRoute(path: 'ways-to-sign-in', builder: (_, _) => const WaysToSignInScreen()),
+        GoRoute(path: 'help', builder: (_, _) => const HelpScreen(), routes: [
+          GoRoute(path: 'new', builder: (_, s) => NewRequestScreen(jobId: s.uri.queryParameters['job'])),
+          GoRoute(path: ':id', builder: (_, s) => RequestScreen(id: s.pathParameters['id']!)),
+        ]),
       ]),
       GoRoute(path: '/sign-in', builder: (_, _) => const RiderSignInScreen()),
       GoRoute(path: '/sign-up', builder: (_, _) => const RiderSignUpScreen()),
@@ -67,6 +82,7 @@ class RiderApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(noticeDeskProvider);
+    ref.watch(savedStepsProvider.notifier); // sends what was tapped without a connection, on whatever page the app opens
     return MaterialApp.router(
       title: 'Yummy Chops Rider',
       debugShowCheckedModeBanner: false,

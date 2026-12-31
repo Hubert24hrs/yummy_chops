@@ -6,17 +6,19 @@ import html
 import json
 import logging
 import uuid
-from datetime import timedelta
-from typing import Annotated, Any
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ...domain.money import format_naira
 from ...domain.whatsapp import signature
-from ...errors import DomainError, NotFound
+from ...errors import DomainError, NotFound, Unauthenticated
+from ...security.compare import same_secret
+from ...services.calls import NOBODY_TO_CALL
 from ...services.infra import decode_pubsub_push
 from ...services.whatsapp import SandboxSender
 from ..deps import Ctr, InternalCaller, client_ip
@@ -42,6 +44,25 @@ async def whatsapp_verify(
 async def whatsapp_webhook(request: Request, c: Ctr) -> dict[str, int]:
     raw = await request.body()
     return {"queued": await c.whatsapp.receive(raw, request.headers.get("x-hub-signature-256"))}
+
+
+class CallInput(BaseModel):
+    caller: str = Field(max_length=30)
+
+
+@webhooks.post("/calls")
+async def connect_call(
+    data: CallInput, c: Ctr, x_call_token: Annotated[str | None, Header()] = None
+) -> dict[str, str | None]:
+    """Somebody rings the number that customers and riders see instead of each other's (ADR-0044): whom to put them
+    through to, or what to say to them."""
+    secret = c.settings.call_masking_secret
+    if not c.calls.number or secret is None:
+        raise NotFound("Masked calls are not set up")
+    if not x_call_token or not same_secret(secret.get_secret_value(), x_call_token):
+        raise Unauthenticated("Invalid call token")
+    whom = await c.calls.connect(data.caller)
+    return {"connect_to": whom, "say": None if whom else NOBODY_TO_CALL}
 
 
 @webhooks.post("/{provider}")
@@ -76,7 +97,9 @@ async def relay_outbox(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
 
 @internal.post("/jobs/reconcile-payments")
 async def reconcile_payments(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
-    return await c.payments.reconcile_stale()
+    asked = await c.payments.reconcile_stale()
+    await c.watch.provider_asked(answered=asked["checked"], unanswered=asked["unanswered"])
+    return asked
 
 
 @internal.post("/jobs/renew-plus")
@@ -116,29 +139,65 @@ async def demo_shops(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     return {"moved": await run_demo_shops(c)}
 
 
+Step = Callable[[], Awaitable[int | dict[str, int]]]
+
+
+async def _steps(job: str, steps: Mapping[str, Step]) -> dict[str, int]:
+    """Each step stands alone: when one goes wrong (a payment company that does not answer) it is on the log, and the
+    others are done all the same."""
+    done, failed = dict[str, int](), 0
+    for name, step in steps.items():
+        try:
+            found = await step()
+        except Exception:
+            logger.exception("job step failed", extra={"extra_fields": {"job": job, "step": name}})
+            failed += 1
+            continue
+        done |= found if isinstance(found, dict) else {name: found}
+    return {**done, "steps_failed": failed}
+
+
+@internal.post("/jobs/daily-check")
+async def daily_check(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
+    """Compares yesterday's payments and refunds with the payment provider's own lists (ADR-0041), works out how shops
+    and riders did lately, and deletes old photos of deliveries (ADR-0043). After a change to the search it works out the
+    words of every item again. Safe to repeat."""
+    return await _steps(
+        "daily-check",
+        {
+            "money": c.money_checks.daily,  # first: it matters most, and must not wait for the others
+            "shops": c.records.refresh_all,
+            "riders": c.rider_records.refresh_all,
+            "photos": c.proofs.remove_old,
+            "search_words": c.catalog.renew_search_words,
+        },
+    )
+
+
 @internal.post("/jobs/sweep")
 async def sweep(c: Ctr, _caller: InternalCaller) -> dict[str, int]:
     """Repairs work whose triggering event may have been lost (idempotent)."""
-    settled = 0
-    for order in await c.orders.unsettled_completed(timedelta(minutes=5)):
-        try:
-            if await c.payments.settle_completed_order(order):
-                settled += 1
-        except Exception:  # one order that cannot be settled must not stop the repairs of all the others
-            logger.exception("order not settled", extra={"extra_fields": {"order_id": order.id}})
-    purged = await c.idempotency.purge_expired()
-    repaired = await c.orders.repair_lost_events()
-    resumed = await c.payments.resume_refunds()
-    sent_on = await c.orders.send_on_overdue()
-    offers = await c.dispatch.sweep()  # orders waiting for a rider whose next try got lost
-    return {
-        "settled": settled,
-        "idempotency_purged": purged,
-        "orders_sent_on": sent_on,
-        "refunds_resumed": resumed,
-        "jobs_offered": offers,
-        **repaired,
+
+    async def repair() -> dict[str, int]:
+        return await c.orders.repair_lost_events(also=await c.watch.money_still_here())
+
+    steps: dict[str, Step] = {
+        "settled": c.orders.settle_overdue,
+        "idempotency_purged": c.idempotency.purge_expired,
+        "events_repaired": repair,
+        "orders_sent_on": c.orders.send_on_overdue,
+        "orders_finished": c.orders.finish_what_stopped,
+        "waybills": c.waybills.repair,
+        "changes": c.changes.repair,  # sold out, and nobody answered or nobody was paid back (ADR-0046)
+        "jobs_ended": c.dispatch.end_lost_jobs,  # riders who would count as busy with an order that is over
+        "jobs_offered": c.dispatch.sweep,  # orders waiting for a rider whose next try got lost
+        "tickets": c.support.pass_on_late,  # those that wait longer than they should (ADR-0042)
+        "watch": c.watch.run,  # what is stuck, late or waiting for the team (ADR-0040), those tickets too
+        "notices_sent": c.notifier.send_forgotten,
+        "nightly_check_missed": c.money_checks.look_for_missed,
+        "refunds_resumed": c.payments.resume_refunds,  # last: they wait for the payment provider's answers
     }
+    return await _steps("sweep", steps)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -162,6 +221,7 @@ button{{width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;font-
 </head><body><div class="card"><div>Local payment sandbox</div><div class="amt">{format_naira(charge.amount_kobo)}</div>
 <div>Reference <code>{ref}</code></div>
 <form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=success"><button class="pay">Approve payment</button></form>
+<form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=success&amp;channel=bank_transfer"><button class="fail">Approve as a bank transfer (a refund asks for the account)</button></form>
 <form method="post" action="/v1/dev/sandbox-checkout/{ref}/complete?outcome=failure"><button class="fail">Decline</button></form>
 <p class="note">Development only. No real money moves. Approving sends a signed webhook through the same
 verification and ledger pipeline used for Paystack.</p></div></body></html>""")
@@ -169,12 +229,16 @@ verification and ledger pipeline used for Paystack.</p></div></body></html>""")
 
 @dev.post("/sandbox-checkout/{reference}/complete", response_model=None)
 async def sandbox_complete(
-    reference: str, outcome: str, request: Request, c: Ctr
+    reference: str,
+    outcome: str,
+    request: Request,
+    c: Ctr,
+    channel: Literal["card", "bank_transfer"] = "card",
 ) -> RedirectResponse | HTMLResponse:
     if c.sandbox is None:
         raise NotFound("Sandbox disabled")
     success = outcome == "success"
-    body, signature, callback = c.sandbox.complete(reference, success=success)
+    body, signature, callback = c.sandbox.complete(reference, success=success, channel=channel)
     await c.payments.handle_webhook("local_sandbox", body, {"x-sandbox-signature": signature}, "127.0.0.1")
     if _from_another_device(request) and urlparse(callback).hostname in ("localhost", "127.0.0.1"):
         # A phone on the same Wi-Fi as the laptop (testing the app) cannot open the laptop's localhost callback;

@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -107,6 +109,20 @@ class IdempotencyService:
                     IdempotencyRecord.status == "in_progress",
                 )
             )
+
+    async def forget(self, uid: str, order_ids: Sequence[str]) -> None:
+        """The answers we keep say who somebody is: with their account these go at once, not only when they expire. The
+        scopes are written in `api/v1`: what was asked, then who asked, or the order that it was about."""
+        async with self.db.transaction() as s:
+            for scope in (
+                IdempotencyRecord.scope.endswith(f":{uid}", autoescape=True),
+                IdempotencyRecord.scope.contains(f":{uid}:", autoescape=True),
+                *(
+                    IdempotencyRecord.scope.in_([f"orders.checkout:{order_id}" for order_id in some])
+                    for some in batched(order_ids, 500)
+                ),
+            ):
+                await s.execute(delete(IdempotencyRecord).where(scope))
 
     async def purge_expired(self) -> int:
         async with self.db.transaction() as s:

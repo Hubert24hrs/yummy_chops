@@ -1,10 +1,12 @@
 "use client";
 
 import { formatNaira, type MenuImportResult } from "@gudmeal/api-client";
-import { Badge, Button, Dialog } from "@gudmeal/ui";
+import { Badge, Button } from "@gudmeal/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FileUp } from "lucide-react";
 import { useState } from "react";
+import { Dialog } from "@/components/dialog";
+import { useAction } from "@/lib/action";
 import { useApi } from "@/lib/api";
 import { MENU_TEMPLATE } from "@/lib/photo";
 
@@ -37,9 +39,9 @@ export function ImportDialog({ rid, shop, onClose }: { rid: string; shop: boolea
     mutationFn: (text: string) => api.partner.importMenu(rid, text, false),
     onSuccess: setResult,
   });
-  const apply = useMutation({
+  const apply = useAction({
     mutationFn: () => api.partner.importMenu(rid, csv!, true),
-    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ["menu", rid] }); },
+    onSuccess: (r) => { setResult(r); void qc.invalidateQueries({ queryKey: ["menu", rid] }); },
   });
 
   async function choose(file: File | undefined) {
@@ -54,14 +56,14 @@ export function ImportDialog({ rid, shop, onClose }: { rid: string; shop: boolea
 
   const done = result?.applied === true;
   const count = result ? result.created + result.updated : 0;
-  const error = (preview.error ?? apply.error) as Error | null;
+  const error = preview.error ?? apply.error;
 
   return (
-    <Dialog open onClose={onClose} title={`Import ${things} from a spreadsheet`} footer={
+    <Dialog onClose={onClose} title={`Import ${things} from a spreadsheet`} footer={
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>{done ? "Close" : "Cancel"}</Button>
+        <Button variant="ghost" className="min-h-11" onClick={onClose}>{done ? "Close" : "Cancel"}</Button>
         {result && !done && (
-          <Button onClick={() => apply.mutate()} loading={apply.isPending} disabled={result.errors > 0 || count === 0}>
+          <Button className="min-h-11" onClick={() => apply.run()} loading={apply.isPending} disabled={result.errors > 0 || count === 0}>
             {result.errors > 0
               ? `Fix ${result.errors} ${result.errors === 1 ? "problem" : "problems"} first`
               : count === 0 ? "Nothing to import" : `Import ${count} ${count === 1 ? things.slice(0, -1) : things}`}
@@ -73,17 +75,18 @@ export function ImportDialog({ rid, shop, onClose }: { rid: string; shop: boolea
         {!done && (
           <ol className="list-decimal space-y-1 pl-5 text-muted">
             <li>Download the template and fill in one {shop ? "product" : "item"} per line: category, name and price (in naira) are needed; size, brand, description, in stock (yes / no) and tags are optional.
-              {!shop && " For food, also fill in type (main, side, drink…), how many people it serves, allergens, and who it is suitable for (halal, vegetarian…): customers and Yummy choose by them."}</li>
+              {!shop && " For food, also fill in type (main, side, drink…), how many people it serves, allergens, and who it is suitable for (halal, vegetarian…): customers and Yummy choose by them."}
+              {" "}If you count what you have, fill in number left too.</li>
             <li>In Excel or Google Sheets, save it as <strong>CSV</strong> (File → Save as / Download → CSV).</li>
             <li>Choose the file below. You see every change before anything is saved. Sending the same sheet again later updates prices instead of adding copies.</li>
           </ol>
         )}
         {!done && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={downloadTemplate}><Download className="size-4" /> Download template</Button>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 font-semibold hover:bg-surface-muted">
-              <FileUp className="size-4" /> {fileName ? "Choose another file" : "Choose CSV file"}
-              <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="Choose CSV file"
+            <Button variant="outline" className="min-h-11" onClick={downloadTemplate}><Download className="size-4" aria-hidden="true" /> Download template</Button>
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border px-3 font-semibold hover:bg-surface-muted has-focus-visible:ring-2 has-focus-visible:ring-primary">
+              <FileUp className="size-4" aria-hidden="true" /> {fileName ? "Choose another file" : "Choose CSV file"}
+              <input type="file" accept=".csv,text/csv" className="sr-only" aria-label="Choose CSV file" disabled={preview.isPending || apply.isPending}
                 onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
             </label>
           </div>
@@ -112,8 +115,8 @@ export function ImportDialog({ rid, shop, onClose }: { rid: string; shop: boolea
                   {result.rows.map((r) => (
                     <tr key={r.row} className={r.action === "error" ? "bg-danger/5" : undefined}>
                       <td className="p-2 text-muted">{r.row}</td>
-                      <td className="p-2">{r.name || "—"}<span className="block text-xs text-muted">{r.category}</span></td>
-                      <td className="p-2 whitespace-nowrap">{r.price_kobo != null ? formatNaira(r.price_kobo) : "—"}</td>
+                      <td className="p-2">{r.name || "No name"}<span className="block text-xs text-muted">{r.category}</span></td>
+                      <td className="p-2 whitespace-nowrap">{r.price_kobo != null ? formatNaira(r.price_kobo) : "No price"}</td>
                       <td className="p-2">
                         <Badge tone={ACTION[r.action]!.tone}>{ACTION[r.action]!.label}</Badge>
                         {r.error && <span className="block text-xs text-danger">{r.error}</span>}

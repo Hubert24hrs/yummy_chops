@@ -87,8 +87,12 @@ export default function DeliveryPage() {
       <PolicySection id="not-delivered" title="If an order cannot be delivered">
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            If we or the shop cannot complete a delivery (for example, if no rider is available), our team cancels the
-            order and you get back everything you paid.
+            If we find no rider for a long time, we tell you: you can keep waiting, or cancel the order yourself and get back
+            everything you paid.
+          </li>
+          <li>
+            If we or the shop cannot complete a delivery for another reason, our team cancels the order and you get back
+            everything you paid.
           </li>
           <li>
             <Decision name="failedDelivery" />

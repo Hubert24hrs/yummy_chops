@@ -12,6 +12,7 @@ from gudmeal_api.api.deps import client_ip
 from gudmeal_api.api.serializers import order_view
 from gudmeal_api.config import Settings
 from gudmeal_api.errors import RateLimited
+from gudmeal_api.main import create_app
 from gudmeal_api.security.compare import same_secret
 from gudmeal_api.security.rate_limit import RateLimiter
 from gudmeal_api.security.rbac import Principal
@@ -66,6 +67,32 @@ async def test_each_role_can_open_every_page_its_menu_shows(client: httpx.AsyncC
             assert (r.status_code == 200) == (needs in mine), f"{who} on {path}: {r.status_code}"
 
 
+@pytest.mark.parametrize(
+    ("who", "somebody_else", "method", "path", "body"),
+    [
+        ("customer", "customer2", "POST", "/v1/orders/none/cancel", {}),
+        ("customer", "customer2", "POST", "/v1/orders/none/dispute", {"reason": "It never came"}),
+        ("customer", "customer2", "PATCH", "/v1/orders/none/instructions", {"gate": "Second gate"}),
+        ("customer", "customer2", "POST", "/v1/orders/none/changes/none", {"answer": "remove"}),
+        ("customer", "customer2", "POST", "/v1/orders/none/review", {"food_rating": 5}),
+        ("rider1", "rider2", "POST", "/v1/rider/deliveries/none/unassign", {"reason_code": "bike_problem"}),
+    ],
+)
+async def test_too_many_tries_have_to_wait(
+    client: httpx.AsyncClient, who, somebody_else, method, path, body
+) -> None:
+    async def ask(uid: str) -> httpx.Response:
+        return await client.request(method, path, json=body, headers=auth(uid))
+
+    first = await ask(who)
+    assert first.status_code == 404, first.text
+    answers = [await ask(who) for _ in range(24)]
+    assert answers[-1].status_code == 429
+    error = answers[-1].json()["error"]
+    assert error["code"] == "rate_limited" and error["details"]["retry_after_seconds"] >= 1
+    assert (await ask(somebody_else)).status_code == 404, "nobody else is held up by it"
+
+
 async def test_a_marketer_picks_a_shop_by_name_and_sees_nothing_else_of_it(client: httpx.AsyncClient) -> None:
     shops = (await client.get("/v1/admin/vouchers/shops", headers=auth("marketing"))).json()
     assert {"id": "r-jollof-junction", "name": "Jollof Junction", "area": "Lekki Phase 1"} in shops
@@ -103,6 +130,31 @@ async def test_huge_bodies_are_refused_before_they_are_read(client: httpx.AsyncC
     )
     assert r.status_code == 413
     assert r.json()["error"]["code"] == "too_large"
+
+
+async def test_our_websites_can_read_what_went_wrong(container, monkeypatch, caplog) -> None:
+    """A browser shows an answer only when it says which website may read it; without that they'd blame the connection."""
+    ours = container.settings.cors_origins[0]
+    app = create_app(container.settings, container=container)
+
+    async def breaks(**_filters):
+        raise RuntimeError("nobody expected this")
+
+    monkeypatch.setattr(container.catalog, "list_restaurants", breaks)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        for site, may in ((ours, ours), ("https://somebody.example", None)):
+            failed = await http.get("/v1/restaurants", headers={"Origin": site, "X-Request-ID": "case-4711"})
+            assert failed.status_code == 500 and failed.headers.get("access-control-allow-origin") == may
+            error = failed.json()["error"]
+            assert error["request_id"] == "case-4711"
+            assert error["message"].endswith("tell our team this number: case-471")
+            huge = {"Origin": site, "content-length": str(64 * 1024 * 1024)}
+            refused = await http.post("/v1/orders", content=b"{}", headers=huge)
+            assert refused.status_code == 413
+            assert refused.headers.get("access-control-allow-origin") == may
+    [first, _] = [r for r in caplog.records if r.message == "unhandled error"]
+    assert first.extra_fields["request_id"] == "case-4711"  # what they tell our team is in the log
 
 
 def test_the_callers_address_is_the_one_our_proxy_saw() -> None:
@@ -264,6 +316,39 @@ async def test_a_second_owner_does_not_push_the_first_one_out(client: httpx.Asyn
     assert len(mine["businesses"]) == 1
 
 
+async def test_a_shop_whose_new_owner_was_added_before_the_old_one_went(
+    client: httpx.AsyncClient, container
+) -> None:
+    """Our team does it in this order or in the other one. The money of the shop must not go on to who left."""
+    shop = "r-jollof-junction"
+    r = await client.post("/v1/partner/business", json={"restaurant_id": shop}, headers=auth("owner"))
+    business = r.json()["id"]
+
+    async def owns(uid: str, yes: bool) -> None:
+        body = {
+            "roles": ["customer", *(["restaurant_owner"] if yes else [])],
+            "restaurant_roles": {shop: "owner"} if yes else {},
+        }
+        r = await client.put(f"/v1/admin/users/{uid}/roles", json=body, headers=auth("admin"))
+        assert r.status_code == 200, r.text
+
+    await owns("new-owner", True)
+    await owns(PRINCIPALS["owner"].uid, False)
+    assert (await container.repos.restaurants.get(shop)).owner_uid == "new-owner"
+    container.verifier._fallback.principals["new_owner"] = Principal(
+        uid="new-owner", roles=frozenset({"customer", "restaurant_owner"}), restaurant_roles={shop: "owner"}
+    )
+    mine = (await client.get("/v1/partner/business", headers=auth("new_owner"))).json()["businesses"]
+    assert [b["id"] for b in mine] == [business]
+    bank = {"bank_code": "058", "account_number": "0123456789"}
+    r = await client.put(f"/v1/partner/business/{business}/bank", json=bank, headers=auth("new_owner"))
+    assert r.status_code == 200, r.text
+
+    # Nobody is left: the shop has no owner on record until there is one again.
+    await owns("new-owner", False)
+    assert (await container.repos.restaurants.get(shop)).owner_uid is None
+
+
 async def test_a_finished_job_shows_the_rider_where_it_was_not_who_lives_there(
     flow: Flow, client: httpx.AsyncClient, container
 ) -> None:
@@ -317,14 +402,14 @@ async def test_assigning_a_rider_by_hand_keeps_a_job_that_arrives_at_the_same_mo
         json={"prep_minutes": 10},
         headers=auth("kitchen"),
     )
-    real = container.orders.transition
+    real = container.dispatch._give
 
-    async def meanwhile(order_id: str, to, **kw):
-        if to.value == "rider_assigned":
-            await container.repos.riders.update("demo-rider-2", {"active_order_ids": ["another-job"]})
-        return await real(order_id, to, **kw)
+    async def meanwhile(rider_uid: str, order_ids, **kw):
+        # After the rider was looked up, and before the order is theirs.
+        await container.repos.riders.update("demo-rider-2", {"active_order_ids": ["another-job"]})
+        return await real(rider_uid, order_ids, **kw)
 
-    monkeypatch.setattr(container.orders, "transition", meanwhile)
+    monkeypatch.setattr(container.dispatch, "_give", meanwhile)
     r = await client.post(
         f"/v1/admin/orders/{order['id']}/assign-rider",
         json={"rider_uid": "demo-rider-2", "reason": "Closest by"},

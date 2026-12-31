@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "./utils";
-import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import { ORDER_STATUS, formatNaira, type OrderStatus, type Tone } from "@gudmeal/api-client";
 
@@ -14,7 +14,7 @@ const variants: Record<ButtonVariant, string> = {
   secondary: "bg-secondary text-on-secondary hover:opacity-90 shadow-sm",
   outline: "border border-border bg-surface text-text hover:bg-surface-muted",
   ghost: "text-text hover:bg-surface-muted",
-  danger: "bg-danger text-white hover:opacity-90",
+  danger: "bg-danger text-on-primary hover:opacity-90", // its red is light in the dark: white can't be read on it there
 };
 const sizes: Record<ButtonSize, string> = {
   sm: "h-8 px-3 text-sm gap-1.5",
@@ -105,12 +105,14 @@ export function EmptyState({ title, body, action, icon }: { title: string; body?
   );
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+/** `title`: what it is about, where nothing went wrong: the shop is closed, a page is not there. No `onRetry` when trying again
+ * can't change the answer. */
+export function ErrorState({ message, onRetry, title = "Something went wrong" }: { message: string; onRetry?: () => void; title?: string }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-4 text-sm">
-      <p className="font-semibold text-danger">Something went wrong</p>
+      <p className="font-semibold text-danger">{title}</p>
       <p className="text-muted">{message}</p>
-      {onRetry && <Button size="sm" variant="outline" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button size="sm" variant="outline" className="min-h-11" onClick={onRetry}>Try again</Button>}
     </div>
   );
 }
@@ -160,7 +162,7 @@ export function ForgotPassword({ email, send }: { email: string; send: (email: s
   };
   return (
     <div className="space-y-2 text-sm">
-      <button type="button" className="font-semibold text-primary disabled:opacity-60" onClick={ask} disabled={busy}>Forgot password?</button>
+      <button type="button" className="min-h-11 font-semibold text-primary disabled:opacity-60" onClick={ask} disabled={busy}>Forgot password?</button>
       {note && <p role="status" className="text-muted">{note}</p>}
     </div>
   );
@@ -184,10 +186,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
  * Switch with a visible label. Pass `ariaLabel` when several switches share the same visible text
  * (e.g. "Open" per weekday) so screen-reader users can tell them apart; keep the visible text inside it.
  */
-export function Toggle({ checked, onChange, label, disabled, ariaLabel }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; ariaLabel?: string }) {
+export function Toggle({ checked, onChange, label, disabled, ariaLabel, className }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; ariaLabel?: string; className?: string;
+}) {
   const id = useId();
   return (
-    <label htmlFor={id} className={cn("inline-flex cursor-pointer items-center gap-2 text-sm", disabled && "cursor-not-allowed opacity-60")}>
+    <label htmlFor={id} className={cn("inline-flex cursor-pointer items-center gap-2 text-sm", disabled && "cursor-not-allowed opacity-60", className)}>
       <span className="relative inline-flex">
         <input id={id} type="checkbox" role="switch" aria-label={ariaLabel} className="peer sr-only" checked={checked} disabled={disabled}
           onChange={(e) => onChange(e.target.checked)} />
@@ -200,25 +204,46 @@ export function Toggle({ checked, onChange, label, disabled, ariaLabel }: { chec
 }
 
 // ------------------------------------------------------------------------------------- Dialog
+const alertAt = (node: Node) => {
+  const el = node instanceof HTMLElement ? node : node.parentElement; // new words in one that is there already
+  return el?.closest<HTMLElement>('[role="alert"]') ?? el?.querySelector<HTMLElement>('[role="alert"]');
+};
+
 export function Dialog({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  /** Something was typed or chosen in it: a click beside it must not throw that away. */
+  const filledIn = useRef(false);
+  const name = useId();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    filledIn.current = false;
     if (open && !el.open) el.showModal();
     if (!open && el.open) el.close();
   }, [open]);
+  // What went wrong often stands at the end of a long form, out of sight: then a button seems to do nothing.
+  useEffect(() => {
+    if (!ref.current) return;
+    const news = new MutationObserver((changes) => {
+      const alert = changes.flatMap((change) => [...change.addedNodes]).map(alertAt).find(Boolean);
+      alert?.scrollIntoView?.({ block: "nearest" });
+    });
+    news.observe(ref.current, { childList: true, subtree: true });
+    return () => news.disconnect();
+  }, []);
   return (
     <dialog
       ref={ref}
+      aria-labelledby={name}
       onClose={onClose}
-      onClick={(e) => { if (e.target === ref.current) onClose(); }}
+      onChange={() => { filledIn.current = true; }}
+      onClick={(e) => { if (e.target === ref.current && !filledIn.current) onClose(); }}
       className="m-auto w-[min(560px,calc(100vw-32px))] rounded-xl border border-border bg-surface p-0 text-text shadow-raised backdrop:bg-black/40"
     >
       <div className="flex max-h-[85vh] flex-col">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <h2 className="font-display text-xl">{title}</h2>
-          <button onClick={onClose} className="rounded-full p-1 text-muted hover:bg-surface-muted" aria-label="Close">✕</button>
+          <h2 id={name} className="font-display text-xl">{title}</h2>
+          <button type="button" onClick={onClose} className="-my-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-muted" aria-label="Close">✕</button>
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="border-t border-border px-5 py-4">{footer}</div>}
@@ -272,23 +297,38 @@ export function FullLogo({ className, size = 160 }: { className?: string; size?:
 }
 
 // ------------------------------------------------------------------------------------- Table
-export interface Column<T> { key: string; header: string; render: (row: T) => ReactNode; className?: string }
+export interface Column<T> {
+  key: string; header: string; render: (row: T) => ReactNode; className?: string;
+  /** For the last column, when it has the buttons: it stays in view, however wide the table is. */
+  pinned?: boolean;
+}
+
+/** Of a box to scroll sideways: a shadow at the edge behind which there is more. It goes away at the end. */
+const MORE_BESIDE: CSSProperties = {
+  background: [
+    "linear-gradient(to right, var(--gm-surface) 40%, transparent) left / 32px 100% local",
+    "linear-gradient(to left, var(--gm-surface) 40%, transparent) right / 32px 100% local",
+    "radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--gm-text) 25%, transparent), transparent) left / 12px 100% scroll",
+    "radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--gm-text) 25%, transparent), transparent) right / 12px 100% scroll",
+  ].map((layer) => `${layer} no-repeat`).join(", ") + ", var(--gm-surface)",
+};
+const PINNED = "sticky right-0 border-l border-border";
 
 export function DataTable<T>({ rows, columns, rowKey, empty, onRowClick }: {
   rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; onRowClick?: (row: T) => void;
 }) {
   if (!rows.length) return <EmptyState title={empty ?? "Nothing here yet"} />;
   return (
-    <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+    <div className="overflow-x-auto rounded-lg border border-border bg-surface" style={MORE_BESIDE}>
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="border-b border-border bg-surface-muted text-xs uppercase tracking-wide text-muted">
-          <tr>{columns.map((c) => <th key={c.key} className={cn("px-4 py-3 font-semibold", c.className)}>{c.header}</th>)}</tr>
+          <tr>{columns.map((c) => <th key={c.key} className={cn("px-4 py-3 font-semibold", c.pinned && cn(PINNED, "bg-surface-muted"), c.className)}>{c.header}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={rowKey(row)} onClick={onRowClick ? () => onRowClick(row) : undefined}
               className={cn("border-b border-border last:border-0", onRowClick && "cursor-pointer hover:bg-surface-muted")}>
-              {columns.map((c) => <td key={c.key} className={cn("px-4 py-3 align-middle", c.className)}>{c.render(row)}</td>)}
+              {columns.map((c) => <td key={c.key} className={cn("px-4 py-3 align-middle", c.pinned && cn(PINNED, "bg-surface"), c.className)}>{c.render(row)}</td>)}
             </tr>
           ))}
         </tbody>
@@ -302,11 +342,15 @@ export function BarChart({ data, format = (v) => String(v), height = 160, label 
   data: { label: string; value: number }[]; format?: (v: number) => string; height?: number; label: string;
 }) {
   const max = Math.max(1, ...data.map((d) => d.value));
+  /** The bar that somebody tapped: a phone has no mouse to point with. Until then the highest one is named. */
+  const [tapped, setTapped] = useState<string | null>(null);
+  const highest = data.find((d) => d.value === max);
+  const named = data.find((d) => d.label === tapped) ?? highest;
   return (
     <figure aria-label={label} className="w-full">
       <div className="flex items-end gap-1.5" style={{ height }}>
         {data.map((d) => (
-          <div key={d.label} className="group relative flex h-full flex-1 flex-col justify-end">
+          <div key={d.label} onClick={() => setTapped(d.label)} className="group relative flex h-full flex-1 flex-col justify-end">
             <div className="rounded-t-sm bg-primary/85 transition-colors group-hover:bg-primary"
               style={{ height: `${Math.max(2, (d.value / max) * 100)}%` }} />
             <span className="pointer-events-none absolute -top-7 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-text px-1.5 py-0.5 text-[11px] text-background group-hover:block">
@@ -315,11 +359,20 @@ export function BarChart({ data, format = (v) => String(v), height = 160, label 
           </div>
         ))}
       </div>
-      <div className="mt-2 flex gap-1.5 text-[10px] text-muted">
+      <div className="mt-2 flex h-4 gap-1.5 text-[10px] text-muted">
         {data.map((d, i) => (
-          <span key={d.label} className="flex-1 text-center">{i % Math.ceil(data.length / 7) === 0 ? d.label : ""}</span>
+          <span key={d.label} className="relative flex-1">
+            {i % Math.ceil(data.length / 7) === 0 && (
+              <span className={cn("absolute whitespace-nowrap", i > 0 && "left-1/2 -translate-x-1/2")}>{d.label}</span>
+            )}
+          </span>
         ))}
       </div>
+      {named && (
+        <figcaption className="sticky left-0 mt-2 w-fit text-xs text-muted" aria-live="polite">
+          {named === highest && "Highest: "}<strong className="text-text">{format(named.value)}</strong> on {named.label}
+        </figcaption>
+      )}
     </figure>
   );
 }

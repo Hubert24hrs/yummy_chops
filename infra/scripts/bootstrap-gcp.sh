@@ -67,8 +67,10 @@ for role in roles/cloudsql.client roles/firebaseauth.viewer roles/aiplatform.use
   bind gudmeal-agents "$role"
 done
 # secretmanager.viewer: deploy.sh checks which secrets have values (never their contents).
+# datastore.indexAdmin, serviceUsageConsumer and firebasehosting.viewer (which sees the Firebase project): firestore-indexes.sh.
 for role in roles/run.admin roles/cloudbuild.builds.editor roles/artifactregistry.writer roles/iam.serviceAccountUser \
-            roles/secretmanager.viewer; do
+            roles/secretmanager.viewer roles/datastore.indexAdmin roles/serviceusage.serviceUsageConsumer \
+            roles/firebasehosting.viewer; do
   bind gudmeal-deployer "$role"
 done
 # The API enqueues Cloud Tasks that authenticate as gudmeal-tasks.
@@ -78,22 +80,23 @@ gcloud iam service-accounts add-iam-policy-binding "gudmeal-tasks@$PROJECT.iam.g
 say "Firestore (Native mode)"
 exists gcloud firestore databases describe --database="(default)" ||
   gcloud firestore databases create --location="$REGION" --type=firestore-native
-echo "Deploy rules & indexes with: (cd firebase && firebase deploy --only firestore,storage --project $PROJECT)"
+echo "Rules: (cd firebase && npx firebase-tools@14 deploy --only firestore:rules,storage --project $PROJECT)"
+echo "Indexes, before the first deploy: infra/scripts/firestore-indexes.sh $PROJECT"
 # WhatsApp de-duplication records and link codes delete themselves once `expire_at` has passed (ADR-0017).
 for group in whatsapp_messages whatsapp_link_codes; do
   gcloud firestore fields ttls update expire_at --collection-group="$group" --enable-ttl --async >/dev/null
 done
 
-say "Pub/Sub, Cloud Tasks"
+say "Pub/Sub, Cloud Tasks" # who listens, and the jobs: jobs.sh, once the API is there
 exists gcloud pubsub topics describe gudmeal-domain-events || gcloud pubsub topics create gudmeal-domain-events
-exists gcloud pubsub topics describe gudmeal-domain-events-dlq || gcloud pubsub topics create gudmeal-domain-events-dlq
 exists gcloud tasks queues describe gudmeal-default --location "$REGION" ||
   gcloud tasks queues create gudmeal-default --location "$REGION" --max-attempts 8 --min-backoff 5s --max-backoff 300s
 
 say "Secret Manager placeholders (add values yourself: gcloud secrets versions add NAME --data-file=-)"
 for s in api-database-url agents-database-url agents-checkpoint-url paystack-secret-key flutterwave-secret-key \
          flutterwave-secret-hash api-code-pepper gemini-api-key gemini-model google-maps-server-key \
-         channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token; do
+         channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token \
+         termii-api-key smtp-password call-masking-secret; do
   exists gcloud secrets describe "$s" || gcloud secrets create "$s" --replication-policy automatic
 done
 # Each service reads only its own secrets: Yummy, which talks to an AI model, never sees the payment keys or the
@@ -103,7 +106,8 @@ grant_secret() {
     --role roles/secretmanager.secretAccessor >/dev/null
 }
 for s in api-database-url paystack-secret-key flutterwave-secret-key flutterwave-secret-hash api-code-pepper \
-         google-maps-server-key channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token; do
+         google-maps-server-key channel-token-secret whatsapp-access-token whatsapp-app-secret whatsapp-verify-token \
+         termii-api-key smtp-password call-masking-secret; do
   grant_secret gudmeal-api "$s"
 done
 for s in agents-database-url agents-checkpoint-url gemini-model channel-token-secret; do
@@ -132,7 +136,7 @@ EOF
     exists gcloud sql instances describe gudmeal-sql ||
       gcloud sql instances create gudmeal-sql --database-version POSTGRES_16 --region "$REGION" --tier "$TIER" \
         --availability-type "$AVAIL" --backup-start-time 02:00 --enable-point-in-time-recovery \
-        --storage-auto-increase --deletion-protection
+        --storage-auto-increase --deletion-protection --insights-config-query-insights-enabled
     for db in gudmeal gudmeal_agents; do
       exists gcloud sql databases describe "$db" --instance gudmeal-sql || gcloud sql databases create "$db" --instance gudmeal-sql
     done
@@ -154,18 +158,9 @@ In the Firebase console for $PROJECT (needs you, before the first deploy):
   - App Check: create a reCAPTCHA Enterprise key for those three domains, register it for the web app and set the
     GitHub Environment variable APP_CHECK_SITE_KEY (required for production, where the API enforces App Check).
 
-Next steps (after the first deploy):
-  API_URL=$API_URL
-  gcloud run services add-iam-policy-binding gudmeal-api --region $REGION \\
-    --member serviceAccount:gudmeal-tasks@$PROJECT.iam.gserviceaccount.com --role roles/run.invoker
-  gcloud pubsub subscriptions create gudmeal-events-push --topic gudmeal-domain-events \\
-    --push-endpoint "\$API_URL/internal/events" --push-auth-service-account gudmeal-tasks@$PROJECT.iam.gserviceaccount.com \\
-    --push-auth-token-audience "\$API_URL" --dead-letter-topic gudmeal-domain-events-dlq --max-delivery-attempts 10
-  for job in "relay-outbox|* * * * *" "reconcile-payments|*/10 * * * *" "sweep|*/5 * * * *" "renew-plus|0 7 * * *"; do
-    gcloud scheduler jobs create http "gudmeal-\${job%%|*}" --location $REGION --schedule "\${job##*|}" \\
-      --uri "\$API_URL/internal/jobs/\${job%%|*}" --http-method POST \\
-      --oidc-service-account-email gudmeal-tasks@$PROJECT.iam.gserviceaccount.com --oidc-token-audience "\$API_URL"
-  done
+Next steps:
+  Before the first deploy: infra/scripts/firestore-indexes.sh $PROJECT
+  After it (the API's address will be $API_URL): infra/scripts/jobs.sh $PROJECT $REGION
   Budget alert: gcloud billing budgets create --billing-account <ACCOUNT_ID> --display-name "gudmeal-$ENV_NAME" \\
     --budget-amount 100USD --threshold-rule percent=0.5 --threshold-rule percent=0.9 --threshold-rule percent=1.0
 EOF

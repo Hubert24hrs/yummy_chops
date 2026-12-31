@@ -74,6 +74,8 @@ for (const app of wanted.length ? wanted : APPS) {
     `--dart-define=API_URL=${env.API_URL}`,
     `--dart-define=AGENTS_URL=${env.AGENTS_URL}`,
     "--dart-define=USE_FIREBASE_EMULATORS=false",
+    // The app proves with Play Integrity that it is ours (Firebase App Check): the production servers ask for it.
+    "--dart-define=APP_CHECK=play",
     `--dart-define=FIREBASE_API_KEY=${env.FIREBASE_API_KEY}`,
     `--dart-define=FIREBASE_APP_ID=${app.appId}`,
     `--dart-define=FIREBASE_PROJECT_ID=${env.FIREBASE_PROJECT_ID}`,

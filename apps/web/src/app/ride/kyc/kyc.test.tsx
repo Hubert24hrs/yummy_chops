@@ -49,7 +49,8 @@ afterEach(() => {
 describe("A rider's KYC on the website: one valid ID card (ADR-0039)", () => {
   it("asks for the kind of ID and one photo of it, then submits", async () => {
     show();
-    expect(await screen.findByRole("heading", { name: "Complete your KYC" })).toBeTruthy();
+    // The first page that is drawn here takes longer on a busy computer.
+    expect(await screen.findByRole("heading", { name: "Complete your KYC" }, { timeout: 10_000 })).toBeTruthy();
     expect(screen.getByText("2 things still to do: the kind of ID, a photo of the ID.")).toBeTruthy();
     expect(screen.getByText("Bayo Rider")).toBeTruthy(); // the name the ID must have
     expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual([
@@ -71,6 +72,7 @@ describe("A rider's KYC on the website: one valid ID card (ADR-0039)", () => {
 
     fireEvent.click(submitButton());
     expect(await screen.findByRole("heading", { name: "With the team for review" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Contact support" }).getAttribute("href")).toBe("/support/new"); // while they wait too
     expect(api.riderKyc.submit).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("radio")).toBeNull(); // no changes while the team checks it
     expect(screen.queryByRole("button", { name: "Submit for checking" })).toBeNull();
@@ -107,6 +109,14 @@ describe("A rider's KYC on the website: one valid ID card (ADR-0039)", () => {
     show();
     expect(await screen.findByRole("heading", { name: "Complete your KYC" })).toBeTruthy();
     expect(auth.refreshToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("without a connection it can be tried again", async () => {
+    api.riderKyc.get.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again."));
+    show();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/We couldn't reach Yummy Chops/);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Complete your KYC" })).toBeTruthy();
   });
 
   it("an account that is not a rider is sent to sign up", async () => {
@@ -146,5 +156,26 @@ describe("A rider's KYC on the website: one valid ID card (ADR-0039)", () => {
     expect(await screen.findByRole("heading", { name: "Verified" })).toBeTruthy();
     expect(screen.queryByText(/still to do/)).toBeNull();
     expect(screen.queryByLabelText("A photo of your ID")).toBeNull();
+  });
+
+  it("a suspended rider reads that first, not that they are verified and can go online", async () => {
+    api.riderKyc.get.mockImplementation(async () => kycOf({ status: "verified", editable: false, suspended: true }));
+    show();
+    const suspended = await screen.findByRole("heading", { name: "Your rider account is suspended" });
+    expect(suspended.parentElement!.textContent).toBe("Your rider account is suspended" + "You can't take deliveries for now." + "Contact support");
+    expect(screen.getByRole("link", { name: "Contact support" }).getAttribute("href")).toBe("/support/new"); // only there
+    expect(screen.queryByText(/Verified|go online/)).toBeNull();
+    cleanup();
+
+    // With an ID card that was not accepted yet they read both, the suspension above.
+    api.riderKyc.get.mockImplementation(async () => kycOf({ status: "needs_changes", review_note: "The photo is blurred", suspended: true }));
+    show();
+    await screen.findByText("The photo is blurred");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Your rider account is suspended", "Please fix your KYC", "Your ID card"]);
+    // They can still send it, and go on reading what comes first.
+    api.riderKyc.update.mockImplementationOnce(async (d) => kycOf({ ...d, missing: ["a photo of the ID"], suspended: true }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voter's card" }));
+    await screen.findByText("1 thing still to do: a photo of the ID.");
+    expect(screen.getByRole("heading", { name: "Your rider account is suspended" })).toBeTruthy();
   });
 });

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
+import 'package:gud_meal_rider/job_widgets.dart';
 import 'package:gud_meal_rider/providers.dart';
 import 'package:gud_meal_rider/screens/delivery_screen.dart';
 import 'package:gud_meal_rider/screens/earnings_screen.dart';
@@ -61,8 +62,8 @@ class _TripApi extends GudMealApi {
   ApiException? inTransitError;
   ApiException? tripsError;
   ApiException? activeError;
-  /// Orders whose next delivery fails once.
-  final failDeliveryOnce = <String>{};
+  /// What the server answers to the next delivery of an order, once.
+  final deliveryError = <String, ApiException>{};
   Completer<Order>? acceptGate;
   final payoutKeys = <String>[];
   int availableKobo = 0;
@@ -74,13 +75,16 @@ class _TripApi extends GudMealApi {
   Future<List<Order>> activeDeliveries() async => activeError != null ? throw activeError! : orders;
 
   @override
-  Future<Order> acceptOffer(String id) => acceptGate!.future;
+  Future<Order> acceptOffer(String id) {
+    calls.add('accept $id');
+    return acceptGate!.future;
+  }
 
   @override
   Future<void> requestPayout(int amountKobo, String key) async => payoutKeys.add(key);
 
   @override
-  Future<Order> pickup(String orderId) async {
+  Future<Order> pickup(String orderId, {String? code, DateTime? at}) async {
     if (pickupError != null) throw pickupError!;
     calls.add('pickup $orderId');
     return orders.firstWhere((o) => o.id == orderId).copyWith(status: 'picked_up');
@@ -94,9 +98,9 @@ class _TripApi extends GudMealApi {
   }
 
   @override
-  Future<Order> deliver(String orderId, String code) async {
+  Future<Order> deliver(String orderId, String code, {DateTime? at}) async {
     calls.add('deliver $orderId');
-    if (failDeliveryOnce.remove(orderId)) throw ApiException(503, 'unavailable', 'No connection. Try again.');
+    if (deliveryError.remove(orderId) case final error?) throw error;
     delivered.add((orderId, code));
     return orders.firstWhere((o) => o.id == orderId).copyWith(status: 'delivered');
   }
@@ -183,6 +187,14 @@ void main() {
     expect(find.textContaining('then the customer'), findsNothing);
   });
 
+  testWidgets('what a trip pays comes from the server: without it nothing is added up here', (tester) async {
+    final orders = [_order('o1', 'rider_assigned'), _order('o2', 'rider_assigned')];
+    await _pumpTrip(tester, _TripApi([_trip().copyWith(payoutKobo: null)], orders));
+    expect(find.text('7.5 km · 26 min left'), findsOneWidget);
+    expect(find.textContaining('You earn'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the trip screen shows the stops in the planned order with each place and its phone', (tester) async {
     final api = _TripApi([_trip()], [_order('o1', 'rider_assigned', vertical: 'pharmacy'), _order('o2', 'rider_assigned')]);
     await _pumpTrip(tester, api);
@@ -230,14 +242,17 @@ void main() {
     final api = _TripApi([_trip(firstDone: true, secondReady: true)],
         [_order('o1', 'picked_up', vertical: 'pharmacy'), _order('o2', 'rider_assigned')]);
     await _pumpTrip(tester, api);
-    await tester.tap(_inStop(1, find.widgetWithText(FilledButton, 'Picked up')));
-    await tester.pumpAndSettle();
-    expect(api.calls, ['pickup o2', 'in-transit o1', 'in-transit o2']);
-
     api.pickupError = ApiException(409, 'invalid_transition', 'The shop has not handed this order over yet');
     await tester.tap(_inStop(1, find.widgetWithText(FilledButton, 'Picked up')));
     await tester.pumpAndSettle();
-    expect(find.text('The shop has not handed this order over yet'), findsOneWidget);
+    expect(_inStop(1, find.text('The shop has not handed this order over yet')), findsOneWidget);
+    expect(api.calls, isEmpty);
+
+    api.pickupError = null;
+    await tester.tap(_inStop(1, find.widgetWithText(FilledButton, 'Picked up')));
+    await tester.pumpAndSettle();
+    expect(find.text('The shop has not handed this order over yet'), findsNothing);
+    expect(api.calls, ['pickup o2', 'in-transit o1', 'in-transit o2']);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -259,7 +274,7 @@ void main() {
 
   testWidgets('a wrong code: the reason comes into view under the button, without the rider scrolling', (tester) async {
     final api = _TripApi([_trip(firstDone: true, secondDone: true)], [_order('o1', 'in_transit'), _order('o2', 'in_transit')])
-      ..failDeliveryOnce.add('o1');
+      ..deliveryError['o1'] = ApiException(422, 'incorrect_code', 'That code is not right. Ask the customer to read it again.');
     await _pumpTrip(tester, api);
     tester.view.physicalSize = const Size(375, 640); // a small phone
     await tester.pumpAndSettle();
@@ -271,10 +286,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
-    final reason = _inStop(2, find.text('No connection. Try again.'));
+    final reason = _inStop(2, find.text('That code is not right. Ask the customer to read it again.'));
     expect(reason, findsOneWidget);
     expect(tester.getRect(reason).bottom, lessThanOrEqualTo(640));
     expect(tester.getRect(reason).top, greaterThan(tester.getRect(find.widgetWithText(FilledButton, 'Delivered')).top));
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty); // asked again
+    expect(api.calls, ['deliver o1']); // the same code would be as wrong for the other order
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -342,18 +359,21 @@ void main() {
     expect(jobs.single.trip, isNull);
   });
 
-  testWidgets('a partial failure at the door: the retry delivers only what is left, never an order twice', (tester) async {
+  testWidgets('a partial failure at the door: only what is left is sent again, never an order twice', (tester) async {
     final api = _TripApi([_trip(firstDone: true, secondDone: true)],
         [_order('o1', 'in_transit', vertical: 'pharmacy'), _order('o2', 'in_transit')])
-      ..failDeliveryOnce.add('o2');
+      ..deliveryError['o2'] = ApiException(503, 'unavailable', 'Yummy Chops is busy.');
     await _pumpTrip(tester, api);
     await tester.enterText(find.byType(TextField), '4118');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
-    expect(find.text('No connection. Try again.'), findsOneWidget);
+    expect(find.text('#O2 is not delivered yet. Yummy Chops is busy.'), findsOneWidget);
     expect(find.text('HOME'), findsNothing);
-    // The trip has not caught up yet (o1 still shows as on the way): o1 must not be delivered again.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['deliver o1', 'deliver o2']); // a code is not kept, so nothing is sent by itself
+    expect(find.text('4118'), findsOneWidget); // but the rider need not type it again
     await tester.tap(find.widgetWithText(FilledButton, 'Delivered'));
     await tester.pumpAndSettle();
     expect(api.calls, ['deliver o1', 'deliver o2', 'deliver o2']);
@@ -442,6 +462,8 @@ void main() {
       ),
     ));
     await tester.tap(find.widgetWithText(FilledButton, 'Accept'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Accept')); // two quick presses count once
+    expect(api.calls, ['accept a1']);
     await tester.pump();
     showCard.value = false; // the dashboard's poll no longer lists the (accepted) offer
     await tester.pump();

@@ -18,6 +18,7 @@ class AppConfig {
     this.foundHost,
     this.appleSignIn = false,
     this.googleWebClientId = '',
+    this.appCheck = '',
   });
 
   final String apiUrl;
@@ -47,6 +48,9 @@ class AppConfig {
   /// phones sign in with Google through Android's own account picker instead of a browser page, which could fail
   /// with "missing initial state" when the browser drops its storage.
   final String googleWebClientId;
+
+  /// How this build proves to our servers that it is genuine (`--dart-define=APP_CHECK=play` or `debug`; see `AppCheck`).
+  final String appCheck;
 
   /// Android emulators reach the host machine at 10.0.2.2.
   static String get _host => !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? '10.0.2.2' : 'localhost';
@@ -95,6 +99,7 @@ class AppConfig {
         testServerHosts: splitHosts(const String.fromEnvironment('TEST_SERVER_HOSTS')),
         appleSignIn: const bool.fromEnvironment('APPLE_SIGN_IN'),
         googleWebClientId: const String.fromEnvironment('GOOGLE_WEB_CLIENT_ID'),
+        appCheck: const String.fromEnvironment('APP_CHECK'),
       );
 
   /// A list of hosts from one build setting: separated by `+`, commas, semicolons or spaces.

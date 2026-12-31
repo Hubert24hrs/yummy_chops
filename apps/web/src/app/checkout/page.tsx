@@ -2,56 +2,75 @@
 
 import {
   ApiError, formatDateTime, formatNaira, formatTime, formatWhen, idempotentCalls, isMeasured,
-  type CheckoutResult, type DeliveryAddress, type Fulfillment, type GeoPoint, type MultiCheckoutResult, type PlaceLookup, type Quote,
+  type CheckoutResult, type DeliveryAddress, type Fulfillment, type GeoPoint, type IfUnavailable, type MultiCheckoutResult, type PlaceLookup, type Quote,
+  type RewardVoucher,
 } from "@gudmeal/api-client";
-import { AddressSearch, Button, EmptyState, ErrorState, Field, Input, MapView, Price, Select, Skeleton, Textarea, cn } from "@gudmeal/ui";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, EmptyState, Field, Input, MapView, Price, Select, Skeleton, Textarea, cn } from "@gudmeal/ui";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bike, ChevronDown, ChevronLeft, ChevronRight, Crown, MapPin, MapPinned, MessageSquareText, Pencil, PiggyBank, ShieldCheck,
   Smartphone, Store, TicketPercent, TriangleAlert, WheatOff,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { cartSummary } from "@/components/cart-parts";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AddressesProblem, AddressText, DoorFields } from "@/components/address-fields";
+import { AddressFinder, isPrecise } from "@/components/address-finder";
+import { AreaOptions } from "@/components/area-options";
+import { Breakdown } from "@/components/breakdown";
+import { cartSummary, NotPaidYet } from "@/components/cart-parts";
+import { IfUnavailableChoice } from "@/components/if-unavailable";
+import { isAboutVoucher, PayProblem } from "@/components/pay-problem";
 import { goToPaymentPage, HowToPay } from "@/components/payment-page";
 import { RequireAuth } from "@/components/require-auth";
 import { Sheet } from "@/components/sheet";
+import { doorFields, forgetTyped, keepTyped, NO_DOOR, typedBefore, type Typed } from "@/lib/address";
 import { useApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { normaliseNigerianPhone, phoneProblem, rememberedPhone, rememberPhone } from "@/lib/contact-phone";
-import { toCartLines, useCart, withAllergies } from "@/lib/cart";
-import { AREAS, CITY_NAMES, kmBetween, useLocation } from "@/lib/location";
+import { ALLERGIES_MAX, linesMeant, toCartLines, useCart, withAllergies, type CartShop } from "@/lib/cart";
+import { addressToStartWith, CITY_NAMES, isInArea, kmBetween, useLocation, type Area } from "@/lib/location";
 import { GOOGLE_MAPS_BROWSER_KEY } from "@/lib/maps";
+import { useAction } from "@/lib/order-actions";
+import { fromLagosField, lagosField } from "@/lib/schedule";
+import { possibleWay } from "@/lib/shop-state";
+import { needsNewPrice, NOT_PAID, useUnpaidOrders, type UnpaidOrder } from "@/lib/unpaid-orders";
+import { CollectAt, OwnVouchers } from "./parts";
 
 /** The most orders (shops) one payment can cover (`POST /v1/checkouts`). */
 const MAX_SHOPS_PER_PAYMENT = 10;
-/** A line's note holds at most 200 characters (API); the allergy note leaves room for "Allergies: ". */
-const ALLERGIES_MAX = 180;
 /** An address this far from where the customer is now gets a second look before paying. */
 const FAR_KM = 1;
 const MIN_SCHEDULE_MS = 30 * 60_000;
 const MAX_SCHEDULE_MS = 7 * 24 * 60 * 60_000;
+/** The shortest street that the server takes. */
+const MIN_STREET = 3;
+const NEEDS_STREET = "Add your street and house number so the rider can find you.";
+/** Above a clear no of the server: nothing went wrong, and its sentence says what to change. */
+const NOT_YET = "This order can't go through yet";
+/** How many of their own vouchers stand on the page. The rest is with the field for a code. */
+const OWN_VOUCHERS = 2;
 
-/** `value` once it has stopped changing for `ms`: typing asks for one price, not one for every letter. */
-function useSettled<T>(value: T, ms = 500): T {
-  const [settled, setSettled] = useState(value);
+/**
+ * `value` once it has stopped changing for `ms`, and whether it still changes: typing asks for one price, not one for every
+ * letter. The page opens with a change: what is not typed (the phone number) is still being filled in then.
+ */
+function useSettled<T>(value: T, ms = 500): [T, boolean] {
+  const [settled, setSettled] = useState<{ value: T; key: string | null }>({ value, key: null });
   const key = JSON.stringify(value);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(value), ms);
+    const timer = window.setTimeout(() => setSettled({ value, key }), ms);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `value` as text: the same text is the same value
   }, [key, ms]);
-  return settled;
+  return [settled.value, settled.key !== key];
 }
 
-/** A `datetime-local` value (the browser's own time) `ms` from now, rounded up to the next quarter hour. */
-function localInput(ms: number): string {
-  const d = new Date(Date.now() + ms);
-  d.setSeconds(0, 0);
-  d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+/** What a shop's order has in it, as text: the same text is the same order. */
+const inText = (shop: CartShop): string => JSON.stringify(toCartLines(shop.items));
+
+/** What the time field shows for the next quarter of an hour that is `ms` or more from now. */
+const quarterFromNow = (ms: number): string => lagosField(Math.ceil((Date.now() + ms) / 9e5) * 9e5);
 
 /** Where the browser says the customer is, only when they have already allowed it: never asks just for this. */
 function useCurrentPlace(): GeoPoint | null {
@@ -73,9 +92,10 @@ function useCurrentPlace(): GeoPoint | null {
 }
 
 export default function CheckoutPage() {
+  const { user } = useAuth();
   return (
     <RequireAuth>
-      <Checkout />
+      <Checkout key={user?.uid} />
     </RequireAuth>
   );
 }
@@ -84,30 +104,57 @@ type SheetName = "allergies" | "address" | "instructions" | "phone" | "far";
 
 function Checkout() {
   const api = useApi();
-  const { shops, clear, ready } = useCart();
-  const { area } = useLocation();
-  const [fulfillment, setFulfillment] = useState<Fulfillment>("delivery");
-  const [addressId, setAddressId] = useState<string>("new");
-  const [line1, setLine1] = useState("");
-  /** The area chosen in the list. Until the customer chooses one, it is their delivery area (Lagos or Enugu). */
-  const [areaChoice, setAreaChoice] = useState<string | null>(null);
-  const areaName = areaChoice ?? area.name;
-  /** Exact place from address search or "use my location"; without it the neighbourhood centre is used. */
-  const [picked, setPicked] = useState<PlaceLookup | null>(null);
-  /** The number the rider calls, as typed: required for delivery. Filled in until the customer types one. */
-  const [phone, setPhone] = useState("");
-  const [phoneTyped, setPhoneTyped] = useState(false);
-  const contactPhone = normaliseNigerianPhone(phone);
+  const router = useRouter();
+  const { shops, clear, ready, remove, tell } = useCart();
+  const place = useLocation();
+  const { area, areas } = place;
   const { user } = useAuth();
+  /** What they typed and chose here before they went to the cart, to a shop or to the payment page. */
+  const [before] = useState(() => typedBefore(user?.uid));
+  const [wanted, setWanted] = useState<Fulfillment>(before.wanted ?? "delivery");
+  // What the shops offer is with their menus, which the cart has read a moment ago.
+  const menus = useQueries({
+    queries: shops.map((s) => ({ queryKey: ["restaurant", s.restaurant_id], queryFn: () => api.catalog.restaurant(s.restaurant_id), staleTime: 120_000 })),
+  });
+  const { way: fulfillment, missing: notOffered } = possibleWay(wanted, menus.map((m) => m.data?.restaurant));
+  const [addressId, setAddressId] = useState(before.choice ?? "new");
+  /** They typed or chose the address here. Until then it is the one that they most likely want. */
+  const [byHand, setByHand] = useState(Boolean(before.choice));
+  /** Their delivery area when they typed or chose the address: whoever chooses another one since is told where the order goes. */
+  const [choseIn, setChoseIn] = useState(before.choseIn ?? null);
+  const [line1, setLine1] = useState(before.line1 ?? "");
+  /**
+   * The area of a new address: the one chosen in the list, or their delivery area when they typed the street. It stays with the
+   * street when they look at the shops of another area.
+   */
+  const [streetIn, setStreetIn] = useState<Area | null>(before.line1?.trim() || before.picked ? before.area ?? null : null);
+  const streetArea = areas.find((a) => a.name === streetIn?.name) ?? streetIn ?? area;
+  /** Exact place from address search or "use my location"; without it the neighbourhood centre is used. */
+  const [picked, setPicked] = useState<PlaceLookup | null>(before.picked ?? null);
+  /** Where the customer has put the pin on the map. It belongs to the place it was moved from. */
+  const [pin, setPin] = useState<GeoPoint | null>(before.pin ?? null);
+  const [door, setDoor] = useState(before.door ?? NO_DOOR);
+  /** What stands in the address search although nothing was picked there. */
+  const searched = useRef("");
+  /** What they should look at in the new address before its sheet closes. */
+  const [look, setLook] = useState<{ at: "line1" | "area"; text: string } | null>(null);
+  /** The number the rider calls, as typed: required for delivery. Filled in until the customer types one. */
+  const [phone, setPhone] = useState(before.phone ?? "");
+  const [phoneTyped, setPhoneTyped] = useState(typeof before.phone === "string");
+  const contactPhone = normaliseNigerianPhone(phone);
   const qc = useQueryClient();
-  const [instructions, setInstructions] = useState("");
-  const [allergies, setAllergies] = useState("");
+  /** Instructions typed here. Null: those of the saved address. */
+  const [ownNotes, setOwnNotes] = useState(before.notes ?? null);
+  const [allergies, setAllergies] = useState(before.allergies ?? "");
   const [voucher, setVoucher] = useState("");
   const [appliedVoucher, setAppliedVoucher] = useState<string | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
-  const [when, setWhen] = useState<"now" | "later">("now");
-  const [at, setAt] = useState("");
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [when, setWhen] = useState<"now" | "later">(typeof before.at === "string" ? "later" : "now");
+  const [at, setAt] = useState(before.at ?? "");
+  const [optionsOpen, setOptionsOpen] = useState(when === "later");
+  /** What the customer chose here if something is sold out. Null: what they chose the last time, which the quote says. */
+  const [ifSoldOut, setIfSoldOut] = useState<IfUnavailable | null>(null);
+  const [lastTime, setLastTime] = useState<IfUnavailable | null>(null);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const here = useCurrentPlace();
   // One sender per quote: each shop's order is its own request with its own key (see `idempotentCalls`).
@@ -118,28 +165,75 @@ function Checkout() {
     return send;
   };
   const [sendCheckout] = useState(() => idempotentCalls("checkout"));
+  const unpaid = useUnpaidOrders();
+  const [calledOff, setCalledOff] = useState(false);
+  /** Ordered, and the payment page is opening. */
+  const [leaving, setLeaving] = useState(false);
+  // A browser may keep this page as it was left, and show it again when they come back from the payment page.
+  useEffect(() => {
+    if (!leaving) return;
+    const back = () => setLeaving(false);
+    window.addEventListener("pageshow", back);
+    return () => window.removeEventListener("pageshow", back);
+  }, [leaving]);
   /** The new address already saved by an earlier press of Pay (as text): trying again does not save it twice. */
-  const [savedNew] = useState(() => ({ address: null as string | null }));
-  // The street, the instructions and the allergy note are part of the quote (the order takes its address and lines
-  // from it), so the price is asked for again when they change: once typing stops, because the API allows about one
-  // quote every two seconds. Quantities changed on the cart page are settled the same way.
-  const basket = shops.map((sh) => ({ restaurant_id: sh.restaurant_id, lines: withAllergies(toCartLines(sh.items), allergies) }));
-  // The phone number is on the delivery address of the quote too, settled the same way.
-  const { street, notes, priced, contact } = useSettled({ street: line1.trim(), notes: instructions.trim(), priced: basket, contact: contactPhone });
-  const typing = street !== line1.trim() || notes !== instructions.trim() || JSON.stringify(priced) !== JSON.stringify(basket)
-    || contact !== contactPhone;
+  const [savedAs, setSavedAs] = useState(before.savedAs ?? null);
 
-  const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses() });
+  const addresses = useQuery({ queryKey: ["addresses"], queryFn: () => api.me.addresses(), networkMode: "always" });
   const myVouchers = useQuery({ queryKey: ["my-vouchers"], queryFn: () => api.rewards.vouchers() });
   const plus = useQuery({ queryKey: ["plus"], queryFn: () => api.plus.get(), retry: false });
+  const config = useQuery({ queryKey: ["public-config"], queryFn: () => api.catalog.publicConfig(), staleTime: 300_000 });
+  const savedAddress = addresses.data?.find((a) => a.id === addressId);
+  const instructions = ownNotes ?? savedAddress?.instructions ?? "";
+  /** The saved address that the instructions typed here lead to: until the addresses are read, the one from before. */
+  const notesFor = ownNotes === null ? null : savedAddress?.id ?? (ownNotes === before.notes ? before.notesFor ?? null : null);
 
+  // Kept while the tab is open: whoever goes to the cart, to a shop or to the payment page finds it here again.
+  const toKeep: Typed = {
+    wanted, at: when === "later" ? at : null, choice: byHand ? addressId : null, choseIn, line1, area: streetIn, picked, pin, door,
+    notes: ownNotes, notesFor, phone: phoneTyped ? phone : null, allergies, savedAs,
+  };
+  const keptAs = JSON.stringify(toKeep);
+  useEffect(() => {
+    keepTyped(user?.uid, toKeep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `keptAs` is `toKeep` as text
+  }, [keptAs]);
+
+  // The address with its instructions and phone number, and the allergy note are part of the quote (the order takes its
+  // address and lines from it), so the price is asked for again when they change: once typing stops, because the API
+  // allows about one quote every two seconds. Quantities changed on the cart page are settled the same way.
+  const typed = {
+    street: line1.trim(), way: doorFields(door), notes: instructions.trim(), contact: contactPhone,
+    priced: shops.map((sh) => ({ restaurant_id: sh.restaurant_id, lines: withAllergies(toCartLines(sh.items), allergies) })),
+  };
+  const [{ street, way, notes, contact, priced }, typing] = useSettled(typed);
+
+  /** Presses on the one that is chosen already change nothing. */
   function chooseAddress(id: string) {
+    if (id !== addressId) setOwnNotes(null); // each has its own instructions
     setAddressId(id);
-    const saved = addresses.data?.find((a) => a.id === id);
-    setInstructions(saved?.instructions ?? "");
+    setByHand(true);
+    setChoseIn(area.name);
+    searched.current = "";
+    setLook(null);
+  }
+  /** They typed or picked something of a new address: it stays the one to deliver to until they choose another. */
+  function typedNew(where: Area = streetArea) {
+    setAddressId("new");
+    setByHand(true);
+    setChoseIn(area.name);
+    setStreetIn(where);
+    setLook(null);
   }
   useEffect(() => {
-    if (addresses.data?.length && addressId === "new") chooseAddress(addresses.data[0]!.id);
+    // A new address that was typed or picked stays, now and when they come back: an order must not go somewhere else by itself.
+    if (!addresses.data?.length || savedAddress || (byHand && addressId === "new")) return;
+    const start = addressToStartWith(addresses.data, place)!.id;
+    // Directions lead to one door: the address they had chosen is deleted, or an order starts with another one by now.
+    if (addressId !== "new" || (notesFor && notesFor !== start)) setOwnNotes(null);
+    setAddressId(start);
+    setByHand(false);
+    setChoseIn(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once the saved addresses arrive
   }, [addresses.data]);
   // Until the customer types a number: the chosen address's, the one used last time in this browser, the Home
@@ -148,7 +242,7 @@ function Checkout() {
     if (phoneTyped || phone.trim()) return;
     const chosen = addresses.data?.find((a) => a.id === addressId);
     const home = addresses.data?.find((a) => (a.label ?? "").trim().toLowerCase() === "home");
-    const found = chosen?.contact_phone || rememberedPhone() || home?.contact_phone || user?.phoneNumber;
+    const found = chosen?.contact_phone || rememberedPhone(user?.uid) || home?.contact_phone || user?.phoneNumber;
     if (found) setPhone(found);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the addresses or the choice change
   }, [addresses.data, addressId, user, phoneTyped]);
@@ -157,101 +251,166 @@ function Checkout() {
     if (fulfillment === "pickup") return null;
     // The rider's phone number goes on the address (and with the order when it is placed).
     const phoneOn = contact ? { contact_phone: contact } : {};
-    const saved = addresses.data?.find((a) => a.id === addressId);
-    if (saved) return { ...saved, instructions: notes || null, ...phoneOn };
-    if (street.length < 3) return null;
+    if (savedAddress) return { ...savedAddress, instructions: notes || null, ...phoneOn };
+    // Never another one in place of the one they chose, while that can't be read.
+    if (addressId !== "new" || street.length < MIN_STREET) return null;
+    const rest = { ...way, instructions: notes || null, ...phoneOn };
     if (picked) {
       const city = picked.place.city === "enugu" ? CITY_NAMES.enugu : CITY_NAMES.lagos;
       return {
-        line1: street, area: picked.place.area ?? areaName, city, state: city, location: picked.place.location,
-        place_id: picked.place.place_id, instructions: notes || null, ...phoneOn,
+        line1: street, area: picked.place.area ?? streetArea.name, city, state: city, location: pin ?? picked.place.location,
+        place_id: picked.place.place_id, ...rest,
       };
     }
-    const a = AREAS.find((x) => x.name === areaName) ?? area;
-    const city = CITY_NAMES[a.city];
-    return { line1: street, area: a.name, city, state: city, location: a.location, instructions: notes || null, ...phoneOn };
-  }, [fulfillment, addresses.data, addressId, street, areaName, area, notes, picked, contact]);
-  const savedAddress = addresses.data?.find((a) => a.id === addressId);
+    const city = CITY_NAMES[streetArea.city];
+    return { line1: street, area: streetArea.name, city, state: city, location: pin ?? streetArea.location, ...rest };
+  }, [fulfillment, savedAddress, addressId, street, way, streetArea, notes, picked, pin, contact]);
   const far = Boolean(fulfillment === "delivery" && address && here && kmBetween(here, address.location) > FAR_KM);
+  /** They look at the shops of another area since they typed or chose it, or they have no address there. */
+  const elsewhere = Boolean(address && place.known && choseIn !== area.name && address.area !== area.name && !isInArea(address, place));
 
   function onPicked(found: PlaceLookup) {
+    searched.current = "";
     setPicked(found);
-    if (found.place.precision === "rooftop" || found.place.precision === "street") setLine1(found.place.formatted_address);
-    if (found.place.area && AREAS.some((a) => a.name === found.place.area)) setAreaChoice(found.place.area);
+    setPin(null);
+    if (isPrecise(found)) setLine1(found.place.formatted_address);
+    typedNew(areas.find((a) => a.name === found.place.area));
   }
 
+  /**
+   * Closes the sheet with the address. Many type their street into the search and pick nothing there: then that is the street.
+   * What we can't know is asked first, once. `done`: they pressed Done, so a missing street is said too.
+   */
+  function leaveAddress(done: boolean) {
+    const found = searched.current.trim();
+    const written = line1.trim();
+    searched.current = "";
+    const wait = (next: NonNullable<typeof look>) => {
+      setLook(next);
+      document.getElementById(next.at)?.focus();
+    };
+    if (!savedAddress) {
+      const now = written || found;
+      if (!written) setLine1(found);
+      if (now && (found || (done && addressId !== "new"))) typedNew(); // also when the one they had chosen can't be read
+      if (done && now.length < MIN_STREET && (now || picked)) return wait({ at: "line1", text: NEEDS_STREET });
+      if (written && found.length >= MIN_STREET && found !== written) {
+        return wait({ at: "line1", text: `You typed “${found}” in the search. If the rider should go there, write it here. If not, press Done.` });
+      }
+      // Nobody has said yet which area they are in: the one that the site starts with would be a guess.
+      if (!written && found && !place.known && !streetIn && !picked) {
+        return wait({ at: "area", text: `Is this street in ${streetArea.name}? If not, choose its area.` });
+      }
+    }
+    setLook(null);
+    setSheet(null);
+  }
+  // The sheet keeps the function that it was opened with for the Escape key.
+  const leave = useRef(leaveAddress);
+  useEffect(() => { leave.current = leaveAddress; });
+
   // Scheduled orders: 30 minutes to 7 days ahead (the API checks too, and that the shops are open then).
-  const atMs = at ? new Date(at).getTime() : NaN;
+  const atMs = fromLagosField(at);
   const scheduleOk = when === "now" || (Number.isFinite(atMs) && atMs >= Date.now() + MIN_SCHEDULE_MS - 60_000 && atMs <= Date.now() + MAX_SCHEDULE_MS);
   const scheduledFor = when === "later" && scheduleOk ? new Date(atMs).toISOString() : null;
 
   const quoteReady = priced.length > 0 && (fulfillment === "pickup" || Boolean(address)) && scheduleOk;
+  /**
+   * What was ordered here and is not paid is called off as soon as it is wanted another way: nobody gets a thing twice. What
+   * turns out to be paid is not ordered a second time: its page opens. Says whether nothing is left of them, as far as we know.
+   */
+  async function callOff(which: (o: UnpaidOrder) => boolean, why: string): Promise<boolean> {
+    const { cancelled, paid, sure } = await unpaid.callOff(which, why);
+    if (cancelled) setCalledOff(true);
+    const theirs = (shop: CartShop) => paid.find((o) => o.restaurant_id === shop.restaurant_id && o.lines === inText(shop));
+    const bought = shops.filter(theirs);
+    if (!bought.length) return sure;
+    if (bought.length === shops.length) forgetTyped();
+    bought.forEach((shop) => shop.items.forEach((i) => remove(i.key)));
+    router.replace(`/orders/${theirs(bought[0]!)!.order}`);
+    throw new ApiError(409, "already_paid", "You have paid for this order already.");
+  }
   // One quote per shop, same fulfilment, address and time. The voucher goes with the first shop's quote only. The API
   // allows a burst of about 30 quotes, then one every two seconds: a shop is asked again only when its own items change.
   const quotes = useQueries({
     queries: priced.map((shop, i) => {
       const voucher = i === 0 ? appliedVoucher : null;
+      // With the phone number: an order that is collected has it as well, only not in an address.
+      const queryKey = ["quote", shop.restaurant_id, shop.lines, fulfillment, address, contact, voucher, scheduledFor, ifSoldOut];
       return {
-        queryKey: ["quote", shop.restaurant_id, shop.lines, fulfillment, address, voucher, scheduledFor],
+        queryKey,
         // Not while the page is still settling (the phone number and instructions are filled in as it opens, the
         // customer is typing): each shop is asked once for the settled values, not once more for the values before.
         enabled: quoteReady && !typing,
-        queryFn: () => api.orders.quote({
-          restaurant_id: shop.restaurant_id, lines: shop.lines, fulfillment, delivery_address: address, voucher_code: voucher,
-          scheduled_for: scheduledFor,
-        }),
+        queryFn: async () => {
+          await unpaid.settled(); // what is being paid right now is left alone
+          const shown = qc.getQueryData<Quote>(queryKey);
+          if (shown && unpaid.has(shown.id)) return shown; // ordered for this price: paying again goes on with that order
+          await callOff((o) => o.restaurant_id === shop.restaurant_id, "Changed before it was paid");
+          return api.orders.quote({
+            restaurant_id: shop.restaurant_id, lines: shop.lines, fulfillment, delivery_address: address, voucher_code: voucher,
+            scheduled_for: scheduledFor, if_unavailable: ifSoldOut,
+          });
+        },
         retry: false,
       };
     }),
   });
   const allQuotes = quoteReady && quotes.length > 0 && quotes.every((q) => q.data) ? quotes.map((q) => q.data!) : null;
   const totalKobo = allQuotes ? allQuotes.reduce((sum, q) => sum + q.breakdown.total_kobo, 0) : null;
-  /** Quotes an order has already been made from (the API gives the same order for the same quote again). */
-  const [ordered] = useState(() => new Set<string>());
-  /**
-   * New prices for the shops that have no order yet. A shop whose order was already made from its quote keeps that
-   * quote, so pressing Pay again gives the same order, not a second one.
-   */
-  const refetchQuotes = () => quotes.forEach((q) => { if (!q.data || !ordered.has(q.data.id)) void q.refetch(); });
+  // Remembered for the moments without a quote, when something else was changed. It is never sent: only a choice made here is.
+  const quoted = quotes.find((q) => q.data?.if_unavailable)?.data?.if_unavailable;
+  if (quoted && quoted !== lastTime) setLastTime(quoted);
   const tooManyShops = shops.length > MAX_SHOPS_PER_PAYMENT;
 
   /** Delivery needs a number the rider can call; pickup does not. */
   const missingPhone = fulfillment === "delivery" ? phoneProblem(phone) : null;
 
-  const placeOrder = useMutation({
-    mutationFn: async (qs: Quote[]) => {
+  const placeOrder = useAction<CheckoutResult | MultiCheckoutResult, Quote[]>({
+    mutationFn: (qs) => unpaid.pay(async () => {
+      setCalledOff(false);
       const contact = contactPhone ?? undefined;
       if (fulfillment === "delivery" && !contact) throw new Error(phoneProblem(phone) ?? "");
       if (addressId === "new" && address && fulfillment === "delivery") {
         const toSave = { ...address, contact_phone: contact ?? null, label: "Saved at checkout" };
         const text = JSON.stringify(toSave);
-        if (savedNew.address !== text) {
-          await api.me.addAddress(toSave).then(() => { savedNew.address = text; }, () => undefined);
-        }
+        if (savedAs !== text) await api.me.addAddress(toSave).then(() => setSavedAs(text), () => undefined);
       }
+      // A price can come from memory: then nothing was called off for it yet.
+      await callOff((o) => !qs.some((q) => q.id === o.quote), "Changed before it was paid");
       // Each request keeps its key only until the API answers it: a new quote or phone number is a new request, and
       // so is trying again after a refusal. Asking twice for one quote gives the same order.
       const ids: string[] = [];
       for (const q of qs) {
-        const order = await sendOrder(q.id)({ quote: q.id, contact }, (key) => api.orders.create(q.id, key, "web", contact));
-        ordered.add(q.id);
-        ids.push(order.id);
+        const lines = inText(shops.find((s) => s.restaurant_id === q.restaurant_id)!);
+        ids.push(await unpaid.make({ quote: q.id, restaurant_id: q.restaurant_id, lines }, () =>
+          sendOrder(q.id)({ quote: q.id, contact }, (key) => api.orders.create(q.id, key, "web", contact))));
       }
-      // Several shops: one payment for all their orders. One shop: that order's own checkout (the same answer).
-      return sendCheckout({ orders: ids }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
-        ids.length === 1 ? api.orders.checkout(ids[0]!, key) : api.orders.checkoutMany(ids, key));
-    },
+      try {
+        // Several shops: one payment for all their orders. One shop: that order's own checkout (the same answer).
+        const started = await sendCheckout({ orders: ids }, (key): Promise<CheckoutResult | MultiCheckoutResult> =>
+          ids.length === 1 ? api.orders.checkout(ids[0]!, key) : api.orders.checkoutMany(ids, key));
+        unpaid.forget(qs.map((q) => q.id)); // from here on they are on Orders
+        return started;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "invalid_transition") || !(await callOff(() => true, NOT_PAID))) throw e;
+        throw new ApiError(409, "quote_expired", "This order was not paid in time, so it is cancelled. Check the new price and order again. Nothing was charged.");
+      }
+    }),
     onSuccess: (res) => {
+      setLeaving(true);
       clear();
       // The new orders are on Orders straight away (an earlier answer is not kept).
       void qc.invalidateQueries({ queryKey: ["orders"] });
       void qc.invalidateQueries({ queryKey: ["order-summary"] });
+      void qc.invalidateQueries({ queryKey: ["profile"] }); // the order's "If something is sold out" is remembered there
       if (contactPhone) keepPhone(contactPhone);
       goToPaymentPage(res);
     },
     onError: (e) => {
-      // The price is no longer valid: get new ones, so the next press of the button can go through.
-      if (e instanceof ApiError && (e.code === "quote_expired" || e.code === "price_changed")) refetchQuotes();
+      // The price is no longer valid: get new ones, so the next press of the button can go through. (A shop that was
+      // ordered from keeps its price and its order.)
+      if (needsNewPrice(e)) quotes.forEach((q) => void q.refetch());
     },
   });
 
@@ -261,42 +420,109 @@ function Checkout() {
    * order (a friend's, for a gift), and an order sent elsewhere leaves Home alone. Never holds up the order.
    */
   function keepPhone(number: string) {
-    rememberPhone(number);
+    rememberPhone(number, user?.uid);
     if (fulfillment !== "delivery" || !savedAddress || normaliseNigerianPhone(savedAddress.contact_phone)) return;
     const { id, ...rest } = savedAddress;
-    void api.request("PUT", `/v1/me/addresses/${id}`, { body: { ...rest, contact_phone: number } })
+    void api.me.updateAddress(id, { ...rest, contact_phone: number })
       .then(() => qc.invalidateQueries({ queryKey: ["addresses"] }), () => undefined);
+  }
+
+  /** What a voucher counts for: the things of the first shop, before delivery and fees. */
+  const goods = quotes[0]?.data?.breakdown.subtotal_kobo ?? shops[0]?.subtotal_kobo ?? 0;
+  const firstError = quotes[0]?.error;
+  const refused = isAboutVoucher(firstError) ? firstError : null;
+  /** New customers type a friend's invitation code here: it is no voucher, but it brings them one. */
+  const invitation = typeof refused?.details.invitation === "string" ? refused.details.invitation : null;
+  const invite = useAction<{ voucher: RewardVoucher | null }, string>({
+    mutationFn: (code) => api.rewards.applyReferral(code),
+    onSuccess: ({ voucher: gift }) => {
+      void qc.invalidateQueries({ queryKey: ["rewards"] });
+      const counts = gift && gift.min_subtotal_kobo <= goods;
+      setVoucher(counts ? gift.code : "");
+      setAppliedVoucher(counts ? gift.code : null);
+    },
+    // Also after an answer that got lost: the voucher may be there all the same.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["my-vouchers"] }),
+  });
+  /** An invitation counts once, so each code is sent once. */
+  const sentInvitation = useRef<string | null>(null);
+  useEffect(() => {
+    if (!invitation || sentInvitation.current === invitation) return;
+    sentInvitation.current = invitation;
+    invite.mutate(invitation);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each code
+  }, [invitation]);
+  function applyCode(code: string | null) {
+    sentInvitation.current = null;
+    invite.reset();
+    if (placeOrder.error) placeOrder.reset();
+    setVoucher(code ?? "");
+    if (code && code === appliedVoucher) void quotes[0]?.refetch();
+    else setAppliedVoucher(code);
+  }
+  const withoutVoucher = () => applyCode(null);
+
+  /** Something can't be ordered any more: the cart says what, marks it, and reads the shops' menus again. */
+  function toCart(problem: ApiError, from: CartShop[]) {
+    tell({ text: problem.message, keys: linesMeant(problem, from) });
+    for (const shop of from) void qc.invalidateQueries({ queryKey: ["restaurant", shop.restaurant_id] });
+    router.push("/cart");
   }
 
   if (!ready) {
     return <div className="container-page space-y-3 py-16" aria-busy="true"><Skeleton className="h-10 w-1/2" /><Skeleton className="h-40" /></div>;
   }
   if (!shops.length) {
-    return (
+    return leaving ? (
+      <div className="container-page py-16" role="status">
+        <EmptyState title="Opening the payment page…" body="If it does not open, go to your orders and pay there."
+          action={<Link href="/orders"><Button variant="outline" className="min-h-11">Go to my orders</Button></Link>} />
+      </div>
+    ) : (
       <div className="container-page py-16">
-        <EmptyState title="Your cart is empty" body="Pick a restaurant and add something delicious."
-          action={<Link href="/restaurants"><Button>Browse restaurants</Button></Link>} />
+        <NotPaidYet />
+        <EmptyState title="Your cart is empty" body="Add food, groceries, beauty products and more, from as many shops as you like."
+          action={<Link href="/restaurants"><Button className="min-h-11">Browse shops</Button></Link>} />
       </div>
     );
   }
 
-  const firstError = quotes[0]?.error;
-  const voucherError = firstError instanceof ApiError && firstError.code === "voucher_invalid" ? firstError.message : null;
+  const checkingCode = Boolean(invitation) && !invite.error;
+  const voucherError = refused && !checkingCode ? ((invitation && invite.error) || refused).message : null;
+  const promoShown = promoOpen || Boolean(refused); // there is no price then: the reason is never folded away
+  const gift = invite.data?.voucher ?? null;
+  const vouchers = gift ? [gift, ...(myVouchers.data ?? []).filter((v) => v.code !== gift.code)] : [...(myVouchers.data ?? [])];
+  const rank = (v: RewardVoucher) => (v.code === gift?.code ? 2 : v.min_subtotal_kobo <= goods ? 1 : 0);
+  vouchers.sort((a, b) => rank(b) - rank(a)); // those that count come first
+  const voucherCounts = !refused && !isAboutVoucher(placeOrder.error);
   const several = shops.length > 1;
   const summary = cartSummary(shops);
   const eta = allQuotes ? Math.max(...allQuotes.map((q) => q.eta_minutes)) : null;
   const standardText = fulfillment === "pickup"
     ? (eta != null ? `Ready in about ${eta} min` : "As soon as it's ready")
-    : (eta != null ? `${eta}–${eta + 10} min` : "As soon as possible");
+    : (eta != null ? `About ${eta} min` : "As soon as possible");
   const canPay = Boolean(allQuotes) && !typing && !tooManyShops && !missingPhone && !placeOrder.isPending;
   const payLabel = `Pay to order${totalKobo != null ? ` · ${formatNaira(totalKobo)}` : ""}`;
   const pay = () => { if (allQuotes) placeOrder.mutate(allQuotes); };
-  const showPlusBanner = Boolean(plus.data && !plus.data.member && plus.data.plan?.enabled);
-  const addressTitle = savedAddress ? (savedAddress.label || savedAddress.line1) : address?.line1;
-  const addressLine = savedAddress ? [savedAddress.label ? savedAddress.line1 : null, savedAddress.area].filter(Boolean).join(", ") : address?.area;
+  const showPlusBanner = Boolean(fulfillment === "delivery" && plus.data && !plus.data.member && plus.data.plan?.enabled);
+  const soldOutChoice = quoted ?? ifSoldOut ?? lastTime;
+  const smallUnder = typeof config.data?.small_order_threshold_kobo === "number" ? config.data.small_order_threshold_kobo : undefined;
+  const shopError = quotes.find((q, i) => q.error && !(i === 0 && refused))?.error;
+  /** What is in the way of paying: the first thing of all stands beside the button. Nothing while the page still finds out. */
+  function inTheWay(): { text: string; opens?: SheetName; inSummary?: boolean } | null {
+    if (canPay || typing || placeOrder.isPending || (fulfillment === "delivery" && addresses.isLoading)) return null;
+    if (fulfillment === "delivery" && !address) return { text: "Choose a delivery address to go on.", opens: "address" };
+    if (missingPhone) return { text: missingPhone, opens: "phone" };
+    if (!scheduleOk) return { text: "Choose a time from 30 minutes to 7 days from now." };
+    if (tooManyShops) return { text: `One payment can cover up to ${MAX_SHOPS_PER_PAYMENT} shops.` };
+    if (voucherError) return { text: voucherError };
+    return shopError ? { text: shopError.message, inSummary: true } : null;
+  }
+  const why = inTheWay();
+  const whyWords = cn("mb-2 text-sm font-semibold text-danger", why?.inSummary && "lg:hidden"); // there it is right above the button
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pb-32 md:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-12 lg:pb-12">
+    <div className={cn("mx-auto w-full max-w-6xl px-4 md:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-12 lg:pb-12", why ? "pb-52" : "pb-32")}>
       <div className="mx-auto w-full max-w-2xl">
         <div className="flex h-16 items-center">
           <Link href="/cart" aria-label="Back to cart" className="grid size-11 place-items-center rounded-full bg-surface-muted hover:bg-border">
@@ -315,28 +541,34 @@ function Checkout() {
 
         <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-surface-muted p-1" role="radiogroup" aria-label="Fulfilment">
           {([["delivery", "Delivery", Bike], ["pickup", "Pickup", Store]] as const).map(([value, label, Icon]) => (
-            <button key={value} type="button" role="radio" aria-checked={fulfillment === value} onClick={() => setFulfillment(value)}
-              className={cn("flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold transition",
-                fulfillment === value ? "bg-surface text-text shadow-sm" : "text-muted hover:text-text")}>
+            <button key={value} type="button" role="radio" aria-checked={fulfillment === value} disabled={Boolean(notOffered[value])} onClick={() => setWanted(value)}
+              className={cn("flex h-11 items-center justify-center gap-2 rounded-full text-sm font-semibold transition disabled:opacity-50",
+                fulfillment === value ? "bg-surface text-text shadow-sm" : "text-muted enabled:hover:text-text")}>
               <Icon className="size-4" aria-hidden="true" /> {label}
             </button>
           ))}
         </div>
+        {Object.values(notOffered).map((why) => <p key={why} className="mt-2 text-sm text-muted">{why}</p>)}
 
         <Row icon={<WheatOff className="size-6" />} title="Any allergies?" subtitle={allergies.trim() || null} onClick={() => setSheet("allergies")} />
 
         {fulfillment === "delivery" && (
           <section aria-label="Delivery address" className="mt-6">
             <h2 className="font-display text-2xl">Delivery address</h2>
+            <AddressesProblem className="mt-4" addresses={addresses} />
             {addresses.isLoading ? <Skeleton className="mt-4 h-40" /> : address ? (
               <>
                 <MapView className="mt-4" height={180} googleKey={GOOGLE_MAPS_BROWSER_KEY}
-                  pins={[{ point: address.location, kind: "home", label: addressTitle ?? "Your address" }]} />
+                  pins={[{ point: address.location, kind: "home", label: address.label || "Your address" }]} />
                 <div className="flex items-center gap-4 py-4">
                   <MapPin className="size-6 shrink-0" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold">{addressTitle}</p>
-                    {addressLine && <p className="text-sm text-muted">{addressLine}</p>}
+                    <AddressText address={address} />
+                    {elsewhere && (
+                      <p className="mt-1 text-sm font-semibold text-warning">
+                        This address is not in {area.name}, the area you chose. Price and time are for this address.
+                      </p>
+                    )}
                     {far && <p className="text-sm font-semibold text-warning">Far from current location</p>}
                   </div>
                   <button type="button" onClick={() => setSheet("address")} aria-label="Edit address"
@@ -351,6 +583,15 @@ function Checkout() {
             )}
             <Row icon={<MessageSquareText className="size-6" />} title="Instructions for the rider"
               subtitle={instructions.trim() || "Gate code, landmark, floor…"} onClick={() => setSheet("instructions")} />
+          </section>
+        )}
+
+        {fulfillment === "pickup" && (
+          <section aria-label="Where to collect it" className="mt-6">
+            <h2 className="font-display text-2xl">Collect it at</h2>
+            <div className="divide-y divide-border">
+              {shops.map((shop, i) => <CollectAt key={shop.restaurant_id} name={shop.restaurant_name} shop={menus[i]?.data} />)}
+            </div>
           </section>
         )}
 
@@ -374,7 +615,7 @@ function Checkout() {
                 <div role="radiogroup" aria-label="When" className="space-y-2">
                   {([["now", "Standard", standardText], ["later", "Schedule", "Pick a time up to 7 days ahead"]] as const).map(([value, label, note]) => (
                     <button key={value} type="button" role="radio" aria-checked={when === value}
-                      onClick={() => { setWhen(value); if (value === "later" && !at) setAt(localInput(60 * 60_000)); }}
+                      onClick={() => { setWhen(value); if (value === "later" && !at) setAt(quarterFromNow(60 * 60_000)); }}
                       className={cn("flex w-full items-baseline gap-2 rounded-xl border-2 px-4 py-3 text-left",
                         when === value ? "border-text" : "border-border hover:border-muted")}>
                       <span className="font-semibold">{label}</span><span className="text-sm text-muted">{note}</span>
@@ -382,15 +623,21 @@ function Checkout() {
                   ))}
                 </div>
                 {when === "later" && (
-                  <Field label="Date and time" htmlFor="when-at" error={scheduleOk ? undefined : "Choose a time from 30 minutes to 7 days from now"}>
+                  <Field label="Date and time" htmlFor="when-at" hint="Nigerian time" error={scheduleOk ? undefined : "Choose a time from 30 minutes to 7 days from now"}>
                     <Input id="when-at" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)}
-                      min={localInput(MIN_SCHEDULE_MS)} max={localInput(MAX_SCHEDULE_MS - 15 * 60_000)} />
+                      min={quarterFromNow(MIN_SCHEDULE_MS)} max={quarterFromNow(MAX_SCHEDULE_MS - 15 * 60_000)} />
                   </Field>
                 )}
               </div>
             )}
           </div>
         </section>
+
+        {lastTime && soldOutChoice && (
+          <div className="mt-8">
+            <IfUnavailableChoice heading="h2" className="font-display text-2xl" value={soldOutChoice} disabled={placeOrder.isPending} onChange={setIfSoldOut} />
+          </div>
+        )}
 
         <section aria-label="Payment" className="mt-8">
           <h2 className="font-display text-2xl">Payment</h2>
@@ -407,34 +654,47 @@ function Checkout() {
           )}
           <HowToPay className="mt-2 py-4 font-semibold" />
 
-          <button type="button" aria-expanded={promoOpen} onClick={() => setPromoOpen((o) => !o)}
+          {vouchers.length > 0 && (
+            <OwnVouchers vouchers={vouchers.slice(0, OWN_VOUCHERS)} goods={goods} shop={several ? shops[0]!.restaurant_name : null}
+              applied={voucherCounts ? appliedVoucher : null} gift={gift?.code} onUse={applyCode} onTakeOff={withoutVoucher} />
+          )}
+          <button type="button" aria-expanded={promoShown} onClick={() => setPromoOpen((o) => !o)}
             className="flex w-full items-center gap-4 border-t border-border py-4 text-left">
             <TicketPercent className="size-6 shrink-0" aria-hidden="true" />
             <span className="flex-1">
               <span className="block font-semibold">Got a promo code?</span>
               {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && <span className="block text-sm text-success">{appliedVoucher} applied</span>}
             </span>
-            <ChevronDown className={cn("size-5 shrink-0 transition", promoOpen && "rotate-180")} aria-hidden="true" />
+            <ChevronDown className={cn("size-5 shrink-0 transition", promoShown && "rotate-180")} aria-hidden="true" />
           </button>
-          {promoOpen && (
+          {promoShown && (
             <div className="space-y-3 pb-4">
-              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setAppliedVoucher(voucher.trim().toUpperCase() || null); }}>
+              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyCode(voucher.trim().toUpperCase() || null); }}>
                 <label htmlFor="voucher" className="sr-only">Voucher code</label>
                 <Input id="voucher" value={voucher} onChange={(e) => setVoucher(e.target.value)} placeholder="Enter a code" className="uppercase" />
-                <Button type="submit" variant="outline">Apply</Button>
+                <Button type="submit" variant="outline" className="min-h-11" loading={invite.isPending}>Apply</Button>
               </form>
-              {(myVouchers.data?.length ?? 0) > 0 && (
-                <div className="flex flex-wrap gap-2" aria-label="Your vouchers">
-                  {myVouchers.data!.map((v) => (
-                    <button key={v.code} type="button" onClick={() => { setVoucher(v.code); setAppliedVoucher(v.code); }}
-                      className={cn("rounded-full border px-3 py-1.5 text-xs font-bold", appliedVoucher === v.code ? "border-primary bg-primary-soft" : "border-border")}>
+              {vouchers.length > OWN_VOUCHERS && (
+                <div className="flex flex-wrap gap-2" role="group" aria-label="More of your vouchers">
+                  {vouchers.slice(OWN_VOUCHERS).map((v) => (
+                    <button key={v.code} type="button" onClick={() => applyCode(v.code)}
+                      className={cn("min-h-11 rounded-full border px-4 py-1.5 text-xs font-bold", appliedVoucher === v.code ? "border-primary bg-primary-soft" : "border-border")}>
                       {formatNaira(v.value_kobo)} off · {v.code}
                     </button>
                   ))}
                 </div>
               )}
-              {voucherError && <p className="text-sm text-danger" role="alert">{voucherError}</p>}
-              {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && <p className="text-sm text-success">Voucher {appliedVoucher} applied.</p>}
+              {checkingCode && <p className="text-sm text-muted" role="status">Checking the code…</p>}
+              {invite.data && !gift && (
+                <p className="text-sm font-semibold" role="status">Your friend&apos;s invitation is noted. There is no discount for it now.</p>
+              )}
+              {voucherError && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-danger" role="alert">{voucherError}</p>
+                  <Button variant="outline" className="min-h-11" onClick={withoutVoucher}>Continue without it</Button>
+                </div>
+              )}
+              {appliedVoucher && quotes[0]?.data?.breakdown.voucher_code && voucherCounts && <p className="text-sm text-success">Voucher {appliedVoucher} applied.</p>}
               {several && <p className="text-xs text-muted">Voucher applies to one shop&apos;s order ({shops[0]!.restaurant_name}).</p>}
             </div>
           )}
@@ -446,7 +706,7 @@ function Checkout() {
           <h2 className="font-display text-2xl">Summary</h2>
           {several && shops.map((shop, i) => {
             const q = quotes[i];
-            const quoteError = q?.error && !(i === 0 && voucherError) ? (q.error as Error).message : null;
+            const quoteError = i === 0 && refused ? null : q?.error;
             return (
               <section key={shop.restaurant_id} aria-label={`${shop.restaurant_name} order`} className="space-y-2 rounded-2xl bg-surface p-4">
                 <div className="flex items-baseline justify-between gap-3">
@@ -454,10 +714,10 @@ function Checkout() {
                   <span className="text-sm text-muted">{shop.count} {shop.count === 1 ? "item" : "items"}</span>
                 </div>
                 {!quoteReady ? null : !q || q.isPending ? <Skeleton className="h-20" /> : quoteError ? (
-                  <ErrorState message={quoteError} onRetry={() => q.refetch()} />
+                  <PayProblem error={quoteError} title={NOT_YET} onRetry={() => q.refetch()} toCart={(problem) => toCart(problem, [shop])} />
                 ) : q.data ? (
                   <>
-                    <Breakdown quotes={[q.data]} compact />
+                    <Breakdown orders={[q.data]} compact smallUnder={smallUnder} />
                     <div className="flex justify-between border-t border-border pt-2 text-sm font-bold">
                       <span>Shop total</span><Price kobo={q.data.breakdown.total_kobo} />
                     </div>
@@ -468,8 +728,8 @@ function Checkout() {
             );
           })}
 
-          {!several && quoteReady && quotes[0] && (quotes[0].isPending ? <Skeleton className="h-28" /> : quotes[0].error && !voucherError ? (
-            <ErrorState message={(quotes[0].error as Error).message} onRetry={() => quotes[0]!.refetch()} />
+          {!several && quoteReady && quotes[0] && (quotes[0].isPending ? <Skeleton className="h-28" /> : quotes[0].error && !refused ? (
+            <PayProblem error={quotes[0].error} title={NOT_YET} onRetry={() => quotes[0]!.refetch()} toCart={(problem) => toCart(problem, shops)} />
           ) : null)}
 
           {!quoteReady && (
@@ -480,7 +740,7 @@ function Checkout() {
 
           {allQuotes && (
             <>
-              <Breakdown quotes={allQuotes} />
+              <Breakdown orders={allQuotes} smallUnder={smallUnder} />
               <div className="flex items-baseline justify-between border-t border-border pt-4 text-xl font-bold">
                 <span>Total to pay</span><Price kobo={totalKobo} />
               </div>
@@ -496,19 +756,23 @@ function Checkout() {
               One payment can cover up to {MAX_SHOPS_PER_PAYMENT} shops. Remove the items of {shops.length - MAX_SHOPS_PER_PAYMENT} {shops.length - MAX_SHOPS_PER_PAYMENT === 1 ? "shop" : "shops"} to continue.
             </p>
           )}
-          {placeOrder.error && <ErrorState message={(placeOrder.error as Error).message} />}
-          {missingPhone && allQuotes && (
-            <button type="button" onClick={() => setSheet("phone")} className="flex w-full items-center gap-2 text-left text-sm font-semibold text-danger">
-              <Smartphone className="size-4 shrink-0" aria-hidden="true" /> {missingPhone}
-            </button>
+          {placeOrder.error && (
+            <PayProblem error={placeOrder.error} title={NOT_YET} toCart={(problem) => toCart(problem, shops)} withoutVoucher={withoutVoucher} />
           )}
+          {calledOff && <p role="status" className="text-sm font-semibold">We cancelled the order that was not paid. Nothing was charged.</p>}
           <p className="flex items-start gap-2 text-xs text-muted">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
             Your {several ? "orders are" : "order is"} sent once we verify the payment.
           </p>
         </section>
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur lg:static lg:mt-4 lg:border-0 lg:bg-transparent lg:p-0">
-          <Button block size="lg" className="h-14 text-lg" disabled={!canPay} loading={placeOrder.isPending}
+          {why?.opens ? (
+            <button type="button" id="pay-why" onClick={() => setSheet(why.opens!)} className={cn(whyWords, "flex min-h-11 w-full items-center gap-2 text-left")}>
+              <span className="min-w-0 flex-1 break-words">{why.text}</span>
+              <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+            </button>
+          ) : why && <p id="pay-why" className={cn(whyWords, "break-words")}>{why.text}</p>}
+          <Button block size="lg" className="h-14 text-lg" disabled={!canPay} loading={placeOrder.isPending} aria-describedby={why ? "pay-why" : undefined}
             onClick={() => (far ? setSheet("far") : pay())}>
             {payLabel}
           </Button>
@@ -526,7 +790,8 @@ function Checkout() {
       <Sheet open={sheet === "instructions"} onClose={() => setSheet(null)} title="Instructions for the rider"
         footer={<Button block size="lg" onClick={() => setSheet(null)}>Save</Button>}>
         <Field label="Delivery instructions" htmlFor="ins">
-          <Textarea id="ins" value={instructions} maxLength={300} onChange={(e) => setInstructions(e.target.value)} placeholder="Gate code, landmark, floor…" />
+          <Textarea id="ins" value={instructions} maxLength={300} placeholder="Gate code, landmark, floor…"
+            onChange={(e) => { setOwnNotes(e.target.value); if (savedAddress) setByHand(true); }} />
         </Field>
       </Sheet>
 
@@ -539,61 +804,60 @@ function Checkout() {
         </Field>
       </Sheet>
 
-      <Sheet open={sheet === "address"} onClose={() => setSheet(null)} title="Delivery address"
-        footer={<Button block size="lg" onClick={() => setSheet(null)}>Done</Button>}>
+      <Sheet open={sheet === "address"} onClose={() => leave.current(false)} title="Delivery address"
+        footer={<Button block size="lg" onClick={() => leaveAddress(true)}>Done</Button>}>
         <div className="space-y-4">
           {(addresses.data?.length ?? 0) > 0 && (
-            <div role="radiogroup" aria-label="Saved addresses" className="divide-y divide-border">
-              {[...addresses.data!.map((a) => ({ id: a.id, title: a.label || a.line1, line: [a.label ? a.line1 : null, a.area].filter(Boolean).join(", ") })),
-                { id: "new", title: "New address", line: "Search or use your location" }].map((a) => (
-                <button key={a.id} type="button" role="radio" aria-checked={addressId === a.id} onClick={() => chooseAddress(a.id)}
-                  className="flex w-full items-center gap-3 py-3 text-left">
-                  <MapPin className="size-5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold">{a.title}</span>
-                    {a.line && <span className="block truncate text-sm text-muted">{a.line}</span>}
-                  </span>
-                  <span aria-hidden="true" className={cn("grid size-6 shrink-0 place-items-center rounded-full border-2", addressId === a.id ? "border-primary" : "border-border")}>
-                    {addressId === a.id && <span className="size-3 rounded-full bg-primary" />}
-                  </span>
-                </button>
-              ))}
+            <div>
+              <div role="radiogroup" aria-label="Saved addresses" className="divide-y divide-border">
+                {[...addresses.data!.map((a) => ({ id: a.id, text: <AddressText address={a} /> })), {
+                  id: "new", text: <><span className="block font-semibold">New address</span><span className="block text-sm text-muted">Search or use your location</span></>,
+                }].map((a) => (
+                  <button key={a.id} type="button" role="radio" aria-checked={addressId === a.id} onClick={() => chooseAddress(a.id)}
+                    className="flex w-full items-center gap-3 py-3 text-left">
+                    <MapPin className="size-5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">{a.text}</span>
+                    <span aria-hidden="true" className={cn("grid size-6 shrink-0 place-items-center rounded-full border-2", addressId === a.id ? "border-primary" : "border-border")}>
+                      {addressId === a.id && <span className="size-3 rounded-full bg-primary" />}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <Link href="/account#addresses" className="inline-flex min-h-11 items-center text-sm font-bold text-primary underline">Change or remove saved addresses</Link>
             </div>
           )}
-          {addressId === "new" && (
+          {!savedAddress && (
             <div className="space-y-4">
-              <AddressSearch
-                search={(q, session) => api.places.suggestions(q, session, area.location, area.city).then((r) => r.suggestions)}
-                details={(placeId, session) => api.places.details(placeId, session)}
-                reverse={(point) => api.places.reverse(point)}
-                onPicked={onPicked}
-              />
+              <AddressFinder label="Find your address" onPicked={onPicked} onTyped={(text) => { searched.current = text; }} />
               {picked && (
                 <div className="space-y-2">
                   <p className={cn("text-sm font-semibold", picked.serviceable ? "text-success" : "text-danger")} role="status">
                     {picked.serviceable ? "Yummy Chops delivers here." : "This address is outside our delivery area for now."}
-                    {picked.place.precision !== "rooftop" && picked.place.precision !== "street" && (
-                      <span className="block font-normal text-muted">Add your street, house number and a landmark below so the rider can find you.</span>
-                    )}
+                    {!isPrecise(picked) && <span className="block font-normal text-muted">{NEEDS_STREET}</span>}
                   </p>
-                  <button type="button" className="text-sm text-muted underline-offset-2 hover:underline" onClick={() => setPicked(null)}>
+                  <button type="button" className="min-h-11 text-left text-sm text-muted underline-offset-2 hover:underline"
+                    onClick={() => { setPicked(null); setPin(null); }}>
                     Clear and choose an area instead
                   </button>
                 </div>
               )}
-              <Field label="Street address" htmlFor="line1">
-                <Input id="line1" value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="12 Admiralty Way" autoComplete="street-address" />
+              <Field label="Street address" htmlFor="line1" error={look?.at === "line1" ? look.text : undefined}>
+                <Input id="line1" value={line1} placeholder="12 Admiralty Way" autoComplete="street-address"
+                  onChange={(e) => { setLine1(e.target.value); searched.current = ""; typedNew(); }} />
               </Field>
               {!picked && (
-                <Field label="Area" htmlFor="area">
-                  <Select id="area" value={areaName} onChange={(e) => setAreaChoice(e.target.value)}>
-                    {(["lagos", "enugu"] as const).map((city) => (
-                      <optgroup key={city} label={CITY_NAMES[city]}>
-                        {AREAS.filter((a) => a.city === city).map((a) => <option key={a.name}>{a.name}</option>)}
-                      </optgroup>
-                    ))}
+                <Field label="Area" htmlFor="area" error={look?.at === "area" ? look.text : undefined}>
+                  <Select id="area" value={streetArea.name} onChange={(e) => { typedNew(areas.find((a) => a.name === e.target.value)); setPin(null); }}>
+                    <AreaOptions />
                   </Select>
                 </Field>
+              )}
+              <DoorFields id="new" value={door} onChange={(way) => { setDoor(way); typedNew(); }} />
+              {GOOGLE_MAPS_BROWSER_KEY && address && (
+                <div className="space-y-2">
+                  <MapView height={200} googleKey={GOOGLE_MAPS_BROWSER_KEY} pins={[{ point: address.location, kind: "home", label: "Your address" }]} onPinMoved={setPin} />
+                  <p className="text-sm text-muted">Drag the pin to where the rider should stop.</p>
+                </div>
               )}
             </div>
           )}
@@ -618,9 +882,7 @@ function Checkout() {
           </span>
           <p className="font-display text-3xl leading-tight" aria-hidden="true">Far from current location</p>
           <p>Is this address correct?</p>
-          <p className="flex items-center gap-3 font-semibold">
-            <MapPin className="size-5 shrink-0" aria-hidden="true" /> {addressTitle}
-          </p>
+          {address && <div className="flex items-start gap-3"><MapPin className="mt-0.5 size-5 shrink-0" aria-hidden="true" /> <AddressText address={address} /></div>}
         </div>
       </Sheet>
     </div>
@@ -634,36 +896,10 @@ function Row({ icon, title, subtitle, onClick, muted }: { icon: ReactNode; title
       <span className="shrink-0" aria-hidden="true">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block font-semibold">{title}</span>
-        {subtitle && <span className={cn("block truncate text-sm", muted ? "text-muted" : "text-text/80")}>{subtitle}</span>}
+        {subtitle && <span className={cn("block break-words text-sm", muted ? "text-muted" : "text-text/80")}>{subtitle}</span>}
       </span>
       <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
     </button>
-  );
-}
-
-/** Products, delivery, fees, VAT and discount of one or several quotes (several shops: their sums). */
-function Breakdown({ quotes, compact }: { quotes: Quote[]; compact?: boolean }) {
-  const sum = (pick: (q: Quote) => number | undefined) => quotes.reduce((s, q) => s + (pick(q) ?? 0), 0);
-  const delivery = quotes.some((q) => q.fulfillment === "delivery");
-  const deliveryFee = sum((q) => q.breakdown.delivery_fee_kobo);
-  const freeWithPlus = delivery && deliveryFee === 0 && sum((q) => q.breakdown.plus_savings_kobo) > 0;
-  const small = sum((q) => q.breakdown.small_order_fee_kobo);
-  const discount = sum((q) => q.breakdown.discount_kobo);
-  const row = "flex items-center justify-between gap-3";
-  return (
-    <dl className={cn("space-y-2", compact ? "text-sm" : "space-y-3")}>
-      <div className={row}><dt>Products</dt><dd><Price kobo={sum((q) => q.breakdown.subtotal_kobo)} /></dd></div>
-      {delivery && (
-        <div className={row}>
-          <dt>Delivery</dt>
-          <dd>{freeWithPlus ? <span className="rounded-md bg-primary px-1.5 py-0.5 text-xs font-bold text-on-primary">FREE</span> : <Price kobo={deliveryFee} />}</dd>
-        </div>
-      )}
-      <div className={row}><dt>Service fee</dt><dd><Price kobo={sum((q) => q.breakdown.service_fee_kobo)} /></dd></div>
-      {small > 0 && <div className={row}><dt>Small order fee</dt><dd><Price kobo={small} /></dd></div>}
-      <div className={row}><dt>VAT on fees</dt><dd><Price kobo={sum((q) => q.breakdown.vat_kobo)} /></dd></div>
-      {discount > 0 && <div className={cn(row, "text-success")}><dt>Discount</dt><dd>-<Price kobo={discount} /></dd></div>}
-    </dl>
   );
 }
 
@@ -678,7 +914,10 @@ function AllergyWarning({ quotes }: { quotes: Quote[] }) {
       <div className="space-y-1">
         <p className="font-semibold text-danger">Check your allergies</p>
         {found.map((w, i) => <p key={i}><strong>{w.item}</strong> may contain {words.format(w.allergies)}.</p>)}
-        <p className="text-muted">Your profile says you are allergic to this. Ask the shop, or take it out of your cart.</p>
+        <p className="text-muted">
+          Your profile says you are allergic to this. Take it out of your cart unless you are sure you can have it. The shop reads what you
+          write under “Any allergies?”.
+        </p>
       </div>
     </div>
   );
@@ -705,7 +944,7 @@ function QuoteNotes({ quote }: { quote: Quote }) {
         ? `Delivery priced on a ${quote.road_distance_km.toFixed(1)} km road trip${isMeasured(quote.route_source) ? " (measured with live traffic)" : " (estimate)"}. `
         : null}
       {quote.fulfillment === "delivery" ? `Estimated arrival ${formatWhen(quote.estimated_delivery_at)}`
-        : quote.scheduled_for ? `Ready around ${formatWhen(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
+        : quote.scheduled_for ? `Ready about ${formatWhen(quote.estimated_delivery_at)}` : `Ready in about ${quote.eta_minutes} min`}
       {" · "}price held until {formatTime(quote.expires_at)}
     </p>
   );

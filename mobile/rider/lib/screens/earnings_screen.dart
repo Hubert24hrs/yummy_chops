@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:gud_meal_core/gud_meal_core.dart';
 
+import '../job_widgets.dart' show OneAtATime, ProblemNote, teller;
+import '../pages.dart';
 import '../providers.dart';
 
 const minimumWithdrawalKobo = 100000; // ₦1,000 — enforced by the API as well
@@ -14,79 +19,113 @@ class EarningsScreen extends ConsumerStatefulWidget {
   ConsumerState<EarningsScreen> createState() => _EarningsScreenState();
 }
 
-class _EarningsScreenState extends ConsumerState<EarningsScreen> {
-  final _key = IdempotencyKey('payout');
-  bool _busy = false;
-  String? _message;
+class _EarningsScreenState extends ConsumerState<EarningsScreen> with ReadsAgain, OneAtATime {
+  @override
+  void readAgain() => askAgain(ref, earningsProvider);
 
-  Future<void> _withdraw(Earnings e) async {
-    if (e.bank == null && !await _editBank()) return; // nowhere to pay it yet
-    if (e.bank == null) return; // the account was just added: they see whose it is, then ask again
-    setState(() => _busy = true);
-    String message;
-    try {
-      await _key.send(e.availableKobo, (key) => ref.read(apiProvider).requestPayout(e.availableKobo, key));
-      message = 'Withdrawal requested. We pay it into your bank account once finance has checked it.';
-    } on ApiException catch (err) {
-      message = err.message;
-    }
-    if (!mounted) return;
-    ref.invalidate(earningsProvider);
-    setState(() {
-      _busy = false;
-      _message = message;
+  final _key = IdempotencyKey('payout');
+  bool _asked = false; // for a withdrawal, on this page
+
+  void _withdraw(Earnings e) {
+    if (!takesPress) return;
+    setState(() => _asked = false);
+    once(null, tell: teller(context), (api) async {
+      try {
+        await _key.send(e.availableKobo, (key) => api.requestPayout(e.availableKobo, key));
+      } on ApiException {
+        if (mounted) unawaited(_reload());
+        rethrow;
+      }
+      if (!mounted) return;
+      setState(() => _asked = true);
+      await _reload(); // until then the button still has the old amount
     });
   }
 
-  /// Asks for the bank account; true once one is saved.
-  Future<bool> _editBank() async {
+  Future<void> _editBank() async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => const _BankSheet(),
     );
-    if (saved == true && mounted) {
-      ref.invalidate(earningsProvider);
-      setState(() => _message = null);
-    }
-    return saved == true;
+    if (saved != true || !mounted) return;
+    setState(() {
+      _asked = false;
+      problem = null;
+    });
   }
+
+  /// The dashboard goes on trying by itself, so an answer can take long: nobody waits for it here.
+  Future<void> _reload() => ref
+      .refresh(earningsProvider.future)
+      .timeout(const Duration(seconds: 10))
+      .then((_) {}, onError: (_) {});
 
   @override
   Widget build(BuildContext context) {
     final earnings = ref.watch(earningsProvider);
     final theme = Theme.of(context);
+    final payouts = earnings.value?.payouts ?? const <RiderPayout>[];
     return Scaffold(
       appBar: AppBar(title: const Text('Earnings')),
-      body: earnings.when(
-        skipLoadingOnRefresh: true,
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('$e')),
-        data: (e) => ListView(padding: const EdgeInsets.all(16), children: [
-          Text('Available to withdraw', style: theme.textTheme.bodyMedium),
-          Text(formatNaira(e.availableKobo), style: theme.textTheme.headlineLarge),
-          const SizedBox(height: 8),
-          Text('Balance ${formatNaira(e.balanceKobo)} · pending withdrawals ${formatNaira(e.pendingPayoutsKobo)}'),
-          Text('Last 7 days ${formatNaira(e.earnedLast7DaysKobo)} · ${e.deliveriesCompleted} deliveries in all'),
-          const SizedBox(height: 12),
-          _BankCard(bank: e.bank, onChange: _editBank),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _busy || e.availableKobo < minimumWithdrawalKobo ? null : () => _withdraw(e),
-            child: Text('Withdraw ${formatNaira(e.availableKobo)}'),
+      body: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+          Loaded(earnings, onRetry: _reload, builder: _toWithdraw),
+          const SizedBox(height: 16),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('Past deliveries'),
+              subtitle: const Text('When they were, and what each one paid'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('/past-deliveries'),
+            ),
           ),
-          if (e.availableKobo < minimumWithdrawalKobo)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text('Minimum withdrawal is ${formatNaira(minimumWithdrawalKobo)}', style: theme.textTheme.bodySmall)),
-          if (_message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_message!)),
-          if (e.payouts.isNotEmpty) ...[
+          if (payouts.isNotEmpty) ...[
             const SizedBox(height: 24),
             Text('Withdrawals', style: theme.textTheme.titleMedium),
-            for (final p in e.payouts) _PayoutTile(p),
+            for (final p in payouts) _PayoutTile(p),
           ],
         ]),
       ),
     );
+  }
+
+  Widget _toWithdraw(Earnings e) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Available to withdraw', style: theme.textTheme.bodyMedium),
+      Text(formatNaira(e.availableKobo), style: theme.textTheme.headlineLarge),
+      const SizedBox(height: 8),
+      Text('Balance ${formatNaira(e.balanceKobo)} · pending withdrawals ${formatNaira(e.pendingPayoutsKobo)}'),
+      Text('Last 7 days ${formatNaira(e.earnedLast7DaysKobo)} · '
+          '${e.deliveriesCompleted} ${e.deliveriesCompleted == 1 ? 'delivery' : 'deliveries'} in all'),
+      const SizedBox(height: 12),
+      _BankCard(bank: e.bank, onChange: _editBank),
+      const SizedBox(height: 12),
+      FilledButton(
+        onPressed: busy || e.availableKobo < minimumWithdrawalKobo
+            ? null
+            // Nowhere to pay it yet: once the account is added they see whose it is, and ask again.
+            : () => e.bank == null ? _editBank() : _withdraw(e),
+        child: Text('Withdraw ${formatNaira(e.availableKobo)}'),
+      ),
+      if (e.availableKobo < minimumWithdrawalKobo)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text('Minimum withdrawal is ${formatNaira(minimumWithdrawalKobo)}', style: theme.textTheme.bodySmall)),
+      if (_asked)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Semantics(
+            liveRegion: true,
+            child: const Text('Withdrawal requested. We pay it into your bank account once finance has checked it.'),
+          ),
+        ),
+      if (problem case final text?) ProblemNote(text),
+    ]);
   }
 }
 
@@ -141,12 +180,10 @@ class _BankSheet extends ConsumerStatefulWidget {
   ConsumerState<_BankSheet> createState() => _BankSheetState();
 }
 
-class _BankSheetState extends ConsumerState<_BankSheet> {
+class _BankSheetState extends ConsumerState<_BankSheet> with OneAtATime {
   final _number = TextEditingController();
   late Future<List<BankOption>> _banks = ref.read(apiProvider).riderBanks();
   BankOption? _bank;
-  bool _busy = false;
-  String? _error;
 
   @override
   void dispose() {
@@ -154,27 +191,18 @@ class _BankSheetState extends ConsumerState<_BankSheet> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  void _save() {
     final bank = _bank;
     if (bank == null || _number.text.length != 10) {
-      setState(() => _error = bank == null ? 'Choose your bank' : 'The account number has 10 digits');
+      setState(() => problem = bank == null ? 'Choose your bank' : 'The account number has 10 digits');
       return;
     }
-    setState(() {
-      _busy = true;
-      _error = null;
+    final app = ProviderScope.containerOf(context, listen: false);
+    once(null, tell: teller(context), (api) async {
+      await api.saveRiderBank(bank.code, _number.text);
+      app.invalidate(earningsProvider);
+      if (mounted && onTop) Navigator.pop(context, true); // else it would close the page below
     });
-    try {
-      await ref.read(apiProvider).saveRiderBank(bank.code, _number.text);
-      if (mounted) Navigator.pop(context, true);
-    } on ApiException catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = e.message;
-        });
-      }
-    }
   }
 
   @override
@@ -201,7 +229,14 @@ class _BankSheetState extends ConsumerState<_BankSheet> {
               key: const ValueKey('bank'),
               label: const Text('Bank'),
               expandedInsets: EdgeInsets.zero,
-              enableFilter: true, // a long list: type a few letters to find yours
+              enableFilter: true, // a long list: type a few letters to find yours, or its short name
+              filterCallback: (all, typed) {
+                final words = typed.trim().toLowerCase();
+                return [
+                  for (final entry in all)
+                    if ([entry.label, ...entry.value.also].any((name) => name.toLowerCase().contains(words))) entry
+                ];
+              },
               requestFocusOnTap: true,
               menuHeight: 280,
               onSelected: (bank) => setState(() => _bank = bank),
@@ -218,10 +253,9 @@ class _BankSheetState extends ConsumerState<_BankSheet> {
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           decoration: const InputDecoration(labelText: 'Account number (10 digits)', counterText: ''),
         ),
-        if (_error != null)
-          Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: TextStyle(color: theme.colorScheme.error))),
+        if (problem case final text?) ProblemNote(text),
         const SizedBox(height: 16),
-        FilledButton(key: const ValueKey('save-bank'), onPressed: _busy ? null : _save, child: const Text('Save')),
+        FilledButton(key: const ValueKey('save-bank'), onPressed: busy ? null : _save, child: const Text('Save')),
       ]),
     );
   }

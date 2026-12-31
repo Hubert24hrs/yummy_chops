@@ -16,7 +16,7 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from ..domain.geo import haversine_km
 from ..domain.logistics import (
+    TRACKING_PATTERN,
     WAYBILL_STEPS,
     Hub,
     WaybillNetwork,
@@ -52,7 +53,10 @@ from ..domain.models import (
 )
 from ..domain.notices import Notice
 from ..domain.order_state import ActorType, OrderStatus
+from ..domain.people import dialled
 from ..domain.pricing import PricingConfig, PricingResult, compute_waybill_price, parcel_rider_pay
+from ..domain.refunds import pay_for_coming
+from ..domain.wording import bring_to_hub, package_at_hub, paid_all_the_same
 from ..errors import (
     InvalidTransition,
     NotFound,
@@ -61,13 +65,20 @@ from ..errors import (
     QuoteExpired,
     ValidationFailed,
 )
-from ..ledger.audit import AuditLog
+from ..ledger.audit import AuditLog, what_changed
 from ..repositories import Repositories, Transaction, to_doc
 from ..security.rbac import Permission, Principal, require
 from .infra import TaskQueue
 from .notices import Notifier
-from .orders import PARCEL_MERCHANT_ID, TASK_UNPAID_EXPIRY, OrderService, new_code, short_code
-from .parcels import refuse_cash_on_delivery
+from .orders import (
+    ASK_RECIPIENT,
+    PARCEL_MERCHANT_ID,
+    TASK_UNPAID_EXPIRY,
+    OrderService,
+    new_code,
+    unused_code,
+)
+from .parcels import reachable, refuse_cash_on_delivery
 
 logger = logging.getLogger(__name__)
 S = OrderStatus
@@ -77,8 +88,15 @@ WAYBILL_MERCHANT_ID = "gm-waybill"  # pseudo-merchant for waybill orders (no par
 QUOTE_TTL = timedelta(minutes=15)
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 # YCW: Yummy Chops waybill. Codes made before 25 December 2026 (test servers only) start with GMW, from the old name.
-TRACKING_PATTERN = r"^(YCW|GMW)[2-9A-HJ-NP-Z]{8}$"
 EARLY_STAGES = {W.AWAITING_DROPOFF, W.PICKUP_SCHEDULED, W.PICKED_UP}
+LEGS: tuple[WaybillLegKind, ...] = ("first_mile", "last_mile")
+#: The team stopped it to look into it, or it was called off: nobody goes on with the package.
+STOPPED = (S.DISPUTED, S.REFUND_PENDING, S.REFUNDED, S.PARTIALLY_REFUNDED, S.CANCELLED)
+#: A rider job whose package is still where the rider should collect it, and one whose rider has it.
+NOT_COLLECTED = (S.DRAFT, S.READY_FOR_PICKUP, S.RIDER_ASSIGNED)
+WITH_THE_RIDER = (S.PICKED_UP, S.IN_TRANSIT)
+#: The stages in which the next step is ours or a rider's, not the hub's or the sender's.
+OURS_TO_MOVE = (None, W.PICKUP_SCHEDULED, W.AT_DESTINATION_HUB, W.OUT_FOR_DELIVERY)
 
 
 def utcnow() -> datetime:
@@ -125,6 +143,36 @@ def _hub_stop(hub: Hub, city_name: str, instructions: str) -> ParcelStop:
         location=hub.location,
         instructions=instructions,
     )
+
+
+def _address(stop: ParcelStop, label: str) -> DeliveryAddress:
+    return DeliveryAddress(
+        label=label[:40],
+        line1=stop.line1,
+        area=stop.area,
+        city=stop.city,
+        state=stop.city,
+        location=stop.location,
+        instructions=stop.instructions,
+        contact_phone=stop.phone,
+    )
+
+
+def _hub_label(order: Order) -> str:
+    """What the hub's staff read about a package."""
+    w = order.waybill
+    assert w is not None
+    if order.status not in STOPPED or w.stage == W.DELIVERED:
+        return stage_label(w)
+    if order.status == S.DISPUTED:
+        return "Stopped. Keep it here until our support team has decided"
+    return "Cancelled. Keep it here for the sender"
+
+
+def _refused(order: Order) -> InvalidTransition:
+    w = order.waybill
+    assert w is not None
+    return InvalidTransition(f"Waybill {w.tracking_code}: {_hub_label(order)}")
 
 
 def _party_stop(party: WaybillParty, city_name: str) -> ParcelStop:
@@ -270,6 +318,8 @@ class WaybillService:
     ) -> tuple[PricingResult, WaybillDetails, float | None, float | None, WaybillNetwork]:
         """Validate a shipment against the live network and price it. All amounts come from `pricing.py`."""
         now = now or utcnow()
+        reachable("sender", req.sender.phone)
+        reachable("recipient", req.recipient.phone)
         net = await self.open_network()
         cfg = await self.repos.get_pricing_config()
         if req.origin_city == req.destination_city:
@@ -354,6 +404,8 @@ class WaybillService:
             origin_hub_id=origin_hub.id,
             destination_hub_id=dest_hub.id,
             origin_hub_name=origin_hub.name,
+            origin_hub_address=origin_hub.address,
+            origin_hub_hours=origin_hub.hours,
             destination_hub_name=dest_hub.name,
             destination_hub_address=dest_hub.address,
             destination_hub_hours=dest_hub.hours,
@@ -412,6 +464,9 @@ class WaybillService:
         quote = await self.get_quote(principal, quote_id)
         if quote.order_id:
             return await self.orders.get(quote.order_id)
+        await self.orders.blocks.ensure_may_order(
+            principal.uid, phones=[principal.phone, quote.details.sender.phone], emails=[principal.email]
+        )
         now = utcnow()
         if quote.expires_at < now:
             raise QuoteExpired("Your price quote expired; please get a new price")
@@ -453,11 +508,11 @@ class WaybillService:
             recipient = details.recipient
             order = Order(
                 id=order_id,
-                short_code=short_code(),
+                short_code=await unused_code(self.repos.orders, "short_code"),
                 vertical=Vertical.WAYBILL,
                 customer_id=principal.uid,
                 customer_name=principal.name,
-                customer_phone=principal.phone or details.sender.phone,
+                customer_phone=dialled(principal.phone or details.sender.phone),
                 restaurant_id=WAYBILL_MERCHANT_ID,
                 restaurant_name=f"Waybill to {details.destination_city_name}",
                 restaurant_location=origin_hub.location,
@@ -525,94 +580,332 @@ class WaybillService:
     async def on_paid(self, payload: dict[str, Any]) -> None:
         """`waybill.paid`: book the rider pickup, or ask the sender to drop the package at the hub."""
         order = await self.repos.orders.get(str(payload["order_id"]))
-        if (
-            order is None
-            or order.waybill is None
-            or order.status != S.PAID
-            or order.waybill.stage is not None
+        if order is not None and order.waybill is not None:
+            await self._go_on(order)
+
+    async def on_leg_event(self, payload: dict[str, Any]) -> None:
+        """A rider took one of its jobs, gave it back, collected the package or brought it: the waybill moves on."""
+        leg = await self.repos.orders.get(str(payload["order_id"]))
+        parent = await self.repos.orders.get(leg.leg_of) if leg is not None and leg.leg_of else None
+        if parent is not None and parent.waybill is not None:
+            await self._go_on(parent)
+
+    async def repair(self, older_than: timedelta = timedelta(minutes=2)) -> dict[str, int]:
+        """The sweep: waybills whose next step was lost on the way. Safe to repeat."""
+        cutoff, moved = utcnow() - older_than, 0
+        for order in await self.repos.orders.find(
+            where=[
+                ("vertical", "==", Vertical.WAYBILL.value),
+                ("status", "in", [S.PAID.value, S.IN_TRANSIT.value]),
+            ],
+            limit=2000,
         ):
-            return
+            w = order.waybill
+            if w is None or w.stage not in OURS_TO_MOVE or order.updated_at > cutoff:
+                continue
+            try:
+                moved += await self._go_on(order)
+            except Exception:  # one odd waybill must not keep the others waiting
+                logger.exception("waybill not moved on", extra={"extra_fields": {"order_id": order.id}})
+        # Riders who are still on the way for a waybill that was stopped.
+        legs = await self.repos.orders.find(
+            where=[
+                ("leg_kind", "in", list(LEGS)),
+                ("status", "in", [s.value for s in (*NOT_COLLECTED, *WITH_THE_RIDER)]),
+            ],
+            limit=2000,
+        )
+        parents = {leg.leg_of for leg in legs if leg.leg_of and leg.recalled_at is None}
+        for order in (await self.repos.orders.get_many(sorted(parents))).values():
+            if order.updated_at > cutoff:
+                continue
+            try:
+                moved += await self._stop_riders(order)
+            except Exception:
+                logger.exception("riders not stopped", extra={"extra_fields": {"order_id": order.id}})
+        return {"waybills_moved_on": moved}
+
+    async def _go_on(self, order: Order) -> bool:
+        """Brings a waybill up to date with its payment and its rider jobs, step by step. It only does what is missing, so
+        it can be told twice, late, or by the sweep. True when something was missing."""
+        moved = False
+        for _ in range(len(W)):
+            try:
+                if not await self._next_step(order):
+                    break
+                moved = True
+            except InvalidTransition:  # somebody else was a moment faster: look again
+                logger.info("waybill moved on", extra={"extra_fields": {"order_id": order.id}})
+            order = await self.orders.get(order.id)
+        return moved
+
+    async def _next_step(self, order: Order) -> bool:
+        """The news goes out before its step is saved: when the server stops in between, this runs again, and nobody is told
+        twice."""
         w = order.waybill
-        if w.first_mile == "pickup":
-            updated = await self._milestone(
-                order.id, W.PICKUP_SCHEDULED, hub_id=w.origin_hub_id, allowed={None}
+        assert w is not None
+        if order.status == S.PAID and w.stage in (None, W.PICKUP_SCHEDULED):
+            return await self._from_the_sender(order, w)
+        if w.stage == W.AT_DESTINATION_HUB and w.last_mile == "collect" and order.status == S.IN_TRANSIT:
+            return await self._ready_to_collect(order, w)
+        if w.stage in (W.AT_DESTINATION_HUB, W.OUT_FOR_DELIVERY) and w.last_mile == "door":
+            return await self._to_the_door(order, w)
+        return False
+
+    async def _from_the_sender(self, order: Order, w: WaybillDetails) -> bool:
+        await self.orders.issue_codes(order)
+        if w.first_mile != "pickup":
+            if w.stage is not None:
+                return False
+            hub = (await self.network()).hub(w.origin_hub_id)
+            where = f"{hub.name}, {hub.address} ({hub.hours})" if hub else w.origin_hub_name
+            await self._notify(
+                order,
+                "Drop off your package",
+                f"We have your payment. Take the package to {where} and give tracking number {w.tracking_code}. Write "
+                "the number on it.",
+                once=W.AWAITING_DROPOFF,
             )
-            if updated is None:
-                return
-            await self._start_leg(updated, "first_mile")
+            return bool(
+                await self._milestone(
+                    order.id, W.AWAITING_DROPOFF, hub_id=w.origin_hub_id, allowed={None}, only={S.PAID}
+                )
+            )
+        if w.stage is None:
+            return bool(
+                await self._milestone(
+                    order.id, W.PICKUP_SCHEDULED, hub_id=w.origin_hub_id, allowed={None}, only={S.PAID}
+                )
+            )
+        leg = await self.repos.orders.get(_leg_id(order, "first_mile"))
+        if leg is None or leg.status == S.DRAFT:
             await self._notify(
                 order,
                 "Pickup booked",
-                f"A rider will collect your package and take it to {w.origin_hub_name}. "
+                f"We have your payment. A rider will collect your package and take it to {w.origin_hub_name}. "
                 f"Tracking number {w.tracking_code}.",
+                once=W.PICKUP_SCHEDULED,
             )
-        else:
-            if await self._milestone(order.id, W.AWAITING_DROPOFF, hub_id=w.origin_hub_id, allowed={None}):
-                hub = (await self.network()).hub(w.origin_hub_id)
-                where = f"{hub.name}, {hub.address} ({hub.hours})" if hub else w.origin_hub_name
-                await self._notify(
-                    order,
-                    "Drop off your package",
-                    f"Take it to {where} and give tracking number {w.tracking_code}. "
-                    "Write the number on the package.",
-                )
+            await self._start_leg(order, "first_mile")
+            return True
+        if leg.picked_up_at is not None and leg.status != S.CANCELLED:
+            await self._notify(
+                order,
+                "Package collected",
+                f"{leg.rider_name or 'Your rider'} is taking your package to {w.origin_hub_name}.",
+                once=W.PICKED_UP,
+            )
+            return bool(
+                await self._milestone(order.id, W.PICKED_UP, hub_id=None, allowed={W.PICKUP_SCHEDULED})
+            )
+        taken = leg.status == S.RIDER_ASSIGNED
+        if taken == w.pickup_taken:
+            return False
+        return bool(
+            await self._change(
+                order.id, lambda now: {"pickup_taken": taken} if now.stage == W.PICKUP_SCHEDULED else None
+            )
+        )
 
-    async def on_leg_event(self, payload: dict[str, Any]) -> None:
-        """`order.picked_up` / `order.delivered` of a rider leg move the waybill on."""
-        leg = await self.repos.orders.get(str(payload["order_id"]))
-        if leg is None or not leg.is_leg or leg.leg_of is None:
-            return
-        parent = await self.repos.orders.get(leg.leg_of)
-        if parent is None or parent.waybill is None:
-            return
-        w, to = parent.waybill, payload.get("to")
+    async def _ready_to_collect(self, order: Order, w: WaybillDetails) -> bool:
+        hub = (await self.network()).hub(w.destination_hub_id)
+        where = f"{hub.name} ({hub.hours})" if hub else w.destination_hub_name
+        await self._notify(
+            order,
+            "Ready for collection",
+            f"{w.recipient.name} can collect the package at {where} with the collection code from your app.",
+            once=W.READY_FOR_COLLECTION,
+        )
+        return bool(
+            await self._milestone(
+                order.id,
+                W.READY_FOR_COLLECTION,
+                hub_id=w.destination_hub_id,
+                allowed={W.AT_DESTINATION_HUB},
+                only={S.IN_TRANSIT},
+            )
+        )
+
+    async def _to_the_door(self, order: Order, w: WaybillDetails) -> bool:
+        leg = await self.repos.orders.get(_leg_id(order, "last_mile"))
+        if leg is None or leg.status == S.DRAFT:
+            if order.status != S.IN_TRANSIT:
+                return False  # stopped, to be looked into: nobody is sent on the way
+            await self._notify(
+                order,
+                f"Arrived in {w.destination_city_name}",
+                f"A rider will deliver your package to {w.recipient.name}. They need the delivery code from your app.",
+                once=W.AT_DESTINATION_HUB,
+            )
+            await self._start_leg(order, "last_mile")
+            return True
+        if leg.back_at_hub:
+            return False  # it was stopped on the way: the job is done, the delivery is not
         rider = leg.rider_name or "Your rider"
-        if leg.leg_kind == "first_mile" and to == S.PICKED_UP.value:
-            if await self._milestone(parent.id, W.PICKED_UP, hub_id=None, allowed={W.PICKUP_SCHEDULED}):
-                await self._notify(
-                    parent, "Package collected", f"{rider} is taking your package to {w.origin_hub_name}."
+        if leg.delivered_at is not None:
+            note = f"Delivered by {rider}"
+            if (
+                order.status != S.IN_TRANSIT
+            ):  # the team stopped it meanwhile: it says so, and the team decides
+                return bool(
+                    await self._milestone(
+                        order.id,
+                        W.DELIVERED,
+                        hub_id=w.destination_hub_id,
+                        note=note,
+                        allowed={w.stage},
+                        delivered_at=leg.delivered_at,
+                    )
                 )
-        elif leg.leg_kind == "last_mile" and to == S.PICKED_UP.value:
-            if await self._milestone(
-                parent.id, W.OUT_FOR_DELIVERY, hub_id=w.destination_hub_id, allowed={W.AT_DESTINATION_HUB}
-            ):
-                await self._notify(
-                    parent, "Out for delivery", f"{rider} is delivering your package to {w.recipient.name}."
-                )
-        elif leg.leg_kind == "last_mile" and to == S.DELIVERED.value:
             await self._deliver(
-                parent,
+                order,
                 actor=A.SYSTEM,
                 actor_id="waybills",
                 reason=None,
-                note=f"Delivered by {rider}",
+                note=note,
                 allowed={W.AT_DESTINATION_HUB, W.OUT_FOR_DELIVERY},
             )
+            return True
+        if leg.picked_up_at is None or leg.status == S.CANCELLED or w.stage != W.AT_DESTINATION_HUB:
+            return False
+        if order.status == S.IN_TRANSIT:  # else the team has stopped it, and the rider brings it back
+            await self._notify(
+                order,
+                "Out for delivery",
+                f"{rider} is delivering your package to {w.recipient.name}.",
+                once=W.OUT_FOR_DELIVERY,
+            )
+        return bool(
+            await self._milestone(
+                order.id, W.OUT_FOR_DELIVERY, hub_id=w.destination_hub_id, allowed={W.AT_DESTINATION_HUB}
+            )
+        )
+
+    async def on_stopped(self, payload: dict[str, Any]) -> None:
+        """The team stopped a waybill to look into it. It stays at the stage it has reached: they may decide either way."""
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is not None and order.waybill is not None:
+            await self._stop_riders(order)
 
     async def on_called_off(self, payload: dict[str, Any]) -> None:
-        """A waybill was refunded or cancelled: call off rider legs that haven't collected the package."""
+        """A waybill was refunded or cancelled, or one of its rider jobs was."""
         order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is not None and order.is_leg:
+            await self._pay_for_coming(order)
         if order is None or order.waybill is None:
             return
-        w = order.waybill
-        for leg_id in (w.first_mile_order_id, w.last_mile_order_id):
-            leg = await self.repos.orders.get(leg_id) if leg_id else None
-            if leg is None or leg.status not in (S.DRAFT, S.READY_FOR_PICKUP, S.RIDER_ASSIGNED):
-                continue
-            try:
-                await self.orders.transition(
-                    leg.id,
-                    S.CANCELLED,
-                    actor_type=A.SYSTEM,
-                    actor_id="waybills",
-                    reason="Waybill called off",
-                    patch={"cancelled_at": utcnow(), "cancellation_reason": "waybill_called_off"},
-                )
-            except InvalidTransition:
-                logger.warning("could not cancel waybill leg", extra={"extra_fields": {"leg_id": leg.id}})
-        if w.stage not in (W.DELIVERED, W.CANCELLED):
+        await self._stop_riders(order)
+        if order.waybill.stage not in (W.DELIVERED, W.CANCELLED):
             open_stages: set[WaybillStage | None] = {None, *(set(W) - {W.DELIVERED, W.CANCELLED})}
             await self._milestone(order.id, W.CANCELLED, hub_id=None, allowed=open_stages)
+
+    async def _pay_for_coming(self, leg: Order) -> None:
+        """The rider stood at the door already when the job was called off: they are paid like the rider of any package."""
+        kobo = pay_for_coming(leg, (await self.repos.get_pricing_config()).refunds)
+        if leg.rider_id is None or not kobo:
+            return
+        await self.orders.payments.settle_leg(leg, kobo)
+        await self.notifier.notify_user(
+            leg.rider_id,
+            *paid_all_the_same(leg, kobo, "rider"),
+            kind=Notice.RIDER_PAYOUT,
+            once=f"{leg.id}:paid",
+        )
+
+    async def on_completed(self, payload: dict[str, Any]) -> None:
+        """Our team completed a waybill that it had stopped: the recipient has the package, so whoever was bringing it is
+        done, and the tracking page says so."""
+        order = await self.repos.orders.get(str(payload["order_id"]))
+        if order is None or order.waybill is None or order.waybill.stage in (W.DELIVERED, W.CANCELLED):
+            return
+        leg = await self.repos.orders.get(_leg_id(order, "last_mile"))
+        if leg is not None and leg.status in WITH_THE_RIDER:
+            await self.orders.transition(
+                leg.id,
+                S.DELIVERED,
+                actor_type=A.STAFF,
+                actor_id=str(payload.get("actor_id") or "waybills"),
+                reason="Our team confirmed that the package arrived",
+                patch={"delivered_at": utcnow()},
+            )
+        open_stages: set[WaybillStage | None] = {None, *(set(W) - {W.DELIVERED, W.CANCELLED})}
+        await self._milestone(
+            order.id, W.DELIVERED, hub_id=None, note="Confirmed by our team", allowed=open_stages
+        )
+
+    async def _stop_riders(self, order: Order) -> bool:
+        """Nobody goes on with the package of a waybill that was stopped or called off: a rider who does not have it yet
+        need not go, and one who has it brings it to the hub. Safe to repeat; true when there was something to stop."""
+        if order.status not in STOPPED:
+            return False
+        stopped = False
+        for kind in LEGS:
+            for _ in range(3):  # looked at again when the rider collects it, or brings it, at this moment
+                leg = await self.repos.orders.get(_leg_id(order, kind))
+                if leg is None:
+                    break
+                try:
+                    if leg.status in NOT_COLLECTED:
+                        await self.orders.transition(
+                            leg.id,
+                            S.CANCELLED,
+                            actor_type=A.SYSTEM,
+                            actor_id="waybills",
+                            reason="The waybill was stopped or called off",
+                            patch={
+                                "cancelled_at": utcnow(),
+                                "cancelled_by": "system",
+                                "cancellation_reason": "waybill_called_off",
+                            },
+                        )
+                        stopped = True
+                    elif leg.status in WITH_THE_RIDER:
+                        stopped |= await self._call_back(order, leg)
+                    break
+                except InvalidTransition:
+                    logger.info("rider job moved on", extra={"extra_fields": {"order_id": leg.id}})
+        return stopped
+
+    async def _call_back(self, order: Order, leg: Order) -> bool:
+        """The rider has the package: they bring it to the hub, where one from the sender was going anyway."""
+        w = order.waybill
+        assert w is not None and leg.parcel is not None
+        back = leg.leg_kind == "last_mile"
+        hub = (await self.network()).hub(w.destination_hub_id if back else w.origin_hub_id)
+        if hub is None:
+            raise NotFound("Hub not found")
+        now = utcnow()
+        changes: dict[str, Any] = {"recalled_at": now}
+        if back:
+            stop = _hub_stop(
+                hub, w.destination_city_name, f"Waybill {w.tracking_code}: give it back to the hub staff"
+            )
+            address, parcel = _address(stop, "Hub"), leg.parcel.model_copy(update={"dropoff": stop})
+            turned = leg.model_copy(update={"delivery_address": address, "parcel": parcel})
+            at = await self.orders.arrivals.expected([turned], now)
+            changes |= {
+                "delivery_address": to_doc(address),
+                "parcel": to_doc(parcel),
+                "arrived_at_door_at": None,  # they were at the recipient's, not at the hub
+                "estimated_delivery_at": at,
+                "promised_delivery_at": at,
+            }
+        _, news = await self.orders.record(
+            leg.id,
+            lambda o: changes if o.status in WITH_THE_RIDER and o.recalled_at is None else None,
+            note="called_back",
+            actor_type=A.SYSTEM,
+            actor_id="waybills",
+        )
+        if leg.rider_id:
+            await self.notifier.notify_user(
+                leg.rider_id,
+                *bring_to_hub(w, hub, back=back),
+                {"order_id": leg.id},
+                kind=Notice.JOB,
+                once=f"{leg.id}:called-back",
+            )
+        return news
 
     # ============================================================================ hub operations
     async def hub_board(self, principal: Principal, hub_id: str) -> dict[str, Any]:
@@ -653,16 +946,64 @@ class WaybillService:
         net = await self.network()
         return [{**_hub_view(h), "city_name": net.city_name(h.city)} for h in net.hubs]
 
+    async def _brought_back(self, principal: Principal, hub: Hub, order: Order) -> Order | None:
+        """A rider brings the package of a waybill that was stopped or called off: it stays at the hub, and their job is
+        done. None when no rider has it."""
+        w = order.waybill
+        assert w is not None
+        if order.status not in STOPPED:
+            return None
+        for kind in LEGS:
+            leg = await self.repos.orders.get(_leg_id(order, kind))
+            # `back_at_hub`: scanned again, because the first time may have ended after the rider's part.
+            if leg is None or not (leg.status in WITH_THE_RIDER or leg.back_at_hub):
+                continue
+            first = kind == "first_mile"
+            if hub.id != (w.origin_hub_id if first else w.destination_hub_id):
+                name = w.origin_hub_name if first else w.destination_hub_name
+                raise ValidationFailed(f"This package goes to {name}")
+            now = utcnow()
+            if not leg.back_at_hub:
+                await self.orders.transition(
+                    leg.id,
+                    S.DELIVERED,
+                    actor_type=A.STAFF,
+                    actor_id=principal.uid,
+                    reason=f"Received at {hub.name}",
+                    patch={"delivered_at": now, "back_at_hub": True, "recalled_at": leg.recalled_at or now},
+                )
+            await self._milestone(
+                order.id,
+                W.AT_DESTINATION_HUB,
+                hub_id=hub.id,
+                note=f"Brought back by {leg.rider_name or 'the rider'}",
+                allowed={W.OUT_FOR_DELIVERY},
+            )
+            order = await self.orders.get(order.id)
+            await self.notifier.notify_user(
+                order.customer_id,
+                *package_at_hub(order, w, hub),
+                {"order_id": order.id},
+                kind=Notice.ORDER,
+                once=f"{order.id}:waybill:back:{kind}",
+            )
+            return order
+        return None
+
     async def receive(self, principal: Principal, data: HubScanInput) -> dict[str, Any]:
         """The origin hub takes the package in: completes a first-mile rider job; the waybill goes in transit."""
         require(principal, Permission.HUB_OPERATE)
         hub, parent = await self._hub_and_waybill(data.hub_id, data.tracking_code)
+        if (stopped := await self._brought_back(principal, hub, parent)) is not None:
+            return self._hub_item(stopped)
         w = parent.waybill
         assert w is not None
         if w.origin_hub_id != hub.id:
             raise ValidationFailed(f"This package is booked into {w.origin_hub_name}")
+        if parent.status == S.IN_TRANSIT and w.stage == W.AT_ORIGIN_HUB:
+            await self._received(parent, hub)  # scanned again: the first time may have ended before this
         if parent.status != S.PAID or w.stage not in EARLY_STAGES:
-            raise InvalidTransition(f"Waybill {w.tracking_code}: {stage_label(w)}")
+            raise _refused(parent)
         now = utcnow()
         leg = await self.repos.orders.get(w.first_mile_order_id) if w.first_mile_order_id else None
         if leg is not None and leg.status in (S.PICKED_UP, S.IN_TRANSIT):
@@ -681,7 +1022,11 @@ class WaybillService:
                 actor_type=A.STAFF,
                 actor_id=principal.uid,
                 reason="Sender brought the package to the hub",
-                patch={"cancelled_at": now, "cancellation_reason": "dropped_at_hub"},
+                patch={
+                    "cancelled_at": now,
+                    "cancelled_by": "staff",
+                    "cancellation_reason": "dropped_at_hub",
+                },
             )
         updated = await self.orders.transition(
             parent.id,
@@ -692,12 +1037,28 @@ class WaybillService:
             patch=self._milestone_patch(W.AT_ORIGIN_HUB, hub.id),
             check=self._expect(S.PAID, EARLY_STAGES),
         )
+        await self._received(updated, hub)
+        return self._hub_item(updated)
+
+    async def _received(self, order: Order, hub: Hub) -> None:
+        w = order.waybill
+        assert w is not None
         await self._notify(
-            updated,
+            order,
             "At the hub",
             f"Your package is at {hub.name} and leaves on the next departure to {w.destination_city_name}.",
+            once=W.AT_ORIGIN_HUB,
         )
-        return self._hub_item(updated)
+
+    async def _left(self, order: Order, hub: Hub) -> None:
+        w = order.waybill
+        assert w is not None
+        await self._notify(
+            order,
+            "On the way",
+            f"Your package left {hub.name} for {w.destination_city_name}. Expected {eta_text(w)}.",
+            once=W.DEPARTED,
+        )
 
     async def depart(self, principal: Principal, data: DepartInput) -> dict[str, Any]:
         """Packages leave the origin hub with a carrier (one trip reference for the whole load)."""
@@ -717,7 +1078,9 @@ class WaybillService:
             w = parent.waybill
             assert w is not None
             if w.origin_hub_id != hub.id or w.stage != W.AT_ORIGIN_HUB or parent.status != S.IN_TRANSIT:
-                skipped.append({"tracking_code": code, "reason": stage_label(w)})
+                if (w.origin_hub_id, w.stage, parent.status) == (hub.id, W.DEPARTED, S.IN_TRANSIT):
+                    await self._left(parent, hub)  # scanned again: the first time may have ended before this
+                skipped.append({"tracking_code": code, "reason": _hub_label(parent)})
                 continue
             updated = await self._milestone(
                 parent.id,
@@ -725,17 +1088,16 @@ class WaybillService:
                 hub_id=hub.id,
                 note=f"Trip {data.trip_reference}",
                 allowed={W.AT_ORIGIN_HUB},
+                only={S.IN_TRANSIT},
                 extra={"trip_reference": data.trip_reference},
             )
-            if updated is None:
-                skipped.append({"tracking_code": code, "reason": "Already departed"})
+            if updated is None:  # somebody scanned it, or our team stopped it, at the same moment
+                skipped.append(
+                    {"tracking_code": code, "reason": _hub_label(await self.orders.get(parent.id))}
+                )
                 continue
             departed.append(code)
-            await self._notify(
-                updated,
-                "On the way",
-                f"Your package left {hub.name} for {w.destination_city_name}. Expected {eta_text(w)}.",
-            )
+            await self._left(updated, hub)
         await self.audit.record(
             actor_id=principal.uid,
             actor_roles=principal.audit_roles(),
@@ -750,31 +1112,19 @@ class WaybillService:
         """The destination hub takes the package in: door delivery is dispatched, or collection opens."""
         require(principal, Permission.HUB_OPERATE)
         hub, parent = await self._hub_and_waybill(data.hub_id, data.tracking_code)
+        if (stopped := await self._brought_back(principal, hub, parent)) is not None:
+            return self._hub_item(stopped)
         w = parent.waybill
         assert w is not None
         if w.destination_hub_id != hub.id:
             raise ValidationFailed(f"This package is going to {w.destination_hub_name}")
         updated = await self._milestone(parent.id, W.AT_DESTINATION_HUB, hub_id=hub.id, allowed={W.DEPARTED})
-        if updated is None:
-            raise InvalidTransition(f"Waybill {w.tracking_code}: {stage_label(w)}")
-        if w.last_mile == "door":
-            await self._start_leg(updated, "last_mile")
-            await self._notify(
-                updated,
-                f"Arrived in {w.destination_city_name}",
-                f"A rider will deliver your package to {w.recipient.name}. They need the delivery code from your app.",
-            )
-        else:
-            ready = await self._milestone(
-                parent.id, W.READY_FOR_COLLECTION, hub_id=hub.id, allowed={W.AT_DESTINATION_HUB}
-            )
-            updated = ready or updated
-            await self._notify(
-                updated,
-                "Ready for collection",
-                f"{w.recipient.name} can collect the package at {hub.name} ({hub.hours}) with the collection code "
-                "from your app.",
-            )
+        # Scanned again because the first time stopped halfway: it goes on from there.
+        again = updated is None and w.stage == W.AT_DESTINATION_HUB
+        if updated is None and not (again and await self._go_on(parent)):
+            raise _refused(parent)
+        if updated is not None:
+            await self._go_on(updated)
         return self._hub_item(await self.orders.get(parent.id))
 
     async def collect(self, principal: Principal, data: CollectInput) -> dict[str, Any]:
@@ -786,8 +1136,10 @@ class WaybillService:
         if w.destination_hub_id != hub.id:
             raise ValidationFailed(f"This package is collected at {w.destination_hub_name}")
         if parent.status != S.IN_TRANSIT or w.stage != W.READY_FOR_COLLECTION:
-            raise InvalidTransition(f"Waybill {w.tracking_code}: {stage_label(w)}")
-        await self.orders.verify_code(parent.id, "pickup_code", data.code)
+            raise _refused(parent)
+        await self.orders.verify_code(
+            parent.id, "pickup_code", data.code, ask=ASK_RECIPIENT, called="collection"
+        )
         updated = await self._deliver(
             parent,
             actor=A.STAFF,
@@ -822,7 +1174,7 @@ class WaybillService:
             "origin": w.origin_city_name,
             "destination": w.destination_city_name,
             "stage": w.stage.value if w.stage else None,
-            "label": stage_label(w)
+            "label": stage_label(w, public=True)
             if order.status not in (S.REFUND_PENDING, S.REFUNDED, S.CANCELLED)
             else "Cancelled",
             "step": stage_step(w),
@@ -835,7 +1187,7 @@ class WaybillService:
             "milestones": [
                 {
                     "stage": m.stage.value,
-                    "label": stage_label(w, m.stage),
+                    "label": stage_label(w, m.stage, public=True),
                     "at": m.at,
                     "place": place(m.hub_id),
                 }
@@ -870,7 +1222,11 @@ class WaybillService:
             action="config.waybill_network_updated",
             resource_type="config",
             resource_id="logistics",
-            details={"from_version": current.version, "to_version": updated.version},
+            details={
+                "from_version": current.version,
+                "to_version": updated.version,
+                "changes": what_changed(current, updated),
+            },
         )
         return updated
 
@@ -900,7 +1256,7 @@ class WaybillService:
             "tracking_code": w.tracking_code,
             "status": order.status.value,
             "stage": w.stage.value if w.stage else None,
-            "label": stage_label(w),
+            "label": _hub_label(order),
             "origin": w.origin_city_name,
             "destination": w.destination_city_name,
             "first_mile": w.first_mile,
@@ -949,27 +1305,43 @@ class WaybillService:
         *,
         hub_id: str | None,
         allowed: set[WaybillStage | None],
+        only: Collection[OrderStatus] | None = None,
         note: str | None = None,
         extra: dict[str, Any] | None = None,
+        **fields: Any,
     ) -> Order | None:
         """Record progress that doesn't change the order status. Returns None if the waybill isn't in `allowed`
-        (so repeated events are harmless)."""
-        now = utcnow()
+        (so repeated events are harmless), or its order in none of the statuses `only`."""
+
+        def reached(w: WaybillDetails) -> dict[str, Any] | None:
+            if w.stage not in allowed:
+                return None
+            milestone = WaybillMilestone(stage=stage, at=utcnow(), hub_id=hub_id, note=note)
+            return {"stage": stage, "milestones": [*w.milestones, milestone], **(extra or {})}
+
+        return await self._change(order_id, reached, only=only, **fields)
+
+    async def _change(
+        self,
+        order_id: str,
+        change: Callable[[WaybillDetails], dict[str, Any] | None],
+        *,
+        only: Collection[OrderStatus] | None = None,
+        **fields: Any,
+    ) -> Order | None:
+        """`change` gives what to save of the waybill, or None when there is nothing to do; `fields`: of its order."""
 
         async def fn(tx: Transaction) -> Order | None:
             doc = await tx.get(f"orders/{order_id}")
-            if doc is None:
+            order = Order.model_validate(doc) if doc is not None else None
+            if order is None or order.waybill is None or (only is not None and order.status not in only):
                 return None
-            order = Order.model_validate(doc)
-            w = order.waybill
-            if w is None or w.stage not in allowed:
+            changes = change(order.waybill)
+            if changes is None:
                 return None
-            milestone = WaybillMilestone(stage=stage, at=now, hub_id=hub_id, note=note)
-            new_w = w.model_copy(
-                update={"stage": stage, "milestones": [*w.milestones, milestone], **(extra or {})}
-            )
-            tx.update(f"orders/{order_id}", {"waybill": to_doc(new_w), "updated_at": now})
-            return order.model_copy(update={"waybill": new_w, "updated_at": now})
+            new_w, now = order.waybill.model_copy(update=changes), utcnow()
+            tx.update(f"orders/{order_id}", {"waybill": to_doc(new_w), "updated_at": now, **fields})
+            return order.model_copy(update={"waybill": new_w, "updated_at": now, **fields})
 
         return await self.repos.store.run_transaction(fn)
 
@@ -998,7 +1370,8 @@ class WaybillService:
         )
 
     async def _start_leg(self, parent: Order, kind: WaybillLegKind) -> Order:
-        """Create a rider job for the first or last mile (idempotent: one per waybill and kind) and dispatch it."""
+        """Create a rider job for the first or last mile (idempotent: one per waybill and kind) and dispatch it. One that
+        was made and not sent on its way goes on from there."""
         w = parent.waybill
         assert w is not None
         net = await self.network()
@@ -1017,12 +1390,12 @@ class WaybillService:
                 hub, w.destination_city_name, f"Waybill {w.tracking_code}: collect it from the hub staff"
             )
             dropoff = _party_stop(w.recipient, w.destination_city_name)
-        leg_id = f"{parent.id}-{'fm' if first else 'lm'}"
+        leg_id = _leg_id(parent, kind)
         distance = haversine_km(pickup.location, dropoff.location)
         now = utcnow()
         leg = Order(
             id=leg_id,
-            short_code=short_code(),
+            short_code=await unused_code(self.repos.orders, "short_code"),
             vertical=Vertical.PARCEL,
             customer_id=parent.customer_id,
             customer_name=parent.customer_name,
@@ -1041,16 +1414,7 @@ class WaybillService:
                 rider_pay_kobo=parcel_rider_pay(distance, w.size, cfg),
                 restaurant_earning_kobo=0,
             ),
-            delivery_address=DeliveryAddress(
-                label=("Hub" if first else f"Recipient: {dropoff.name}")[:40],
-                line1=dropoff.line1,
-                area=dropoff.area,
-                city=dropoff.city,
-                state=dropoff.city,
-                location=dropoff.location,
-                instructions=dropoff.instructions,
-                contact_phone=dropoff.phone,
-            ),
+            delivery_address=_address(dropoff, "Hub" if first else f"Recipient: {dropoff.name}"),
             distance_km=round(distance, 3),
             quote_id=parent.quote_id,
             payment=PaymentSummary(provider="internal", status="unpaid"),
@@ -1080,41 +1444,56 @@ class WaybillService:
         )
         field = "first_mile_order_id" if first else "last_mile_order_id"
 
-        async def fn(tx: Transaction) -> bool:
-            if await tx.get(f"orders/{leg_id}") is not None:
-                return False
-            tx.create(f"orders/{leg_id}", to_doc(leg))
-            tx.create(f"order_events/{event.id}", to_doc(event))
-            tx.update(f"orders/{parent.id}", {f"waybill.{field}": leg_id})
-            return True
+        await self.orders.issue_codes(parent)
 
-        if not await self.repos.store.run_transaction(fn):
-            existing = await self.repos.orders.get(leg_id)
-            assert existing is not None
-            return existing
-        parent_codes = await self.repos.store.get(self.repos.codes_path(parent.id)) or {}
-        await self.repos.store.set(
-            self.repos.codes_path(leg_id),
-            {
-                "order_id": leg_id,
-                "customer_id": parent.customer_id,
-                # The recipient gives the rider the waybill's delivery code (shared by the sender).
-                "delivery_code": parent_codes.get("delivery_code") or new_code(),
-                "pickup_code": new_code(),
-                "attempts": 0,
-                "locked": False,
-            },
-        )
-        return await self.orders.transition(
-            leg_id,
-            S.READY_FOR_PICKUP,
-            actor_type=A.SYSTEM,
-            actor_id="waybills",
-            patch={"ready_at": now},
-            metadata={"leg_of": parent.id, "leg": kind},
-        )
+        async def fn(tx: Transaction) -> OrderStatus:
+            made = await tx.get(f"orders/{leg_id}")
+            codes = await tx.get(self.repos.codes_path(leg_id))
+            parent_codes = await tx.get(self.repos.codes_path(parent.id)) or {}
+            if made is None:
+                tx.create(f"orders/{leg_id}", to_doc(leg))
+                tx.create(f"order_events/{event.id}", to_doc(event))
+                tx.update(f"orders/{parent.id}", {f"waybill.{field}": leg_id})
+            if codes is None:
+                tx.create(
+                    self.repos.codes_path(leg_id),
+                    {
+                        "order_id": leg_id,
+                        "customer_id": parent.customer_id,
+                        # The recipient gives the rider the waybill's delivery code (shared by the sender).
+                        "delivery_code": parent_codes.get("delivery_code") or new_code(),
+                        "pickup_code": new_code(),
+                        "attempts": 0,
+                        "locked": False,
+                    },
+                )
+            return OrderStatus(made["status"]) if made else S.DRAFT
 
-    async def _notify(self, order: Order, title: str, body: str) -> None:
+        if await self.repos.store.run_transaction(fn) != S.DRAFT:
+            return await self.orders.get(leg_id)
+        at = await self.orders.arrivals.without_rider([leg.model_copy(update={"ready_at": now})], now)
+        try:
+            return await self.orders.transition(
+                leg_id,
+                S.READY_FOR_PICKUP,
+                actor_type=A.SYSTEM,
+                actor_id="waybills",
+                patch={"ready_at": now, "estimated_delivery_at": at, "promised_delivery_at": at},
+                metadata={"leg_of": parent.id, "leg": kind},
+            )
+        except InvalidTransition:  # another server was a moment faster
+            return await self.orders.get(leg_id)
+
+    async def _notify(self, order: Order, title: str, body: str, *, once: WaybillStage | None = None) -> None:
         await self.notifier.notify_user(
-            order.customer_id, title, body, {"order_id": order.id}, kind=Notice.ORDER
+            order.customer_id,
+            title,
+            body,
+            {"order_id": order.id},
+            kind=Notice.ORDER,
+            once=f"{order.id}:waybill:{once.value}" if once else None,
         )
+
+
+def _leg_id(parent: Order, kind: WaybillLegKind) -> str:
+    return f"{parent.id}-{'fm' if kind == 'first_mile' else 'lm'}"

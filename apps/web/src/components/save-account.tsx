@@ -3,51 +3,66 @@
 import { Button, Card } from "@gudmeal/ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import { APPLE_SIGN_IN, authErrorMessage, useAuth, type SaveResult } from "@/lib/auth";
+import { useRef, useState, type ReactNode } from "react";
+import { APPLE_SIGN_IN, authErrorMessage, useAuth } from "@/lib/auth";
 import { RequireAuth } from "./require-auth";
 
 /**
- * Continue with Google (and Apple, once it is set up): links Google/Apple to the guest, so the account keeps its
- * orders and addresses. If that account already exists we sign in to it instead (ADR-0032).
+ * Continue with Google (and Apple, once it is set up): links Google/Apple to a guest, so the account keeps its orders and
+ * addresses. If that account already exists we sign in to it instead (ADR-0032), and `SwitchedNote` says so.
  */
-export function SaveAccountButtons({ next = "/account" }: { next?: string }) {
+export function ProviderButtons({ onDone }: { onDone?: () => Promise<void> }) {
   const { signInWithGoogle, signInWithApple } = useAuth();
+  const started = useRef(false); // a second press can come before the button is drawn as busy
   const [busy, setBusy] = useState<"google" | "apple" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<SaveResult | null>(null);
 
-  async function save(kind: "google" | "apple") {
+  async function go(kind: "google" | "apple") {
+    if (started.current) return;
+    started.current = true;
     setBusy(kind);
     setError(null);
     try {
-      setResult(await (kind === "google" ? signInWithGoogle() : signInWithApple()));
+      await (kind === "google" ? signInWithGoogle() : signInWithApple());
+      await onDone?.();
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(authErrorMessage(e, "other"));
     } finally {
+      started.current = false;
       setBusy(null);
     }
   }
 
   return (
     <div className="space-y-3">
-      <Button block size="lg" variant="outline" loading={busy === "google"} disabled={busy !== null} onClick={() => save("google")}>
+      <Button block size="lg" variant="outline" loading={busy === "google"} disabled={busy !== null} onClick={() => go("google")}>
         Continue with Google
       </Button>
       {APPLE_SIGN_IN && (
-        <Button block size="lg" variant="outline" loading={busy === "apple"} disabled={busy !== null} onClick={() => save("apple")}>
+        <Button block size="lg" variant="outline" loading={busy === "apple"} disabled={busy !== null} onClick={() => go("apple")}>
           Continue with Apple
         </Button>
       )}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {result === "switched" && (
-        <p role="status" className="text-sm text-secondary">
-          You already had an account, so we signed you in to it. Your cart is still here; orders placed as a guest stay with the guest.
-        </p>
-      )}
-      <p className="text-center text-sm">
-        <Link href={`/login?next=${encodeURIComponent(next)}`} className="font-semibold text-primary hover:underline">Other ways to sign in</Link>
-      </p>
+    </div>
+  );
+}
+
+/**
+ * For a guest. Saving the account makes this guest one, so the orders stay: with Google here, or with an e-mail address on the
+ * sign-in page. Signing in to an account that is there already is something else: the orders stay with the guest (ADR-0032).
+ */
+export function SaveAccountButtons({ next = "/account" }: { next?: string }) {
+  const to = encodeURIComponent(next);
+  const link = "inline-flex min-h-11 items-center font-semibold text-primary hover:underline";
+  return (
+    <div className="space-y-3">
+      <ProviderButtons />
+      <p className="text-center text-sm"><Link href={`/login?new=1&next=${to}`} className={link}>Save it with your e-mail</Link></p>
+      <div className="border-t border-border pt-3 text-center text-sm">
+        <p className="text-muted">Sign in to an account you already have. Orders you placed as a guest stay with the guest.</p>
+        <Link href={`/login?next=${to}`} className={link}>Other ways to sign in</Link>
+      </div>
     </div>
   );
 }

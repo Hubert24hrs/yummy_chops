@@ -3,11 +3,29 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator
 
 LAGOS = ZoneInfo("Africa/Lagos")
+SoldOutFor = Literal["changed", "today"]  # until somebody changes it, or only for today
+#: Late shops are still open at midnight: for them "today" goes on until the early morning.
+NEW_DAY = time(5, 0)
+
+
+def tomorrow_morning(now: datetime) -> datetime:
+    """When what is sold out "for today" is there again."""
+    local = now.astimezone(LAGOS)
+    day = local.date() + timedelta(days=1 if local.time() >= NEW_DAY else 0)
+    return datetime.combine(day, NEW_DAY, LAGOS).astimezone(UTC)
+
+
+def availability(available: bool, until: SoldOutFor = "changed") -> dict[str, Any]:
+    """What to save when something has run out or is there again. Always both fields: an old "until" would bring back
+    what has just run out."""
+    back = tomorrow_morning(datetime.now(UTC)) if not available and until == "today" else None
+    return {"is_available": available, "sold_out_until": back}
 
 
 def known_zone(name: str) -> ZoneInfo | None:
@@ -92,6 +110,12 @@ def scheduled_start(hours: OpeningHours, wanted: datetime, lead: timedelta, now:
     before, but never before now and never before the shop opens. The shop must be open at `wanted`."""
     start = max(wanted - lead, now)
     return next_opening(hours, start) or start
+
+
+def opening(hours: OpeningHours, now: datetime) -> dict[str, Any]:
+    """What everybody reads of a shop's hours: whether it is open now, and if not, when it opens (None: not within a week)."""
+    open_now = is_open(hours, now)
+    return {"is_open": open_now, "next_opening_at": None if open_now else next_opening(hours, now)}
 
 
 def next_opening(hours: OpeningHours, after: datetime, horizon_days: int = 7) -> datetime | None:

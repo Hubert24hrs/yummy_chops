@@ -35,7 +35,6 @@ class Settings(BaseSettings):
 
     # --- service ---------------------------------------------------------------------------
     environment: Environment = "local"
-    service_name: str = "gudmeal-api"
     log_level: str = "INFO"
     public_base_url: str = "http://localhost:8000"
     cors_origins: list[str] = Field(
@@ -112,6 +111,23 @@ class Settings(BaseSettings):
 
     # --- notifications -------------------------------------------------------------------------
     notifier: Literal["log", "fcm"] = "log"
+    # Next to the apps (ADR-0044). Each way stays off until all its settings are there; none of them has been tried with
+    # a real account yet.
+    sms_provider: Literal["none", "termii"] = "none"
+    termii_base_url: str = ""  # Termii gives every account its own
+    termii_api_key: SecretStr | None = None
+    sms_sender_id: str = ""  # the name people see, 3 to 11 letters; the provider has to allow it first
+    smtp_host: str = ""
+    smtp_port: int = 587  # with STARTTLS; 465 is encrypted from the start
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    email_from: str = ""  # Yummy Chops <orders@yummy247.com>
+    # The name of a template Meta approved, whose text has two gaps: {{1}} the title, {{2}} the news.
+    whatsapp_notice_template: str = ""
+    whatsapp_notice_language: str = "en"
+    # One number of ours between customers and riders (services/calls.py), and what the phone provider proves itself with.
+    call_masking_number: str = ""
+    call_masking_secret: SecretStr | None = None
 
     # --- customer support contacts (the apps' Support tab, Yummy and WhatsApp messages) ------------
     # An empty contact does not exist yet: the apps show it as "coming soon" and Yummy and WhatsApp leave it out,
@@ -127,6 +143,9 @@ class Settings(BaseSettings):
     unpaid_order_ttl_seconds: int = 1800
     restaurant_accept_timeout_seconds: int = 480
     dispatch_offer_timeout_seconds: int = 45
+    # A rider is called this long before the shop says the food will be ready. 999: as soon as the shop accepts.
+    # (The limits the team can change themselves are in the Command Centre: domain/operations.py.)
+    dispatch_call_lead_minutes: int = 15
     # First search radius around the pickup; it widens by 3 km each round with nobody to ask (up to 30 km).
     dispatch_pickup_radius_km: float = 6.0
     # A rider who missed an offer (it ran out) is asked again for the same job after this long.
@@ -172,6 +191,7 @@ class Settings(BaseSettings):
     channel_token_secret: SecretStr = SecretStr(DEFAULT_CHANNEL_TOKEN_SECRET)
     agents_base_url: str = "http://localhost:8100"
     public_web_url: str = "http://localhost:3000"
+    public_partner_url: str = "http://localhost:3001"
 
     @property
     def is_cloud(self) -> bool:
@@ -224,6 +244,24 @@ class Settings(BaseSettings):
             problems.append("FILE_STORE=gcs and STORAGE_BUCKET are required (riders' KYC documents)")
         if self.whatsapp_enabled and not self.whatsapp_business_number.strip():
             problems.append("WHATSAPP_ENABLED needs WHATSAPP_BUSINESS_NUMBER, the number customers write to")
+        return problems + self._half_set_up()
+
+    def _half_set_up(self) -> list[str]:
+        """A way to reach people that was begun and would silently not work."""
+        problems = []
+        if self.sms_provider == "termii" and not (
+            self.termii_base_url.startswith("https://") and self.termii_api_key and self.sms_sender_id.strip()
+        ):
+            problems.append(
+                "SMS_PROVIDER=termii needs TERMII_BASE_URL (https), TERMII_API_KEY and SMS_SENDER_ID"
+            )
+        if self.smtp_host and not (self.smtp_username and self.smtp_password and self.email_from):
+            problems.append("SMTP_HOST needs SMTP_USERNAME, SMTP_PASSWORD and EMAIL_FROM")
+        secret = self.call_masking_secret.get_secret_value() if self.call_masking_secret else ""
+        if self.call_masking_number and len(secret) < MIN_SECRET_LENGTH:
+            problems.append(
+                f"CALL_MASKING_NUMBER needs CALL_MASKING_SECRET ({MIN_SECRET_LENGTH} characters or more)"
+            )
         return problems
 
     def _release_problems(self, paystack: str) -> list[str]:

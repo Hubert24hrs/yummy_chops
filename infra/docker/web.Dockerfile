@@ -34,6 +34,8 @@ ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID
 ARG NEXT_PUBLIC_FIREBASE_APP_ID
 ARG NEXT_PUBLIC_APP_CHECK_SITE_KEY
 ARG NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY
+# Only the partner dashboard: new orders as notices in the shop's browser (docs/ENVIRONMENT.md). Without it the switch is not shown.
+ARG NEXT_PUBLIC_FIREBASE_VAPID_KEY
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_AGENTS_URL=${NEXT_PUBLIC_AGENTS_URL} \
     NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL} \
@@ -43,6 +45,7 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_FIREBASE_APP_ID=${NEXT_PUBLIC_FIREBASE_APP_ID} \
     NEXT_PUBLIC_APP_CHECK_SITE_KEY=${NEXT_PUBLIC_APP_CHECK_SITE_KEY} \
     NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY=${NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY} \
+    NEXT_PUBLIC_FIREBASE_VAPID_KEY=${NEXT_PUBLIC_FIREBASE_VAPID_KEY} \
     NEXT_PUBLIC_USE_FIREBASE_EMULATORS=false \
     BUILD_STANDALONE=true
 # Refuse to build an image that would point at nothing: these values have no safe default in the cloud.
@@ -51,16 +54,18 @@ RUN case "$APP" in web|partner|admin) ;; *) echo "APP must be web, partner or ad
              NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN NEXT_PUBLIC_FIREBASE_PROJECT_ID NEXT_PUBLIC_FIREBASE_APP_ID; do \
       eval "test -n \"\$$v\"" || { echo "Missing build arg $v" >&2; exit 1; }; \
     done \
- && npm run build -w "@gudmeal/$APP"
+ && npm run build -w "@gudmeal/$APP" \
+ && mkdir -p "apps/$APP/public"
 
 FROM node:22-slim
 ARG APP
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0
 WORKDIR /srv
-# The standalone server and the traced node_modules, then the static assets it serves itself. (The apps have no
-# public/ folder; copy apps/$APP/public next to server.js if one is added.)
+# The standalone server and the traced node_modules, then the static assets and the public files it serves itself (the
+# partner dashboard's is the browser's script for notices; an app without a public/ folder gets an empty one).
 COPY --from=build --chown=node:node /repo/apps/${APP}/.next/standalone ./
 COPY --from=build --chown=node:node /repo/apps/${APP}/.next/static ./apps/${APP}/.next/static
+COPY --from=build --chown=node:node /repo/apps/${APP}/public ./apps/${APP}/public
 WORKDIR /srv/apps/${APP}
 USER node
 EXPOSE 8080

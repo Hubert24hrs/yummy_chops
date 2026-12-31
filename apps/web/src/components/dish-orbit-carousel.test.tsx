@@ -76,7 +76,7 @@ describe("dish carousel helpers", () => {
     expect(dishDetails(DISHES[1]!)).toBe("Ikeja GRA · Outside your delivery area");
     expect(dishDetails(DISHES[2]!)).toBe("Lekki Phase 1 · Closed now · ₦1,700 delivery");
     expect(dishDetails(dish({ is_accepting_orders: false, is_available: false, eta_minutes: null, delivery_fee_kobo: null })))
-      .toBe("Victoria Island · Paused · Sold out");
+      .toBe("Victoria Island · Not taking orders right now · Sold out");
     expect(dishHighlights({ tags: ["suya", "Beef"], dietary: ["beef"], allergens: ["peanuts"] })).toEqual(["suya", "Beef", "contains peanuts"]);
     expect([980, 1000, 1500, 12_400].map(compactCount)).toEqual(["980", "1k", "1.5k", "12k"]);
   });
@@ -117,7 +117,7 @@ describe("DishOrbitCarousel", () => {
       .toBe("/restaurants/r-suya-lane?item=sl-beef-suya");
     expect(screen.getByRole("link", { name: "Ask Yummy about Beef Suya (250g)" }).getAttribute("href")).toBe("/assistant?q=Beef%20Suya%20(250g)");
     expect(screen.getByRole("button", { name: "Show Chicken Shawarma" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Kitchen rated 4.8 out of 5" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Kitchen rated 96%" })).toBeTruthy();
     expect(screen.getByText("Victoria Island · 29 min · ₦600 delivery")).toBeTruthy();
     expect(part("in", "plate")?.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(status()).toBe("Dish 1 of 3: Beef Suya (250g) from Suya Lane");

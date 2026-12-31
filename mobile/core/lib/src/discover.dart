@@ -129,7 +129,7 @@ class DiscoverDish {
   int get hashCode => Object.hash(itemId, restaurantId);
 }
 
-/// A titled group of hero dishes: `most_loved`, `new_kitchens` or `top_rated`.
+/// A titled group of hero dishes: `most_loved`, `new_kitchens`, `top_rated`, or `for_you` (GET /v1/me/for-you).
 class DiscoverSection {
   const DiscoverSection({required this.id, required this.title, this.subtitle = '', this.dishes = const []});
 
@@ -143,6 +143,7 @@ class DiscoverSection {
         'most_loved' => 'Most loved',
         'new_kitchens' => 'New kitchens',
         'top_rated' => 'Top rated',
+        'for_you' => 'For you',
         _ => title,
       };
 

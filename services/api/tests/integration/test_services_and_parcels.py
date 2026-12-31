@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from conftest import ADDRESS, LEKKI, auth, idem
 from gudmeal_api.services import orders as orders_mod
 
@@ -85,7 +87,13 @@ async def test_services_categories_and_cities(client):
     promos = (await client.get("/v1/restaurants", params={"category": "promotions", "city": "lagos"})).json()
     assert {s["id"] for s in promos} == {"r-jollof-junction", "r-kiln-and-crust"}
     jj = next(s for s in promos if s["id"] == "r-jollof-junction")
-    assert jj["promotions"] == [{"code": "JOLLOF20", "label": "20% off at Jollof Junction (up to ₦2,000)"}]
+    assert jj["promotions"] == [
+        {
+            "code": "JOLLOF20",
+            "label": "20% off at Jollof Junction (up to ₦2,000)",
+            "min_subtotal_kobo": 0,  # it works on every order
+        }
+    ]
     local = (
         await client.get("/v1/restaurants", params={"category": "local", "pickup": True, **LEKKI})
     ).json()
@@ -163,6 +171,23 @@ async def test_parcel_quote_validation_and_pricing(client):
         await client.post("/v1/parcels/quotes", json={"pickup": PICKUP}, headers=auth("customer"))
     ).status_code == 422
     assert (await client.post("/v1/parcels/quotes", json={})).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("typed", "right"),
+    [
+        *(("0803 333 3333", True), ("+234 803 333 3333", True), ("+44 20 7946 0958", True)),
+        *(("0803 333 333", False), ("0803 333 33333", False), ("1234567", False)),
+    ],
+)
+async def test_a_package_needs_numbers_that_a_rider_can_call(client, typed, right):
+    body = {"pickup": PICKUP, "dropoff": {**DROPOFF_VI, "phone": typed}, "size": "small"}
+    r = await client.post("/v1/parcels/quotes", json=body, headers=auth("customer"))
+    assert r.status_code == (201 if right else 422), r.text
+    if right:
+        assert r.json()["details"]["dropoff"]["phone"] == typed
+    else:
+        assert "recipient's phone number" in r.json()["error"]["message"]
 
 
 async def test_a_package_may_go_to_another_home_in_the_same_neighbourhood(client):
@@ -322,6 +347,18 @@ async def test_order_summary_totals(flow, client):
     other = (await client.get("/v1/me/order-summary", headers=auth("customer"))).json()
     assert other["orders_count"] == 0  # strictly per customer
     assert ADDRESS["area"] == "Lekki Phase 1"
+
+
+async def test_packages_are_no_sales_of_a_shop(flow, client, container):
+    """They count as orders. The average and the best shops are about what shops sold."""
+    food = await flow.paid_order()
+    await flow.deliver(food["id"])
+    parcel = await paid_parcel(client)
+    await container.repos.orders.update(parcel["id"], {"status": "completed"})
+    seen = (await client.get("/v1/admin/analytics?days=7", headers=auth("admin"))).json()
+    assert seen["orders_completed"] == 2
+    assert seen["average_order_kobo"] == seen["gross_sales_kobo"] == food["breakdown"]["subtotal_kobo"]
+    assert [shop["name"] for shop in seen["top_restaurants"]] == [food["restaurant_name"]]
 
 
 async def test_places_for_address_entry_without_a_map(client):

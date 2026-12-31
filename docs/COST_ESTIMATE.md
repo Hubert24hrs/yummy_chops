@@ -19,7 +19,7 @@ list before production rollout. Figures are USD per month.
 | Cloud Run (api + agents) | 0–5 | 5–15 | 40–90 | prod keeps 1 warm API instance; agents scale to zero |
 | Cloud Run (3 websites) | 0–2 | 1–5 | 10–30 | scale to zero; prod keeps 1 customer-site instance warm |
 | Cloud SQL PostgreSQL 16 | 0–50* | 50–60 | 200–260 | prod HA `db-custom-2-7680` + backups/PITR; *dev can stay on SQLite |
-| Firestore | 0–5 | 0–5 | 10–40 | reads dominated by order/tracking listeners |
+| Firestore | 0–5 | 0–5 | 10–40 | mostly reads: pages that ask again every few seconds while an order is under way |
 | Pub/Sub, Cloud Tasks, Scheduler | 0 | 0–2 | 2–8 | |
 | Artifact Registry + Cloud Build | 0–3 | 2–5 | 5–10 | |
 | Secret Manager, Logging, Monitoring | 0–2 | 2–5 | 10–30 | keep log levels at INFO, exclude health checks |

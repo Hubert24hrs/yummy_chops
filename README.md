@@ -54,16 +54,16 @@ Details: [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
 
 | Suite | Command | Result (last run) |
 |---|---|---|
-| API (unit + HTTP integration) | `cd services/api && uv run pytest` | 996 passed |
-| API on PostgreSQL | `TEST_DATABASE_URL=postgresql+asyncpg://… uv run pytest tests/integration` | passed in CI |
-| Agents | `cd services/agents && uv run pytest` | 49 passed (1 live-Gemini test skipped without a key) |
-| Web | `npx vitest run --root packages/api-client` · `--root apps/web` · `npm run build` | 249 passed, 3 builds |
-| Flutter | `flutter test` in `mobile/core`, `mobile/customer`, `mobile/rider` | 416 passed |
-| Firestore/Storage rules + Firestore adapter | `npm run test:rules` (needs Java 21 for the emulators) | passed in CI |
+| API (unit + HTTP integration) | `cd services/api && uv run pytest` | 2,251 passed |
+| API on PostgreSQL | `TEST_DATABASE_URL=postgresql+asyncpg://… uv run pytest tests/integration` | 1,206 passed on PostgreSQL 16 |
+| Agents | `cd services/agents && uv run pytest` | 762 passed (1 live-Gemini test skipped without a key) |
+| Web | `npx vitest run --root packages/api-client` · `--root apps/web` · `--root apps/partner` · `--root apps/admin` · `npm run build` | 1,543 passed, 3 builds |
+| Flutter | `flutter test` in `mobile/core`, `mobile/customer`, `mobile/rider` | 1,205 passed |
+| Firestore/Storage rules + Firestore adapter | `npm run test:rules` (needs Java 21 for the emulators) | passed |
 
 ## Key documents
 
 [Architecture](docs/architecture/overview.md) · [ADRs](docs/adr/README.md) · [Status report](docs/PROGRESS.md) ·
-[Deployment](docs/DEPLOYMENT.md) · [Cost estimate](docs/COST_ESTIMATE.md) · [Production readiness](docs/PRODUCTION_READINESS.md)
+[Deployment](docs/DEPLOYMENT.md) · [Settings](docs/ENVIRONMENT.md) · [Cost estimate](docs/COST_ESTIMATE.md) · [Production readiness](docs/PRODUCTION_READINESS.md)
 
 Money is always integer **kobo**; the server prices everything; the AI never touches payment amounts.

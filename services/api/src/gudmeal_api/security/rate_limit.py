@@ -59,6 +59,9 @@ LIMITS: dict[str, tuple[int, float]] = {
     "quote": (30, 0.5),
     "order_create": (10, 0.1),
     "checkout": (10, 0.1),
+    "order_change": (20, 0.2),  # cancelling, disputing, another gate: each one tells the shop and the rider
+    "review": (10, 0.05),
+    "hand_back": (10, 0.02),  # a rider gives a delivery back: the search for another one starts
     "plus": (10, 0.1),
     "rewards": (20, 0.2),  # applying referral codes, redeeming points
     "group_join": (10, 0.05),  # joining a group order by code (slows down code guessing)
@@ -73,9 +76,15 @@ LIMITS: dict[str, tuple[int, float]] = {
     "places": (40, 0.5),  # address search: each call can cost a Google request
     "meal_plan": (10, 0.2),
     "support": (10, 0.05),
+    "support_message": (20, 0.1),  # writing more about a ticket, passing it on, rating
+    "support_photo": (12, 0.1),
+    "delivery_photo": (12, 0.1),
+    "people_search": (30, 0.05),  # the team looks somebody up: 180 an hour, no way to copy all customers
     "emergency": (20, 0.2),  # a rider in trouble: its own allowance, so earlier tickets never block it
+    "rider_report": (15, 0.05),  # "the customer does not answer": each one tells people about it
     "application": (5, 0.01),
     "account_delete": (3, 0.01),  # deleting one's own account: a few tries (a refusal, then again later)
+    "export": (5, 0.005),  # a copy of all one's data: read from everywhere
     "kyc_upload": (20, 0.2),
     # Each try asks the bank whose account a number is: a few corrections, not a way to look people up.
     "bank_account": (6, 0.005),

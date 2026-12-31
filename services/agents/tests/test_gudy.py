@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from conftest import LEKKI_ADDRESS, bearer, last_tool_data, tool_call
 from gudmeal_agents.agents import AGENTS, keyword_route
 from gudmeal_agents.identity import Caller
+from gudmeal_agents.main import build_registry
 from gudmeal_agents.offline import OfflineModels, detect_language, parse_budget, parse_deadline, parse_party
 
 LAGOS = ZoneInfo("Africa/Lagos")
@@ -122,7 +123,7 @@ async def test_offline_gudy_totals_beauty_search_parcels_and_support(offline_sta
     naira = f"₦{total // 100:,}" + (f".{total % 100:02d}" if total % 100 else "")
 
     totals = await chat(client, "abeg how much i don spend?")
-    assert f"total na {naira}" in totals["reply"] and "Beauty & Skin Care: 1 order(s)" in totals["reply"]
+    assert f"total na {naira}" in totals["reply"] and "Beauty & Skin Care: 1 order," in totals["reply"]
     assert any(c["type"] == "order_totals" for c in totals["cards"])
 
     beauty = await chat(client, "I need a good sunscreen")
@@ -197,7 +198,11 @@ async def test_offline_gudy_plan_then_pick_and_decline(offline_stack):
         json={"approved": False, "tool_call_id": pick["approval"]["tool_call_id"]},
         headers=bearer("customer"),
     )
-    assert "haven't done it" in r.json()["reply"]
+    # The order was made to be shown, and stands on their list: they read that they don't have to do anything about it.
+    assert "nothing was charged" in r.json()["reply"] and "ends by itself" in r.json()["reply"]
+    assert "order_draft" in {c["type"] for c in pick["cards"]} and r.json()["cards"] == [], "not shown again"
+    [waits] = (await api.get("/v1/orders", headers=bearer("customer"))).json()
+    assert waits["status"] == "draft"
 
 
 # ------------------------------------------------------------------------------------------- Gemini-style tools
@@ -271,9 +276,13 @@ THE_BUYER_PAYS = {
 }
 
 
-async def first_step(message: str, agent: str = "customer") -> AIMessage:
-    """What the rule-based mode does with a message: its answer, or the tool it calls first."""
-    model = OfflineModels().for_tools([{"function": {"name": name}} for name in AGENTS[agent].tools])
+async def first_step(message: str, agent: str = "customer", *, tools: set[str] | None = None) -> AIMessage:
+    """What the rule-based mode does with a message: its answer, or the tool it calls first. With the tools that a customer
+    is given, or with those of somebody else."""
+    if tools is None:
+        customer = Caller(uid="c", roles=frozenset({"customer"}))
+        tools = {t.name for t in build_registry().available(list(AGENTS[agent].tools), customer)}
+    model = OfflineModels().for_tools([{"function": {"name": name}} for name in tools])
     return await model.ainvoke([HumanMessage(content=message)])
 
 
@@ -354,13 +363,25 @@ async def test_offline_gudy_knows_a_seller_points_plus_and_a_budget_from_how_to_
     [
         ("I paid but my order is not confirmed, can I pay again?", "get_order_status"),
         ("I was charged twice, can I pay with another card?", "get_order_status"),
+        ("I paid for order 55ZPQV but it is not confirmed", "get_order_status"),
         ("I don pay but una never confirm am, how I go pay again?", "get_order_status"),
+        ("Payment failed but I was debited", "get_order_status"),
+        ("I was charged twice", "get_order_status"),
+        ("Abeg una debit me two times", "get_order_status"),
+        ("There is a double charge on my card", "get_order_status"),
+        ("I paid for my package but it is not confirmed", "get_order_status"),
+        ("When is my money coming back?", "get_order_status"),
+        ("Una don refund me?", "get_order_status"),
+        ("My money never come back", "get_order_status"),
         ("I wan collect my money back", "get_support_contacts"),
-        ("How do I collect my money back? I want a refund", "get_support_contacts"),
-        ("The food never came, I want to collect my money", "get_support_contacts"),
-        ("I want to collect my payment back, the food never came", "get_support_contacts"),
-        ("Where do I enter my account number for the refund?", "get_support_contacts"),
-        ("Which account number do you need for my refund?", "get_support_contacts"),
+        # How refunds go, and that Yummy can send our team what was wrong (test_requests.py).
+        ("How do I collect my money back? I want a refund", "search_help_articles"),
+        # How that order stands, with the button to say that it never came.
+        ("The food never came, I want to collect my money", "get_order_status"),
+        ("I want to collect my payment back, the food never came", "get_order_status"),
+        # What its refund waits for, and the page where the account goes (test_refunds.py).
+        ("Where do I enter my account number for the refund?", "get_order_status"),
+        ("Which account number do you need for my refund?", "get_order_status"),
     ],
 )
 async def test_offline_gudy_does_not_ask_for_a_second_payment(message, tool):
@@ -387,6 +408,58 @@ async def test_offline_gudy_answers_questions_about_paying_in_the_chat(offline_s
 
     invocations = await offline_stack["store"].recent_invocations()
     assert {i["tool"] for i in invocations} == {"open_screen"}
+
+
+@pytest.mark.parametrize(
+    ("message", "tool", "args"),
+    [
+        ("I sent a complaint yesterday, any news?", "get_my_requests", {}),
+        ("Nobody has replied me", "get_my_requests", {}),
+        ("They brought the wrong soup", "list_my_orders", {"limit": 20}),
+        ("My friend hasn't paid", "get_group_orders", {}),
+        ("Add my friend to the order", "get_group_orders", {}),
+        ("My promo code is not working", "get_support_contacts", {}),
+        ("The food made me sick", "list_my_orders", {"limit": 20}),
+        ("I think I got food poisoning", "list_my_orders", {"limit": 20}),
+        ("There is hair in my rice", "list_my_orders", {"limit": 20}),
+        ("I found a stone in my food", "list_my_orders", {"limit": 20}),
+        ("The package was opened", "list_my_orders", {"limit": 20}),
+        ("My package was stolen", "get_order_status", {}),
+        ("Somebody stole my food", "get_order_status", {}),
+        ("Can I send a glass in my package?", "open_screen", {"screen": "parcel"}),
+        ("I have a headache", "open_screen", {"screen": "pharmacy"}),
+        ("I need a receipt", "open_screen", {"screen": "orders"}),
+        ("I paid for the goods, send a rider to pick my package", "open_screen", {"screen": "parcel"}),
+        ("Change my phone number", "open_screen", {"screen": "profile"}),
+        ("Delete my account", "open_screen", {"screen": "profile"}),
+        ("I'm allergic to eggs", "open_screen", {"screen": "profile"}),
+        ("I'm allergic to eggs, find me some rice", "open_screen", {"screen": "profile"}),
+        (
+            "Which supermarkets are open?",
+            "find_nearby_restaurants",
+            {"service": "grocery", "sort_by": "closest"},
+        ),
+        (
+            "Which pharmacies are open?",
+            "find_nearby_restaurants",
+            {"service": "pharmacy", "sort_by": "closest"},
+        ),
+    ],
+)
+async def test_offline_gudy_knows_the_way_for_everyday_messages(message, tool, args):
+    """Each of them ended in "I didn't quite get that", in a search for eggs or in a page to buy food from."""
+    agent = keyword_route(message, Caller(uid="c", roles=frozenset({"customer"}))).agent
+    said = await first_step(message, agent)
+    assert [(c["name"], c["args"]) for c in said.tool_calls] == [(tool, args)]
+
+
+def test_offline_gudy_says_what_allergies_in_the_profile_are_for():
+    from gudmeal_agents.offline import render
+
+    shown = {"shown_button": "Open my profile"}
+    said = render("open_screen", shown, "en", "I'm allergic to eggs")
+    assert "whatever I order for you is then checked against them" in said
+    assert render("open_screen", shown, "en", "change my name") == "Tap the button below."
 
 
 async def at_the_payment_page(api, key: str) -> tuple[dict, str]:
@@ -487,7 +560,10 @@ async def test_offline_gudy_quotes_waybill_routes_and_tracks_a_waybill(offline_s
     latest = await chat(client, "where is my waybill?")
     assert code in latest["reply"]
     totals = await chat(client, "How much have I spent on Yummy Chops?")
-    assert "Interstate waybill: 1 order(s)" in totals["reply"]
+    assert "Interstate waybill: 1 order," in totals["reply"]
+    asked = (await chat(client, "cancel my waybill"))["approval"]["preview"]
+    assert asked["title"].startswith("Cancel waybill ") and asked["title"].endswith(" to Abuja?")
+    assert asked["message"] == "Free until a rider takes your package."
 
 
 def test_offline_waybill_reply_drops_the_eta_once_delivered():

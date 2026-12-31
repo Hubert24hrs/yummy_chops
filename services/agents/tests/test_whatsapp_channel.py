@@ -151,6 +151,9 @@ async def test_whatsapp_orders_are_tagged_and_approvals_say_where_they_go(stack)
         preview = body["approval"]["preview"]
         where = "5 Bisola Durosinmi-Etti Drive, Lekki Phase 1, Lagos"
         assert preview["deliver_to"] == where and preview["message"].startswith(f"Delivering to {where}. ")
+        # ...and what is in it...
+        items = f"The order: {', '.join(draft['items'])}."
+        assert preview["message"].endswith(items) == (channel == "whatsapp")
         # ...while the order summaries the model reads still leave the street address out.
         assert "Bisola" not in json.dumps(draft)
     # The owner can count WhatsApp orders; Yummy in the app and on the website stays "ai_agent".

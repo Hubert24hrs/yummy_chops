@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -21,9 +22,7 @@ from ..domain.whatsapp import (
     HELP_COMMAND,
     LINK_COMMAND,
     MAX_INBOUND_CHARS,
-    NO,
     STOP_COMMAND,
-    YES,
     approval_message,
     digits,
     mask,
@@ -33,6 +32,7 @@ from ..domain.whatsapp import (
     signature_ok,
     support_line,
     text_message,
+    yes_or_no,
 )
 from ..errors import Conflict, NotFound, PermissionDenied, RateLimited, Unauthenticated, ValidationFailed
 from ..ledger.audit import AuditLog
@@ -42,6 +42,7 @@ from ..security.compare import same_secret
 from ..security.rate_limit import RateLimiter
 from ..security.rbac import Principal
 from .infra import TaskQueue
+from .switches import PHARMACIES, Switches
 
 logger = logging.getLogger(__name__)
 TASK_WHATSAPP_MESSAGE = "/internal/tasks/whatsapp-message"
@@ -71,7 +72,10 @@ PENDING_TTL = timedelta(minutes=15)
 
 
 class WhatsAppSendError(Exception):
-    pass
+    def __init__(self, message: str, *, status: int = 0, code: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code  # Meta's own number for what went wrong
 
 
 class CloudApiSender:
@@ -91,7 +95,11 @@ class CloudApiSender:
                 if r.headers.get("content-type", "").startswith("application/json")
                 else None
             )
-            raise WhatsAppSendError(f"WhatsApp send failed ({r.status_code}, code {code}) to {mask(to)}")
+            raise WhatsAppSendError(
+                f"WhatsApp send failed ({r.status_code}, code {code}) to {mask(to)}",
+                status=r.status_code,
+                code=code,
+            )
 
 
 class SandboxSender:
@@ -119,10 +127,16 @@ class AgentsClient:
         self.http = http
         self.base = base_url.rstrip("/")
 
-    async def _post(self, path: str, token: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _send(
+        self, method: str, path: str, token: str, body: dict[str, Any] | None = None
+    ) -> httpx.Response:
         try:
-            r = await self.http.post(
-                f"{self.base}{path}", json=body, headers={"Authorization": f"Bearer {token}"}, timeout=90
+            r = await self.http.request(
+                method,
+                f"{self.base}{path}",
+                json=body,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=90,
             )
         except httpx.HTTPError as exc:
             raise AgentsError(503, "Yummy is not reachable") from exc
@@ -132,7 +146,10 @@ class AgentsClient:
             except ValueError:
                 detail = r.text
             raise AgentsError(r.status_code, str(detail)[:200])
-        return dict(r.json())
+        return r
+
+    async def _post(self, path: str, token: str, body: dict[str, Any]) -> dict[str, Any]:
+        return dict((await self._send("POST", path, token, body)).json())
 
     async def chat(
         self, token: str, message: str, thread_id: str | None, delivery_address: dict[str, Any] | None = None
@@ -151,6 +168,10 @@ class AgentsClient:
             f"/v1/chat/{thread_id}/approval", token, {"approved": approved, "tool_call_id": tool_call_id}
         )
 
+    async def forget(self, token: str) -> None:
+        """Erases every conversation of the customer that the token is for."""
+        await self._send("DELETE", "/v1/threads", token)
+
 
 class Agents(Protocol):
     async def chat(
@@ -160,6 +181,8 @@ class Agents(Protocol):
     async def approve(
         self, token: str, thread_id: str, approved: bool, tool_call_id: str | None
     ) -> dict[str, Any]: ...
+
+    async def forget(self, token: str) -> None: ...
 
 
 # ------------------------------------------------------------------------------------------- the channel
@@ -174,6 +197,8 @@ class WhatsAppService:
         tasks: TaskQueue,
         rate_limiter: RateLimiter,
         audit: AuditLog,
+        switches: Switches,
+        to_other_cities: Callable[[], Awaitable[bool]],
     ) -> None:
         self.repos = repos
         self.settings = settings
@@ -182,6 +207,8 @@ class WhatsAppService:
         self.tasks = tasks
         self.rate_limiter = rate_limiter
         self.audit = audit
+        self.switches = switches
+        self.to_other_cities = to_other_cities  # whether a package to another city can be booked yet
         secret = settings.whatsapp_app_secret.get_secret_value() if settings.whatsapp_app_secret else None
         self.app_secret = secret or (SANDBOX_APP_SECRET if settings.environment in ("local", "test") else "")
         self.web_url = settings.public_web_url.rstrip("/")
@@ -220,20 +247,27 @@ class WhatsAppService:
         queued = 0
         now = utcnow()
         for message in parse_webhook(body):
+            known = f"whatsapp_messages/{message.message_id}"
             try:
-                await self.repos.store.create(
-                    f"whatsapp_messages/{message.message_id}",
-                    {"received_at": now, "expire_at": now + DEDUPE_TTL},
-                )
+                await self.repos.store.create(known, {"received_at": now, "expire_at": now + DEDUPE_TTL})
             except Conflict:
                 continue  # Meta re-delivered a message we already have
-            await self.tasks.enqueue(TASK_WHATSAPP_MESSAGE, message.task_payload())
+            try:
+                await self.tasks.enqueue(TASK_WHATSAPP_MESSAGE, message.task_payload())
+            except Exception:
+                await self.repos.store.delete(known)  # it comes again, and then somebody has to answer it
+                raise
             queued += 1
         return queued
 
     # ------------------------------------------------------------------------------------------- a message
     async def _say(self, wa_id: str, text: str) -> None:
         await self.sender.send(wa_id, text_message(text))
+
+    async def _goods(self) -> str:
+        """What can be ordered here: medicines only while pharmacies are open (they wait for a licence)."""
+        medicines = ", pharmacy" if await self.switches.on(PHARMACIES) else ""
+        return f"food, groceries, foodstuff{medicines} or beauty products"
 
     def _support_line(self) -> str:
         return support_line(self.settings.support_contacts())
@@ -263,8 +297,8 @@ class WhatsAppService:
             name = _first(payload.get("name"))
             return await self._say(
                 wa_id,
-                f"Hi{' ' + name if name else ''}! I'm Yummy from Yummy Chops. To order food, groceries, foodstuff, "
-                f"pharmacy or beauty products, or send packages here, connect your Yummy Chops account: in the app "
+                f"Hi{' ' + name if name else ''}! I'm Yummy from Yummy Chops. To order {await self._goods()}, or "
+                f"send packages here, connect your Yummy Chops account: in the app "
                 f"open Profile → Connect WhatsApp (or {self.web_url}/account), then send me the code it shows.\n"
                 f"New to Yummy Chops? Sign up at "
                 f"{self.web_url}.\n{self._support_line()}",
@@ -274,14 +308,15 @@ class WhatsAppService:
         if STOP_COMMAND.match(text):
             return await self._disconnect(wa_id, link)
         if HELP_COMMAND.match(text):
-            return await self._say(wa_id, self._help(link.get("name")))
+            return await self._say(wa_id, await self._help(link.get("name")))
         await self._converse(wa_id, link, payload, text)
 
-    def _help(self, name: str | None) -> str:
+    async def _help(self, name: str | None) -> str:
+        abroad = " or 'send to Abuja'" if await self.to_other_cities() else ""
         return (
             f"I'm Yummy{', ' + _first(name) if name else ''}. Ask me in English, Pidgin, Igbo, Yoruba or Hausa:\n"
-            "• food, groceries, foodstuff, pharmacy or beauty products, e.g. 'jollof rice for 2 under ₦10,000'\n"
-            "• 'send a package to Yaba' or 'send to Abuja'\n"
+            f"• {await self._goods()}, e.g. 'jollof rice for 2 under ₦10,000'\n"
+            f"• 'send a package to Yaba'{abroad}\n"
             "• 'where is my order', 'my points', 'Yummy Chops Plus'\n"
             "Share your location (📎 → Location) and I'll find stores that deliver to you; otherwise I use the "
             "first address saved in your app.\n"
@@ -304,6 +339,12 @@ class WhatsAppService:
             f"Got it, I'll deliver to {place or 'the location you shared'} in this chat. What would you like? For "
             "example: jollof rice for 2 under ₦10,000.",
         )
+
+    async def forget_chats(self, payload: dict[str, Any]) -> None:
+        """An account was deleted. The apps ask Yummy to erase its chats before that, and go on without an answer; as an
+        event, this is tried again until it worked (ADR-0035)."""
+        secret = self.settings.channel_token_secret.get_secret_value()
+        await self.agents.forget(mint(secret, uid=str(payload["uid"]), channel="whatsapp"))
 
     async def _address(self, wa_id: str, link: dict[str, Any]) -> dict[str, Any] | None:
         """Where this chat delivers: the location shared in it, else the customer's saved address. A saved address without a
@@ -340,10 +381,12 @@ class WhatsAppService:
                 result = await self.agents.approve(
                     token, thread, button.startswith("approve:"), button.split(":", 1)[1] or None
                 )
-            elif pending and thread and (YES.match(text) or NO.match(text)):
-                result = await self.agents.approve(
-                    token, thread, bool(YES.match(text)), pending.get("tool_call_id")
-                )
+            elif (
+                pending
+                and thread
+                and (answer := yes_or_no(text, str(pending.get("title") or ""))) is not None
+            ):
+                result = await self.agents.approve(token, thread, answer, pending.get("tool_call_id"))
             else:
                 fresh = not thread or last is None or now - last > THREAD_IDLE
                 address = await self._address(wa_id, link)
@@ -454,9 +497,8 @@ class WhatsAppService:
         )
         await self._say(
             wa_id,
-            f"You're connected{', ' + _first(name) if name else ''}! I'm Yummy. Ask me for food, groceries, "
-            "foodstuff, pharmacy or beauty products, a package delivery, your order status, your points or Yummy "
-            "Chops Plus, for example: 'jollof rice for 2 "
+            f"You're connected{', ' + _first(name) if name else ''}! I'm Yummy. Ask me for {await self._goods()}, "
+            "a package delivery, your order status, your points or Yummy Chops Plus, for example: 'jollof rice for 2 "
             "under ₦10,000'. Share your location (📎 → Location) so I can find stores that deliver to you. You approve every order with a Yes button. Send HELP for tips or STOP to disconnect.",
         )
 

@@ -67,20 +67,22 @@ const targets = {
     cwd: join(root, "services/api"),
     env: {
       // Local dev creates tables directly (no migrations): bump the file name when the money schema changes
-      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030; v6: riders' bank accounts).
+      // (v4: split card payments, ADR-0028; v5: one payment for a mixed cart, ADR-0030; v6: riders' bank accounts; v7: more
+      // about each refund, ADR-0041). tests/unit/test_local_database.py notices when it was forgotten.
       // --empty: no demo shops, riders, menus or vouchers, as on the first day of production.
       DATA_BACKEND: "memory", SEED_DEMO_DATA: empty ? "false" : "true",
-      DATABASE_URL: `sqlite+aiosqlite:///./gudmeal_local_${empty ? "empty_" : ""}v6.db`,
+      DATABASE_URL: `sqlite+aiosqlite:///./gudmeal_local_${empty ? "empty_" : ""}v7.db`,
       // With --lan the payment sandbox page is opened by the phone, so its links use the Wi-Fi address.
       PUBLIC_BASE_URL: `http://${ip ?? "localhost"}:8000`, PAYMENT_CALLBACK_URL: "http://localhost:3000/checkout/callback",
       // ...and they follow this computer when it joins another Wi-Fi and gets a new address.
       SANDBOX_FOLLOWS_LAN_ADDRESS: lan ? "true" : "false",
       INTERNAL_SHARED_SECRET: "local-dev-only", CHECK_TOKEN_REVOCATION: "false", CORS_ORIGINS: corsOrigins,
-      // Testing at any hour, anywhere in the city: shops stay open, riders up to 40 km away get offers, and a
-      // missed offer comes back within about a minute.
+      // Testing at any hour, anywhere in the city: shops stay open, riders up to 40 km away get offers, a missed
+      // offer comes back within about a minute, and a rider is called as soon as a shop accepts.
       DEMO_SHOPS_ALWAYS_OPEN: process.env.DEMO_SHOPS_ALWAYS_OPEN ?? "true",
       DISPATCH_PICKUP_RADIUS_KM: process.env.DISPATCH_PICKUP_RADIUS_KM ?? "40",
       DISPATCH_REOFFER_SECONDS: process.env.DISPATCH_REOFFER_SECONDS ?? "20",
+      DISPATCH_CALL_LEAD_MINUTES: process.env.DISPATCH_CALL_LEAD_MINUTES ?? "999",
       // Phone tests (--lan) have nobody at the shop's dashboard: demo shops accept and pack orders by themselves
       // after a few seconds. Set DEMO_SHOP_AUTOPILOT=false to play the shop in the partner dashboard instead.
       DEMO_SHOP_AUTOPILOT: process.env.DEMO_SHOP_AUTOPILOT ?? (lan ? "true" : "false"),

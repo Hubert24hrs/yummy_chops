@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from conftest import ADDRESS, auth
@@ -26,6 +27,7 @@ class FakeAgents:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.results: list[dict[str, Any] | AgentsError] = []
+        self.forgotten = 0
 
     def _next(self, thread: str | None) -> dict[str, Any]:
         result = self.results.pop(0) if self.results else {"reply": "Hello from Yummy"}
@@ -49,6 +51,9 @@ class FakeAgents:
             ("approve", token, {"thread_id": thread_id, "approved": approved, "tool_call_id": tool_call_id})
         )
         return self._next(thread_id)
+
+    async def forget(self, token: str) -> None:
+        self.forgotten += 1
 
 
 def enable(container, agents: FakeAgents | None = None) -> FakeAgents:
@@ -151,6 +156,26 @@ async def test_webhook_verification_signatures_and_deduplication(client, contain
     assert "I can read text messages and shared locations for now" in texts(media)[0]
 
 
+async def test_a_message_that_could_not_be_queued_is_answered_when_it_comes_again(
+    client, container, monkeypatch
+):
+    enable(container)
+    body = webhook(ADA_PHONE, text="hello")
+    real = container.tasks.enqueue
+
+    async def down(*_args, **_kwargs):
+        raise ConnectionError("503 unavailable")
+
+    monkeypatch.setattr(container.tasks, "enqueue", down)
+    with pytest.raises(ConnectionError):  # Meta gets no 200, so it sends the message again
+        await post(client, body)
+    monkeypatch.setattr(container.tasks, "enqueue", real)
+    assert (await post(client, body)).json() == {"queued": 1}
+    assert (await post(client, body)).json() == {"queued": 0}  # and only once
+    await container.tasks.run_all(TASKS)
+    assert len(container.whatsapp.sender.outbox[ADA_PHONE]) == 1
+
+
 async def test_linking_by_code_and_disconnecting(client, container):
     agents = enable(container)
     status = (await client.get("/v1/me/whatsapp", headers=auth("customer"))).json()
@@ -193,6 +218,29 @@ async def test_linking_by_code_and_disconnecting(client, container):
     assert "connect your Yummy Chops account" in texts(old)[0]
     r = await client.delete("/v1/me/whatsapp", headers=auth("customer"))
     assert r.status_code == 200 and r.json()["linked"] is False
+
+
+async def test_it_offers_only_what_is_open(client, container, monkeypatch):
+    """Medicines while pharmacies are open, another city while a route to one is; in all three texts that say so."""
+    enable(container)
+
+    async def three_texts() -> list[str]:
+        hello = await say(client, container, ADA_PHONE, text="hi")
+        await link(client, container)
+        connected = container.whatsapp.sender.outbox[ADA_PHONE][-1]["text"]["body"]
+        help_ = await say(client, container, ADA_PHONE, text="help")
+        await say(client, container, ADA_PHONE, text="STOP")
+        return [texts(hello)[0], connected, texts(help_)[0]]
+
+    open_ = await three_texts()
+    assert all("foodstuff, pharmacy or beauty products" in t for t in open_)
+    assert "'send a package to Yaba' or 'send to Abuja'" in open_[2]
+
+    await container.switches.set("pharmacies", False, "test")
+    monkeypatch.setattr(container.waybills, "sample_network_bookable", False)
+    closed = await three_texts()
+    assert all("foodstuff or beauty products" in t and "pharmacy" not in t for t in closed)
+    assert "'send a package to Yaba'\n" in closed[2] and "Abuja" not in closed[2]
 
 
 async def test_conversations_use_customer_only_tokens_and_approvals(client, container):

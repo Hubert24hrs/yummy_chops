@@ -1,12 +1,15 @@
 import { ApiError, type Receipt } from "@gudmeal/api-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 /** The receipt printer shown after a payment (ADR-0019). */
 const getReceipt = vi.fn();
 const printReceipt = vi.fn();
+const replace = vi.fn();
 vi.mock("@/lib/api", () => ({ useApi: () => ({ orders: { receipt: getReceipt, printReceipt } }) }));
+const router = { replace };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => <a href={href} className={className}>{children}</a>,
 }));
@@ -45,8 +48,10 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   getReceipt.mockReset();
   printReceipt.mockReset();
+  replace.mockReset();
 });
 
 describe("receipt printer", () => {
@@ -134,11 +139,58 @@ describe("receipt screen after paying", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("has no receipt for an order that is not paid for", async () => {
-    getReceipt.mockRejectedValue(new ApiError(409, "order_not_paid", "This order has not been paid for yet, so there is no receipt"));
+  const notPaid = new ApiError(409, "order_not_paid", "This order has not been paid for yet, so there is no receipt");
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it("waits a moment for whoever has just paid, because the order hears of the payment a little later", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getReceipt.mockRejectedValueOnce(notPaid).mockRejectedValueOnce(notPaid).mockResolvedValue(receipt());
     show(<ReceiptScreen orderId="o1" />);
-    expect(await screen.findByRole("heading", { name: "No receipt yet" })).toBeTruthy();
+    await wait(1_000);
+    expect(screen.getByRole("status").textContent).toBe("Getting your receipt…");
+    expect(screen.queryByRole("heading")).toBeNull(); // nobody who paid reads that they did not
+    await wait(3_000);
+    expect(screen.getByRole("button", { name: "Print receipt" })).toBeTruthy();
+    expect(getReceipt).toHaveBeenCalledTimes(3);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("opens the order itself when it is still not paid after that", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getReceipt.mockRejectedValue(notPaid);
+    show(<ReceiptScreen orderId="o1" />);
+    await wait(10_000);
+    expect(replace).not.toHaveBeenCalled();
+    await wait(5_000);
+    expect(replace.mock.calls).toEqual([["/orders/o1"]]);
     expect(screen.queryByRole("button", { name: "Print receipt" })).toBeNull();
+    const asked = getReceipt.mock.calls.length;
+    await wait(30_000);
+    expect(getReceipt).toHaveBeenCalledTimes(asked);
+  });
+
+  it("can be asked for again when it could not be read, and goes back to the order", async () => {
+    getReceipt.mockRejectedValueOnce(new ApiError(0, "network_error", "We couldn't reach Yummy Chops. Check your connection and try again."));
+    show(<ReceiptScreen orderId="o1" />);
+    expect(await screen.findByRole("heading", { name: "Receipt unavailable" })).toBeTruthy();
+    expect(screen.getByText("We couldn't reach Yummy Chops. Check your connection and try again.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the order" }).getAttribute("href")).toBe("/orders/o1");
+    expect(replace).not.toHaveBeenCalled();
+    getReceipt.mockResolvedValue(receipt());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Print receipt" })).toBeTruthy();
+  });
+
+  it("everything on the printer can be pressed with a thumb, and the paper fits on a narrow phone", async () => {
+    getReceipt.mockResolvedValue(receipt());
+    show(<ReceiptScreen orderId="o1" />);
+    const read = await screen.findByRole("button", { name: "Read receipt" });
+    for (const el of [read, screen.getByRole("link", { name: "Track my order" }), screen.getByRole("link", { name: "My receipts" })]) {
+      expect(el.className).toMatch(/\bmin-h-11\b/);
+    }
+    expect(screen.getByRole("button", { name: "Turn sound off" }).className).toMatch(/\bsize-11\b/);
+    fireEvent.click(read);
+    const paper = screen.getByText("Total paid").closest<HTMLElement>("[style*='--u:']")!; // where the size of the paper is set
+    expect(paper.className).toMatch(/\bmax-w-full\b/); // it is 336 px wide, a dialog on a phone is less
   });
 });

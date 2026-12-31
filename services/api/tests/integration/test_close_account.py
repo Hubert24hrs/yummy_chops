@@ -12,7 +12,12 @@ async def test_a_rider_asks_from_the_app_and_the_team_gets_what_it_needs(client,
     r = await client.post("/v1/me/closure-request", headers=auth("rider1"))
     assert r.status_code == 201, r.text
     asked = r.json()
-    assert asked["status"] == "open" and "Chidi Okafor" in asked["description"]
+    assert asked["status"] == "open"
+    # In their own list it reads as what they asked for, not as our note about them.
+    assert (asked["category_label"], asked["description"]) == (
+        "Closing my account",
+        "Please close my account.",
+    )
     # Pressing it again does not make a second one.
     again = await client.post("/v1/me/closure-request", headers=auth("rider1"))
     assert again.json()["id"] == asked["id"]
@@ -23,6 +28,7 @@ async def test_a_rider_asks_from_the_app_and_the_team_gets_what_it_needs(client,
     # Who it is and how to reach them, without looking anything up.
     for part in ("Chidi Okafor", "+234", "rider"):
         assert part in ticket["description"], ticket["description"]
+    assert "[" not in ticket["description"], "our mark is for the server"
     # Dealt with: asking later starts afresh.
     r = await client.patch(
         f"/v1/admin/support/tickets/{ticket['id']}",
@@ -35,5 +41,7 @@ async def test_a_rider_asks_from_the_app_and_the_team_gets_what_it_needs(client,
 
 async def test_a_shop_owner_can_ask_too_and_a_visitor_cannot(client):
     r = await client.post("/v1/me/closure-request", headers=auth("owner"))
-    assert r.status_code == 201 and "shop" in r.json()["description"].lower(), r.text
+    assert r.status_code == 201, r.text
+    asked = await client.get(f"/v1/admin/support/tickets/{r.json()['id']}", headers=auth("support"))
+    assert "their shop account" in asked.json()["description"]
     assert (await client.post("/v1/me/closure-request")).status_code == 401

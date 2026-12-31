@@ -4,6 +4,7 @@ import { formatTime, type GeoPoint } from "@gudmeal/api-client";
 import { Badge, Card, ErrorState, MapView, Skeleton } from "@gudmeal/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { TryingAgain } from "@/components/trying-again";
 import { useApi } from "@/lib/api";
 
 const BROWSER_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || undefined;
@@ -25,9 +26,8 @@ export function LiveRidersMap() {
   const live = useQuery({ queryKey: ["riders-live"], queryFn: () => api.admin.liveRiders(), refetchInterval: 15_000 });
   const status = useQuery({ queryKey: ["maps-status"], queryFn: () => api.admin.mapsStatus(), retry: false });
 
-  if (live.isLoading) return <Skeleton className="h-80" />;
-  if (live.error) return <ErrorState message={(live.error as Error).message} onRetry={() => live.refetch()} />;
-  const online = (live.data ?? []).filter((r) => r.location);
+  if (!live.data) return live.isFetching ? <Skeleton className="h-80" /> : <ErrorState message={live.error?.message ?? "Unavailable"} onRetry={() => live.refetch()} />;
+  const online = live.data.filter((r) => r.location);
   const riders = online.filter((r) => cityOf(r.location!) === city);
   const onDelivery = riders.filter((r) => r.on_delivery).length;
 
@@ -39,7 +39,7 @@ export function LiveRidersMap() {
           <div className="flex rounded-md border border-border text-xs" role="group" aria-label="City">
             {(Object.keys(CITIES) as City[]).map((c) => (
               <button key={c} type="button" aria-pressed={city === c} onClick={() => { setCity(c); setSelected(null); }}
-                className={`px-2.5 py-1 ${city === c ? "bg-primary text-on-primary" : "text-muted"}`}>
+                className={`min-h-11 px-3 ${city === c ? "bg-primary text-on-primary" : "text-muted"}`}>
                 {CITIES[c].name} ({online.filter((r) => cityOf(r.location!) === c).length})
               </button>
             ))}
@@ -57,6 +57,7 @@ export function LiveRidersMap() {
           )}
         </div>
       </div>
+      {live.isError && <TryingAgain what="This map" />}
       {riders.length === 0 ? (
         <p className="text-sm text-muted">No riders online in {CITIES[city].name} right now.</p>
       ) : (

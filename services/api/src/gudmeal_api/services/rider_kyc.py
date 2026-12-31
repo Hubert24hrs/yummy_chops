@@ -150,8 +150,12 @@ class RiderKycService:
     # ------------------------------------------------------------------------------------------------ the rider
 
     async def mine(self, principal: Principal) -> dict[str, Any]:
+        """`suspended`: they can't work, whatever became of their ID card. (Somebody whose sign-up was turned down reads that.)"""
         require_rider(principal)
-        return self.view(await self._get(principal.uid, create=True))
+        kyc = await self._get(principal.uid, create=True)
+        rider = await self.repos.riders.get(principal.uid)
+        stopped = rider is not None and rider.status == RiderStatus.SUSPENDED and kyc.status != "rejected"
+        return {**self.view(kyc), "suspended": stopped}
 
     async def update(self, principal: Principal, data: KycInput) -> dict[str, Any]:
         require_rider(principal)
@@ -159,7 +163,7 @@ class RiderKycService:
             raise ValidationFailed(OLD_APP)
         kyc = self._editable(await self._get(principal.uid, create=True))
         await self.repos.rider_kyc.update(kyc.uid, {"id_type": data.id_type, "updated_at": utcnow()})
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     async def upload(self, principal: Principal, kind: str, data: str) -> dict[str, Any]:
         require_rider(principal)
@@ -199,10 +203,10 @@ class RiderKycService:
                 await self.files.delete(replaced)
             except Exception:
                 logger.exception("could not delete a replaced KYC document")
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     async def document(self, principal: Principal, uid: str, kind: str) -> tuple[bytes, str]:
-        """A file, for the rider who uploaded it or the reviewing team."""
+        """A file, for the rider who uploaded it or the reviewing team. Who of the team looked at it is kept."""
         if principal.uid == uid:
             require_rider(principal)
         else:
@@ -211,6 +215,15 @@ class RiderKycService:
         found = kyc.documents.get(kind)
         if found is None:
             raise NotFound("Not uploaded yet")
+        if principal.uid != uid:
+            await self.audit.record(
+                actor_id=principal.uid,
+                actor_roles=principal.audit_roles(),
+                action="rider_kyc.document_opened",
+                resource_type="rider_kyc",
+                resource_id=uid,
+                details={"document": kind},
+            )
         return await self.files.get(found.path)
 
     async def submit(self, principal: Principal) -> dict[str, Any]:
@@ -230,7 +243,7 @@ class RiderKycService:
             resource_id=kyc.uid,
             details={"id_type": kyc.id_type},
         )
-        return self.view(await self._get(kyc.uid))
+        return await self.mine(principal)
 
     # ------------------------------------------------------------------------------------------------ the team
     async def list(self, principal: Principal, status: str | None = None) -> list[dict[str, Any]]:
@@ -276,7 +289,12 @@ class RiderKycService:
         require(principal, Permission.APPLICATIONS_REVIEW)
         kyc = await self._get(uid)
         if kyc.status != "submitted":
-            raise InvalidTransition("The rider has not sent anything to check yet")
+            decided = kyc.status != "draft"
+            raise InvalidTransition(
+                "Somebody has decided about it already"
+                if decided
+                else "The rider has not sent anything to check yet"
+            )
         note = (data.note or "").strip() or None
         if data.approve:
             await self.verify(uid, reviewer_uid=principal.uid, note=note)
@@ -360,14 +378,18 @@ class RiderKycService:
         return uid
 
     async def reject(self, uid: str, *, reviewer_uid: str, note: str | None) -> None:
-        """The sign-up was turned down: the rider cannot go online."""
+        """The sign-up was turned down: the rider cannot go online. (One who works already, or is suspended, is only told
+        so: whether they may work is decided on their own page.)"""
+        rider = await self.repos.riders.get(uid)
+        if rider is not None and rider.status != RiderStatus.PENDING:
+            return
         now = utcnow()
         if await self.repos.rider_kyc.get(uid) is not None:
             await self.repos.rider_kyc.update(
                 uid,
                 {"status": "rejected", "reviewed_at": now, "reviewed_by": reviewer_uid, "review_note": note},
             )
-        if await self.repos.riders.get(uid) is not None:
+        if rider is not None:
             await self.repos.riders.update(uid, {"status": RiderStatus.SUSPENDED.value, "is_online": False})
 
     # ------------------------------------------------------------------------------------------------ helpers

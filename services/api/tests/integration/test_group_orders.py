@@ -5,7 +5,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from sqlalchemy import select
+
 from conftest import ADDRESS, auth, idem
+from gudmeal_api.domain.models import CustomerProfile
+from gudmeal_api.ledger.tables import PaymentRecord
 
 JOLLOF = {
     "item_id": "jj-party-jollof",
@@ -28,8 +33,8 @@ async def create(client, who: str = "customer", **body) -> dict:
     return r.json()
 
 
-async def join(client, code: str, who: str) -> dict:
-    r = await client.post("/v1/group-orders/join", json={"code": code}, headers=auth(who))
+async def join(client, code: str, who: str, **more) -> dict:
+    r = await client.post("/v1/group-orders/join", json={"code": code, **more}, headers=auth(who))
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -143,6 +148,8 @@ async def test_split_bill_end_to_end(flow, client, container):
     await card(client, await pay(client, g["id"], "customer"))
     final = await view(client, g["id"], "customer3")
     assert final["remaining_kobo"] == 0 and final["order"]["status"] == "submitted_to_restaurant"
+    assert final["order"]["progress"] == {"step": 1, "total_steps": 5, "label": "Sent to restaurant"}
+    assert final["order"]["estimated_delivery_at"]  # every friend sees when it comes
     paid = await flow.get(order["id"])
     assert paid["payment"]["provider"] == "group" and paid["payment"]["status"] == "paid"
     payments = await container.payments.group_share_payments(order["id"])
@@ -154,6 +161,23 @@ async def test_split_bill_end_to_end(flow, client, container):
     for who, name in (("customer", "Ada"), ("customer2", "Bayo"), ("customer3", "Chika")):
         points = (await client.get("/v1/rewards", headers=auth(who))).json()["points"]
         assert points == shares[name]["amount_kobo"] // 10_000
+
+
+async def test_a_friend_is_warned_of_what_they_are_allergic_to(client, container):
+    """From what they told us in their own account. It is nobody else's business in the group."""
+    await container.repos.customers.save(CustomerProfile(uid="cust-2", allergens=["egg"]))
+    g = await create(client)
+    await join(client, g["code"], "customer2")
+    moimoi = {"item_id": "jj-moimoi", "quantity": 1}  # lists egg
+    host = await add(client, g["id"], "customer", moimoi)
+    assert [ln["allergies"] for ln in host["lines"]] == [[]]
+    friend = await add(client, g["id"], "customer2", moimoi, DRINK)
+    assert [(ln["member"], ln["allergies"]) for ln in friend["lines"]] == [
+        ("Ada", []),
+        ("Bayo", ["egg"]),
+        ("Bayo", []),
+    ]
+    assert all(ln["allergies"] == [] for ln in (await view(client, g["id"]))["lines"])
 
 
 async def test_unpaid_shares_expire_and_paid_shares_come_back(client, container):
@@ -274,6 +298,27 @@ async def test_a_delivery_group_needs_a_number_the_rider_can_call_before_friends
     assert placed["order"]["status"] == "pending_payment"
 
 
+async def test_friends_read_the_name_that_a_guest_typed(client):
+    """An account without a name was "Host" or "Guest" for everybody, however many of them there were."""
+    g = await create(client, name="  Ada   from work ")
+    await join(client, g["code"], "customer2", name="Bayo B.")
+    g = await join(client, g["code"], "customer3")  # their account has a name
+    assert [m["name"] for m in g["members"]] == ["Ada from work", "Bayo B.", "Chika"]
+    r = await client.post(
+        "/v1/group-orders/join", json={"code": g["code"], "name": "<b>Bayo</b>"}, headers=auth("rider1")
+    )
+    assert r.status_code == 422, r.text
+
+
+async def test_a_group_starts_only_in_a_way_that_its_shop_offers(client, container):
+    """At checkout, after everyone had chosen, it could not be put right: a group can't change from pickup to delivery."""
+    await container.repos.restaurants.update("r-jollof-junction", {"supports_pickup": False})
+    pickup = {"restaurant_id": "r-jollof-junction", "fulfillment": "pickup"}
+    r = await client.post("/v1/group-orders", json=pickup, headers=auth("customer"))
+    assert r.status_code == 409 and "does not offer pickup" in r.json()["error"]["message"], r.text
+    assert (await create(client))["fulfillment"] == "delivery"
+
+
 async def test_group_rules(client, container):
     r = await client.post(
         "/v1/group-orders",
@@ -360,6 +405,52 @@ async def test_a_share_event_that_comes_twice_refunds_nobody(client, container):
     assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
 
 
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_delivered_group_order_keeps_its_money(flow, client, container, known):
+    """The sweep looks for money that came in late: paid in the last three days for a page that was opened before. Each share
+    has a reference of its own, which is not the order's, and is no second payment for it."""
+    g = await three_friends(client)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer", "customer2", "customer3"):
+        await card(client, await pay(client, g["id"], who))
+    assert (await flow.deliver(order_id))["status"] == "completed"
+    await flow.later(order_id, days=3)
+    if not known:  # one from the version before, which did not write it down
+        await container.repos.orders.update(order_id, {"paid_by_shares": False})
+    line = datetime.now(UTC) - timedelta(days=3)
+    async with container.db.transaction() as s:
+        for row in await s.scalars(select(PaymentRecord).where(PaymentRecord.order_id == order_id)):
+            row.created_at = line - timedelta(minutes=3)
+            row.paid_at = row.updated_at = line + timedelta(minutes=3)
+    swept = await flow.sweep()
+    assert swept["late_payments_refunded"] == 0 and container.sandbox.refunds == []
+    assert (await flow.doc(order_id)).status == "completed"
+
+
+async def test_everybody_hears_once_that_all_have_paid(client, container, monkeypatch):
+    """The server stopped after the last share was taken and before anybody heard of it; then the event came again."""
+
+    async def stopped(*_args) -> None:
+        raise RuntimeError("the server stopped here")
+
+    g = await three_friends(client)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    for who in ("customer2", "customer"):
+        await card(client, await pay(client, g["id"], who))
+    r = await pay(client, g["id"], "customer3")
+    with monkeypatch.context() as m:
+        m.setattr(container.groups, "_tell_all_paid", stopped)
+        await card(client, r)
+    assert (await container.repos.orders.get(order_id)).status == "submitted_to_restaurant"
+    events = [p for topic, p in container.emitter.bus.published if topic == "group_share.paid"]
+    for _ in range(2):
+        for event in events:
+            await container.handlers.dispatch("group_share.paid", event)
+    told = [n.recipient_uid for n in container.notifier.sent if n.title == "Everyone has paid"]
+    assert sorted(told) == ["cust-1", "cust-2", "cust-3"]
+    assert not [n for n in container.notifier.sent if n.title == "Payment received" and n.kind == "order"]
+
+
 async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, container):
     placed = await paid_up(client)
     order_id = placed["order"]["id"]
@@ -381,17 +472,57 @@ async def test_everybody_hears_when_a_paid_group_order_is_called_off(client, con
     assert len(payments) == 3 and all(p["refunded_kobo"] == p["amount_kobo"] for p in payments)
 
 
+async def test_nobody_changes_their_food_while_the_host_places_the_order(client, container, monkeypatch):
+    g = await three_friends(client)
+    real, said = container.quotes.create_quote, []
+
+    async def slow(principal, req):
+        quote = await real(principal, req)
+        url = f"/v1/group-orders/{g['id']}"
+        said.append(
+            await client.put(f"{url}/lines", json={"lines": [DRINK, JOLLOF]}, headers=auth("customer2"))
+        )
+        said.append(await client.delete(f"{url}/members/cust-3", headers=auth("customer3")))
+        return quote
+
+    monkeypatch.setattr(container.quotes, "create_quote", slow)
+    order_id = (await place(client, g["id"]))["order"]["id"]
+    late, left = said
+    assert late.status_code == 409 and "locked" in late.json()["error"]["message"]
+    assert left.status_code == 200, left.text
+    now = await view(client, g["id"], "customer3")  # they left too late: their food is ordered
+    ordered = (await container.repos.orders.get(order_id)).lines
+    assert [(ln["member_uid"], ln["name"], ln["quantity"]) for ln in now["lines"]] == [
+        (ln.member_uid, ln.name, ln.quantity) for ln in ordered
+    ]
+    assert now["my_share"]["status"] == "unpaid"
+
+
+async def test_an_order_that_could_not_be_placed_leaves_the_group_as_it_was(client, container):
+    g = await three_friends(client)
+    for status in ("open", "locked"):
+        if status == "locked":
+            await client.post(f"/v1/group-orders/{g['id']}/lock", headers=auth("customer"))
+        r = await client.post(
+            f"/v1/group-orders/{g['id']}/checkout",
+            json={"voucher_code": "NO-SUCH-CODE"},
+            headers={**auth("customer"), **idem()},
+        )
+        assert r.status_code in (404, 409, 422), r.text
+        assert (await view(client, g["id"]))["status"] == status
+
+
 async def test_a_refund_that_stopped_half_way_reaches_every_payer(client, container, monkeypatch):
     """The server was replaced when only the first payer's part was on record. The event comes again: the others got
     nothing, and nobody was told, because the same amount could not be divided a second time."""
     order_id = (await paid_up(client))["order"]["id"]
     recorded, real = [], container.payments._create_refund
 
-    async def stops_after_one(**part):
+    async def stops_after_one(*args, **part):
         if recorded:
             raise ConnectionError("the server is gone")
         recorded.append(part)
-        return await real(**part)
+        return await real(*args, **part)
 
     with monkeypatch.context() as m:
         m.setattr(container.payments, "_create_refund", stops_after_one)
@@ -419,11 +550,11 @@ async def test_the_sweep_finishes_a_refund_that_reached_only_some_of_the_payers(
     order_id = (await paid_up(client))["order"]["id"]
     parts, real = [], container.payments._create_refund
 
-    async def stops_after_one(**part):
+    async def stops_after_one(*args, **part):
         parts.append(part)
         if len(parts) > 1:
             raise ConnectionError("the server is gone")
-        return await real(**part)
+        return await real(*args, **part)
 
     with monkeypatch.context() as m:
         m.setattr(container.payments, "_create_refund", stops_after_one)
@@ -448,3 +579,19 @@ async def test_friends_who_have_eaten_are_not_told_that_it_is_not_coming(client,
         {"order_id": order_id, "event_id": "e1", "metadata": {"refund_stage": "before_completion"}}
     )
     assert not [n for n in container.notifier.sent if n.title == "Group order called off"]
+
+
+async def test_the_shops_page_says_whether_friends_can_order_together(client):
+    async def offered(shop: str) -> bool:
+        return (await client.get(f"/v1/restaurants/{shop}")).json()["group_orders"]
+
+    assert await offered("r-jollof-junction") is True
+    shops = (await client.get("/v1/restaurants?vertical=grocery")).json()
+    listed = shops["items"] if isinstance(shops, dict) else shops
+    assert await offered(listed[0]["id"]) is False  # friends order together from restaurants and beauty shops
+    cfg = (await client.get("/v1/admin/config/growth", headers=auth("admin"))).json()
+    r = await client.put(
+        "/v1/admin/config/growth", json={**cfg, "group_orders_enabled": False}, headers=auth("admin")
+    )
+    assert r.status_code == 200, r.text
+    assert await offered("r-jollof-junction") is False

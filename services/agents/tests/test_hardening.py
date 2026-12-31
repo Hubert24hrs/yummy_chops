@@ -25,7 +25,7 @@ from gudmeal_agents.identity import KNOWN_ROLES, AuthError, Caller, ChannelToken
 from gudmeal_agents.llm import GeminiFactory
 from gudmeal_agents.main import build_registry, make_checkpointer
 from gudmeal_agents.offline import OfflineModels
-from gudmeal_agents.store import AgentRun, ToolInvocation
+from gudmeal_agents.store import AgentRun, AgentStore, ToolInvocation
 from gudmeal_agents.tools.customer import DraftArgs, NoArgs, order_summary
 from gudmeal_agents.tools.registry import ToolContext, ToolError, ToolOutput, ToolRegistry, ToolSpec
 
@@ -246,6 +246,11 @@ async def test_app_check_is_required_when_on_and_channel_tokens_are_exempt():
             "/v1/chat", json={**ask, "channel": "whatsapp"}, headers={"Authorization": f"Bearer {token}"}
         )
         assert r.status_code == 200, r.text
+        # So does its request to erase the chats of a deleted account (services/whatsapp.py, forget_chats).
+        api = {"Authorization": f"Bearer {token}"}
+        assert len((await client.get("/v1/threads", headers=api)).json()) == 2
+        assert (await client.delete("/v1/threads", headers=api)).status_code == 204
+        assert (await client.get("/v1/threads", headers=api)).json() == []
         # A made-up channel token is no way round App Check: its signature is checked.
         r = await client.post("/v1/chat", json=ask, headers={"Authorization": "Bearer gmc1.x.y"})
         assert r.status_code == 401
@@ -274,6 +279,26 @@ async def test_app_check_follows_the_setting(monkeypatch):
             },
         )
         assert preflight.status_code == 200  # browsers may send the App Check header
+
+
+async def test_our_website_can_read_that_something_went_wrong(monkeypatch):
+    async with make_stack(OfflineModels()) as stack:
+        service = stack["app"].state.service
+        ours = service.settings.cors_origins[0]
+
+        async def breaks(*_args, **_kwargs):
+            raise RuntimeError("nobody expected this")
+
+        monkeypatch.setattr(service, "chat", breaks)
+        transport = httpx.ASGITransport(app=stack["app"], raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://agents") as http:
+            for site, may in ((ours, ours), ("https://somebody.example", None)):
+                told = {**bearer("customer"), "Origin": site}
+                r = await http.post("/v1/chat", json={"message": "Hi"}, headers=told)
+                assert (
+                    r.status_code == 500 and r.json()["detail"] == "Something went wrong. Please try again."
+                )
+                assert r.headers.get("access-control-allow-origin") == may
 
 
 # ------------------------------------------------------------------------------------------- 8: configuration
@@ -361,6 +386,9 @@ def test_the_online_test_server_is_validated_too(monkeypatch):
         ("open_screen", {"screen": "merchant", "merchant_id": "x/../y"}),
         ("open_screen", {"screen": "order", "order_id": "a?b"}),
         ("open_screen", {"screen": "food", "category": "local&x=1"}),
+        ("change_delivery_instructions", {"order_id": "abc123/cancel", "instructions": "Blue gate"}),
+        ("add_more_time", {"order_id": "abc123", "minutes": 5, "restaurant_id": "r1/x"}),
+        ("reject_order", {"order_id": "abc123", "reason": "closed", "sold_out_item_ids": ["x#"]}),
     ],
 )
 def test_ids_hold_only_letters_digits_underscore_and_hyphen(tool, args):
@@ -560,6 +588,17 @@ async def test_the_postgres_checkpointer_runs_on_a_connection_pool(monkeypatch):
         assert pool.options["check"] is FakePool.check_connection  # a dropped connection is replaced
         assert events == ["created", "opened", "setup"]
     assert events[-1] == "closed"  # on shutdown
+
+
+async def test_a_connection_that_the_database_closed_is_replaced(tmp_path):
+    store = AgentStore(f"sqlite+aiosqlite:///{(tmp_path / 'yummy.db').as_posix()}")
+    await store.create_all()
+    async with store.engine.connect() as used:
+        connection = (await used.get_raw_connection()).driver_connection
+    # The database restarted while the connection waited for the next message: its other end is gone.
+    await connection._execute(connection._conn.close)
+    assert await store.create_thread("u1", "app", "Lunch")
+    await store.close()
 
 
 # ------------------------------------------------------------------------------------------- 7: blocked messages

@@ -12,7 +12,7 @@ import 'package:gud_meal_rider/screens/home_screen.dart';
 const _junction = GeoPoint(lat: 6.4478, lng: 3.4723);
 const _bridge = GeoPoint(lat: 6.4600, lng: 3.4100);
 
-class _Phone implements LocationSource {
+class _Phone extends LocationSource {
   final moves = StreamController<(GeoPoint, double)>.broadcast();
   (GeoPoint, double)? fix;
   Completer<void>? searching; // the phone takes a while to find itself
