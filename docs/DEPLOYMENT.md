@@ -433,7 +433,10 @@ riders), the database at migration 0007. Testers' apps: https://yummy-chops-dev.
 4. The API and Yummy, then `infra/scripts/jobs.sh yummy-chops-dev europe-west1`.
 5. Merge to `main`, which publishes the websites: **right after the API**, above all the Command Centre. An older one
    asks the new API for steps it no longer has (in between, a rider is taken off an order by giving it to another rider).
-6. The testers' apps. An app or website that is newer than the server offers things the server refuses.
+6. The testers' apps. An app or website that is newer than the server offers things the server refuses. The other way round the
+   customer app from before the reliable-orders version has one gap: an order with a promo code, or with the gift for a friend's
+   invitation, needs a phone number now, and that app has no field for one when the customer collects the order. It shows the reason;
+   the new app asks for the number.
 
 **Redeploying after a code change** (no new settings): build the images from committed code only, so no local `.env`
 is uploaded, then swap the image, which keeps every setting and secret (`deploy.sh` would replace them all):

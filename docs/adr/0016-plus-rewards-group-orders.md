@@ -96,9 +96,9 @@ reports an unknown code when someone else's personal voucher is used.
 - Every reward is idempotent per referred customer.
 - **New is meant by phone number too** (30 December 2026, `services/newcomers.py`): whoever signs out is a new guest
   (ADR-0032), so an account alone does not say it. The gift is refused when another account has ordered with the number
-  that this order is placed with, and then the friend gets no reward either, and hears why. A promo code that counts once
-  per customer counts once per number in the same way, until its order is called off. An order that is collected needs a
-  phone number only when it uses such a voucher.
+  that this order is placed with, and then the friend gets no reward either, and hears why. A promo code can be used as
+  often per number as per customer, in the same way, until its order is called off. An order that is collected needs a
+  phone number only when it uses the gift or a promo code. Vouchers for points and for inviting somebody are not meant.
 
 ### 3. Group orders with split bill
 

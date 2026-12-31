@@ -80,4 +80,4 @@ Delivery phases (each tested, documented and pushed before the next):
    the owner's approval of the messaging charges, see ADR-0017)*
 6. **Reliable orders** — what happens when something goes wrong: times and alerts for every step, another rider, sold out after the
    order, refunds by rule, a help desk, records of shops and riders, news that is not lost.
-   *(built 2026-12-25 and 26 at the owner's request; see [UPGRADE_REPORT.md](UPGRADE_REPORT.md) and ADR 0040 to 0046)*
+   *(built 2026-12-25 to 30 at the owner's request; see [UPGRADE_REPORT.md](UPGRADE_REPORT.md) and ADR 0040 to 0046)*

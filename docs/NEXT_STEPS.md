@@ -1,6 +1,6 @@
 # Yummy Chops: what to do next so we can start
 
-Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 26 Dec 2026 with the reliable-orders upgrade.
+Saved on 17 Nov 2026 to do later. Tick each one off as you go. Checked again on 30 Dec 2026 with the reliable-orders upgrade.
 **Everything before the apps can be in Google Play, in order: [PLAY_STORE.md](PLAY_STORE.md).** What live payments still
 need is in [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md), "Going live with payments".
 
